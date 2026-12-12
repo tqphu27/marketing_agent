@@ -12,7 +12,7 @@ export const videoPlanSchema = z.object({
 }).strict();
 
 const beatSchema = z.object({
-  section: z.enum(['hook', 'story', 'visit']), seconds: z.int().positive(), line: z.string().trim().min(1).max(500),
+  section: z.enum(['hook', 'story', 'visit']), seconds: z.int().positive(), line: z.string().trim().min(1).max(1200),
 }).strict();
 
 export const videoScriptSchema = z.object({

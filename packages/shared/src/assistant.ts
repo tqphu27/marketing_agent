@@ -27,7 +27,7 @@ export const cardLabels: Record<CardKind, Labels> = {
 const line = z.string().max(300);
 export const cardBodySchemas = {
   link_input: z.object({}),
-  question: z.object({ question: line, options: z.array(line).max(6).default([]) }),
+  question: z.object({ question: line, options: z.array(line).max(6).default([]), long: z.boolean().default(false), hint: line.optional() }),
   brand_review: z.object({
     name: line, description: line, topItems: z.array(line).max(5), tone: line, audience: line, banned: z.array(line),
     unconfirmed: z.array(line).default([]),
@@ -124,7 +124,7 @@ const optionalCount = z.preprocess((value) => (blank(value) ? 0 : value), number
 /** What the primary button of each card must carry (spec 2.3). Kinds missing here carry nothing. */
 export const cardActionDataSchemas = {
   link_input: z.object({ links: z.array(httpsUrl).min(1, 'Dán ít nhất một link của quán.').max(5, 'Tối đa 5 link.') }),
-  question: z.object({ answer: z.string().trim().min(1, 'Chọn hoặc nhập câu trả lời.').max(300) }),
+  question: z.object({ answer: z.string().trim().min(1, 'Chọn hoặc nhập câu trả lời.').max(1000, 'Tối đa 1.000 ký tự.') }),
   metrics_request: z.object({ views: requiredCount, likes: optionalCount, comments: optionalCount, shares: optionalCount, saves: optionalCount }),
   publish_pack: z.object({ postUrl: httpsUrl.nullable().default(null) }),
   budget_raise: z.object({ credits: z.preprocess((value) => (blank(value) ? Number.NaN : value), z.coerce.number({ error: 'Chọn số credit muốn nạp.' }).int()).pipe(z.number().min(50, 'Nạp tối thiểu 50 credit.').max(5000, 'Nạp tối đa 5.000 credit mỗi lần.')) }),

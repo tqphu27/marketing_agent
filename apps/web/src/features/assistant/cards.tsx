@@ -145,7 +145,13 @@ function Inputs({ card, fields, set, revealed }: { card: ActionCard; fields: Fie
     case 'link_input': return <textarea className="control ai-note-input" rows={3} value={fields.links ?? ''} onChange={(e) => set('links', e.currentTarget.value)}
       aria-label="Link quán" placeholder="Dán tối đa 5 link (Facebook, Instagram, TikTok, Google Maps, website), mỗi link một dòng" />;
     case 'question': {
-      const options = (cardBodySchemas.question.safeParse(card.body).data?.options ?? []);
+      const body = cardBodySchemas.question.safeParse(card.body).data;
+      const options = body?.options ?? [];
+      if (body?.long) return <div className="ai-inputs">
+        <textarea className="control ai-note-input" rows={5} maxLength={1000} value={fields.answer ?? ''} onChange={(e) => set('answer', e.currentTarget.value)}
+          aria-label="Câu trả lời" placeholder="Kể ngắn gọn chuyện đã xảy ra, như đang kể cho khách nghe" />
+        {body.hint && <p className="ai-muted">{body.hint}</p>}
+      </div>;
       return <div className="ai-inputs">
         {options.length > 0 && <div className="ai-chips" role="radiogroup" aria-label="Chọn câu trả lời">{options.map((option) =>
           <button type="button" role="radio" aria-checked={fields.answer === option} key={option} className="ai-chip" data-selected={fields.answer === option ? '' : undefined} onClick={() => set('answer', option)}>{option}</button>)}</div>}

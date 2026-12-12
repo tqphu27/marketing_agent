@@ -8,7 +8,7 @@ const { AppModule } = require('../dist/app.module');
 const { CONFIG, loadConfig } = require('../dist/core/config');
 const { Database } = require('../dist/core/database');
 const { JobsService, queues } = require('../dist/modules/jobs/jobs.service');
-const { VideoGenerator } = require('../dist/modules/assistant/video-generation');
+const { VideoGenerator, hasContactOrPrice } = require('../dist/modules/assistant/video-generation');
 const { VideoWorkflow } = require('../dist/modules/assistant/video-workflow');
 const { weekStartOf } = require('../dist/modules/assistant/week');
 const { setup } = require('../dist/setup');
@@ -200,4 +200,116 @@ test('low balance waits without charging and the budget card releases the same c
   await act(sample, budget, 'primary', { credits: 50 }).expect(200);
   await cardFor(sample, 'asset_review');
   expect(await charges(sample)).toMatchObject([{ jobId: waiting.id, credits: -10, balanceAfter: 40 }]);
+});
+
+async function staff() {
+  const email = `${randomUUID()}@video-p0.test`;
+  await database.user.create({ data: { name: 'Vận hành', email, role: 'ops' } });
+  const agent = request.agent(app.getHttpAdapter().getInstance());
+  await agent.post('/api/v1/auth/otp/request').set('Origin', config.WEB_ORIGIN).send({ identifier: email }).expect(200);
+  await agent.post('/api/v1/auth/otp/verify').set('Origin', config.WEB_ORIGIN).send({ identifier: email, code: config.DEV_OTP_CODE }).expect(200);
+  return agent;
+}
+
+test('a second idea in the same week joins that week\'s plan and each idea is approved on its own', async () => {
+  const sample = await demo(100, story);
+  const second = await database.contentIdea.create({ data: {
+    brandId: sample.brand.id, menuItemId: sample.idea.menuItemId, branchId: sample.idea.branchId, personaName: 'Chị Mai',
+    materialKey: sample.idea.materialKey, topic: 'Nước chấm pha mỗi sáng', keyMessage: 'Nước chấm được pha mới mỗi sáng.',
+    scheduledAt: sample.idea.scheduledAt, credits: 10,
+  } });
+  await database.$transaction((tx) => workflow.enqueue(tx, sample.brand.id, second.id, 'plan_draft'));
+  const cards = await until(async () => {
+    const rows = await database.actionCard.findMany({ where: { brandId: sample.brand.id, kind: 'plan_review', state: 'pending' } });
+    return rows.length === 2 ? rows : null;
+  }, 'hai thẻ duyệt kế hoạch');
+  const plans = await database.plan.findMany({ where: { brandId: sample.brand.id }, include: { items: true } });
+  expect(plans).toHaveLength(1);
+  expect(plans[0]).toMatchObject({ status: 'review', estimateCredits: 20 });
+  expect(plans[0].items.map((item) => item.status)).toEqual(['review', 'review']);
+
+  const firstCard = cards[0];
+  await act(sample, firstCard, 'primary').expect(200);
+  expect((await database.plan.findFirstOrThrow({ where: { brandId: sample.brand.id } })).status).toBe('review');
+  await act(sample, cards.find((card) => card.id !== firstCard.id), 'primary').expect(200);
+  expect((await database.plan.findFirstOrThrow({ where: { brandId: sample.brand.id } })).status).toBe('approved');
+  await until(async () => (await database.jobRun.count({ where: { brandId: sample.brand.id, kind: 'script_write' } })) === 2, 'hai job kịch bản');
+});
+
+test('a story with a price or an address is sent back to the owner before it is saved', async () => {
+  const sample = await demo();
+  await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+  const question = await cardFor(sample, 'question');
+  expect(question.payload.body).toMatchObject({ long: true });
+  const rejected = await act(sample, question, 'primary', { answer: 'Hồi mới mở quán bán có 15k một đĩa thôi.' }).expect(400);
+  expect(rejected.body.error.code).toBe('INVALID_INPUT');
+  expect((await database.actionCard.findUniqueOrThrow({ where: { id: question.id } })).state).toBe('pending');
+  expect((await runOf(sample, 'script_write')).state).toBe('waiting_user');
+  expect(await database.brandMaterial.count({ where: { brandId: sample.brand.id } })).toBe(0);
+
+  const long = `${story} ${'Khách quen vẫn ngồi đúng chỗ cũ mỗi sáng. '.repeat(15)}`.trim();
+  expect(long.length).toBeGreaterThan(300);
+  await act(sample, question, 'primary', { answer: long }).expect(200);
+  await cardFor(sample, 'asset_review');
+});
+
+test.each([
+  ['Hồi đó bán 15k một đĩa', true],
+  ['Giá chỉ 39.000 đồng', true],
+  ['Gọi 0901234567 để đặt', true],
+  ['Quán ở số 24 phố Huế', true],
+  ['Ngay đầu hẻm 12 rẽ trái', true],
+  ['Khách hay gọi trà sữa đường 50% ít đá', false],
+  ['Mười năm nay quán vẫn tráng bánh theo mẻ nhỏ', false],
+  ['Có 100 khách ghé trong buổi khai trương', false],
+])('story filter: %s', (text, flagged) => {
+  expect(hasContactOrPrice(text)).toBe(flagged);
+});
+
+test('a bundle waiting for credit has a card that lasts as long as the wait, then stops without charging', async () => {
+  const sample = await demo(0, story);
+  await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+  const budget = await cardFor(sample, 'budget_raise');
+  const run = await runOf(sample, 'script_write');
+  expect(run.state).toBe('waiting_credit');
+  expect(run.waitUntil).not.toBeNull();
+  expect(budget.expiresAt.getTime()).toBe(run.waitUntil.getTime());
+  expect(run.waitUntil.getTime() - Date.now()).toBeGreaterThan(24 * 3_600_000);
+
+  const expired = new Date(Date.now() - 1000);
+  await database.$transaction(async (tx) => {
+    await tx.actionCard.update({ where: { id: budget.id }, data: { expiresAt: expired } });
+    await tx.jobRun.update({ where: { id: run.id }, data: { waitUntil: expired } });
+    await jobs.send(tx, queues.cardExpire, {});
+  });
+  await until(async () => (await runOf(sample, 'script_write')).state === 'cancelled_no_charge', 'hủy do hết hạn chờ credit');
+  expect((await database.planItem.findFirstOrThrow({ where: { ideaId: sample.idea.id } })).status).toBe('cancelled');
+  expect(await charges(sample)).toHaveLength(0);
+  expect(await database.content.count({ where: { brandId: sample.brand.id } })).toBe(0);
+});
+
+test('staff can rerun a draft that failed its checks; the brand owner cannot, and the bundle is charged once', async () => {
+  const generator = app.get(VideoGenerator);
+  const original = generator.generate.bind(generator);
+  const spy = jest.spyOn(generator, 'generate').mockImplementation((kind, context) => {
+    const output = original(kind, context);
+    return kind === 'caption_write' ? { ...output, caption: output.caption.replace('39.000 đồng', '49.000 đồng') } : output;
+  });
+  const sample = await demo(100, story);
+  await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+  const failed = await until(async () => {
+    const run = await runOf(sample, 'caption_write');
+    return run?.state === 'needs_review' ? run : null;
+  }, 'caption không qua kiểm tra');
+  spy.mockRestore();
+
+  await sample.agent.post(`/api/v1/job-runs/${failed.id}/retry`).set('Origin', config.WEB_ORIGIN).expect(403);
+  const ops = await staff();
+  await ops.post(`/api/v1/job-runs/${failed.id}/retry`).set('Origin', config.WEB_ORIGIN).expect(200);
+  await ops.post(`/api/v1/job-runs/${failed.id}/retry`).set('Origin', config.WEB_ORIGIN).expect((response) => {
+    if (![200, 409].includes(response.status)) throw new Error(`Mã trả về ${response.status}`);
+  });
+  await cardFor(sample, 'asset_review');
+  expect(await charges(sample)).toHaveLength(1);
+  expect(await database.auditEvent.count({ where: { entity: 'job_run', entityId: failed.id, to: 'queued' } })).toBeGreaterThanOrEqual(1);
 });

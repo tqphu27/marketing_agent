@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { loadConfig } from '../src/core/config';
 import { Database } from '../src/core/database';
+import { AuditRepository, AuditService } from '../src/modules/audit/audit.service';
 import { lockBrand } from '../src/modules/assistant/credit-balance';
 import { VideoGenerator } from '../src/modules/assistant/video-generation';
 import { VideoWorkflow } from '../src/modules/assistant/video-workflow';
@@ -16,7 +17,7 @@ async function main() {
   const config = { ...loadConfig(), WORKERS_ENABLED: false };
   const database = new Database(config);
   const jobs = new JobsService(config);
-  const workflow = new VideoWorkflow(database, jobs, new VideoGenerator(), config);
+  const workflow = new VideoWorkflow(database, jobs, new VideoGenerator(), new AuditService(new AuditRepository(database)), config);
   await jobs.onModuleInit();
   try {
     await database.$transaction(async (tx) => {

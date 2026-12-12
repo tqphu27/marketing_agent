@@ -61,7 +61,17 @@ const pass = (output: Extract<Result, { status: 'passed' }>['output']): Result =
 
 // In the demo, price and location are rendered from typed facts in dedicated slots. A story is
 // quoted from the owner and must not introduce separate prices, phone numbers or street addresses.
-const hasContactOrPrice = (text: string) => /\d[\d., ]*\s*(?:₫|đồng\b|vnd\b|k\b|nghìn\b|ngàn\b)|\b0\d{8,10}\b|(?:địa chỉ|số nhà|tại số|ở số|đường|phố|hẻm|ngõ)\s*\d|\d+\s+(?:đường|phố|hẻm|ngõ)\b/iu.test(text.normalize('NFC'));
+// JavaScript's \b only knows ASCII letters, so word ends are written with Unicode classes.
+const wordEnd = String.raw`(?![\p{L}\p{N}])`;
+// "đường 50%" is a sugar level in drink orders, not a street.
+const notPercent = String.raw`(?![\d.,]*\s*%)`;
+const contactOrPrice = new RegExp([
+  String.raw`\d[\d., ]*\s*(?:₫|đồng|vnd|k|nghìn|ngàn)${wordEnd}`,
+  String.raw`(?<![\p{L}\p{N}])0\d{8,10}(?!\d)`,
+  String.raw`(?:địa chỉ|số nhà|tại số|ở số|đường|phố|hẻm|ngõ)\s*\d${notPercent}`,
+  String.raw`\d+\s+(?:đường|phố|hẻm|ngõ)${wordEnd}`,
+].join('|'), 'iu');
+export const hasContactOrPrice = (text: string) => contactOrPrice.test(text.normalize('NFC'));
 
 export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context: VideoContext): Result {
   switch (kind) {

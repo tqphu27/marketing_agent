@@ -264,6 +264,11 @@ export class AssistantService {
     return balanceAfter;
   }
 
+  /** Staff only (the route's roles): restart a video run that is waiting for review. */
+  retryRun(runId: string, user: SessionUser) {
+    return this.database.$transaction((tx) => this.videoWorkflow.retry(tx, runId, user.id));
+  }
+
   /** A pending card settles exactly once; repeating the click (same key or not) returns the settled card. */
   async act(cardId: string, input: z.infer<typeof cardActionInputSchema>, key: string, user: SessionUser) {
     const card = await this.database.actionCard.findUnique({ where: { id: cardId } });
@@ -291,6 +296,7 @@ export class AssistantService {
         let text = acknowledgements[kind]?.[input.action] ?? `${cardLabels[kind].done[input.action]}.`;
         if (kind === 'budget_raise' && input.action === 'primary' && data) {
           const balance = await this.topUp(tx, card.brandId, Number(data.credits));
+          await this.videoWorkflow.resumeCredit(tx, card.brandId);
           text = `Đã nạp ${number.format(Number(data.credits))} credit (giả lập, không thu tiền). Số dư mới: ${number.format(balance)} credit.`;
         }
         // Cards made for a planned post carry its contentId: settling them updates the post and its numbers (spec 8.1, 8.2).
@@ -347,6 +353,13 @@ class AssistantController {
     return this.assistant.billing(id, request.session.user);
   }
 
+  @Roles('ops', 'admin')
+  @Post('job-runs/:id/retry')
+  @HttpCode(200)
+  retryRun(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.assistant.retryRun(id, request.session.user);
+  }
+
   @Roles('brand_owner', 'brand_member')
   @Post('cards/:id/act')
   @HttpCode(200)
@@ -362,7 +375,7 @@ class AssistantWorker implements OnApplicationBootstrap {
   async onApplicationBootstrap() {
     await this.jobs.listen(queues.cardExpire, async () => {
       await this.assistant.expireAll();
-      await this.videoWorkflow.expireInputs();
+      await this.videoWorkflow.expireWaits();
     });
     await this.jobs.schedule(queues.cardExpire, '* * * * *');
     await this.jobs.listen<{ jobRunId: string }>(queues.videoWorkflow, ({ jobRunId }) => this.videoWorkflow.run(jobRunId));
