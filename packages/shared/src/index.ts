@@ -73,3 +73,4 @@ export * from './leads';
 export * from './showcase';
 export * from './assistant';
 export * from './video';
+export * from './job-runs';

@@ -39,3 +39,10 @@
 - Câu chuyện của chủ quán được kiểm ngay lúc nhận: nếu có giá, số điện thoại hoặc địa chỉ thì trả lại để kể lại, chưa lưu. Bộ lọc dùng ranh giới chữ Unicode và bỏ qua "đường 50%" (mức đường của đồ uống). Thẻ hỏi chuyện là ô nhiều dòng, tối đa 1.000 ký tự.
 - Bộ nội dung chờ nạp credit có hạn chờ bằng hạn chờ câu chuyện (`VIDEO_MATERIAL_TTL_HOURS`, mặc định 7 ngày) và thẻ nạp sống đúng bằng hạn đó. Mọi lần nạp đều đánh thức các bộ đang chờ. Hết hạn thì dừng, báo trong chat, mục kế hoạch chuyển "Đã huỷ", không trừ credit.
 - Bài ở trạng thái chờ kiểm tra có lối ra: `POST /api/v1/job-runs/:id/retry` chỉ dành cho ops/admin, ghi audit. Chạy lại job kịch bản sẽ dựng lại cả caption và brief quay/dựng. Chưa có màn hình cho việc này.
+
+## 2026-12-12 · Màn quy trình nội dung cho admin (Job Inspector bản đầu)
+
+- Chỉ ops/admin xem được. Trang chi tiết quán có mục "Quy trình nội dung": mỗi ý tưởng là một dải 6 bước (Kế hoạch → Chủ quán duyệt → Kịch bản → Caption → Brief quay/dựng → Trừ credit), bước nào đang dừng có lý do và hạn chờ.
+- Bấm một bước mở bảng bên: các lần chạy và kết quả kiểm tra, đầu vào đã dùng (bản chụp ngữ cảnh), đầu ra, chuỗi bước cha con, phiên bản prompt/playbook, credit, thao tác của nhân viên. Nút "Chạy lại bước này" chỉ hiện khi bước đang chờ kiểm tra.
+- Trang /admin/runs là hàng đợi chung mọi quán, lọc "Cần kiểm tra" / "Chờ chủ quán" / "Tất cả", cũ nhất lên đầu.
+- Chỉ đọc, trừ nút chạy lại. Không sửa đầu ra, không thay chủ quán trả lời. Bước chưa qua kiểm tra lần nào thì chưa có bản chụp đầu vào để xem, vì hiện chỉ lưu bản chụp cùng đầu ra.

@@ -927,3 +927,71 @@ a.ai-head-credit:hover { background: var(--hover); color: var(--text); }
   .brand-content > .page-compact + .tab-strip, .brand-content > .page-compact + * { margin-top: 0; }
 }
 .ai-todo-list li > a { flex: none; white-space: nowrap; }
+
+/* ---------------------------------------------------------------- 22. Admin: content pipeline (job inspector) */
+.status-badge[data-run=committed] { --status-ink: var(--hue-green); }
+.status-badge[data-run=queued] { --status-ink: var(--hue-blue); }
+.status-badge[data-run=waiting_user], .status-badge[data-run=waiting_credit] { --status-ink: var(--hue-amber); }
+.status-badge[data-run=needs_review] { --status-ink: var(--hue-red); }
+.status-badge[data-run=cancelled_no_charge] { --status-ink: var(--text-muted); }
+
+.run-pipelines { display: grid; gap: 0; border-top: 1px solid var(--border); }
+.run-pipeline { display: grid; gap: 12px; padding: 16px 0; border-bottom: 1px solid var(--border); }
+.run-pipeline header h3 { font-size: 15px; font-weight: 600; }
+.run-pipeline header p { font-size: 13px; }
+
+.run-steps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; counter-reset: run-step; }
+.run-step { position: relative; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.run-step > button, .run-step:not(:has(> button)) { display: grid; align-content: start; gap: 6px; width: 100%; height: 100%; padding: 10px 12px; text-align: left; }
+.run-step > button { border-radius: 8px; }
+.run-step > button:hover { background: var(--bg-subtle); }
+.run-step > button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.run-step-label { font-size: 13px; font-weight: 600; counter-increment: run-step; }
+.run-step-label::before { content: counter(run-step) ". "; color: var(--text-muted); font-weight: 400; }
+.run-step-note { font-size: 12px; line-height: 1.4; color: var(--text-secondary); overflow-wrap: anywhere; }
+.run-step .status-badge { justify-self: start; }
+/* Connector between steps; colour only marks where the work stopped. */
+.run-step:not(:last-child)::after { content: ""; position: absolute; top: 20px; right: -9px; width: 10px; height: 1px; background: var(--border-strong); }
+.run-step[data-tone=pending] { border-style: dashed; background: transparent; }
+.run-step[data-tone=pending] .run-step-label { color: var(--text-muted); }
+.run-step[data-tone=waiting] { border-color: color-mix(in srgb, var(--warning) 55%, var(--border)); }
+.run-step[data-tone=stopped] { opacity: .65; }
+.run-gate { background: var(--bg-subtle); border-radius: 8px; }
+.run-gate[data-tone=done] .run-step-note::before { content: "✓ "; color: var(--success); }
+
+@media (max-width: 1100px) {
+  .run-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .run-step:nth-child(3n)::after { display: none; }
+}
+@media (max-width: 640px) {
+  .run-steps { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .run-step::after { display: none; }
+}
+
+.dialog-side:has(.run-detail) { width: min(640px, 100%); }
+.run-detail { display: grid; gap: 20px; }
+.run-detail header { display: grid; gap: 6px; }
+.run-detail header h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 17px; font-weight: 600; }
+.run-detail section { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid var(--border); }
+.run-detail h4 { font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+.run-actions { display: grid; gap: 6px; justify-items: start; padding-top: 6px; }
+.run-checks { display: grid; gap: 8px; }
+.run-checks li { padding-left: 12px; border-left: 2px solid var(--border-strong); font-size: 14px; }
+.run-checks li[data-check=passed] { border-left-color: var(--success); }
+.run-checks li[data-check=failed] { border-left-color: var(--danger); }
+.run-checks li[data-check=needs_input] { border-left-color: var(--warning); }
+.run-checks p { margin-top: 2px; color: var(--text-secondary); }
+.run-checks small { display: block; margin-top: 2px; }
+.run-facts { display: grid; gap: 6px; font-size: 14px; }
+.run-facts > div { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 12px; }
+.run-facts dt { color: var(--text-muted); }
+.run-facts dd { overflow-wrap: anywhere; }
+.run-list { display: grid; gap: 6px; padding-left: 18px; list-style: decimal; font-size: 14px; }
+.run-caption { white-space: pre-line; font-size: 14px; }
+.run-chain { display: grid; gap: 6px; font-size: 14px; }
+.run-chain .inline-link:disabled { color: var(--text); text-decoration: none; font-weight: 600; cursor: default; }
+.run-raw { max-height: 280px; overflow: auto; padding: 10px; border-radius: 6px; background: var(--bg-subtle); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-details summary { cursor: pointer; font-size: 13px; color: var(--text-secondary); }
+.run-details[open] summary { margin-bottom: 8px; }
+.run-mono { font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
+@media (max-width: 640px) { .run-facts > div { grid-template-columns: minmax(0, 1fr); gap: 0; } }

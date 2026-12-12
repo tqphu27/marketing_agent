@@ -313,3 +313,40 @@ test('staff can rerun a draft that failed its checks; the brand owner cannot, an
   expect(await charges(sample)).toHaveLength(1);
   expect(await database.auditEvent.count({ where: { entity: 'job_run', entityId: failed.id, to: 'queued' } })).toBeGreaterThanOrEqual(1);
 });
+
+test('staff see each idea as its chain of steps with checks, inputs and outputs; owners cannot', async () => {
+  const sample = await demo();
+  await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+  const question = await cardFor(sample, 'question');
+  const ops = await staff();
+
+  await sample.agent.get(`/api/v1/admin/brands/${sample.brand.id}/video-runs`).expect(403);
+  await sample.agent.get('/api/v1/admin/job-runs').expect(403);
+
+  const waiting = (await ops.get(`/api/v1/admin/brands/${sample.brand.id}/video-runs`).expect(200)).body.data;
+  expect(waiting).toHaveLength(1);
+  expect(waiting[0]).toMatchObject({ ideaId: sample.idea.id, planItemStatus: 'approved', charge: null });
+  expect(waiting[0].runs.map((run) => [run.kind, run.state])).toEqual([['plan_draft', 'committed'], ['script_write', 'waiting_user']]);
+  expect(waiting[0].runs[1].lastCheck).toMatchObject({ status: 'needs_input', rule: 'story' });
+
+  const queue = (await ops.get('/api/v1/admin/job-runs?filter=waiting').expect(200)).body;
+  expect(queue.data.map((row) => row.id)).toContain(waiting[0].runs[1].id);
+  expect(queue.counts.waiting).toBeGreaterThanOrEqual(1);
+  await ops.get('/api/v1/admin/job-runs?filter=nope').expect(400);
+
+  await act(sample, question, 'primary', { answer: story }).expect(200);
+  await cardFor(sample, 'asset_review');
+  const done = (await ops.get(`/api/v1/admin/brands/${sample.brand.id}/video-runs`).expect(200)).body.data[0];
+  expect(done.charge).toMatchObject({ credits: 10 });
+  expect(done.runs.map((run) => run.state)).toEqual(['committed', 'committed', 'committed', 'committed']);
+
+  const script = done.runs.find((run) => run.kind === 'script_write');
+  const detail = (await ops.get(`/api/v1/admin/job-runs/${script.id}`).expect(200)).body;
+  expect(detail).toMatchObject({ kind: 'script_write', canRetry: false, charge: { credits: 10 }, parent: { kind: 'plan_draft' } });
+  expect(detail.checks.map((check) => check.status)).toEqual(['needs_input', 'passed']);
+  expect(detail.artifact.contextSnapshot.facts).toMatchObject({ priceVnd: 39000 });
+  expect(detail.artifact.contextSnapshot.material.text).toBe(story);
+  expect(detail.artifact.output.beats).toHaveLength(3);
+  expect(detail.children.map((child) => child.kind).sort()).toEqual(['caption_write', 'edit_spec_write']);
+  await ops.get(`/api/v1/admin/job-runs/${randomUUID()}`).expect(404);
+});

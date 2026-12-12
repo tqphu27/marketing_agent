@@ -14,6 +14,7 @@ import { api } from '@/lib/api';
 import { dateTime } from '@/lib/format';
 import { useApi } from '@/lib/use-api';
 import { Pager } from './records';
+import { VideoPipelines } from './runs';
 
 const stageLabels: Record<JourneyStage, string> = { profile: 'Hồ sơ', plan: 'Kế hoạch', content: 'Nội dung', publish: 'Đăng', results: 'Kết quả' };
 const credits = new Intl.NumberFormat('vi-VN');
@@ -127,6 +128,7 @@ export function BrandDetail({ brandId, focusCard }: { brandId: string; focusCard
         </dl>
         <p className="mb-3 text-sm text-muted">Lượt mở trang này được ghi vào Nhật ký.</p>
         <div className="admin-brand-chat"><Conversation brandId={brandId} focusCard={focusCard} links={links} /></div>
+        <VideoPipelines brandId={brandId} />
         <Credits brandId={brandId} />
       </>}
     </Load>
