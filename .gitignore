@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.next/
+.env
+.env.local
+coverage/
+.storage/
+test-results/
+playwright-report/
+*.tsbuildinfo
+.next-e2e/
+apps/web/next-env.d.ts
+.DS_Store
+.claude/settings.local.json
+# Tài liệu gốc của bên thứ ba, không đưa lên repo công khai
+reports/sources/

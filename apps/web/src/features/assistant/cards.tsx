@@ -1,0 +1,269 @@
+'use client';
+
+import { cardActionDataSchemas, cardBodySchemas, noteRequiredOnSecondary, type ActionCard } from '@campaign/shared';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Check, Clapperboard, Download, Image as ImageIcon, Layers, Video } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Button, ErrorText } from '@/components/ui';
+import { api } from '@/lib/api';
+import { dateTime } from '@/lib/format';
+import { DueChip } from './due';
+import { MediaThumb, MediaViewer } from './media';
+
+const number = new Intl.NumberFormat('vi-VN');
+
+
+function Body({ card }: { card: ActionCard }) {
+  const parsed = cardBodySchemas[card.kind].safeParse(card.body);
+  if (!parsed.success) return null;
+  const data = parsed.data as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- validated per kind above
+  switch (card.kind) {
+    case 'question': return <p>{data.question}</p>;
+    case 'brand_review': return <dl className="ai-facts">
+      <dt>Quán</dt><dd>{data.name}<span>{data.description}</span></dd>
+      <dt>Món chính</dt><dd>{data.topItems.join(', ')}</dd>
+      <dt>Giọng điệu</dt><dd>{data.tone}{data.unconfirmed.includes('Giọng điệu') && <em>Cần xác nhận</em>}</dd>
+      <dt>Khách mục tiêu</dt><dd>{data.audience}{data.unconfirmed.includes('Khách mục tiêu') && <em>Cần xác nhận</em>}</dd>
+      <dt>Điều cấm</dt><dd>{data.banned.join(', ') || 'Chưa có'}</dd>
+    </dl>;
+    case 'plan_review': {
+      const days = data.days as { day: string; items: { type: string; channel: string; time: string; topic: string }[] }[];
+      const count = days.reduce((sum, day) => sum + day.items.length, 0);
+      return <div className="ai-plan">
+        <ol className="ai-plan-days">{days.map((day) => <li key={day.day}>
+          <h4>{day.day}</h4>
+          <ul>{day.items.map((item) => <li key={`${item.time}${item.topic}`} className="ai-plan-item">
+            <span className="ai-plan-type" aria-hidden>{typeIcon(item.type)}</span>
+            <span><strong>{item.topic}</strong><small>{item.time} · {item.type} · {item.channel}</small></span>
+          </li>)}</ul>
+        </li>)}</ol>
+        <div className="ai-plan-sum">
+          <span>{count} bài</span>
+          <span>Ước tính <strong>{number.format(data.estimateCredits)} credit</strong></span>
+          <span className="ai-meter" role="img" aria-label={`Dùng ${Math.round(Math.min(1, data.estimateCredits / Math.max(1, data.balance)) * 100)}% số dư`}>
+            <i style={{ width: `${Math.min(100, (data.estimateCredits / Math.max(1, data.balance)) * 100)}%` }} />
+          </span>
+          <span>Số dư {number.format(data.balance)}</span>
+        </div>
+      </div>;
+    }
+    case 'asset_request': return <ol className="ai-scenes" aria-label="Cảnh cần quay">{data.scenes.map((scene: string, index: number) => <li key={scene}>
+      <span className="ai-scene-frame" aria-hidden><Video className="size-4" /><b>{index + 1}</b></span>
+      <span>{scene}</span>
+    </li>)}</ol>;
+    case 'asset_review': return <div className="ai-review" data-media={card.media?.length ? '' : undefined}>
+      {card.media?.length ? <div className="ai-card-media"><MediaViewer media={card.media} title={card.title} /></div> : null}
+      <div className="ai-review-text">
+      <p className="ai-caption">{data.caption}</p>
+      <ul className="ai-checks">{data.checks.map((check: string) => <li key={check}><Check className="size-3.5" aria-hidden />{check}</li>)}</ul>
+      <p className="ai-muted">{data.revisionsLeft > 0 ? `Còn ${data.revisionsLeft} lần sửa miễn phí` : `Đã hết lượt sửa miễn phí. Lần sửa thêm tốn ${number.format(data.revisionCredits)} credit.`}</p>
+      </div>
+    </div>;
+    case 'publish_pack': return <div className="ai-review" data-media={card.media?.length ? '' : undefined}>
+      {card.media?.length ? <div className="ai-card-media"><MediaViewer media={card.media} title={card.title} /></div> : null}
+      <div className="ai-review-text">
+        <p className="ai-caption">{data.caption}</p>
+        <p className="ai-muted">{data.hashtags.join(' ')}</p>
+        <p className="ai-muted">Giờ gợi ý: {data.suggestedAt}</p>
+        <div className="ai-pack-actions">
+          <CopyButton text={`${data.caption}\n\n${data.hashtags.join(' ')}`} />
+          {card.media?.map((item, index) => <a key={item.url} className="ui-button ui-secondary inline-flex min-h-9 items-center gap-2 rounded-md border px-3.5 text-sm font-medium"
+            href={item.url} download target="_blank" rel="noreferrer"><Download className="size-4" aria-hidden />Tải {item.kind === 'video' ? 'video' : 'ảnh'}{card.media!.length > 1 ? ` ${index + 1}` : ''}</a>)}
+        </div>
+      </div>
+    </div>;
+    case 'budget_raise': return <p>Cần <strong>{number.format(data.need)} credit</strong>, còn <strong>{number.format(data.have)}</strong>.</p>;
+    case 'weekly_report': return <div className="ai-report">
+      <p className="ai-headline">{data.headline}</p>
+      {data.series?.length ? <WeekBars series={data.series} /> : null}
+      <dl><div><dt>Lượt xem</dt><dd>{number.format(data.views)}</dd></div><div><dt>Tương tác</dt><dd>{number.format(data.engagement)}</dd></div><div><dt>Credit</dt><dd>{number.format(data.credits)}</dd></div></dl>
+      <p className="ai-muted">{data.suggestion}</p>
+    </div>;
+    default: return null;
+  }
+}
+
+const typeIcon = (type: string) => type === 'Video' ? <Clapperboard className="size-3.5" /> : type === 'Slide' ? <Layers className="size-3.5" /> : <ImageIcon className="size-3.5" />;
+
+/** Views per day of the reported week: one series, so plain ink bars with the value on hover and the busiest day labelled. */
+function WeekBars({ series }: { series: { label: string; views: number }[] }) {
+  const max = Math.max(1, ...series.map((point) => point.views));
+  const top = series.reduce((best, point) => (point.views > best.views ? point : best), series[0]);
+  return <figure className="ai-bars">
+    <figcaption>Lượt xem theo ngày đăng</figcaption>
+    <ol>{series.map((point) => <li key={point.label} title={`${point.label}: ${number.format(point.views)} lượt xem`}>
+      <span className="ai-bars-value">{point === top && point.views > 0 ? number.format(point.views) : ''}</span>
+      <span className="ai-bars-track"><i style={{ height: `${(point.views / max) * 100}%` }} data-empty={point.views ? undefined : ''} /></span>
+      <span className="ai-bars-label">{point.label}</span>
+    </li>)}</ol>
+  </figure>;
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState<boolean | null>(null);
+  return <Button onClick={() => {
+    navigator.clipboard?.writeText(text).then(() => setCopied(true), () => setCopied(false));
+    setTimeout(() => setCopied(null), 2500);
+  }}>
+    {copied ? <><Check className="size-4" aria-hidden />Đã chép</> : copied === false ? 'Không chép được, hãy chọn và chép tay' : 'Sao chép caption và hashtag'}
+  </Button>;
+}
+
+const metricFields = [['views', 'Lượt xem'], ['likes', 'Thích'], ['comments', 'Bình luận'], ['shares', 'Chia sẻ'], ['saves', 'Lưu']] as const;
+
+/** Plain-language summary of what a settled card recorded, shown without opening it. */
+function resultSummary(card: ActionCard): string | null {
+  const data = card.result?.data as Record<string, unknown> | null | undefined;
+  if (!data) return card.result?.note ?? null;
+  switch (card.kind) {
+    case 'link_input': return (data.links as string[]).join('\n');
+    case 'question': return String(data.answer);
+    case 'metrics_request': return `${metricFields.map(([key, label]) => `${number.format(Number(data[key] ?? 0))} ${label.toLowerCase()}`).join(' · ')} · Khách nhập`;
+    case 'publish_pack': return data.postUrl ? String(data.postUrl) : 'Chưa có link bài';
+    case 'budget_raise': return `Nạp ${number.format(Number(data.credits))} credit (giả lập)`;
+    default: return card.result?.note ?? null;
+  }
+}
+
+type Fields = Record<string, string>;
+
+/** Turns the card's form fields into the payload its primary button must carry. */
+function primaryData(card: ActionCard, fields: Fields) {
+  switch (card.kind) {
+    case 'link_input': return { links: (fields.links ?? '').split(/\s+/).map((link) => link.trim()).filter(Boolean) };
+    case 'question': return { answer: fields.answer ?? '' };
+    case 'metrics_request': return Object.fromEntries(metricFields.map(([key]) => [key, fields[key] === undefined || fields[key] === '' ? (key === 'views' ? '' : 0) : fields[key]]));
+    case 'publish_pack': return { postUrl: fields.postUrl?.trim() || null };
+    case 'budget_raise': return { credits: fields.credits ?? '' };
+    default: return undefined;
+  }
+}
+
+function Inputs({ card, fields, set, revealed }: { card: ActionCard; fields: Fields; set: (key: string, value: string) => void; revealed: boolean }) {
+  const id = (key: string) => `${card.id}-${key}`;
+  switch (card.kind) {
+    case 'link_input': return <textarea className="control ai-note-input" rows={3} value={fields.links ?? ''} onChange={(e) => set('links', e.currentTarget.value)}
+      aria-label="Link quán" placeholder="Dán tối đa 5 link (Facebook, Instagram, TikTok, Google Maps, website), mỗi link một dòng" />;
+    case 'question': {
+      const options = (cardBodySchemas.question.safeParse(card.body).data?.options ?? []);
+      return <div className="ai-inputs">
+        {options.length > 0 && <div className="ai-chips" role="radiogroup" aria-label="Chọn câu trả lời">{options.map((option) =>
+          <button type="button" role="radio" aria-checked={fields.answer === option} key={option} className="ai-chip" data-selected={fields.answer === option ? '' : undefined} onClick={() => set('answer', option)}>{option}</button>)}</div>}
+        <input className="control" value={fields.answer ?? ''} onChange={(e) => set('answer', e.currentTarget.value)} aria-label="Câu trả lời" placeholder={options.length ? 'Hoặc tự nhập câu trả lời' : 'Trả lời một dòng'} />
+      </div>;
+    }
+    case 'metrics_request': return <div className="ai-inputs">
+      {card.media?.length ? <div className="ai-metrics-post"><MediaThumb media={card.media} label={card.title} size="sm" /><span>Mở thống kê của bài này trên ứng dụng rồi nhập số vào đây.</span></div> : null}
+      <div className="ai-metrics">{metricFields.map(([key, label]) => <label key={key} htmlFor={id(key)}>
+        <span>{label}{key === 'views' && <em aria-hidden> *</em>}</span>
+        <input id={id(key)} className="control" inputMode="numeric" pattern="[0-9]*" value={fields[key] ?? ''} required={key === 'views'}
+          onChange={(e) => set(key, e.currentTarget.value.replace(/\D/g, ''))} />
+      </label>)}</div>
+      <p className="ai-muted">Số bạn nhập được gắn nhãn &ldquo;Khách nhập&rdquo;. Tải ảnh chụp thống kê sẽ có ở bản sau.</p>
+    </div>;
+    case 'publish_pack': return revealed ? <label className="ai-inputs" htmlFor={id('postUrl')}>
+      <span className="ai-muted">Link bài đã đăng (nên có để đo kết quả)</span>
+      <input id={id('postUrl')} className="control" type="url" inputMode="url" value={fields.postUrl ?? ''} onChange={(e) => set('postUrl', e.currentTarget.value)} placeholder="https://www.tiktok.com/@quan/video/..." />
+    </label> : null;
+    case 'budget_raise': {
+      const body = cardBodySchemas.budget_raise.safeParse(card.body).data;
+      const missing = body ? Math.max(50, Math.ceil((body.need - body.have) / 50) * 50) : 100;
+      const choices = [...new Set([missing, 100, 300, 500])].sort((a, b) => a - b);
+      return <div className="ai-inputs">
+        <div className="ai-chips" role="radiogroup" aria-label="Số credit muốn nạp">{choices.map((value) =>
+          <button type="button" role="radio" aria-checked={fields.credits === String(value)} key={value} className="ai-chip" data-selected={fields.credits === String(value) ? '' : undefined}
+            onClick={() => set('credits', String(value))}>{number.format(value)} credit{value === missing ? ' (vừa đủ)' : ''}</button>)}</div>
+        <p className="ai-muted">Bản thử dùng thanh toán giả lập, không thu tiền thật.</p>
+      </div>;
+    }
+    default: return null;
+  }
+}
+
+/** One action card. The primary button sends a fresh Idempotency-Key per card and disables itself at once. */
+/** `readOnly`: staff watching a brand see what is asked of the brand, without the controls. */
+export function ActionCardView({ card, brandId, readOnly = false }: { card: ActionCard; brandId: string; readOnly?: boolean }) {
+  const client = useQueryClient();
+  const key = useRef(crypto.randomUUID());
+  const [note, setNote] = useState('');
+  const [fields, setFields] = useState<Fields>({});
+  const [asking, setAsking] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [invalid, setInvalid] = useState<string | null>(null);
+  const act = useMutation({
+    mutationFn: (input: { action: 'primary' | 'secondary'; data?: unknown }) => api(`/cards/${card.id}/act`, {
+      method: 'POST', key: key.current, body: { action: input.action, note: note.trim() || undefined, data: input.data },
+    }),
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: [`/brands/${brandId}/chat`] }),
+      client.invalidateQueries({ queryKey: [`/brands/${brandId}/todos`] }),
+    ]),
+  });
+  const set = (name: string, value: string) => { setInvalid(null); setFields((current) => ({ ...current, [name]: value })); };
+
+  if (card.state === 'confirmed' && card.result) {
+    const summary = resultSummary(card);
+    return <div className="ai-card" data-state="confirmed">
+      <button type="button" className="ai-card-done" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Check className="size-4" aria-hidden /><span>{card.result.label}{card.result.actedBy ? ` · ${card.result.actedBy}` : ''}</span>
+        {card.confirmedAt && <time dateTime={card.confirmedAt}>{dateTime(card.confirmedAt)}</time>}
+      </button>
+      {summary && <p className="ai-card-summary">{summary}</p>}
+      {card.result.note && card.result.data && <p className="ai-card-summary">Ghi chú: {card.result.note}</p>}
+      {open && <div className="ai-card-body"><h3>{card.title}</h3><Body card={card} /></div>}
+    </div>;
+  }
+  // The server expires cards from a job once a minute; between runs the deadline itself decides.
+  if (card.state === 'expired' || (card.state === 'pending' && new Date(card.expiresAt).getTime() <= Date.now())) {
+    return <div className="ai-card" data-state="expired">
+      <header><h3>{card.title}</h3></header>
+      <div className="ai-card-body"><Body card={card} /></div>
+      <p className="ai-muted">Hết hạn, hỏi lại trong chat.</p>
+    </div>;
+  }
+  if (readOnly) {
+    return <div className="ai-card" data-state="pending">
+      <header><h3>{card.title}</h3>{card.dueAt && <DueChip at={card.dueAt} />}</header>
+      {card.context && <p className="ai-muted">{card.context}</p>}
+      <div className="ai-card-body"><Body card={card} /></div>
+      <p className="ai-muted">Đang chờ quán xử lý · {card.primaryLabel}{card.secondaryLabel ? ` hoặc ${card.secondaryLabel.toLowerCase()}` : ''}</p>
+    </div>;
+  }
+  const uploadPending = card.kind === 'asset_request';
+  const send = (action: 'primary' | 'secondary') => {
+    setInvalid(null);
+    if (action === 'secondary') {
+      if (noteRequiredOnSecondary.includes(card.kind) && !asking) { setAsking(true); return; }
+      if (noteRequiredOnSecondary.includes(card.kind) && note.trim().length < 3) { setInvalid('Ghi rõ bạn muốn sửa gì.'); return; }
+      act.mutate({ action });
+      return;
+    }
+    if (card.kind === 'publish_pack' && !revealed) { setRevealed(true); return; }
+    const data = primaryData(card, fields);
+    const schema = (cardActionDataSchemas as Record<string, { safeParse: (value: unknown) => { success: boolean; error?: { issues: { message: string }[] } } }>)[card.kind];
+    const checked = schema?.safeParse(data);
+    if (checked && !checked.success) { setInvalid(checked.error?.issues[0]?.message ?? 'Kiểm tra lại thông tin.'); return; }
+    act.mutate({ action, data });
+  };
+  const primaryText = act.isPending && act.variables?.action === 'primary' ? 'Đang xử lý'
+    : card.kind === 'publish_pack' && revealed ? 'Lưu bài đã đăng' : card.primaryLabel;
+  return <div className="ai-card" data-state="pending">
+    <header><h3>{card.title}</h3>{card.dueAt && <DueChip at={card.dueAt} />}</header>
+    {card.context && <p className="ai-muted">{card.context}</p>}
+    <div className="ai-card-body"><Body card={card} />
+      <Inputs card={card} fields={fields} set={set} revealed={revealed} />
+      {asking && <textarea className="control ai-note-input" rows={2} value={note} onChange={(e) => { setInvalid(null); setNote(e.currentTarget.value); }}
+        aria-label="Bạn muốn sửa gì" placeholder="Bạn muốn sửa gì?" autoFocus />}
+    </div>
+    {invalid && <p className="ai-failed" role="alert">{invalid}</p>}
+    <ErrorText error={act.error} />
+    <footer>
+      <Button variant="primary" pending={act.isPending && act.variables?.action === 'primary'} disabled={act.isPending || uploadPending} onClick={() => send('primary')}>
+        {primaryText}
+      </Button>
+      {card.secondaryLabel && <Button variant="ghost" disabled={act.isPending} onClick={() => send('secondary')}>{asking ? 'Gửi yêu cầu' : card.secondaryLabel}</Button>}
+    </footer>
+    {uploadPending && <p className="ai-muted">Tải clip sẽ mở khi có Thư viện. Trong lúc này bạn có thể chọn dùng ảnh có sẵn.</p>}
+  </div>;
+}

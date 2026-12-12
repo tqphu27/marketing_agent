@@ -1,0 +1,373 @@
+import { Body, Controller, Get, Headers, HttpCode, Inject, Injectable, Module, type OnApplicationBootstrap, Param, Post, Query, Req, Res } from '@nestjs/common';
+import {
+  actionCardSchema, assistantChatInputSchema, assistantMessageSchema, assistantThreadSchema, assistantTodoSchema,
+  billingSchema, cardActionDataSchemas, cardActionInputSchema, noteRequiredOnSecondary, cardKindSchema, cardLabels, creditEntrySchema, idempotencyKeySchema,
+  type ActionCard, type AssistantMessage, type SessionUser,
+  type MediaView,
+} from '@campaign/shared';
+import type { ActionCard as CardRow, ChatMessage as MessageRow, Prisma } from '@prisma/client';
+import type { Response } from 'express';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { CONFIG, type Config } from '../../core/config';
+import { Database } from '../../core/database';
+import { ApiError, ZodBody, type AuthenticatedRequest } from '../../core/http';
+import { notFound } from '../../core/domain-error';
+import { Roles } from '../auth/access.guard';
+import { JobsService, queues } from '../jobs/jobs.service';
+import { BrandsModule } from '../brands/brands.module';
+import { BrandsService } from '../brands/brands.service';
+import { AuditModule } from '../audit/audit.module';
+import { FilesModule } from '../files/files.module';
+import { BrandOverviewController, BrandOverviewService } from './brand-overview';
+import { stageOf } from './stage';
+import { MediaService } from './media';
+import { createAssistantCard, type CardPayload } from './assistant-cards';
+import { lockBrand, nextCreditEntry } from './credit-balance';
+import { VideoGenerator } from './video-generation';
+import { VideoWorkflow } from './video-workflow';
+
+/** Cards about one planned post carry its contentId in the body. */
+const contentOf = (card: { payload: unknown }) => {
+  const id = ((card.payload as { body?: { contentId?: unknown } } | null)?.body ?? {}).contentId;
+  return typeof id === 'string' ? id : null;
+};
+import { InsightsController, InsightsService } from './insights';
+
+const uuid = new ZodBody(z.uuid());
+const chatInput = new ZodBody(assistantChatInputSchema);
+const actInput = new ZodBody(cardActionInputSchema);
+const threadQuery = new ZodBody(z.object({ after: z.coerce.date().optional(), before: z.coerce.date().optional() }));
+const limitQuery = new ZodBody(z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }));
+const idempotency = new ZodBody(idempotencyKeySchema);
+
+const number = new Intl.NumberFormat('vi-VN');
+
+/** What the team says after a card is settled. Plain statements of what was recorded, no promises of steps not built yet. */
+const acknowledgements: Partial<Record<ActionCard['kind'], Partial<Record<'primary' | 'secondary', string>>>> = {
+  link_input: { primary: 'Mình đã nhận link của quán.', secondary: 'Được, mình sẽ hỏi bạn thông tin quán từng bước.' },
+  question: { primary: 'Mình đã ghi lại câu trả lời.', secondary: 'Mình bỏ qua câu này.' },
+  brand_review: { primary: 'Hồ sơ quán đã được xác nhận.', secondary: 'Mình đã ghi lại phần bạn muốn sửa trong hồ sơ.' },
+  plan_review: { primary: 'Kế hoạch đã được duyệt.', secondary: 'Mình đã ghi lại phần bạn muốn chỉnh trong kế hoạch.' },
+  asset_request: { secondary: 'Mình sẽ dùng ảnh có sẵn của quán.' },
+  asset_review: { primary: 'Nội dung đã được duyệt.', secondary: 'Mình đã ghi lại yêu cầu sửa.' },
+  publish_pack: { primary: 'Mình đã ghi nhận bài đã đăng.', secondary: 'Được, mình sẽ nhắc lại sau.' },
+  metrics_request: { primary: 'Mình đã lưu số liệu bạn nhập.', secondary: 'Không sao, mốc này sẽ không tính vào báo cáo.' },
+  budget_raise: { secondary: 'Được, kế hoạch sẽ chờ đến khi bạn nạp thêm.' },
+  weekly_report: { secondary: 'Được, để sau nhé.' },
+};
+
+/** Placeholder until the model loop exists (spec 9.1 step 2): fixed text so the interface can be exercised. */
+const PAGE_SIZE = 50;
+const SYNC_OVERLAP_MS = 5000;
+const FIXED_REPLY = 'Mình đã nhận tin nhắn của bạn. Phần trả lời thông minh đang được hoàn thiện, trong lúc này bạn dùng các thẻ và danh sách việc nhé.';
+
+type CardWithMessages = CardRow;
+@Injectable()
+export class AssistantService {
+  constructor(
+    private readonly database: Database, private readonly brands: BrandsService, private readonly media: MediaService,
+    private readonly videoWorkflow: VideoWorkflow, @Inject(CONFIG) private readonly config: Config,
+  ) {}
+
+  /** Brand members reach only their own brand; ops and admin read any (writes are blocked by the controller roles). */
+  private async access(user: SessionUser, brandId: string) {
+    if (user.role === 'ops' || user.role === 'admin') {
+      if (!await this.database.brand.findUnique({ where: { id: brandId }, select: { id: true } })) throw notFound();
+      return;
+    }
+    if ((await this.brands.requireMembership(user.id)).brandId !== brandId) throw notFound();
+  }
+
+  private toCard(row: CardWithMessages, names: Map<string, string> = new Map(), media: Map<string, MediaView[]> = new Map()): ActionCard {
+    const kind = cardKindSchema.parse(row.kind);
+    const payload = row.payload as CardPayload;
+    const contentId = contentOf(row);
+    const result = row.result as { action: 'primary' | 'secondary'; note: string | null; data?: Record<string, unknown> | null } | null;
+    const labels = cardLabels[kind];
+    return actionCardSchema.parse({
+      id: row.id, kind, state: row.state === 'pending' && row.expiresAt <= new Date() ? 'expired' : row.state, title: payload.title, context: payload.context ?? null, dueAt: payload.dueAt ?? null,
+      body: payload.body ?? {}, primaryLabel: labels.primary, secondaryLabel: labels.secondary ?? null,
+      expiresAt: row.expiresAt.toISOString(), confirmedAt: row.confirmedAt?.toISOString() ?? null,
+      result: result ? { action: result.action, label: labels.done[result.action], note: result.note, data: result.data ?? null, actedBy: row.actedById ? names.get(row.actedById) ?? null : null } : null,
+      createdAt: row.createdAt.toISOString(),
+      ...(contentId && media.has(contentId) ? { media: media.get(contentId) } : {}),
+    });
+  }
+
+  private toMessage(row: MessageRow & { card: CardRow | null }, viewerId: string, names: Map<string, string>, media: Map<string, MediaView[]> = new Map()): AssistantMessage {
+    return assistantMessageSchema.parse({
+      id: row.id, role: row.role, text: row.text, createdAt: row.createdAt.toISOString(),
+      author: row.authorId ? names.get(row.authorId) ?? null : null, mine: row.authorId === viewerId,
+      card: row.card ? this.toCard(row.card, names, media) : null,
+    });
+  }
+
+  /** One query for every member named in a page of messages and cards. */
+  private async names(ids: (string | null | undefined)[]) {
+    const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))];
+    if (!unique.length) return new Map<string, string>();
+    const users = await this.database.user.findMany({ where: { id: { in: unique } }, select: { id: true, name: true } });
+    return new Map(users.map((user) => [user.id, user.name]));
+  }
+
+  private async balance(brandId: string) {
+    const last = await this.database.creditLedger.findFirst({ where: { accountId: brandId }, orderBy: { createdAt: 'desc' }, select: { balanceAfter: true } });
+    return last?.balanceAfter ?? 0;
+  }
+
+  async billing(brandId: string, user: SessionUser) {
+    await this.access(user, brandId);
+    const rows = await this.database.creditLedger.findMany({ where: { accountId: brandId }, orderBy: { createdAt: 'desc' }, take: 50 });
+    return billingSchema.parse({
+      balance: rows[0]?.balanceAfter ?? 0,
+      entries: rows.map((row) => creditEntrySchema.parse({
+        id: row.id, type: row.type, credits: row.credits, balanceAfter: row.balanceAfter, note: row.note, createdAt: row.createdAt.toISOString(),
+      })),
+    });
+  }
+
+  /** Runs every minute from a job, so reads never write: until then toCard already reports overdue cards as expired. */
+  expireAll() {
+    return this.database.actionCard.updateMany({ where: { state: 'pending', expiresAt: { lte: new Date() } }, data: { state: 'expired' } });
+  }
+
+  /** First visit: a greeting and the single "paste your link" card. */
+  private async start(brandId: string) {
+    if (await this.database.chatMessage.count({ where: { brandId } })) return;
+    await this.database.$transaction(async (tx) => {
+      if (await tx.chatMessage.count({ where: { brandId } })) return;
+      await createAssistantCard(tx, brandId, 'link_input', { title: 'Dán link quán của bạn', context: 'Facebook, Instagram, TikTok, Google Maps hoặc website.' },
+        'Chào bạn, mình sẽ giúp bạn lên kế hoạch và làm nội dung cho quán. Bạn dán link quán để mình bắt đầu nhé.', new Date(Date.now() + this.config.CARD_TTL_HOURS * 3_600_000));
+    });
+  }
+
+  /**
+   * Without a cursor: the newest page. `after`: only messages created and cards changed since then (the poll).
+   * `before`: the page of older messages. The poll overlaps by a few seconds so late commits are never skipped; clients dedupe by id.
+   */
+  async thread(brandId: string, user: SessionUser, cursor: { after?: Date; before?: Date } = {}) {
+    await this.access(user, brandId);
+    if (!cursor.after && !cursor.before && user.role !== 'ops' && user.role !== 'admin') await this.start(brandId);
+    const syncedAt = new Date();
+    const since = cursor.after ? new Date(cursor.after.getTime() - SYNC_OVERLAP_MS) : undefined;
+    const rows = since
+      ? await this.database.chatMessage.findMany({ where: { brandId, createdAt: { gt: since } }, include: { card: true }, orderBy: { createdAt: 'asc' }, take: PAGE_SIZE * 4 })
+      : (await this.database.chatMessage.findMany({
+        where: { brandId, ...(cursor.before ? { createdAt: { lt: cursor.before } } : {}) }, include: { card: true }, orderBy: { createdAt: 'desc' }, take: PAGE_SIZE + 1,
+      })).reverse();
+    const hasOlder = !since && rows.length > PAGE_SIZE;
+    const page = hasOlder ? rows.slice(1) : rows;
+    const cards = since ? await this.database.actionCard.findMany({ where: { brandId, updatedAt: { gt: since } } }) : [];
+    const [names, progressCards, brand, balance, media] = await Promise.all([
+      this.names([...page.flatMap((row) => [row.authorId, row.card?.actedById]), ...cards.map((card) => card.actedById)]),
+      this.database.actionCard.findMany({
+        where: { brandId, OR: [{ state: 'confirmed' }, { kind: 'plan_review', state: 'pending', expiresAt: { gt: new Date() } }] },
+        select: { kind: true, state: true, result: true, payload: true },
+      }),
+      this.database.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true } }),
+      this.balance(brandId),
+      this.media.forContents([...page.map((row) => (row.card ? contentOf(row.card) : null)), ...cards.map(contentOf)]),
+    ]);
+    const done = new Set(progressCards.filter((card) => card.state === 'confirmed' && (card.result as { action?: string } | null)?.action === 'primary').map((card) => card.kind));
+    // A generated plan already has a prepared brand brief, even when the sample skips onboarding.
+    if (progressCards.some((card) => card.kind === 'plan_review' && (card.payload as CardPayload).workflowRunId)) done.add('brand_review');
+    return assistantThreadSchema.parse({
+      brandId, brandName: brand.name, balance, stage: stageOf(done), canWrite: user.role !== 'ops' && user.role !== 'admin',
+      messages: page.map((row) => this.toMessage(row, user.id, names, media)),
+      cards: cards.map((card) => this.toCard(card, names, media)),
+      syncedAt: syncedAt.toISOString(), hasOlder,
+    });
+  }
+
+  async todos(brandId: string, limit: number, user: SessionUser) {
+    await this.access(user, brandId);
+    const rows = await this.database.actionCard.findMany({ where: { brandId, state: 'pending', expiresAt: { gt: new Date() } }, orderBy: { createdAt: 'asc' }, take: 200 });
+    const items = rows.map((row) => {
+      const card = this.toCard(row);
+      return assistantTodoSchema.parse({
+        cardId: card.id, kind: card.kind, title: card.title, context: card.context, dueAt: card.dueAt, expiresAt: card.expiresAt,
+        actionLabel: cardLabels[card.kind].todo,
+      });
+    });
+    const urgency = (todo: { dueAt: string | null; expiresAt: string }) => todo.dueAt ?? todo.expiresAt;
+    items.sort((a, b) => urgency(a).localeCompare(urgency(b)));
+    return { data: items.slice(0, limit), total: items.length };
+  }
+
+  /** Stores the user's message first so a dropped connection never loses it, then streams the fixed reply. */
+  async chat(brandId: string, input: { text: string; clientId?: string }, user: SessionUser, response: Response, aborted: () => boolean) {
+    await this.access(user, brandId);
+    await this.start(brandId);
+    const { text, clientId } = input;
+    const names = new Map([[user.id, user.name]]);
+    const replyKey = clientId ? `${clientId}:reply` : undefined;
+    const existing = clientId ? await this.database.chatMessage.findUnique({ where: { brandId_clientId: { brandId, clientId } }, include: { card: true } }) : null;
+    const userRow = existing ?? await this.database.chatMessage.upsert({
+      where: { brandId_clientId: { brandId, clientId: clientId ?? randomUUID() } }, update: {},
+      create: { brandId, role: 'user', text, authorId: user.id, clientId }, include: { card: true },
+    });
+    const earlier = replyKey ? await this.database.chatMessage.findUnique({ where: { brandId_clientId: { brandId, clientId: replyKey } }, include: { card: true } }) : null;
+    const send = (event: object) => response.write(`data: ${JSON.stringify(event)}\n\n`);
+    response.status(200).set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    response.flushHeaders();
+    send({ type: 'user', message: this.toMessage(userRow, user.id, names) });
+    if (earlier) {
+      send({ type: 'done', message: this.toMessage(earlier, user.id, names) });
+      response.end();
+      return;
+    }
+    let sent = '';
+    for (const word of FIXED_REPLY.split(/(?<= )/)) {
+      if (aborted()) break;
+      sent += word;
+      send({ type: 'text', delta: word });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    if (sent) {
+      const reply = await this.database.chatMessage.create({ data: { brandId, role: 'assistant', text: sent, clientId: replyKey }, include: { card: true } });
+      send({ type: 'done', message: this.toMessage(reply, user.id, names) });
+    }
+    response.end();
+  }
+
+  /** Primary buttons carry what their card asks for; some secondary buttons need a note. */
+  private validate(kind: ActionCard['kind'], input: z.infer<typeof cardActionInputSchema>) {
+    if (input.action === 'secondary') {
+      if (!cardLabels[kind].secondary) throw new ApiError(400, 'INVALID_INPUT', 'Thẻ này không có hành động phụ.');
+      if (noteRequiredOnSecondary.includes(kind) && (input.note ?? '').length < 3) throw new ApiError(400, 'INVALID_INPUT', 'Ghi rõ bạn muốn sửa gì.');
+      return null;
+    }
+    const schema = (cardActionDataSchemas as Partial<Record<ActionCard['kind'], z.ZodType<Record<string, unknown>>>>)[kind];
+    if (!schema) return null;
+    return new ZodBody(schema).transform(input.data ?? {});
+  }
+
+  private async recordPost(tx: Prisma.TransactionClient, brandId: string, contentId: string, postUrl: string | null) {
+    await tx.content.updateMany({ where: { id: contentId, brandId }, data: { status: 'posted', postedAt: new Date(), postUrl } });
+  }
+
+  private async recordMetrics(tx: Prisma.TransactionClient, brandId: string, contentId: string, hours: number, data: Record<string, unknown>) {
+    if (!await tx.content.findFirst({ where: { id: contentId, brandId }, select: { id: true } })) return;
+    const values = { views: Number(data.views), likes: Number(data.likes), comments: Number(data.comments), shares: Number(data.shares), saves: Number(data.saves), source: 'manual' };
+    await tx.contentMetric.upsert({
+      where: { contentId_checkpointHours: { contentId, checkpointHours: hours } },
+      update: values, create: { brandId, contentId, checkpointHours: hours, ...values },
+    });
+  }
+
+  /** Simulated top-up. The action transaction already owns the brand lock. */
+  private async topUp(tx: Prisma.TransactionClient, brandId: string, credits: number) {
+    const { balance, createdAt } = await nextCreditEntry(tx, brandId);
+    const balanceAfter = balance + credits;
+    await tx.creditLedger.create({ data: { accountId: brandId, type: 'topup', credits, balanceAfter, createdAt, note: 'Nạp trong chat (giả lập)' } });
+    return balanceAfter;
+  }
+
+  /** A pending card settles exactly once; repeating the click (same key or not) returns the settled card. */
+  async act(cardId: string, input: z.infer<typeof cardActionInputSchema>, key: string, user: SessionUser) {
+    const card = await this.database.actionCard.findUnique({ where: { id: cardId } });
+    if (!card) throw notFound();
+    await this.access(user, card.brandId);
+    const kind = cardKindSchema.parse(card.kind);
+    if (card.state === 'expired' || (card.state === 'pending' && card.expiresAt < new Date())) {
+      await this.database.actionCard.updateMany({ where: { id: cardId, state: 'pending' }, data: { state: 'expired' } });
+      throw new ApiError(409, 'CARD_EXPIRED', 'Thẻ này đã hết hạn. Hỏi lại trong chat để nhận thẻ mới.');
+    }
+    if (card.state === 'pending') {
+      const data = this.validate(kind, input);
+      const payload = card.payload as CardPayload;
+      await this.database.$transaction(async (tx) => {
+        if (payload.workflowRunId || kind === 'budget_raise') await lockBrand(tx, card.brandId);
+        const now = new Date();
+        const won = await tx.actionCard.updateMany({
+          where: { id: cardId, state: 'pending', expiresAt: { gt: now } },
+          data: {
+            state: 'confirmed', confirmedAt: now, idempotencyKey: key, actedById: user.id,
+            result: { action: input.action, note: input.note ?? null, data: data as Prisma.InputJsonObject | null },
+          },
+        });
+        if (!won.count) return;
+        let text = acknowledgements[kind]?.[input.action] ?? `${cardLabels[kind].done[input.action]}.`;
+        if (kind === 'budget_raise' && input.action === 'primary' && data) {
+          const balance = await this.topUp(tx, card.brandId, Number(data.credits));
+          text = `Đã nạp ${number.format(Number(data.credits))} credit (giả lập, không thu tiền). Số dư mới: ${number.format(balance)} credit.`;
+        }
+        // Cards made for a planned post carry its contentId: settling them updates the post and its numbers (spec 8.1, 8.2).
+        const link = (payload.body ?? {}) as { contentId?: string; checkpointHours?: number };
+        if (input.action === 'primary' && link.contentId && data) {
+          if (kind === 'publish_pack') await this.recordPost(tx, card.brandId, link.contentId, (data.postUrl as string | null) ?? null);
+          if (kind === 'metrics_request') await this.recordMetrics(tx, card.brandId, link.contentId, link.checkpointHours ?? 24, data);
+        }
+        if (payload.workflowRunId) {
+          text = await this.videoWorkflow.act(tx, {
+            runId: payload.workflowRunId, brandId: card.brandId, kind, action: input.action, userId: user.id,
+            answer: typeof data?.answer === 'string' ? data.answer : undefined,
+          }) ?? text;
+        }
+        await tx.chatMessage.create({ data: { brandId: card.brandId, role: 'assistant', text } });
+      });
+    }
+    const settled = await this.database.actionCard.findUniqueOrThrow({ where: { id: cardId } });
+    if (settled.state === 'expired' || (settled.state === 'pending' && settled.expiresAt <= new Date())) {
+      throw new ApiError(409, 'CARD_EXPIRED', 'Thẻ này đã hết hạn.');
+    }
+    return this.toCard(settled, await this.names([settled.actedById]), await this.media.forContents([contentOf(settled)]));
+  }
+}
+
+@Controller()
+class AssistantController {
+  constructor(private readonly assistant: AssistantService) {}
+
+  @Roles('brand_owner', 'brand_member', 'ops', 'admin')
+  @Get('brands/:id/chat')
+  thread(@Param('id', uuid) id: string, @Query(threadQuery) query: { after?: Date; before?: Date }, @Req() request: AuthenticatedRequest) {
+    return this.assistant.thread(id, request.session.user, query);
+  }
+
+  @Roles('brand_owner', 'brand_member')
+  @Post('brands/:id/chat')
+  @HttpCode(200)
+  async chat(@Param('id', uuid) id: string, @Body(chatInput) body: { text: string; clientId?: string }, @Req() request: AuthenticatedRequest, @Res() response: Response) {
+    let closed = false;
+    response.on('close', () => { closed = true; });
+    await this.assistant.chat(id, body, request.session.user, response, () => closed);
+  }
+
+  @Roles('brand_owner', 'brand_member', 'ops', 'admin')
+  @Get('brands/:id/todos')
+  todos(@Param('id', uuid) id: string, @Query(limitQuery) query: { limit: number }, @Req() request: AuthenticatedRequest) {
+    return this.assistant.todos(id, query.limit, request.session.user);
+  }
+
+  @Roles('brand_owner', 'brand_member', 'ops', 'admin')
+  @Get('brands/:id/billing')
+  billing(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.assistant.billing(id, request.session.user);
+  }
+
+  @Roles('brand_owner', 'brand_member')
+  @Post('cards/:id/act')
+  @HttpCode(200)
+  act(@Param('id', uuid) id: string, @Body(actInput) body: z.infer<typeof cardActionInputSchema>, @Headers('idempotency-key') key: unknown, @Req() request: AuthenticatedRequest) {
+    return this.assistant.act(id, body, idempotency.transform(key), request.session.user);
+  }
+}
+
+@Injectable()
+class AssistantWorker implements OnApplicationBootstrap {
+  constructor(private readonly assistant: AssistantService, private readonly jobs: JobsService, private readonly videoWorkflow: VideoWorkflow) {}
+
+  async onApplicationBootstrap() {
+    await this.jobs.listen(queues.cardExpire, async () => {
+      await this.assistant.expireAll();
+      await this.videoWorkflow.expireInputs();
+    });
+    await this.jobs.schedule(queues.cardExpire, '* * * * *');
+    await this.jobs.listen<{ jobRunId: string }>(queues.videoWorkflow, ({ jobRunId }) => this.videoWorkflow.run(jobRunId));
+  }
+}
+
+@Module({ imports: [BrandsModule, AuditModule, FilesModule], controllers: [AssistantController, BrandOverviewController, InsightsController], providers: [AssistantService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow] })
+export class AssistantModule {}

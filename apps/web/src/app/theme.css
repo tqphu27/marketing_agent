@@ -1,0 +1,134 @@
+/* ==========================================================================
+   THEME — the one file to edit to restyle the whole app.
+   Colors, radius, type scale, weights and layout sizes live here.
+   globals.css only consumes these variables.
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces: one calm cool-grey family; no pure white against the page. */
+  --canvas: #FFFFFF;       /* page behind the app window */
+  --bg: #FFFFFF;            /* page */
+  --bg-subtle: #F6F6F7;     /* sidebar, skeleton, selected row */
+  --surface: #FFFFFF;       /* dialogs, popovers */
+  --control-bg: transparent;/* inputs sit on the page colour */
+  --border: #ECECEF;
+  --border-strong: #8E8E98; /* input borders, checkboxes (>= 3:1) */
+  --border-hover: #DADADF;
+  --hover: #F3F3F5;
+  --pressed: #E9E9ED;
+
+  /* Text */
+  --text: #141416;
+  --text-secondary: #3A3A40;
+  --text-muted: #66666E;
+  --text-quiet: var(--text-muted);
+
+  /* Actions */
+  --primary: #141416;
+  --primary-hover: #2A2A2E;
+  --primary-pressed: #3C3C42;
+  --accent: #141416;
+  --nav-selected: #F0F0F2;          /* strong green for lines, checkboxes, progress */
+  --on-primary: #FFFFFF;
+  --focus: #1D4ED8;
+  --brand: #141416;         /* logo only */
+
+  /* Status */
+  --success: #15803D;
+  --warning: #B45309;
+  --danger: #B91C1C;
+  --info: #1D4ED8;
+  --status-success: #116332;
+  --status-warning: #904209;
+  --status-danger: #A11B1B;
+  --status-info: var(--info);
+  --overlay: #1B203088;
+  --shadow: rgb(0 0 0 / 0.12);
+
+  /* Hues for badges and charts. Change a hue here and every badge/chart using it follows. */
+  --hue-gray: #7A8194;   --hue-blue: #2563EB;   --hue-teal: #0F766E;
+  --hue-green: #16803D;  --hue-amber: #B7791F;  --hue-orange: #C2410C;
+  --hue-red: #B91C1C;    --hue-violet: #7C3AED; --hue-indigo: #4F46E5;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #141416;
+  --bg: #141416;
+  --bg-subtle: #1B1B1E;
+  --surface: #1B1B1E;
+  --control-bg: transparent;
+  --border: #27272B;
+  --border-strong: #6E6E78;
+  --border-hover: #3A3A40;
+  --hover: #202023;
+  --pressed: #2A2A2F;
+  --text: #EDEDEF;
+  --text-secondary: #C9C9CE;
+  --text-muted: #9C9CA5;
+  --text-quiet: var(--text-muted);
+  --primary: #EDEDEF;
+  --primary-hover: #FFFFFF;
+  --primary-pressed: #D4D4D8;
+  --accent: #EDEDEF;
+  --nav-selected: #26262A;
+  --on-primary: #141416;
+  --focus: #60A5FA;
+  --brand: #EDEDEF;
+  --success: #4ADE80;
+  --warning: #FBBF24;
+  --danger: #F87171;
+  --info: #60A5FA;
+  --status-success: var(--success);
+  --status-warning: var(--warning);
+  --status-danger: var(--danger);
+  --overlay: #000000AA;
+  --shadow: transparent;
+  --hue-gray: #9096AB;   --hue-blue: #60A5FA;   --hue-teal: #2DD4BF;
+  --hue-green: #4ADE80;  --hue-amber: #FBBF24;  --hue-orange: #FB923C;
+  --hue-red: #F87171;    --hue-violet: #A78BFA; --hue-indigo: #818CF8;
+}
+
+:root {
+  /* Fonts. Inter covers Vietnamese; Geist and Be Vietnam Pro are fallbacks. */
+  --font-ui: 'Inter Variable', Inter, var(--font-geist-sans), 'Be Vietnam Pro', system-ui, sans-serif;
+
+  /* Shape */
+  --radius: 8px;            /* buttons, inputs, nav items */
+  --radius-md: 10px;        /* small tiles */
+  --radius-lg: 10px;        /* dialogs, panels */
+  --radius-card: 12px;      /* content cards and tables */
+  --radius-window: 0px;     /* the app window */
+
+  /* Type scale (workspaces) */
+  --fs-body: 13px;   --lh-body: 20px;
+  --fs-small: 12px;  --lh-small: 18px;
+  --fs-micro: 12px; 
+  --fs-nav: 13px;           /* sidebar items */
+  --fs-h1: 24px;     --lh-h1: 32px;
+  --fs-h2: 14px;     --lh-h2: 22px;
+  --fs-money: 20px;  --lh-money: 28px;
+  --fs-body-mobile: 14px; --lh-body-mobile: 22px;
+  --fw-regular: 400; --fw-medium: 500; --fw-strong: 600;
+
+  /* Content text scale (right-hand area). The sidebar keeps its own 14px. */
+  --fs-stat: 24px;   --lh-stat: 32px;   /* big numbers: metrics, funnel */
+
+  /* Layout */
+  --topbar-h: 48px;
+  --window-gap: 0px;        /* canvas margin around the app window */
+  --sidebar-w: 248px;
+  --sidebar-w-collapsed: 68px;
+  --page-pad: clamp(24px, 3vw, 48px);
+  --content-w: 1120px;
+  --page-gap: 32px;         /* between page blocks */
+  --row-pad: 12px;          /* vertical padding of list rows */
+
+  /* Motion */
+  --dur-fast: 120ms;
+  --dur-base: 180ms;
+  --dur-slow: 260ms;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+}

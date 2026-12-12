@@ -1,0 +1,293 @@
+import { z } from 'zod';
+import { videoEditSpecSchema, videoScriptSchema } from './video';
+
+/** Action cards of the AI marketing team (spec 2.3). Labels live here so API and web always agree. */
+export const cardKinds = [
+  'link_input', 'question', 'brand_review', 'plan_review', 'asset_request',
+  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report',
+] as const;
+export const cardKindSchema = z.enum(cardKinds);
+export type CardKind = z.infer<typeof cardKindSchema>;
+export const cardStateSchema = z.enum(['pending', 'confirmed', 'expired']);
+
+type Labels = { primary: string; secondary?: string; todo: string; done: Record<'primary' | 'secondary', string> };
+export const cardLabels: Record<CardKind, Labels> = {
+  link_input: { primary: 'Phân tích', secondary: 'Bỏ qua link, nhập tay', todo: 'Dán link', done: { primary: 'Đã gửi link', secondary: 'Đã bỏ qua link' } },
+  question: { primary: 'Tiếp', secondary: 'Bỏ qua', todo: 'Trả lời', done: { primary: 'Đã trả lời', secondary: 'Đã bỏ qua' } },
+  brand_review: { primary: 'Đúng rồi', secondary: 'Sửa', todo: 'Xem hồ sơ', done: { primary: 'Đã xác nhận hồ sơ', secondary: 'Đã yêu cầu sửa hồ sơ' } },
+  plan_review: { primary: 'Duyệt kế hoạch', secondary: 'Chỉnh', todo: 'Duyệt', done: { primary: 'Đã duyệt kế hoạch', secondary: 'Đã yêu cầu chỉnh kế hoạch' } },
+  asset_request: { primary: 'Gửi clip', secondary: 'Dùng ảnh có sẵn', todo: 'Gửi clip', done: { primary: 'Đã gửi clip', secondary: 'Đã chọn ảnh có sẵn' } },
+  asset_review: { primary: 'Duyệt', secondary: 'Yêu cầu sửa', todo: 'Duyệt', done: { primary: 'Đã duyệt', secondary: 'Đã yêu cầu sửa' } },
+  publish_pack: { primary: 'Đã đăng', secondary: 'Nhắc lại sau', todo: 'Đăng', done: { primary: 'Đã đăng', secondary: 'Sẽ nhắc lại' } },
+  metrics_request: { primary: 'Gửi số liệu', secondary: 'Không có số', todo: 'Nhập số', done: { primary: 'Đã gửi số liệu', secondary: 'Không có số' } },
+  budget_raise: { primary: 'Nạp thêm', secondary: 'Để sau', todo: 'Nạp thêm', done: { primary: 'Đã nạp thêm', secondary: 'Để sau' } },
+  weekly_report: { primary: 'Lập kế hoạch tuần sau', secondary: 'Để sau', todo: 'Xem', done: { primary: 'Đã lập kế hoạch tuần sau', secondary: 'Để sau' } },
+};
+
+const line = z.string().max(300);
+export const cardBodySchemas = {
+  link_input: z.object({}),
+  question: z.object({ question: line, options: z.array(line).max(6).default([]) }),
+  brand_review: z.object({
+    name: line, description: line, topItems: z.array(line).max(5), tone: line, audience: line, banned: z.array(line),
+    unconfirmed: z.array(line).default([]),
+  }),
+  plan_review: z.object({
+    days: z.array(z.object({ day: line, items: z.array(z.object({ type: line, channel: line, time: line, topic: line })) })),
+    estimateCredits: z.number().int().nonnegative(), balance: z.number().int().nonnegative(),
+  }),
+  asset_request: z.object({ scenes: z.array(line) }),
+  asset_review: z.object({ caption: z.string().max(2200), checks: z.array(line), revisionsLeft: z.number().int().nonnegative(), revisionCredits: z.number().int().nonnegative().default(0) }),
+  publish_pack: z.object({ caption: z.string().max(2200), hashtags: z.array(line), suggestedAt: z.string().max(100) }),
+  metrics_request: z.object({}),
+  budget_raise: z.object({ need: z.number().int().nonnegative(), have: z.number().int().nonnegative() }),
+  weekly_report: z.object({ headline: line, views: z.number(), engagement: z.number(), credits: z.number(), suggestion: line, series: z.array(z.object({ label: z.string(), views: z.number() })).optional() }),
+} as const;
+
+/** A video or photo shown in the page: a signed file link plus, for videos, the poster frame. */
+export const mediaViewSchema = z.object({
+  kind: z.enum(['video', 'image', 'slide']),
+  url: z.string(),
+  posterUrl: z.string().nullable(),
+  durationSec: z.int().nullable(),
+  width: z.int(),
+  height: z.int(),
+});
+export type MediaView = z.infer<typeof mediaViewSchema>;
+
+export const actionCardSchema = z.object({
+  id: z.uuid(),
+  kind: cardKindSchema,
+  state: cardStateSchema,
+  title: z.string(),
+  context: z.string().nullable(),
+  dueAt: z.iso.datetime().nullable(),
+  body: z.record(z.string(), z.unknown()),
+  primaryLabel: z.string(),
+  secondaryLabel: z.string().nullable(),
+  expiresAt: z.iso.datetime(),
+  confirmedAt: z.iso.datetime().nullable(),
+  result: z.object({
+    action: z.enum(['primary', 'secondary']), label: z.string(), note: z.string().nullable(), actedBy: z.string().nullable(),
+    data: z.record(z.string(), z.unknown()).nullable(),
+  }).nullable(),
+  createdAt: z.iso.datetime(),
+  /** Files of the post the card is about (asset_review, publish_pack, metrics_request). */
+  media: z.array(mediaViewSchema).optional(),
+});
+export const assistantMessageSchema = z.object({
+  id: z.uuid(),
+  role: z.enum(['user', 'assistant']),
+  text: z.string(),
+  /** Name of the member who wrote it (user messages only), so a shared workspace shows who said what. */
+  author: z.string().nullable(),
+  mine: z.boolean(),
+  createdAt: z.iso.datetime(),
+  card: actionCardSchema.nullable(),
+});
+export const journeyStages = ['profile', 'plan', 'content', 'publish', 'results'] as const;
+export const assistantThreadSchema = z.object({
+  brandId: z.uuid(),
+  brandName: z.string(),
+  balance: z.number().int(),
+  stage: z.enum(journeyStages),
+  canWrite: z.boolean(),
+  messages: z.array(assistantMessageSchema),
+  /** Cards changed since the `after` cursor (their messages may be older than the page). Empty on full loads. */
+  cards: z.array(actionCardSchema),
+  /** Pass back as `after` on the next poll. */
+  syncedAt: z.iso.datetime(),
+  hasOlder: z.boolean(),
+});
+export const assistantTodoSchema = z.object({
+  cardId: z.uuid(),
+  kind: cardKindSchema,
+  title: z.string(),
+  context: z.string().nullable(),
+  dueAt: z.iso.datetime().nullable(),
+  expiresAt: z.iso.datetime(),
+  actionLabel: z.string(),
+});
+/** clientId lets a retry after a dropped stream reuse the stored message instead of sending it twice. */
+export const assistantChatInputSchema = z.object({ text: z.string().trim().min(1, 'Nhập nội dung tin nhắn.').max(2000), clientId: z.uuid().optional() });
+export const creditEntrySchema = z.object({
+  id: z.uuid(), type: z.enum(['topup', 'hold', 'charge', 'release', 'refund']), credits: z.number().int(), balanceAfter: z.number().int(),
+  note: z.string().nullable(), createdAt: z.iso.datetime(),
+});
+export const billingSchema = z.object({ balance: z.number().int(), entries: z.array(creditEntrySchema) });
+const httpsUrl = z.url({ protocol: /^https?$/, error: 'Link phải bắt đầu bằng https:// hoặc http://' }).max(500);
+const number = z.coerce.number({ error: 'Nhập số.' }).int('Nhập số nguyên.').min(0, 'Số không được âm.').max(1_000_000_000);
+/** z.coerce turns '' into 0, so blanks are mapped first: required counts reject them, optional ones read them as 0. */
+const blank = (value: unknown) => value === '' || value === null || value === undefined;
+const requiredCount = z.preprocess((value) => (blank(value) ? Number.NaN : value), number);
+const optionalCount = z.preprocess((value) => (blank(value) ? 0 : value), number);
+/** What the primary button of each card must carry (spec 2.3). Kinds missing here carry nothing. */
+export const cardActionDataSchemas = {
+  link_input: z.object({ links: z.array(httpsUrl).min(1, 'Dán ít nhất một link của quán.').max(5, 'Tối đa 5 link.') }),
+  question: z.object({ answer: z.string().trim().min(1, 'Chọn hoặc nhập câu trả lời.').max(300) }),
+  metrics_request: z.object({ views: requiredCount, likes: optionalCount, comments: optionalCount, shares: optionalCount, saves: optionalCount }),
+  publish_pack: z.object({ postUrl: httpsUrl.nullable().default(null) }),
+  budget_raise: z.object({ credits: z.preprocess((value) => (blank(value) ? Number.NaN : value), z.coerce.number({ error: 'Chọn số credit muốn nạp.' }).int()).pipe(z.number().min(50, 'Nạp tối thiểu 50 credit.').max(5000, 'Nạp tối đa 5.000 credit mỗi lần.')) }),
+} as const satisfies Partial<Record<CardKind, z.ZodType>>;
+/** Secondary actions that need the customer to say what to change. */
+export const noteRequiredOnSecondary: readonly CardKind[] = ['brand_review', 'plan_review', 'asset_review'];
+export const cardActionInputSchema = z.object({
+  action: z.enum(['primary', 'secondary']),
+  note: z.string().trim().max(1000).optional(),
+  data: z.record(z.string(), z.unknown()).optional(),
+});
+/** One server-sent event of POST /brands/:id/chat. */
+export const assistantEventSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('user'), message: assistantMessageSchema }),
+  z.object({ type: z.literal('text'), delta: z.string() }),
+  z.object({ type: z.literal('done'), message: assistantMessageSchema }),
+  z.object({ type: z.literal('error'), message: z.string() }),
+]);
+export type ActionCard = z.infer<typeof actionCardSchema>;
+export type AssistantMessage = z.infer<typeof assistantMessageSchema>;
+export type AssistantThread = z.infer<typeof assistantThreadSchema>;
+export type AssistantTodo = z.infer<typeof assistantTodoSchema>;
+export type JourneyStage = (typeof journeyStages)[number];
+
+/** Ops/admin overview of every brand's AI team: what is stuck and who needs a nudge. */
+export const brandAttentionReasons = ['overdue', 'expired', 'low_balance', 'inactive'] as const;
+export const brandAttentionLabels: Record<(typeof brandAttentionReasons)[number], string> = {
+  overdue: 'Việc quá hạn', expired: 'Thẻ hết hạn 7 ngày qua', low_balance: 'Số dư thấp', inactive: 'Không hoạt động 7 ngày',
+};
+export const brandOverviewSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  ownerName: z.string().nullable(),
+  ownerContact: z.string().nullable(),
+  createdAt: z.iso.datetime(),
+  stage: z.enum(journeyStages),
+  pending: z.int().nonnegative(),
+  overdue: z.int().nonnegative(),
+  expiredRecent: z.int().nonnegative(),
+  balance: z.int(),
+  /** Last message or card action by the brand's own people. */
+  lastBrandActivityAt: z.iso.datetime().nullable(),
+  lastActivityAt: z.iso.datetime().nullable(),
+  attention: z.array(z.enum(brandAttentionReasons)),
+});
+export type BrandOverview = z.infer<typeof brandOverviewSchema>;
+export const brandOverviewQuerySchema = z.object({
+  q: z.string().trim().max(80).optional(),
+  filter: z.enum(['all', 'attention']).default('all'),
+  page: z.coerce.number().int().positive().default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+});
+export const brandOverviewPageSchema = z.object({
+  data: z.array(brandOverviewSchema),
+  meta: z.object({ page: z.int().positive(), pageSize: z.int().positive(), total: z.int().nonnegative(), attention: z.int().nonnegative() }),
+});
+
+/* Plans, posts and results (spec 3, 4.3, 8.2, 8.3) */
+export const planChannels = ['tiktok', 'facebook', 'instagram'] as const;
+export const channelLabels: Record<(typeof planChannels)[number], string> = { tiktok: 'TikTok', facebook: 'Facebook', instagram: 'Instagram' };
+export const postTypes = ['video', 'image', 'slide', 'text'] as const;
+export const postTypeLabels: Record<(typeof postTypes)[number], string> = { video: 'Video', image: 'Ảnh', slide: 'Slide', text: 'Chỉ chữ' };
+/** What a plan item shows, worked out from the plan, the item and its content (spec 3: nháp, đang làm, chờ duyệt, đã duyệt, đã đăng). */
+export const postStatuses = ['draft', 'making', 'review', 'approved', 'posted', 'cancelled'] as const;
+export const postStatusLabels: Record<(typeof postStatuses)[number], string> = {
+  draft: 'Nháp', making: 'Đang làm', review: 'Chờ duyệt', approved: 'Đã duyệt', posted: 'Đã đăng', cancelled: 'Đã huỷ',
+};
+export const checkpointHours = [0, 24, 72, 168] as const;
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+export const planItemViewSchema = z.object({
+  id: z.uuid(),
+  type: z.enum(postTypes),
+  channel: z.enum(planChannels),
+  scheduledAt: z.iso.datetime(),
+  topic: z.string(),
+  status: z.enum(postStatuses),
+  estimateCredits: z.int().nonnegative(),
+  postUrl: z.string().nullable(),
+  thumbUrl: z.string().nullable(),
+});
+export type PlanItemView = z.infer<typeof planItemViewSchema>;
+export const planWeekSchema = z.object({
+  weekStart: isoDate,
+  plan: z.object({ id: z.uuid(), status: z.string(), estimateCredits: z.int().nonnegative(), items: z.array(planItemViewSchema) }).nullable(),
+  /** Weeks around this one that have a plan, for the week switcher. */
+  weeksWithPlans: z.array(isoDate),
+});
+export type PlanWeek = z.infer<typeof planWeekSchema>;
+
+export const weekOverviewSchema = z.object({
+  weekStart: isoDate,
+  days: z.array(z.object({ date: isoDate, planned: z.int().nonnegative(), posted: z.int().nonnegative() })).length(7),
+  views: z.int().nonnegative(),
+  engagement: z.int().nonnegative(),
+  posted: z.int().nonnegative(),
+  planned: z.int().nonnegative(),
+  creditsUsed: z.int().nonnegative(),
+});
+export type WeekOverview = z.infer<typeof weekOverviewSchema>;
+
+const snapshotSchema = z.object({
+  views: z.int().nonnegative(), likes: z.int().nonnegative(), comments: z.int().nonnegative(), shares: z.int().nonnegative(), saves: z.int().nonnegative(), source: z.string(),
+});
+export const resultsQuerySchema = z.object({ days: z.coerce.number().pipe(z.union([z.literal(7), z.literal(30), z.literal(90)])).default(30) });
+export const resultsSchema = z.object({
+  days: z.int(),
+  totals: z.object({ views: z.int().nonnegative(), engagement: z.int().nonnegative(), posted: z.int().nonnegative(), creditsUsed: z.int().nonnegative() }),
+  /** The same totals for the period just before, to show the change. */
+  previous: z.object({ views: z.int().nonnegative(), engagement: z.int().nonnegative(), posted: z.int().nonnegative(), creditsUsed: z.int().nonnegative() }),
+  /** Posts and latest views grouped by channel and by type. */
+  byChannel: z.array(z.object({ channel: z.enum(planChannels), posts: z.int().nonnegative(), views: z.int().nonnegative() })),
+  byType: z.array(z.object({ type: z.enum(postTypes), posts: z.int().nonnegative(), views: z.int().nonnegative() })),
+  posts: z.array(z.object({
+    contentId: z.uuid(), topic: z.string(), type: z.enum(postTypes), channel: z.enum(planChannels),
+    postedAt: z.iso.datetime(), postUrl: z.string().nullable(), thumbUrl: z.string().nullable(),
+    /** One entry per checkpoint in `checkpointHours` order; null when no numbers were entered for it. */
+    checkpoints: z.array(snapshotSchema.nullable()).length(4),
+  })),
+  lessons: z.array(z.object({ id: z.uuid(), text: z.string(), basedOnPosts: z.int().positive(), expiresAt: z.iso.datetime() })),
+});
+export type Results = z.infer<typeof resultsSchema>;
+
+export const contentStatuses = ['making', 'review', 'approved', 'posted'] as const;
+export const contentListQuerySchema = z.object({ status: z.enum(contentStatuses).optional() });
+export const contentViewSchema = z.object({
+  id: z.uuid(),
+  status: z.enum(contentStatuses),
+  topic: z.string(),
+  type: z.enum(postTypes),
+  channel: z.enum(planChannels),
+  scheduledAt: z.iso.datetime(),
+  postedAt: z.iso.datetime().nullable(),
+  postUrl: z.string().nullable(),
+  caption: z.string(),
+  hashtags: z.array(z.string()),
+  checks: z.array(z.string()),
+  script: videoScriptSchema.nullable().optional(),
+  editSpec: videoEditSpecSchema.nullable().optional(),
+  revisionCount: z.int().nonnegative(),
+  media: z.array(mediaViewSchema),
+  /** Latest numbers when posted. */
+  views: z.int().nonnegative().nullable(),
+  engagement: z.int().nonnegative().nullable(),
+  /** The pending card for this post, if it is waiting on the brand. */
+  cardId: z.uuid().nullable(),
+});
+export type ContentView = z.infer<typeof contentViewSchema>;
+export const contentListSchema = z.object({
+  data: z.array(contentViewSchema),
+  counts: z.object({ all: z.int(), making: z.int(), review: z.int(), approved: z.int(), posted: z.int() }),
+});
+
+export const libraryQuerySchema = z.object({ kind: z.enum(['video', 'image']).optional() });
+export const libraryItemViewSchema = z.object({
+  id: z.uuid(),
+  title: z.string(),
+  labels: z.array(z.string()),
+  createdAt: z.iso.datetime(),
+  media: mediaViewSchema,
+});
+export type LibraryItemView = z.infer<typeof libraryItemViewSchema>;
+export const libraryListSchema = z.object({
+  data: z.array(libraryItemViewSchema),
+  counts: z.object({ all: z.int(), video: z.int(), image: z.int() }),
+});

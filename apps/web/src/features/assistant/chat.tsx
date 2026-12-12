@@ -1,0 +1,318 @@
+'use client';
+
+import {
+  journeyStages, type AssistantMessage, type AssistantThread, type JourneyStage,
+} from '@campaign/shared';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowDown, ArrowUp, Check, ChevronDown, Megaphone, PanelRightClose, PanelRightOpen, Square } from 'lucide-react';
+import Link from 'next/link';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { PageActions, useMedia } from '@/components/page-actions';
+import { Button, ErrorText, Load, Modal } from '@/components/ui';
+import { api } from '@/lib/api';
+import { ActionCardView } from './cards';
+import { DueChip, groupByDue, useMinute } from './due';
+import { WeekSummary } from './insights';
+import { streamChat } from './stream';
+import { loadOlder, syncThread } from './thread-sync';
+import { useBrandId } from './use-brand';
+import { useTodoPreview } from './use-todos';
+
+const stageLabels: Record<JourneyStage, string> = { profile: 'Hồ sơ', plan: 'Kế hoạch', content: 'Nội dung', publish: 'Đăng', results: 'Kết quả' };
+const chips: Record<JourneyStage, string[]> = {
+  profile: ['Thêm món mới', 'Cập nhật giờ mở cửa'],
+  plan: ['Lập kế hoạch tuần sau', 'Ra món mới tuần sau'],
+  content: ['Lập kế hoạch tuần sau', 'Xem kết quả'],
+  publish: ['Xem kết quả', 'Thêm món mới'],
+  results: ['Lập kế hoạch tuần sau', 'Xem kết quả', 'Thêm món mới'],
+};
+const credits = new Intl.NumberFormat('vi-VN');
+const clock = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Ho_Chi_Minh' });
+const dayLabel = new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
+const dayKey = (value: string) => new Date(value).toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
+const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** Spec 1 progress, folded into one chip in the chat header; the five steps open on click. */
+function StageChip({ stage }: { stage: JourneyStage }) {
+  const current = journeyStages.indexOf(stage);
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: Event) => {
+      if (event instanceof KeyboardEvent ? event.key === 'Escape' : !box.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', close); };
+  }, [open]);
+  return <div className="ai-stage" ref={box}>
+    <button type="button" className="ai-stage-chip" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <span className="ai-stage-ring" aria-hidden style={{ '--p': `${((current + 1) / journeyStages.length) * 100}%` } as React.CSSProperties} />
+      <span className="ai-stage-word">Bước </span>{current + 1}/5 · {stageLabels[stage]}<ChevronDown className="size-3.5" aria-hidden />
+    </button>
+    {open && <ol className="ai-stage-list" aria-label="Các bước">
+      {journeyStages.map((item, index) => <li key={item} aria-current={index === current ? 'step' : undefined} data-done={index < current ? '' : undefined}>
+        <span className="ai-step" aria-hidden>{index < current ? <Check className="size-3" /> : index + 1}</span>
+        <span><strong>{stageLabels[item]}</strong><small>{stageHints[item]}</small></span>
+      </li>)}
+    </ol>}
+  </div>;
+}
+
+const stageHints: Record<JourneyStage, string> = {
+  profile: 'Đọc trang của quán và xác nhận hồ sơ',
+  plan: 'Lập và duyệt kế hoạch tuần',
+  content: 'Làm video, ảnh, caption để bạn duyệt',
+  publish: 'Bạn đăng bài theo giờ gợi ý',
+  results: 'Nhập số liệu, xem báo cáo tuần',
+};
+
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(-2).map((word) => word[0]).join('').toUpperCase();
+
+/** Where a todo opens: the brand's own chat, or (for staff) the same brand page in the admin area. */
+export type TodoLinks = { card: (cardId: string) => string; all: string | null; staff: boolean };
+const brandLinks: TodoLinks = { card: (cardId) => `/brand?card=${cardId}`, all: '/brand/todos', staff: false };
+
+export function TodoPanel({ brandId, links = brandLinks, balance, onClose, hidden, onNavigate }: { brandId: string; links?: TodoLinks; balance?: number; onClose?: () => void; hidden?: boolean; onNavigate?: () => void }) {
+  const todos = useTodoPreview(brandId);
+  const now = useMinute();
+  const title = links.staff ? 'Quán đang cần làm' : 'Cần bạn làm';
+  return <aside id={onClose ? 'ai-side-panel' : undefined} className="ai-todos" aria-label="Tổng quan" aria-hidden={hidden || undefined} inert={hidden || undefined}>
+    {onClose && <div className="ai-side-head">
+      <strong>Tổng quan</strong>
+      <Button variant="ghost" className="header-icon" aria-label="Ẩn bảng bên" title="Ẩn bảng bên" onClick={onClose}><PanelRightClose className="size-4" aria-hidden /></Button>
+    </div>}
+    <WeekSummary brandId={brandId} staff={links.staff} />
+    {balance !== undefined && <div className="ai-balance ai-side-block">
+      <span>Số dư</span>
+      <strong>{credits.format(balance)} credit</strong>
+      {!links.staff && <Link className="inline-link" href="/brand/billing">Chi phí</Link>}
+    </div>}
+    <section className="ai-side-block ai-side-todos" aria-label={title}>
+    <h2>{title}{todos.data ? <span>{todos.data.total}</span> : null}</h2>
+    <Load loading={todos.isLoading} error={todos.error} retry={() => void todos.refetch()}>
+      {todos.data?.data.length ? groupByDue(todos.data.data, now).map(({ group, label, items }) => <section key={group} className="ai-todo-group" data-group={group}>
+        <h3>{label}</h3>
+        <ul>{items.map((todo) => <li key={todo.cardId}>
+          <Link href={links.card(todo.cardId)} className="ai-todo" onClick={onNavigate}>
+            <strong>{todo.title}</strong>
+            {todo.context && <span className="ai-todo-context">{todo.context}</span>}
+            <span className="ai-todo-foot">{todo.dueAt ? <DueChip at={todo.dueAt} /> : <span />}<span className="ai-todo-action">{todo.actionLabel}</span></span>
+          </Link>
+        </li>)}</ul>
+      </section>) : <p className="ai-muted">{links.staff ? 'Quán không có việc nào đang chờ.' : 'Không có việc nào cần bạn. Hệ thống đang làm tiếp.'}</p>}
+    </Load>
+    {links.all && (todos.data?.total ?? 0) > 5 && <Link className="inline-link" href={links.all} onClick={onNavigate}>Xem tất cả {todos.data?.total} việc</Link>}
+    </section>
+  </aside>;
+}
+
+type Draft = { user: AssistantMessage | null; text: string; waiting: boolean; failed: string | null; sent: string; clientId: string };
+
+export function AssistantHome({ focusCard }: { focusCard?: string }) {
+  const brandId = useBrandId();
+  const brand = brandId.data;
+  return <Load loading={brandId.isLoading} error={brandId.error} retry={() => void brandId.refetch()}>
+    {brand && <Conversation brandId={brand} focusCard={focusCard} />}
+  </Load>;
+}
+
+export function Conversation({ brandId, focusCard, links }: { brandId: string; focusCard?: string; links?: TodoLinks }) {
+  const client = useQueryClient();
+  const path = `/brands/${brandId}/chat`;
+  const thread = useQuery({
+    queryKey: [path], refetchInterval: 15000,
+    queryFn: ({ signal }) => syncThread(path, client.getQueryData<AssistantThread>([path]), signal),
+  });
+  const [older, setOlder] = useState<{ loading: boolean; error: unknown }>({ loading: false, error: null });
+  const anchor = useRef<number | null>(null);
+  const fetchOlder = useCallback(async () => {
+    const current = client.getQueryData<AssistantThread>([path]);
+    if (!current?.hasOlder) return false;
+    setOlder({ loading: true, error: null });
+    try {
+      anchor.current = scroller.current ? scroller.current.scrollHeight - scroller.current.scrollTop : null;
+      client.setQueryData([path], await loadOlder(path, current));
+      setOlder({ loading: false, error: null });
+      return true;
+    } catch (error) {
+      setOlder({ loading: false, error });
+      return false;
+    }
+  }, [client, path]);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [text, setText] = useState('');
+  const [away, setAway] = useState(false);
+  const wide = useMedia('(min-width: 1024px)');
+  const [panel, setPanel] = useState(true);
+  const [sheet, setSheet] = useState(false);
+  useEffect(() => { try { setPanel(localStorage.getItem(panelPreference) !== 'closed'); } catch { /* Storage can be disabled. */ } }, []);
+  useEffect(() => { if (wide) setSheet(false); }, [wide]);
+  const setDocked = (next: boolean) => {
+    setPanel(next);
+    try { localStorage.setItem(panelPreference, next ? 'open' : 'closed'); } catch { /* Storage can be disabled. */ }
+  };
+  const shown = wide ? panel : sheet;
+  const panelLabel = shown ? 'Ẩn bảng bên' : 'Hiện bảng bên';
+  const scroller = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const controller = useRef<AbortController | null>(null);
+  const messages = thread.data?.messages ?? [];
+  const stage = thread.data?.stage ?? 'profile';
+  const streaming = Boolean(draft?.waiting);
+
+  const toBottom = useCallback((smooth = false) => {
+    const node = scroller.current;
+    if (node) node.scrollTo({ top: node.scrollHeight, behavior: smooth && !reducedMotion() ? 'smooth' : 'auto' });
+  }, []);
+  useLayoutEffect(() => {
+    const node = scroller.current;
+    if (anchor.current !== null && node) {
+      node.scrollTop = node.scrollHeight - anchor.current;
+      anchor.current = null;
+      return;
+    }
+    if (!away) toBottom();
+  }, [messages.length, draft?.text, draft?.user, away, toBottom]);
+  useEffect(() => {
+    if (!focusCard || !thread.data) return;
+    let cancelled = false;
+    (async () => {
+      // A card from the todo list may sit further back than the newest page: load older pages until it shows (bounded).
+      for (let page = 0; page < 10 && !cancelled && !document.getElementById(`card-${focusCard}`); page += 1) {
+        if (!await fetchOlder()) break;
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+      if (cancelled) return;
+      setAway(true);
+      document.getElementById(`card-${focusCard}`)?.scrollIntoView({ block: 'center' });
+    })();
+    return () => { cancelled = true; };
+  }, [focusCard, Boolean(thread.data)]); // eslint-disable-line react-hooks/exhaustive-deps -- run once per focus target, not on every poll
+  useLayoutEffect(() => {
+    const node = box.current;
+    if (!node) return;
+    node.style.height = 'auto';
+    node.style.height = `${Math.min(node.scrollHeight, 6 * 24 + 16)}px`;
+  }, [text]);
+
+  /** A retry passes the failed draft's clientId so the server reuses the stored message instead of storing it twice. */
+  async function send(body: string, retryOf?: string) {
+    const value = body.trim();
+    if (!value || streaming) return;
+    const clientId = retryOf ?? crypto.randomUUID();
+    controller.current = new AbortController();
+    setText('');
+    setAway(false);
+    setDraft({ user: null, text: '', waiting: true, failed: null, sent: value, clientId });
+    const buffered = reducedMotion();
+    let reply = '';
+    try {
+      await streamChat(brandId, value, clientId, {
+        onUser: (message) => setDraft((current) => current && { ...current, user: message }),
+        onText: (delta) => { reply += delta; if (!buffered) setDraft((current) => current && { ...current, text: reply }); },
+        onDone: () => { if (buffered) setDraft((current) => current && { ...current, text: reply }); },
+      }, controller.current.signal);
+      await client.invalidateQueries({ queryKey: [path] });
+      setDraft(null);
+    } catch (error) {
+      if (controller.current?.signal.aborted) { await client.invalidateQueries({ queryKey: [path] }); setDraft(null); return; }
+      setDraft((current) => current && { ...current, waiting: false, failed: error instanceof Error ? error.message : 'Không gửi được. Thử lại.' });
+    }
+  }
+
+  const onScroll = () => {
+    const node = scroller.current;
+    if (!node) return;
+    setAway(node.scrollHeight - node.scrollTop - node.clientHeight > 80);
+    if (node.scrollTop < 40 && !older.loading && thread.data?.hasOlder) void fetchOlder();
+  };
+  const canWrite = thread.data?.canWrite ?? false;
+
+  return <div className="ai-home" data-panel={panel ? undefined : 'closed'}>
+    <section className="ai-chat" aria-label="Trò chuyện">
+      <header className="ai-head">
+        <span className="ai-avatar" aria-hidden>{thread.data ? initials(thread.data.brandName) : ''}</span>
+        <div className="ai-head-title">
+          <strong title={thread.data?.brandName}>{thread.data?.brandName ?? 'Trò chuyện'}</strong>
+          <span>Đội marketing của quán</span>
+        </div>
+        <StageChip stage={stage} />
+        {thread.data && (links?.staff
+          ? <span className="ai-head-credit" title="Số dư credit hiện có">{credits.format(thread.data.balance)} credit</span>
+          : <Link className="ai-head-credit" href="/brand/billing" title="Số dư credit hiện có, xem chi phí">{credits.format(thread.data.balance)} credit</Link>)}
+      </header>
+      <div className="ai-scroll" ref={scroller} onScroll={onScroll} role="log" aria-live="polite" aria-label="Tin nhắn">
+        <div className="ai-thread">
+        <Load loading={thread.isLoading} error={thread.error} retry={() => void thread.refetch()}>
+          {thread.data?.hasOlder && <div className="ai-older">
+            <Button variant="ghost" pending={older.loading} onClick={() => void fetchOlder()}>Xem tin cũ hơn</Button>
+            <ErrorText error={older.error} />
+          </div>}
+          {messages.map((message, index) => {
+            const previous = messages[index - 1];
+            const newDay = !previous || dayKey(previous.createdAt) !== dayKey(message.createdAt);
+            const follows = !newDay && sameRun(previous, message);
+            return <div key={message.id} className="ai-row" data-role={message.role} data-follows={follows ? '' : undefined}>
+              {newDay && <p className="ai-day"><span>{dayLabel.format(new Date(message.createdAt))}</span></p>}
+              <Bubble message={message} brandId={brandId} readOnly={!canWrite} showTime={!sameRun(message, messages[index + 1])} first={!follows} />
+            </div>;
+          })}
+          {draft && <>
+            {!draft.user && <div className="ai-msg" data-role="user"><p>{draft.sent}</p></div>}
+            {draft.user && <Bubble message={draft.user} brandId={brandId} readOnly={!canWrite} showTime />}
+            {draft.waiting && <div className="ai-msg" data-role="assistant">
+              {draft.text ? <p>{draft.text}</p> : <p className="ai-progress">Đang soạn câu trả lời<span className="ai-bar" aria-hidden /></p>}
+            </div>}
+            {draft.failed && <p className="ai-failed" role="alert">{draft.failed} <button type="button" className="inline-link" onClick={() => void send(draft.sent, draft.clientId)}>Thử lại</button></p>}
+          </>}
+        </Load>
+        </div>
+      </div>
+      {away && <button type="button" className="ai-jump ui-button ui-secondary" onClick={() => { setAway(false); toBottom(true); }}><ArrowDown className="size-4" aria-hidden />Xuống mới nhất</button>}
+      {canWrite ? <div className="ai-compose"><div className="ai-thread">
+        <ul className="ai-chips" aria-label="Gợi ý nhanh">{chips[stage].slice(0, 3).map((chip) => <li key={chip}>
+          <button type="button" className="ai-chip" disabled={streaming} onClick={() => void send(chip)}>{chip}</button>
+        </li>)}</ul>
+        <form className="ai-composer" onSubmit={(event) => { event.preventDefault(); if (!text.trim()) { box.current?.focus(); return; } void send(text); }}>
+          <textarea ref={box} className="ai-composer-input" rows={1} value={text} aria-label="Nội dung tin nhắn" placeholder="Nhắn cho đội marketing của bạn"
+            onChange={(e) => setText(e.currentTarget.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(text); } }} />
+          {streaming
+            ? <Button type="button" className="ai-send" onClick={() => controller.current?.abort()}><Square className="size-3.5" aria-hidden />Dừng</Button>
+            : <Button type="submit" variant="primary" className="ai-send" data-empty={text.trim() ? undefined : ''} aria-label="Gửi"><ArrowUp className="size-4" aria-hidden /></Button>}
+        </form>
+        <ErrorText error={thread.error} />
+      </div></div> : thread.data && <p className="ai-muted ai-readonly">Chế độ chỉ đọc: bạn xem được cuộc trò chuyện nhưng không gửi tin hay xử lý thẻ thay quán.</p>}
+    </section>
+    <TodoPanel brandId={brandId} links={links} hidden={!panel} onClose={() => setDocked(false)} />
+    {!wide && <Modal open={sheet} setOpen={setSheet} title="Tổng quan" side><TodoPanel brandId={brandId} links={links} onNavigate={() => setSheet(false)} /></Modal>}
+    <PageActions>
+      <Button variant="ghost" className="header-icon" aria-label={panelLabel} title={panelLabel} aria-expanded={shown} aria-controls="ai-side-panel"
+        onClick={() => (wide ? setDocked(!panel) : setSheet(true))}>
+        {shown ? <PanelRightClose className="size-4" aria-hidden /> : <PanelRightOpen className="size-4" aria-hidden />}
+      </Button>
+    </PageActions>
+  </div>;
+}
+
+const panelPreference = 'campaign-brand-panel';
+
+/** Messages from the same side and person within five minutes read as one run: the time shows once, at its end. */
+const RUN_MS = 5 * 60_000;
+function sameRun(a: AssistantMessage | undefined, b: AssistantMessage | undefined) {
+  if (!a || !b || a.role !== b.role || a.author !== b.author || dayKey(a.createdAt) !== dayKey(b.createdAt)) return false;
+  return Math.abs(new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()) <= RUN_MS;
+}
+
+function Bubble({ message, brandId, readOnly, showTime, first = true }: { message: AssistantMessage; brandId: string; readOnly: boolean; showTime: boolean; first?: boolean }) {
+  const who = message.role === 'user' ? (message.mine ? null : message.author) : null;
+  return <div className="ai-msg" data-role={message.role} id={message.card ? `card-${message.card.id}` : undefined}>
+    {message.role === 'assistant' && first && <div className="ai-msg-head"><span className="ai-avatar" data-team aria-hidden><Megaphone className="size-3.5" /></span><strong>Đội marketing</strong></div>}
+    {message.text && <p>{message.text}</p>}
+    {message.card && <ActionCardView card={message.card} brandId={brandId} readOnly={readOnly} />}
+    {showTime && <time className="ai-time" dateTime={message.createdAt}>{who ? `${who} · ` : ''}{clock.format(new Date(message.createdAt))}</time>}
+  </div>;
+}
+

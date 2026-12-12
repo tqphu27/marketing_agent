@@ -1,0 +1,1010 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  brand_owner
+  brand_member
+  creator
+  ops
+  finance
+  admin
+}
+
+enum UserStatus {
+  active
+  warned
+  restricted
+  locked
+}
+
+enum VerificationStatus {
+  draft
+  pending
+  approved
+  rejected
+}
+
+enum CreatorTier {
+  new
+  trusted
+  priority
+}
+
+model User {
+  id            String          @id @default(uuid()) @db.Uuid
+  role          Role
+  name          String
+  phone         String?         @unique
+  email         String?         @unique
+  status        UserStatus      @default(active)
+  version       Int             @default(0)
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  sessions      Session[]
+  memberships   BrandMember[]
+  profile       CreatorProfile?
+  files         File[]
+  notifications Notification[]
+  appeals       Appeal[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  user      User      @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model OtpCode {
+  id              String    @id @default(uuid()) @db.Uuid
+  identifier      String
+  codeHash        String    @map("code_hash")
+  expiresAt       DateTime  @map("expires_at") @db.Timestamptz(3)
+  attempts        Int       @default(0)
+  usedAt          DateTime? @map("used_at") @db.Timestamptz(3)
+  signupHash      String?   @unique @map("signup_hash")
+  signupExpiresAt DateTime? @map("signup_expires_at") @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([identifier, createdAt])
+  @@index([expiresAt])
+  @@map("otp_codes")
+}
+
+model Brand {
+  id                 String             @id @default(uuid()) @db.Uuid
+  name               String
+  legalName          String?            @map("legal_name")
+  taxCode            String?            @map("tax_code")
+  industry           String
+  verificationStatus VerificationStatus @default(draft) @map("verification_status")
+  version            Int                @default(0)
+  createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  members            BrandMember[]
+  branches           Branch[]
+  campaigns          Campaign[]
+  chatMessages       ChatMessage[]
+  creditEntries      CreditLedger[]
+  actionCards        ActionCard[]
+  plans              Plan[]
+  planItems          PlanItem[]
+  contents           Content[]
+  contentMetrics     ContentMetric[]
+  lessons            BrandLesson[]
+  libraryItems       LibraryItem[]
+  contentAssets      ContentAsset[]
+  menuItems          MenuItem[]
+  contentIdeas       ContentIdea[]
+  brandMaterials     BrandMaterial[]
+  jobRuns            JobRun[]
+
+  verificationFileIds String[] @default([]) @map("verification_file_ids") @db.Uuid
+
+  @@map("brands")
+}
+
+model BrandMember {
+  id        String   @id @default(uuid()) @db.Uuid
+  brandId   String   @map("brand_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  role      Role
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  brand     Brand    @relation(fields: [brandId], references: [id])
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@unique([brandId, userId])
+  @@index([userId])
+  @@map("brand_members")
+}
+
+model CreatorProfile {
+  id                  String              @id @default(uuid()) @db.Uuid
+  userId              String              @unique @map("user_id") @db.Uuid
+  areaCode            String?             @map("area_code")
+  tier                CreatorTier         @default(new)
+  verificationStatus  VerificationStatus  @default(draft) @map("verification_status")
+  onTimeRate          Float               @default(0) @map("on_time_rate")
+  passRate            Float               @default(0) @map("pass_rate")
+  interests           String[]            @default([])
+  payoutAccountMasked String?             @map("payout_account_masked")
+  version             Int                 @default(0)
+  createdAt           DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  user                User                @relation(fields: [userId], references: [id])
+  socialAccounts      SocialAccount[]
+  tasks               Task[]
+  approvals           CandidateApproval[]
+
+  @@map("creator_profiles")
+}
+
+enum CampaignStatus {
+  draft
+  pending_review
+  pending_payment
+  recruiting
+  running
+  paused
+  reconciling
+  completed
+  cancelled
+}
+
+enum SelectionMode {
+  automatic
+  manual
+}
+
+enum TaskStatus {
+  invited
+  waitlisted
+  accepted
+  drafting
+  in_review
+  changes_requested
+  ready_to_post
+  posted
+  approved
+  paid
+  overdue
+  disputed
+  declined
+  expired
+  replaced
+  cancelled
+}
+
+enum ReviewDecision {
+  approved
+  changes_requested
+}
+
+enum SubmissionType {
+  draft
+  post
+}
+
+enum MetricSource {
+  manual
+  api
+}
+
+enum ResolutionStatus {
+  open
+  resolved
+}
+
+enum PaymentStatus {
+  pending
+  succeeded
+  failed
+}
+
+enum PayoutStatus {
+  reconciling
+  ready
+  paid
+  held
+  void
+}
+
+enum RefundStatus {
+  ready
+  refunded
+}
+
+enum LedgerType {
+  funding
+  payout
+  refund
+}
+
+enum FileStatus {
+  pending
+  ready
+}
+
+enum LeadStatus {
+  new
+  contacted
+}
+
+model Branch {
+  id        String     @id @default(uuid()) @db.Uuid
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  brandId   String     @map("brand_id") @db.Uuid
+  name      String
+  address   String
+  areaCode  String     @map("area_code")
+  brand     Brand      @relation(fields: [brandId], references: [id])
+  campaigns Campaign[]
+  contentIdeas ContentIdea[]
+
+  @@index([brandId])
+  @@map("branches")
+}
+
+model SocialAccount {
+  id                String         @id @default(uuid()) @db.Uuid
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  creatorId         String         @map("creator_id") @db.Uuid
+  channel           String
+  url               String
+  followersDeclared Int            @default(0) @map("followers_declared")
+  creator           CreatorProfile @relation(fields: [creatorId], references: [id])
+
+  @@unique([creatorId, channel])
+  @@map("social_accounts")
+}
+
+model Campaign {
+  id             String              @id @default(uuid()) @db.Uuid
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  brandId        String              @map("brand_id") @db.Uuid
+  branchId       String?             @map("branch_id") @db.Uuid
+  template       String?
+  name           String
+  status         CampaignStatus      @default(draft)
+  previousStatus CampaignStatus?     @map("previous_status")
+  startAt        DateTime?           @map("start_at") @db.Timestamptz(3)
+  endAt          DateTime?           @map("end_at") @db.Timestamptz(3)
+  brief          String              @default("")
+  isDemo         Boolean             @default(false) @map("is_demo")
+  briefImageId   String?             @map("brief_image_id") @db.Uuid
+  briefImage     File?               @relation(fields: [briefImageId], references: [id])
+  briefUrl       String?             @map("brief_url")
+  checklist      String[]            @default([])
+  forbidden      String[]            @default([])
+  selectionMode  SelectionMode       @default(automatic) @map("selection_mode")
+  areaCode       String?             @map("area_code")
+  minTier        CreatorTier         @default(new) @map("min_tier")
+  feeRate        Decimal             @default(0) @map("fee_rate") @db.Decimal(9, 6)
+  totalAmount    BigInt              @default(0) @map("total_amount")
+  version        Int                 @default(0)
+  brand          Brand               @relation(fields: [brandId], references: [id])
+  branch         Branch?             @relation(fields: [branchId], references: [id])
+  packages       WorkPackage[]
+  approvals      CandidateApproval[]
+  payments       Payment[]
+  ledger         LedgerEntry[]
+  refund         Refund?
+
+  @@index([brandId, status])
+  @@index([status, startAt, endAt])
+  @@map("campaigns")
+}
+
+model WorkPackage {
+  id          String       @id @default(uuid()) @db.Uuid
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  campaignId  String       @map("campaign_id") @db.Uuid
+  channel     String
+  contentType String       @map("content_type")
+  slots       Int
+  fee         BigInt
+  dueAt       DateTime     @map("due_at") @db.Timestamptz(3)
+  keepDays    Int          @map("keep_days")
+  campaign    Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  waves       InviteWave[]
+  tasks       Task[]
+
+  @@index([campaignId])
+  @@map("work_packages")
+}
+
+model CandidateApproval {
+  id         String         @id @default(uuid()) @db.Uuid
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  campaignId String         @map("campaign_id") @db.Uuid
+  creatorId  String         @map("creator_id") @db.Uuid
+  approved   Boolean
+  decidedBy  String         @map("decided_by") @db.Uuid
+  campaign   Campaign       @relation(fields: [campaignId], references: [id])
+  creator    CreatorProfile @relation(fields: [creatorId], references: [id])
+
+  @@unique([campaignId, creatorId])
+  @@map("candidate_approvals")
+}
+
+model InviteWave {
+  id           String      @id @default(uuid()) @db.Uuid
+  createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  packageId    String      @map("package_id") @db.Uuid
+  waveNo       Int         @map("wave_no")
+  invitedCount Int         @map("invited_count")
+  workPackage  WorkPackage @relation(fields: [packageId], references: [id])
+
+  @@unique([packageId, waveNo])
+  @@map("invite_waves")
+}
+
+model Task {
+  id              String           @id @default(uuid()) @db.Uuid
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  packageId       String           @map("package_id") @db.Uuid
+  creatorId       String           @map("creator_id") @db.Uuid
+  status          TaskStatus       @default(invited)
+  previousStatus  TaskStatus?      @map("previous_status")
+  inviteExpiresAt DateTime         @map("invite_expires_at") @db.Timestamptz(3)
+  dueAt           DateTime         @map("due_at") @db.Timestamptz(3)
+  extensionUsed   Boolean          @default(false) @map("extension_used")
+  revisionCount   Int              @default(0) @map("revision_count")
+  experiencedAt   DateTime?        @map("experienced_at") @db.Timestamptz(3)
+  postedAt        DateTime?        @map("posted_at") @db.Timestamptz(3)
+  waitlistedAt    DateTime?        @map("waitlisted_at") @db.Timestamptz(3)
+  version         Int              @default(0)
+  workPackage     WorkPackage      @relation(fields: [packageId], references: [id])
+  creator         CreatorProfile   @relation(fields: [creatorId], references: [id])
+  submissions     Submission[]
+  metrics         MetricSnapshot[]
+  flags           AnomalyFlag[]
+  disputes        Dispute[]
+  messages        TaskMessage[]
+  payout          Payout?
+
+  @@unique([packageId, creatorId])
+  @@index([creatorId, status])
+  @@index([packageId, status])
+  @@index([status, dueAt])
+  @@map("tasks")
+}
+
+model Submission {
+  id                   String         @id @default(uuid()) @db.Uuid
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  taskId               String         @map("task_id") @db.Uuid
+  type                 SubmissionType
+  round                Int
+  caption              String?
+  url                  String?        @unique
+  fileId               String?        @map("file_id") @db.Uuid
+  experiencedConfirmed Boolean        @default(false) @map("experienced_confirmed")
+  task                 Task           @relation(fields: [taskId], references: [id])
+  file                 File?          @relation(fields: [fileId], references: [id])
+  review               Review?
+
+  @@unique([taskId, type, round])
+  @@map("submissions")
+}
+
+model Review {
+  id           String         @id @default(uuid()) @db.Uuid
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  submissionId String         @unique @map("submission_id") @db.Uuid
+  reviewerId   String         @map("reviewer_id") @db.Uuid
+  decision     ReviewDecision
+  reason       String?
+  failedItems  String[]       @default([]) @map("failed_items")
+  submission   Submission     @relation(fields: [submissionId], references: [id])
+
+  @@map("reviews")
+}
+
+model MetricSnapshot {
+  id              String       @id @default(uuid()) @db.Uuid
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  taskId          String       @map("task_id") @db.Uuid
+  checkpointHours Int          @map("checkpoint_hours")
+  capturedAt      DateTime     @map("captured_at") @db.Timestamptz(3)
+  views           Int
+  likes           Int
+  comments        Int
+  shares          Int
+  source          MetricSource @default(manual)
+  fileId          String?      @map("file_id") @db.Uuid
+  task            Task         @relation(fields: [taskId], references: [id])
+  file            File?        @relation(fields: [fileId], references: [id])
+
+  @@unique([taskId, checkpointHours])
+  @@map("metric_snapshots")
+}
+
+model AnomalyFlag {
+  id         String           @id @default(uuid()) @db.Uuid
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  taskId     String           @map("task_id") @db.Uuid
+  rule       String
+  status     ResolutionStatus @default(open)
+  resolvedBy String?          @map("resolved_by") @db.Uuid
+  note       String?
+  version    Int              @default(0)
+  task       Task             @relation(fields: [taskId], references: [id])
+
+  @@index([taskId, status])
+  @@map("anomaly_flags")
+}
+
+model Payment {
+  id             String        @id @default(uuid()) @db.Uuid
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  campaignId     String        @map("campaign_id") @db.Uuid
+  amount         BigInt
+  status         PaymentStatus @default(pending)
+  provider       String
+  providerRef    String?       @map("provider_ref")
+  idempotencyKey String        @unique @map("idempotency_key")
+  version        Int           @default(0)
+  campaign       Campaign      @relation(fields: [campaignId], references: [id])
+  ledger         LedgerEntry[]
+
+  @@index([campaignId])
+  @@map("payments")
+}
+
+model Payout {
+  id             String        @id @default(uuid()) @db.Uuid
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  taskId         String        @unique @map("task_id") @db.Uuid
+  gross          BigInt
+  taxWithheld    BigInt        @default(0) @map("tax_withheld")
+  net            BigInt
+  status         PayoutStatus  @default(reconciling)
+  providerRef    String?       @map("provider_ref")
+  paidAt         DateTime?     @map("paid_at") @db.Timestamptz(3)
+  idempotencyKey String        @unique @map("idempotency_key")
+  version        Int           @default(0)
+  task           Task          @relation(fields: [taskId], references: [id])
+  ledger         LedgerEntry[]
+
+  @@index([status])
+  @@map("payouts")
+}
+
+model Refund {
+  id             String        @id @default(uuid()) @db.Uuid
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  campaignId     String        @unique @map("campaign_id") @db.Uuid
+  amount         BigInt
+  status         RefundStatus  @default(ready)
+  providerRef    String?       @map("provider_ref")
+  idempotencyKey String?       @unique @map("idempotency_key")
+  version        Int           @default(0)
+  campaign       Campaign      @relation(fields: [campaignId], references: [id])
+  ledger         LedgerEntry[]
+
+  @@index([status])
+  @@map("refunds")
+}
+
+model LedgerEntry {
+  id             String     @id @default(uuid()) @db.Uuid
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  campaignId     String     @map("campaign_id") @db.Uuid
+  payoutId       String?    @map("payout_id") @db.Uuid
+  paymentId      String?    @map("payment_id") @db.Uuid
+  refundId       String?    @map("refund_id") @db.Uuid
+  type           LedgerType
+  amount         BigInt
+  idempotencyKey String     @unique @map("idempotency_key")
+  campaign       Campaign   @relation(fields: [campaignId], references: [id])
+  payment        Payment?   @relation(fields: [paymentId], references: [id])
+  payout         Payout?    @relation(fields: [payoutId], references: [id])
+  refund         Refund?    @relation(fields: [refundId], references: [id])
+
+  @@index([campaignId])
+  @@map("ledger_entries")
+}
+
+model Dispute {
+  id        String           @id @default(uuid()) @db.Uuid
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  taskId    String           @map("task_id") @db.Uuid
+  openedBy  String           @map("opened_by") @db.Uuid
+  reason    String
+  status    ResolutionStatus @default(open)
+  decision  String?
+  decidedBy String?          @map("decided_by") @db.Uuid
+  version   Int              @default(0)
+  task      Task             @relation(fields: [taskId], references: [id])
+  messages  DisputeMessage[]
+
+  @@index([taskId, status])
+  @@map("disputes")
+}
+
+model TaskMessage {
+  id        String   @id @default(uuid()) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  taskId    String   @map("task_id") @db.Uuid
+  authorId  String   @map("author_id") @db.Uuid
+  body      String
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt])
+  @@map("task_messages")
+}
+
+model TaskMessageRead {
+  taskId String   @map("task_id") @db.Uuid
+  userId String   @map("user_id") @db.Uuid
+  readAt DateTime @map("read_at") @db.Timestamptz(3)
+
+  @@id([taskId, userId])
+  @@map("task_message_reads")
+}
+
+model DisputeMessage {
+  id        String   @id @default(uuid()) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  disputeId String   @map("dispute_id") @db.Uuid
+  authorId  String   @map("author_id") @db.Uuid
+  body      String
+  fileIds   String[] @default([]) @map("file_ids") @db.Uuid
+  dispute   Dispute  @relation(fields: [disputeId], references: [id])
+
+  @@index([disputeId, createdAt])
+  @@map("dispute_messages")
+}
+
+model File {
+  campaigns   Campaign[]
+  libraryMedia   LibraryItem[]  @relation("LibraryFile")
+  libraryPosters LibraryItem[]  @relation("LibraryPoster")
+  assetMedia     ContentAsset[] @relation("AssetFile")
+  assetPosters   ContentAsset[] @relation("AssetPoster")
+  id          String           @id @default(uuid()) @db.Uuid
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  ownerId     String           @map("owner_id") @db.Uuid
+  purpose     String
+  storageKey  String           @unique @map("storage_key")
+  mime        String
+  size        Int
+  status      FileStatus       @default(pending)
+  version     Int              @default(0)
+  owner       User             @relation(fields: [ownerId], references: [id])
+  submissions Submission[]
+  metrics     MetricSnapshot[]
+
+  @@index([ownerId])
+  @@index([status, createdAt])
+  @@map("files")
+}
+
+model Notification {
+  id        String    @id @default(uuid()) @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  userId    String    @map("user_id") @db.Uuid
+  type      String
+  payload   Json
+  readAt    DateTime? @map("read_at") @db.Timestamptz(3)
+  dedupeKey String    @unique @map("dedupe_key")
+  user      User      @relation(fields: [userId], references: [id])
+
+  @@index([userId, readAt])
+  @@map("notifications")
+}
+
+model Setting {
+  id        String   @id @default(uuid()) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  key       String   @unique
+  value     Json
+  updatedBy String?  @map("updated_by") @db.Uuid
+
+  @@map("settings")
+}
+
+model AuditEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  entity    String
+  entityId  String   @map("entity_id") @db.Uuid
+  from      String?
+  to        String
+  actorId   String?  @map("actor_id") @db.Uuid
+  rule      String?
+  reason    String?
+  at        DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([entity, entityId])
+  @@map("audit_events")
+}
+
+model Lead {
+  id          String     @id @default(uuid()) @db.Uuid
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  name        String
+  business    String
+  contact     String
+  branchCount Int        @map("branch_count")
+  need        String
+  status      LeadStatus @default(new)
+  version     Int        @default(0)
+
+  @@map("leads")
+}
+
+model Appeal {
+  id        String           @id @default(uuid()) @db.Uuid
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  userId    String           @map("user_id") @db.Uuid
+  reason    String
+  status    ResolutionStatus @default(open)
+  decision  String?
+  decidedBy String?          @map("decided_by") @db.Uuid
+  version   Int              @default(0)
+  user      User             @relation(fields: [userId], references: [id])
+
+  @@index([userId, status])
+  @@map("appeals")
+}
+
+model ActionCard {
+  id             String        @id @default(uuid()) @db.Uuid
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  brandId        String        @map("brand_id") @db.Uuid
+  kind           String
+  state          String        @default("pending")
+  payload        Json
+  result         Json?
+  expiresAt      DateTime      @map("expires_at") @db.Timestamptz(3)
+  confirmedAt    DateTime?     @map("confirmed_at") @db.Timestamptz(3)
+  idempotencyKey String?       @map("idempotency_key")
+  actedById      String?       @map("acted_by_id") @db.Uuid
+  isDemo         Boolean       @default(false) @map("is_demo")
+  brand          Brand         @relation(fields: [brandId], references: [id])
+  messages       ChatMessage[]
+
+  @@index([brandId, state])
+  @@index([brandId, updatedAt])
+  @@map("action_cards")
+}
+
+model ChatMessage {
+  id        String      @id @default(uuid()) @db.Uuid
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  brandId   String      @map("brand_id") @db.Uuid
+  role      String
+  text      String
+  cardId    String?     @map("card_id") @db.Uuid
+  authorId  String?     @map("author_id") @db.Uuid
+  clientId  String?     @map("client_id")
+  tokens    Int         @default(0)
+  isDemo    Boolean     @default(false) @map("is_demo")
+  brand     Brand       @relation(fields: [brandId], references: [id])
+  card      ActionCard? @relation(fields: [cardId], references: [id])
+
+  @@unique([brandId, clientId])
+  @@index([brandId, createdAt])
+  @@map("chat_messages")
+}
+
+/** Credit book of the AI marketing team (spec 8.6). balanceAfter makes the current balance one indexed read. */
+model CreditLedger {
+  id           String   @id @default(uuid()) @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  accountId    String   @map("account_id") @db.Uuid
+  type         String
+  credits      Int
+  balanceAfter Int      @map("balance_after")
+  jobId        String?  @map("job_id") @db.Uuid
+  note         String?
+  isDemo       Boolean  @default(false) @map("is_demo")
+  account      Brand    @relation(fields: [accountId], references: [id])
+
+  @@index([accountId, createdAt])
+  @@map("credit_ledger")
+}
+
+/// One week of posts for a brand (spec 4.3). status: draft, review, approved, running, done, cancelled.
+model Plan {
+  id              String     @id @default(uuid()) @db.Uuid
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  brandId         String     @map("brand_id") @db.Uuid
+  weekStart       DateTime   @map("week_start") @db.Date
+  status          String     @default("draft")
+  mode            String     @default("balanced")
+  estimateCredits Int        @default(0) @map("estimate_credits")
+  isDemo          Boolean    @default(false) @map("is_demo")
+  brand           Brand      @relation(fields: [brandId], references: [id])
+  items           PlanItem[]
+
+  @@unique([brandId, weekStart])
+  @@map("plans")
+}
+
+/// One post in a plan. type: video, image, slide, text. channel: tiktok, facebook, instagram.
+model PlanItem {
+  id              String   @id @default(uuid()) @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  brandId         String   @map("brand_id") @db.Uuid
+  planId          String   @map("plan_id") @db.Uuid
+  ideaId          String?  @unique @map("idea_id") @db.Uuid
+  type            String
+  channel         String
+  scheduledAt     DateTime @map("scheduled_at") @db.Timestamptz(3)
+  topic           String
+  needsClips      Json     @default("[]") @map("needs_clips")
+  estimateCredits Int      @default(0) @map("estimate_credits")
+  status          String   @default("draft")
+  isDemo          Boolean  @default(false) @map("is_demo")
+  brand           Brand    @relation(fields: [brandId], references: [id])
+  plan            Plan     @relation(fields: [planId], references: [id], onDelete: Cascade)
+  idea            ContentIdea? @relation(fields: [ideaId], references: [id], onDelete: Restrict)
+  content         Content?
+
+  @@index([planId, scheduledAt])
+  @@index([brandId, scheduledAt])
+  @@map("plan_items")
+}
+
+/// What a plan item became (spec 4.4). status: drafting, review, approved, posted.
+model Content {
+  id               String           @id @default(uuid()) @db.Uuid
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  brandId          String           @map("brand_id") @db.Uuid
+  planItemId       String           @unique @map("plan_item_id") @db.Uuid
+  status           String           @default("drafting")
+  revisionCount    Int              @default(0) @map("revision_count")
+  currentVersionId String?          @map("current_version_id") @db.Uuid
+  postedAt         DateTime?        @map("posted_at") @db.Timestamptz(3)
+  postUrl          String?          @map("post_url")
+  caption          String           @default("")
+  script           Json?
+  editSpec         Json?            @map("edit_spec")
+  hashtags         Json             @default("[]")
+  /// Passed output checks (spec 4.5), shown to the brand as plain sentences.
+  checks           Json             @default("[]")
+  isDemo           Boolean          @default(false) @map("is_demo")
+  brand            Brand            @relation(fields: [brandId], references: [id])
+  planItem         PlanItem         @relation(fields: [planItemId], references: [id], onDelete: Cascade)
+  metrics          ContentMetric[]
+  assets           ContentAsset[]
+
+  @@index([brandId, status])
+  @@map("contents")
+}
+
+model MenuItem {
+  id       String @id @default(uuid()) @db.Uuid
+  brandId  String @map("brand_id") @db.Uuid
+  name     String
+  priceVnd Int    @map("price_vnd")
+  brand    Brand  @relation(fields: [brandId], references: [id])
+  ideas    ContentIdea[]
+
+  @@unique([brandId, name])
+  @@map("menu_items")
+}
+
+model ContentIdea {
+  id          String   @id @default(uuid()) @db.Uuid
+  brandId     String   @map("brand_id") @db.Uuid
+  menuItemId  String   @map("menu_item_id") @db.Uuid
+  branchId    String   @map("branch_id") @db.Uuid
+  topic       String
+  keyMessage  String   @map("key_message")
+  personaName String   @map("persona_name")
+  materialKey String   @map("material_key")
+  scheduledAt DateTime @map("scheduled_at") @db.Timestamptz(3)
+  credits     Int
+  brand       Brand    @relation(fields: [brandId], references: [id])
+  menuItem    MenuItem @relation(fields: [menuItemId], references: [id])
+  branch      Branch   @relation(fields: [branchId], references: [id])
+  planItem    PlanItem?
+  jobs        JobRun[]
+
+  @@index([brandId])
+  @@map("content_ideas")
+}
+
+model BrandMaterial {
+  id            String @id @default(uuid()) @db.Uuid
+  brandId       String @map("brand_id") @db.Uuid
+  key           String
+  text          String
+  confirmedById String @map("confirmed_by_id") @db.Uuid
+  brand         Brand  @relation(fields: [brandId], references: [id])
+
+  @@unique([brandId, key])
+  @@map("brand_materials")
+}
+
+enum GenerationJobKind {
+  plan_draft
+  script_write
+  caption_write
+  edit_spec_write
+}
+
+enum GenerationJobState {
+  queued
+  waiting_user
+  needs_review
+  waiting_credit
+  committed
+  cancelled_no_charge
+}
+
+model JobRun {
+  id              String             @id @default(uuid()) @db.Uuid
+  brandId         String             @map("brand_id") @db.Uuid
+  ideaId          String             @map("idea_id") @db.Uuid
+  parentRunId     String?            @map("parent_run_id") @db.Uuid
+  kind            GenerationJobKind
+  state           GenerationJobState @default(queued)
+  promptVersion   String             @map("prompt_version")
+  playbookVersion String             @map("playbook_version")
+  inputTokens     Int                @default(0) @map("input_tokens")
+  outputTokens    Int                @default(0) @map("output_tokens")
+  waitUntil       DateTime?          @map("wait_until") @db.Timestamptz(3)
+  checkResults    Json               @default("[]") @map("check_results")
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  brand           Brand              @relation(fields: [brandId], references: [id])
+  idea            ContentIdea        @relation(fields: [ideaId], references: [id])
+  parent          JobRun?            @relation("GenerationSteps", fields: [parentRunId], references: [id])
+  children        JobRun[]           @relation("GenerationSteps")
+  artifact        GenerationArtifact?
+
+  @@unique([ideaId, kind])
+  @@index([state, waitUntil])
+  @@map("job_runs")
+}
+
+model GenerationArtifact {
+  id              String @id @default(uuid()) @db.Uuid
+  jobRunId        String @unique @map("job_run_id") @db.Uuid
+  schemaVersion   Int    @map("schema_version")
+  contextSnapshot Json   @map("context_snapshot")
+  contextHash     String @map("context_hash")
+  output          Json
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  jobRun          JobRun @relation(fields: [jobRunId], references: [id])
+
+  @@map("generation_artifacts")
+}
+
+/// Numbers for a post at 0, 24, 72 or 168 hours after posting (spec 8.2, metric_snapshot; the base already has a creator table by that name). source: manual.
+model ContentMetric {
+  id              String   @id @default(uuid()) @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  brandId         String   @map("brand_id") @db.Uuid
+  contentId       String   @map("content_id") @db.Uuid
+  checkpointHours Int      @map("checkpoint_hours")
+  views           Int
+  likes           Int      @default(0)
+  comments        Int      @default(0)
+  shares          Int      @default(0)
+  saves           Int      @default(0)
+  source          String   @default("manual")
+  isDemo          Boolean  @default(false) @map("is_demo")
+  brand           Brand    @relation(fields: [brandId], references: [id])
+  content         Content  @relation(fields: [contentId], references: [id], onDelete: Cascade)
+
+  @@unique([contentId, checkpointHours])
+  @@index([brandId])
+  @@map("content_metrics")
+}
+
+/// A correlation drawn from posts with numbers (spec 8.3); expires after LESSON_TTL_DAYS.
+model BrandLesson {
+  id           String   @id @default(uuid()) @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  brandId      String   @map("brand_id") @db.Uuid
+  text         String
+  basedOnPosts Int      @map("based_on_posts")
+  expiresAt    DateTime @map("expires_at") @db.Timestamptz(3)
+  isDemo       Boolean  @default(false) @map("is_demo")
+  brand        Brand    @relation(fields: [brandId], references: [id])
+
+  @@index([brandId, expiresAt])
+  @@map("brand_lessons")
+}
+
+/// A clip or photo the brand sent once and reuses (spec 7, library_item). kind: video, image.
+model LibraryItem {
+  id           String   @id @default(uuid()) @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  brandId      String   @map("brand_id") @db.Uuid
+  kind         String
+  title        String
+  fileId       String   @map("file_id") @db.Uuid
+  posterFileId String?  @map("poster_file_id") @db.Uuid
+  durationSec  Int?     @map("duration_sec")
+  width        Int
+  height       Int
+  labels       Json     @default("[]")
+  status       String   @default("ready")
+  isDemo       Boolean  @default(false) @map("is_demo")
+  brand        Brand    @relation(fields: [brandId], references: [id])
+  file         File     @relation("LibraryFile", fields: [fileId], references: [id])
+  poster       File?    @relation("LibraryPoster", fields: [posterFileId], references: [id])
+
+  @@index([brandId, createdAt])
+  @@map("library_items")
+}
+
+/// A file a content is made of (spec 7, asset). kind: video, image, slide.
+model ContentAsset {
+  id           String   @id @default(uuid()) @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  brandId      String   @map("brand_id") @db.Uuid
+  contentId    String   @map("content_id") @db.Uuid
+  kind         String
+  position     Int      @default(0)
+  fileId       String   @map("file_id") @db.Uuid
+  posterFileId String?  @map("poster_file_id") @db.Uuid
+  durationSec  Int?     @map("duration_sec")
+  width        Int
+  height       Int
+  isDemo       Boolean  @default(false) @map("is_demo")
+  brand        Brand    @relation(fields: [brandId], references: [id])
+  content      Content  @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  file         File     @relation("AssetFile", fields: [fileId], references: [id])
+  poster       File?    @relation("AssetPoster", fields: [posterFileId], references: [id])
+
+  @@index([contentId, position])
+  @@map("content_assets")
+}

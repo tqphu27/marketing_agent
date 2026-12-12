@@ -1,0 +1,48 @@
+{
+  "common": {
+    "retry": "Thử lại",
+    "error": "Có lỗi xảy ra. Vui lòng thử lại.",
+    "loading": "Đang tải",
+    "empty": "Chưa có dữ liệu.",
+    "save": "Lưu thay đổi",
+    "back": "Quay lại",
+    "signOut": "Đăng xuất",
+    "signIn": "Đăng nhập",
+    "simulate": "Giả lập",
+    "light": "Chuyển sang chế độ sáng",
+    "dark": "Chuyển sang chế độ tối"
+  },
+  "nav": {
+    "chat": "Chat",
+    "todos": "Cần bạn làm", "plan": "Kế hoạch", "content": "Nội dung", "library": "Thư viện", "results": "Kết quả", "billing": "Chi phí",
+    "dashboard": "Tổng quan", "campaigns": "Chiến dịch", "reviews": "Cần duyệt", "messages": "Tin nhắn",
+    "reports": "Báo cáo", "brandSettings": "Cài đặt", "jobs": "Việc mới", "tasks": "Việc của tôi",
+    "earnings": "Thu nhập", "profile": "Hồ sơ", "queue": "Hàng chờ", "verify": "Xác minh",
+    "disputes": "Tranh chấp", "payouts": "Chi trả", "users": "Người dùng", "brands": "Thương hiệu", "audit": "Nhật ký",
+    "leads": "Liên hệ tư vấn", "home": "Trang chủ", "brand": "Cho thương hiệu", "creator": "Cho người sáng tạo"
+  },
+  "status": { "conversation_viewed": "Đã xem chat",
+    "draft": "Nháp", "pending_review": "Chờ duyệt", "pending_payment": "Chờ thanh toán",
+    "recruiting": "Đang tuyển", "running": "Đang chạy", "paused": "Tạm dừng", "reconciling": "Chờ đối soát",
+    "completed": "Hoàn tất", "cancelled": "Đã huỷ", "invited": "Được mời", "waitlisted": "Dự bị",
+    "accepted": "Đã nhận", "drafting": "Đang làm", "in_review": "Chờ duyệt", "changes_requested": "Cần sửa",
+    "ready_to_post": "Chờ đăng", "posted": "Đã đăng", "approved": "Đạt", "paid": "Đã trả", "overdue": "Quá hạn",
+    "disputed": "Tranh chấp", "declined": "Đã từ chối", "expired": "Hết hạn mời", "replaced": "Bị thay",
+    "ready": "Chờ chi", "held": "Đang giữ", "void": "Đã bác", "pending": "Chờ xác minh",
+    "rejected": "Từ chối", "open": "Đang mở", "resolved": "Đã xử lý", "refunded": "Đã hoàn tiền",
+    "active": "Hoạt động", "locked": "Đã khoá", "restricted": "Đang hạn chế", "warned": "Đã cảnh báo",
+    "new": "Mới", "contacted": "Đã liên hệ"
+  },
+  "landing": {
+    "tag": "Dành cho ngành ẩm thực và đồ uống",
+    "headline": "Đăng yêu cầu một lần,",
+    "headlineSupport": "phần còn lại nền tảng lo",
+    "description": "Kết nối thương hiệu F&B với người sáng tạo tại Việt Nam. Theo dõi chiến dịch, duyệt nội dung và đối soát tiền công tại một nơi.",
+    "create": "Tạo chiến dịch",
+    "join": "Tôi muốn nhận việc",
+    "how": "Cách hoạt động",
+    "faq": "Câu hỏi thường gặp",
+    "forBrand": "Đưa món ngon đến đúng người",
+    "forCreator": "Nhận công việc phù hợp"
+  }
+}

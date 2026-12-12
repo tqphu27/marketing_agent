@@ -1,0 +1,56 @@
+import { z } from 'zod';
+
+const origin = z.url().refine((value) => {
+  const parsed = new URL(value);
+  return ['http:', 'https:'].includes(parsed.protocol) && parsed.origin === value;
+}, 'Chỉ nhập origin, không có đường dẫn hoặc dấu gạch chéo cuối.');
+
+const databaseUrl = z.url().refine((value) => /^postgres(?:ql)?:\/\//.test(value));
+const flag = z.enum(['true', 'false']).default('false').transform((value) => value === 'true');
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  DATABASE_URL: databaseUrl,
+  TEST_DATABASE_URL: databaseUrl.optional(),
+  API_PORT: z.coerce.number().int().min(1).max(65535),
+  WEB_ORIGIN: origin,
+  API_ORIGIN: origin,
+  SESSION_SECRET: z.string().min(32),
+  DEV_OTP_CODE: z.string().regex(/^\d{6}$/),
+  STORAGE_DRIVER: z.literal('local'),
+  STORAGE_LOCAL_DIR: z.string().min(1),
+  STORAGE_URL_TTL_MINUTES: z.coerce.number().int().positive().default(15),
+  STORAGE_IMAGE_MAX_MB: z.coerce.number().int().positive().default(10),
+  STORAGE_PENDING_TTL_HOURS: z.coerce.number().int().positive().default(24),
+  STORAGE_VIDEO_MAX_MB: z.coerce.number().int().positive().default(200),
+  STORAGE_DOCUMENT_MAX_MB: z.coerce.number().int().positive().default(10),
+  WORKERS_ENABLED: z.enum(['true', 'false']).transform((value) => value === 'true'),
+  PAYOUT_CONFIRM_TTL_MINUTES: z.coerce.number().int().positive().default(10),
+  LEAD_RATE_WINDOW_MINUTES: z.coerce.number().int().positive().default(15),
+  LEAD_RATE_MAX: z.coerce.number().int().positive().default(5),
+  OTP_TTL_MINUTES: z.coerce.number().int().positive().default(5),
+  OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
+  OTP_REQUEST_WINDOW_MINUTES: z.coerce.number().int().positive().default(15),
+  OTP_MAX_REQUESTS: z.coerce.number().int().positive().default(5),
+  SESSION_TTL_DAYS: z.coerce.number().int().positive().default(14),
+  CARD_TTL_HOURS: z.coerce.number().int().positive().default(24),
+  VIDEO_MATERIAL_TTL_HOURS: z.coerce.number().int().positive().default(168),
+  FEATURE_CREATOR_MARKET: flag,
+  FEATURE_MCP: flag,
+  FEATURE_AUTO_PUBLISH: flag,
+  FEATURE_VIDEO_GEN: flag,
+});
+
+export const CONFIG = Symbol('campaign.config');
+export type Config = z.infer<typeof envSchema>;
+
+export function loadConfig(): Config {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Cần thay adapter OTP giả lập trước khi chạy production.');
+  }
+  const result = envSchema.safeParse(process.env);
+  if (!result.success) {
+    const fields = result.error.issues.map((issue) => issue.path.join('.')).join(', ');
+    throw new Error(`Cấu hình môi trường thiếu hoặc không hợp lệ: ${fields}`);
+  }
+  return result.data;
+}

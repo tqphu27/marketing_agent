@@ -1,0 +1,260 @@
+'use client';
+
+import { channelLabels, planWeekSchema, postStatusLabels, postTypeLabels, type PlanItemView } from '@campaign/shared';
+import { useQueries } from '@tanstack/react-query';
+import { ChevronLeft, ChevronRight, ExternalLink, Images, Image as ImageIcon, Type, Video } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { Button, LinkButton, Load, Modal, PageHeader } from '@/components/ui';
+import { api } from '@/lib/api';
+import { useApi } from '@/lib/use-api';
+import { useMinute } from './due';
+import { useBrandId } from './use-brand';
+
+const number = new Intl.NumberFormat('vi-VN');
+const clock = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Ho_Chi_Minh' });
+const weekdays = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+const weekdayNames = ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ Nhật'];
+const planStatus: Record<string, string> = { draft: 'Nháp', review: 'Chờ bạn duyệt', approved: 'Đã duyệt', running: 'Đang chạy', done: 'Đã xong', cancelled: 'Đã huỷ' };
+const statusOrder: PlanItemView['status'][] = ['posted', 'approved', 'review', 'making', 'draft', 'cancelled'];
+const typeIcons = { video: Video, image: ImageIcon, slide: Images, text: Type } as const;
+
+/** Vietnam calendar dates as YYYY-MM-DD strings. */
+const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+const vnDate = (iso: string | Date) => new Date(new Date(iso).getTime() + 7 * 3_600_000).toISOString().slice(0, 10);
+const vnMinutes = (iso: string | Date | number) => { const d = new Date(new Date(iso).getTime() + 7 * 3_600_000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+const dm = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
+const weekLabel = (start: string) => `${dm(start)} – ${dm(addDays(start, 6))}`;
+const mondayOf = (date: string) => addDays(date, -((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7));
+const monthOf = (date: string) => `${date.slice(0, 7)}-01`;
+const addMonths = (date: string, months: number) => {
+  const d = new Date(`${monthOf(date)}T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + months);
+  return d.toISOString().slice(0, 10);
+};
+const monthTitle = (date: string) => `Tháng ${Number(date.slice(5, 7))}/${date.slice(0, 4)}`;
+
+type View = 'week' | 'month';
+const HOUR = 48;
+const EVENT_MIN = 140; // minutes an event block covers on the grid (a post is a moment; the block needs room to read)
+
+function Status({ status }: { status: PlanItemView['status'] }) {
+  return <span className="ai-post-status" data-status={status}>{postStatusLabels[status]}</span>;
+}
+
+function Thumb({ item, className }: { item: PlanItemView; className: string }) {
+  const Icon = typeIcons[item.type];
+  return item.thumbUrl
+    ? <span className={className}><img src={item.thumbUrl} alt="" loading="lazy" />{item.type === 'video' && <i aria-hidden className="cal-play" />}</span>
+    : <span className={className} data-empty aria-hidden><Icon className="size-4" /></span>;
+}
+
+export function PlanScreen() {
+  const brandId = useBrandId();
+  const now = useMinute();
+  const today = vnDate(new Date(now));
+  const [view, setView] = useState<View>('week');
+  const [anchor, setAnchor] = useState(today);
+  const [open, setOpen] = useState<PlanItemView | null>(null);
+  const weekStart = mondayOf(anchor);
+  const base = `/brands/${brandId.data}/plans`;
+
+  const week = useApi(`${base}?week=${weekStart}`, planWeekSchema, Boolean(brandId.data) && view === 'week');
+  const monthWeeks = useMemo(() => {
+    const first = monthOf(anchor);
+    const last = addDays(addMonths(anchor, 1), -1);
+    const weeks: string[] = [];
+    for (let start = mondayOf(first); start <= last; start = addDays(start, 7)) weeks.push(start);
+    return weeks;
+  }, [anchor]);
+  const month = useQueries({
+    queries: monthWeeks.map((start) => ({
+      queryKey: [`${base}?week=${start}`],
+      queryFn: ({ signal }: { signal: AbortSignal }) => api(`${base}?week=${start}`, { schema: planWeekSchema, signal }),
+      enabled: Boolean(brandId.data) && view === 'month',
+    })),
+  });
+
+  const loading = brandId.isLoading || (view === 'week' ? week.isLoading : month.some((query) => query.isLoading));
+  const error = brandId.error ?? (view === 'week' ? week.error : month.find((query) => query.error)?.error);
+  const items = view === 'week'
+    ? week.data?.plan?.items ?? []
+    : month.flatMap((query) => query.data?.plan?.items ?? []).filter((item) => vnDate(item.scheduledAt).slice(0, 7) === anchor.slice(0, 7));
+  const step = (direction: 1 | -1) => setAnchor(view === 'week' ? addDays(anchor, direction * 7) : addMonths(anchor, direction));
+  const atToday = view === 'week' ? weekStart === mondayOf(today) : monthOf(anchor) === monthOf(today);
+  const counts = statusOrder.map((status) => ({ status, count: items.filter((item) => item.status === status).length })).filter((row) => row.count);
+  const credits = items.reduce((sum, item) => sum + item.estimateCredits, 0);
+
+  return <>
+    <PageHeader title="Kế hoạch" compact />
+    <div className="cal-bar">
+      <div className="cal-nav">
+        <Button variant="ghost" className="header-icon" aria-label={view === 'week' ? 'Tuần trước' : 'Tháng trước'} onClick={() => step(-1)}><ChevronLeft className="size-4" aria-hidden /></Button>
+        <Button variant="ghost" className="header-icon" aria-label={view === 'week' ? 'Tuần sau' : 'Tháng sau'} onClick={() => step(1)}><ChevronRight className="size-4" aria-hidden /></Button>
+        <h2 className="cal-title">{monthTitle(view === 'week' ? addDays(weekStart, 3) : anchor)}{view === 'week' && <span>{weekLabel(weekStart)}</span>}</h2>
+        {!atToday && <button type="button" className="cal-today" onClick={() => setAnchor(today)}>Hôm nay</button>}
+      </div>
+      <div className="cal-legend" aria-live="polite">
+        {items.length ? <>
+          {counts.map(({ status, count }) => <span key={status} data-status={status} title={postStatusLabels[status]}><i aria-hidden />{postStatusLabels[status]} <b>{count}</b></span>)}
+          <span className="cal-legend-credit" title={view === 'week' && week.data?.plan ? `Kế hoạch: ${planStatus[week.data.plan.status] ?? week.data.plan.status}` : undefined}>{number.format(credits)} credit</span>
+        </> : !loading && <span className="cal-legend-empty">Chưa có bài{weekStart >= mondayOf(today) && <> · <Link className="inline-link" href="/brand">lập kế hoạch trong chat</Link></>}</span>}
+      </div>
+      <div className="cal-seg" role="group" aria-label="Kiểu xem">
+        {(['week', 'month'] as const).map((id) => <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{id === 'week' ? 'Tuần' : 'Tháng'}</button>)}
+      </div>
+    </div>
+    <Load loading={loading} error={error} retry={() => void (view === 'week' ? week.refetch() : month.forEach((query) => void query.refetch()))}>
+      {view === 'week'
+        ? <>
+          <WeekGrid start={weekStart} items={items} today={today} now={now} onOpen={setOpen} />
+          <Agenda start={weekStart} items={items} today={today} onOpen={setOpen} />
+        </>
+        : <MonthGrid anchor={anchor} weeks={monthWeeks} items={items} today={today} onOpen={setOpen}
+          onDay={(date) => { setAnchor(date); setView('week'); }} />}
+    </Load>
+    <Modal open={Boolean(open)} setOpen={(value) => { if (!value) setOpen(null); }} title={open?.topic ?? ''}>
+      {open && <PostDetail item={open} />}
+    </Modal>
+  </>;
+}
+
+/** Google-calendar style week: hour gutter, seven day columns, posts placed at their time, a line at the current time. */
+function WeekGrid({ start, items, today, now, onOpen }: { start: string; items: PlanItemView[]; today: string; now: number; onOpen: (item: PlanItemView) => void }) {
+  const days = Array.from({ length: 7 }, (_, index) => addDays(start, index));
+  const minutes = items.map((item) => vnMinutes(item.scheduledAt));
+  const first = Math.min(6, ...minutes.map((value) => Math.floor(value / 60)));
+  const last = Math.max(22, ...minutes.map((value) => Math.ceil((value + EVENT_MIN) / 60)));
+  const hours = Array.from({ length: last - first }, (_, index) => first + index);
+  const nowMinutes = vnMinutes(now);
+  const nowTop = ((nowMinutes - first * 60) / 60) * HOUR;
+  return <div className="cal-week" style={{ '--hour': `${HOUR}px` } as React.CSSProperties}>
+    <div className="cal-week-head" role="row">
+      <span className="cal-gutter-head" aria-hidden>GMT+7</span>
+      {days.map((date, index) => {
+        return <div key={date} className="cal-day-head" role="columnheader" data-today={date === today ? '' : undefined} data-past={date < today ? '' : undefined}>
+          <span>{weekdays[index]}</span>
+          <strong aria-label={`${weekdayNames[index]} ${dm(date)}`}>{Number(date.slice(8))}</strong>
+        </div>;
+      })}
+    </div>
+    <div className="cal-week-body">
+      <div className="cal-gutter" aria-hidden style={{ height: hours.length * HOUR }}>
+        {hours.map((hour) => <span key={hour} style={{ top: (hour - first) * HOUR }}>{String(hour).padStart(2, '0')}:00</span>)}
+      </div>
+      {days.map((date, index) => {
+        const dayItems = items.filter((item) => vnDate(item.scheduledAt) === date).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
+        const lanes = layoutLanes(dayItems);
+        return <div key={date} className="cal-col" role="gridcell" aria-label={`${weekdayNames[index]} ${dm(date)}: ${dayItems.length ? `${dayItems.length} bài` : 'không có bài'}`}
+          data-today={date === today ? '' : undefined} data-past={date < today ? '' : undefined} style={{ height: hours.length * HOUR }}>
+          {dayItems.map((item) => {
+            const top = ((vnMinutes(item.scheduledAt) - first * 60) / 60) * HOUR;
+            const { lane, of } = lanes.get(item.id)!;
+            return <button key={item.id} type="button" className="cal-event" data-status={item.status} onClick={() => onOpen(item)}
+              style={{ top: top + 1, height: (EVENT_MIN / 60) * HOUR - 4, left: `calc(${(lane / of) * 100}% + 3px)`, width: `calc(${100 / of}% - 6px)` }}>
+              <Thumb item={item} className="cal-event-thumb" />
+              <span className="cal-event-text">
+                <span className="cal-event-time">{clock.format(new Date(item.scheduledAt))} · {channelLabels[item.channel]}</span>
+                <strong>{item.topic}</strong>
+                <Status status={item.status} />
+              </span>
+            </button>;
+          })}
+          {date === today && nowTop >= 0 && nowTop <= hours.length * HOUR && <span className="cal-now" style={{ top: nowTop }} aria-label={`Bây giờ ${clock.format(new Date(now))}`} />}
+        </div>;
+      })}
+    </div>
+  </div>;
+}
+
+/** Side-by-side lanes for posts whose blocks would overlap. */
+function layoutLanes(items: PlanItemView[]) {
+  const result = new Map<string, { lane: number; of: number }>();
+  let cluster: { id: string; lane: number }[] = [];
+  let clusterEnd = -1;
+  let laneEnds: number[] = [];
+  const flush = () => { const of = Math.max(1, laneEnds.length); cluster.forEach(({ id, lane }) => result.set(id, { lane, of })); cluster = []; laneEnds = []; };
+  for (const item of items) {
+    const start = vnMinutes(item.scheduledAt);
+    if (start >= clusterEnd) flush();
+    let lane = laneEnds.findIndex((end) => end <= start);
+    if (lane === -1) { lane = laneEnds.length; laneEnds.push(0); }
+    laneEnds[lane] = start + EVENT_MIN;
+    clusterEnd = Math.max(clusterEnd, start + EVENT_MIN);
+    cluster.push({ id: item.id, lane });
+  }
+  flush();
+  return result;
+}
+
+/** Phones: the same week as a day-by-day list. */
+function Agenda({ start, items, today, onOpen }: { start: string; items: PlanItemView[]; today: string; onOpen: (item: PlanItemView) => void }) {
+  return <ol className="cal-agenda">
+    {Array.from({ length: 7 }, (_, index) => addDays(start, index)).map((date, index) => {
+      const dayItems = items.filter((item) => vnDate(item.scheduledAt) === date).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
+      return <li key={date} data-today={date === today ? '' : undefined} data-empty={dayItems.length ? undefined : ''}>
+        <div className="cal-agenda-date"><span>{weekdays[index]}</span><strong>{Number(date.slice(8))}</strong></div>
+        {dayItems.length ? <ul>{dayItems.map((item) => <li key={item.id}>
+          <button type="button" className="cal-agenda-item" data-status={item.status} onClick={() => onOpen(item)}>
+            <Thumb item={item} className="cal-agenda-thumb" />
+            <span className="cal-event-text">
+              <span className="cal-event-time">{clock.format(new Date(item.scheduledAt))} · {postTypeLabels[item.type]} · {channelLabels[item.channel]}</span>
+              <strong>{item.topic}</strong>
+              <Status status={item.status} />
+            </span>
+          </button>
+        </li>)}</ul> : <p className="cal-agenda-none">Không có bài</p>}
+      </li>;
+    })}
+  </ol>;
+}
+
+function MonthGrid({ anchor, weeks, items, today, onOpen, onDay }: {
+  anchor: string; weeks: string[]; items: PlanItemView[]; today: string; onOpen: (item: PlanItemView) => void; onDay: (date: string) => void;
+}) {
+  const month = anchor.slice(0, 7);
+  return <div className="cal-month">
+    <div className="cal-month-head" aria-hidden>{weekdays.map((day) => <span key={day}>{day}</span>)}</div>
+    {weeks.map((start) => <div key={start} className="cal-month-row">
+      {Array.from({ length: 7 }, (_, index) => addDays(start, index)).map((date, index) => {
+        const dayItems = items.filter((item) => vnDate(item.scheduledAt) === date).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
+        const outside = date.slice(0, 7) !== month;
+        return <div key={date} className="cal-month-cell" data-today={date === today ? '' : undefined} data-outside={outside ? '' : undefined} data-past={date < today ? '' : undefined}>
+          <button type="button" className="cal-month-date" aria-label={`Xem tuần có ${weekdayNames[index]} ${dm(date)}`} onClick={() => onDay(date)}>{Number(date.slice(8))}</button>
+          {!outside && <>
+            <ul>{dayItems.slice(0, 3).map((item) => <li key={item.id}>
+              <button type="button" className="cal-pill" data-status={item.status} onClick={() => onOpen(item)} title={`${clock.format(new Date(item.scheduledAt))} ${item.topic} · ${postStatusLabels[item.status]}`}>
+                <i aria-hidden />
+                <span className="cal-pill-time">{clock.format(new Date(item.scheduledAt))}</span>
+                <span className="cal-pill-topic">{item.topic}</span>
+              </button>
+            </li>)}</ul>
+            {dayItems.length > 3 && <button type="button" className="cal-more" onClick={() => onDay(date)}>+{dayItems.length - 3} bài nữa</button>}
+            {dayItems.length > 0 && <span className="cal-dots" aria-hidden>{dayItems.slice(0, 4).map((item) => <i key={item.id} data-status={item.status} />)}</span>}
+          </>}
+        </div>;
+      })}
+    </div>)}
+  </div>;
+}
+
+function PostDetail({ item }: { item: PlanItemView }) {
+  const date = vnDate(item.scheduledAt);
+  const index = (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
+  return <div className="cal-detail">
+    <Thumb item={item} className="cal-detail-thumb" />
+    <div className="cal-detail-body">
+      <Status status={item.status} />
+      <dl className="ai-facts">
+        <dt>Giờ đăng</dt><dd>{weekdayNames[index]}, {dm(date)} lúc {clock.format(new Date(item.scheduledAt))}</dd>
+        <dt>Kênh</dt><dd>{channelLabels[item.channel]}</dd>
+        <dt>Loại bài</dt><dd>{postTypeLabels[item.type]}</dd>
+        <dt>Credit dự kiến</dt><dd>{number.format(item.estimateCredits)}</dd>
+      </dl>
+      <div className="cal-detail-actions">
+        {item.postUrl && <a className="ui-button ui-secondary" href={item.postUrl} target="_blank" rel="noreferrer">Xem bài đã đăng<ExternalLink className="size-3.5" aria-hidden /></a>}
+        <LinkButton href="/brand/content" variant="ghost">Xem trong Nội dung</LinkButton>
+      </div>
+    </div>
+  </div>;
+}

@@ -1,0 +1,37 @@
+{
+  "name": "@campaign/api",
+  "private": true,
+  "scripts": {
+    "dev": "dotenv -e ../../.env -- nest start --watch",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "db:generate": "prisma generate",
+    "db:migrate": "dotenv -e ../../.env -- prisma migrate deploy",
+    "db:seed": "dotenv -e ../../.env -- tsx prisma/seed.ts",
+    "db:seed:p0": "dotenv -e ../../.env -- tsx prisma/seed-video-demo.ts",
+    "test": "dotenv -e ../../.env -- jest --runInBand",
+    "db:migrate:test": "dotenv -e ../../.env -- node prisma/on-test-db.cjs migrate",
+    "db:seed:test": "dotenv -e ../../.env -- node prisma/on-test-db.cjs seed"
+  },
+  "dependencies": {
+    "@campaign/shared": "0.0.0",
+    "@nestjs/common": "^11.1.0",
+    "@nestjs/core": "^11.1.0",
+    "@nestjs/platform-express": "^11.1.0",
+    "@prisma/client": "6.19.0",
+    "cookie": "^1.0.2",
+    "pg-boss": "10.3.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^11.0.0",
+    "@nestjs/testing": "^11.1.0",
+    "@types/express": "^5.0.5",
+    "jest": "^30.2.0",
+    "prisma": "6.19.0",
+    "supertest": "^7.1.4",
+    "tsx": "^4.20.6"
+  }
+}

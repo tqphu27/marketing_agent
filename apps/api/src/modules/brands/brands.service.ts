@@ -1,0 +1,175 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { Prisma, type Brand } from '@prisma/client';
+import {
+  brandMemberSchema, brandResponseSchema, branchResponseSchema, verificationItemSchema, type BrandInput, type BranchInput,
+} from '@campaign/shared';
+import { conflict, notFound, ruleViolation } from '../../core/domain-error';
+import { ApiError } from '../../core/http';
+import { IDENTITY_PROVIDER, type IdentityProvider } from '../../integrations/identity';
+import { AuditService } from '../audit/audit.service';
+import { FilesService } from '../files/files.service';
+import { SettingsService } from '../settings/settings.service';
+import { UsersService } from '../users/users.module';
+import { BrandsRepository } from './brands.repository';
+
+@Injectable()
+export class BrandsService {
+  constructor(
+    private readonly repository: BrandsRepository,
+    private readonly settings: SettingsService,
+    private readonly files: FilesService,
+    private readonly users: UsersService,
+    private readonly audit: AuditService,
+    @Inject(IDENTITY_PROVIDER) private readonly identity: IdentityProvider,
+  ) {}
+
+  async requireMembership(userId: string, tx?: Prisma.TransactionClient) {
+    const [membership] = await this.repository.memberships(userId, tx);
+    if (!membership) throw new ApiError(403, 'NO_BRAND_MEMBERSHIP', 'Tài khoản chưa thuộc thương hiệu nào.');
+    return membership;
+  }
+
+  async requireBranch(id: string, brandId: string, tx?: Prisma.TransactionClient) {
+    const branch = await this.repository.branch(id, brandId, tx);
+    if (!branch) throw notFound('Không tìm thấy chi nhánh.');
+    return branch;
+  }
+
+  async createForOwner(tx: Prisma.TransactionClient, userId: string, name: string) {
+    const { meta } = await this.settings.get(tx);
+    return this.repository.createForOwner(tx, userId, name, meta.industries[0].id);
+  }
+
+  async get(userId: string) {
+    const { brand } = await this.requireMembership(userId);
+    return brandResponseSchema.parse(brand);
+  }
+
+  async update(userId: string, input: BrandInput) {
+    return this.repository.transaction(async (tx) => {
+      const { brand } = await this.requireMembership(userId, tx);
+      const { meta } = await this.settings.get(tx);
+      if (!meta.industries.some((industry) => industry.id === input.industry)) {
+        throw ruleViolation('UNKNOWN_INDUSTRY', 'Chọn lại ngành hoạt động.');
+      }
+      const { version, ...fields } = input;
+      if (!await this.repository.update(tx, brand.id, version, fields)) throw conflict();
+      return brandResponseSchema.parse(await this.repository.profile(brand.id, tx));
+    });
+  }
+
+  async branches(userId: string) {
+    const { brandId } = await this.requireMembership(userId);
+    return (await this.repository.branches(brandId)).map((branch) => branchResponseSchema.parse(branch));
+  }
+
+  async saveBranch(userId: string, input: BranchInput, id?: string) {
+    const { brandId } = await this.requireMembership(userId);
+    const { meta } = await this.settings.get();
+    if (!meta.areas.some((area) => area.id === input.areaCode)) throw ruleViolation('UNKNOWN_AREA', 'Chọn lại khu vực.');
+    try {
+      const branch = id ? await this.repository.editBranch(id, brandId, input) : await this.repository.addBranch(brandId, input);
+      return branchResponseSchema.parse(branch);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') throw notFound();
+      throw error;
+    }
+  }
+
+  async deleteBranch(userId: string, id: string) {
+    const { brandId } = await this.requireMembership(userId);
+    try {
+      const result = await this.repository.removeBranch(id, brandId);
+      if (!result.count) throw notFound('Không tìm thấy chi nhánh.');
+      return { success: true as const };
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+        throw conflict('Chi nhánh đang được dùng trong một chiến dịch.');
+      }
+      throw error;
+    }
+  }
+
+  async memberIds(brandId: string, tx?: Prisma.TransactionClient) {
+    return (await this.repository.memberIds(brandId, tx)).map(({ userId }) => userId);
+  }
+
+  async members(userId: string) {
+    const { brandId } = await this.requireOwner(userId);
+    return (await this.repository.members(brandId)).map((row) => brandMemberSchema.parse({ ...row.user, id: row.id, role: row.role }));
+  }
+
+  async addMember(actorId: string, email: string) {
+    return this.repository.transaction(async (tx) => {
+      const { brandId } = await this.requireOwner(actorId, tx);
+      await this.repository.lockMemberEmail(tx, email);
+      const found = await this.users.findByIdentifier(email, tx);
+      if (found && (found.role !== 'brand_member' || found.status === 'locked' || (await this.repository.memberships(found.id, tx)).length > 0)) {
+        throw conflict('Email này đã được sử dụng.');
+      }
+      const user = found ?? await this.users.create({ email, role: 'brand_member', name: email.slice(0, 180) }, tx);
+      const row = await this.repository.addMember(tx, brandId, user.id);
+      return brandMemberSchema.parse({ ...user, id: row.id, role: row.role });
+    });
+  }
+
+  async removeMember(actorId: string, id: string) {
+    const { brandId } = await this.requireOwner(actorId);
+    const result = await this.repository.removeMember(brandId, id);
+    if (!result.count) throw notFound('Không tìm thấy thành viên.');
+    return { success: true as const };
+  }
+
+  async submitVerification(userId: string, input: { version: number; fileIds: string[] }) {
+    return this.repository.transaction(async (tx) => {
+      const { brand } = await this.requireMembership(userId, tx);
+      if (!brand.legalName || !brand.taxCode) {
+        throw ruleViolation('INCOMPLETE_PROFILE', 'Thêm tên pháp lý và mã số thuế trước khi gửi xác minh.');
+      }
+      const files = [...new Set(input.fileIds)];
+      for (const id of files) await this.files.requireOwnedReady(id, userId, 'brand_verification', tx);
+      const result = await this.identity.submit({ type: 'brand', id: brand.id });
+      return this.change(tx, brand, input.version, result.status, userId, undefined, files);
+    });
+  }
+
+  async pending() {
+    return (await this.repository.pending()).map((row) => this.verification(row));
+  }
+
+  async evidence(brandId: string, fileId: string) {
+    const brand = await this.repository.profile(brandId);
+    if (!brand?.verificationFileIds.includes(fileId)) throw notFound();
+    return this.files.getLinkedUrl(fileId, 'brand_verification');
+  }
+
+  async decide(id: string, version: number, to: 'approved' | 'rejected', actorId: string, reason?: string) {
+    return this.repository.transaction(async (tx) => {
+      const row = await this.repository.profile(id, tx);
+      if (!row) throw notFound();
+      return this.change(tx, row, version, to, actorId, reason);
+    });
+  }
+
+  private async requireOwner(userId: string, tx?: Prisma.TransactionClient) {
+    const membership = await this.requireMembership(userId, tx);
+    if (membership.role !== 'brand_owner') throw new ApiError(403, 'FORBIDDEN', 'Chỉ chủ thương hiệu quản lý được thành viên.');
+    return membership;
+  }
+
+  private async change(
+    tx: Prisma.TransactionClient, row: Brand, version: number, to: 'pending' | 'approved' | 'rejected',
+    actorId: string, reason?: string, files?: string[],
+  ) {
+    const allowed = to === 'pending' ? ['draft', 'rejected'].includes(row.verificationStatus) : row.verificationStatus === 'pending';
+    if (!allowed || !await this.repository.update(tx, row.id, version, { verificationStatus: to, verificationFileIds: files })) {
+      throw conflict();
+    }
+    await this.audit.record(tx, { entity: 'brand_verification', entityId: row.id, from: row.verificationStatus, to, actorId, reason });
+    return this.verification({ ...row, verificationStatus: to, version: version + 1, verificationFileIds: files ?? row.verificationFileIds });
+  }
+
+  private verification(row: Brand) {
+    return verificationItemSchema.parse({ ...row, type: 'brand', simulated: true, fileIds: row.verificationFileIds });
+  }
+}

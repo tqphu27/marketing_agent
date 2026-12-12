@@ -1,0 +1,156 @@
+'use client';
+
+import {
+  channelLabels, contentListSchema, libraryListSchema, postTypeLabels,
+  type ContentView, type LibraryItemView, type MediaView,
+} from '@campaign/shared';
+import { ChevronLeft, ChevronRight, Clapperboard, ExternalLink, Image as ImageIcon, Layers, Play } from 'lucide-react';
+import Link from 'next/link';
+import { useState } from 'react';
+import { Button, Empty, LinkButton, Load, Modal, PageHeader, TabStrip } from '@/components/ui';
+import { useApi } from '@/lib/use-api';
+import { useBrandId } from './use-brand';
+
+const number = new Intl.NumberFormat('vi-VN');
+const parts = new Intl.DateTimeFormat('vi-VN', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Ho_Chi_Minh' });
+/** "T7 12/12 · 06:30" */
+const dayTime = { format: (date: Date) => {
+  const part = (type: string) => parts.formatToParts(date).find((item) => item.type === type)?.value ?? '';
+  return `${part('weekday')} ${part('day')}/${part('month')} · ${part('hour')}:${part('minute')}`;
+} };
+const day = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
+export const duration = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+const openChat = <LinkButton href="/brand" variant="primary">Mở chat</LinkButton>;
+
+/** Poster or photo with a play mark and the length for videos, the page count for slides. */
+export function MediaThumb({ media, label, onOpen, size = 'md' }: { media: MediaView[]; label: string; onOpen?: () => void; size?: 'sm' | 'md' }) {
+  const first = media[0];
+  const src = first ? first.posterUrl ?? (first.kind === 'video' ? null : first.url) : null;
+  const inner = <>
+    {src ? <img src={src} alt="" loading="lazy" decoding="async" /> : <span className="ai-thumb-empty" aria-hidden><Clapperboard className="size-5" /></span>}
+    {first?.kind === 'video' && <span className="ai-thumb-play" aria-hidden><Play className="size-4" fill="currentColor" /></span>}
+    {first?.kind === 'video' && first.durationSec !== null && size === 'md' && <span className="ai-thumb-badge">{duration(first.durationSec)}</span>}
+    {first?.kind === 'slide' && media.length > 1 && <span className="ai-thumb-badge"><Layers className="size-3" aria-hidden />{media.length}</span>}
+  </>;
+  if (!onOpen || !first) return <span className="ai-thumb" data-size={size} aria-hidden={!first || undefined}>{inner}</span>;
+  return <button type="button" className="ai-thumb" data-size={size} onClick={onOpen} aria-label={`${first.kind === 'video' ? 'Xem video' : 'Xem ảnh'}: ${label}`}>{inner}</button>;
+}
+
+/** Plays a video or pages through photos and slides. */
+export function MediaViewer({ media, title, autoPlay = false }: { media: MediaView[]; title: string; autoPlay?: boolean }) {
+  const [index, setIndex] = useState(0);
+  const [playing, setPlaying] = useState(autoPlay);
+  const current = media[index];
+  if (!current) return null;
+  return <div className="ai-viewer">
+    {current.kind === 'video' && !playing
+      ? <button type="button" className="ai-viewer-poster" onClick={() => setPlaying(true)} aria-label={`Phát video: ${title}`}>
+        {current.posterUrl && <img src={current.posterUrl} alt="" />}
+        <span className="ai-thumb-play" aria-hidden><Play className="size-5" fill="currentColor" /></span>
+        {current.durationSec !== null && <span className="ai-thumb-badge">{duration(current.durationSec)}</span>}
+      </button>
+      : current.kind === 'video'
+      ? <video key={current.url} src={current.url} poster={current.posterUrl ?? undefined} controls autoPlay playsInline preload="metadata" aria-label={title} />
+      : <img src={current.url} alt={`${title}${media.length > 1 ? `, trang ${index + 1}` : ''}`} />}
+    {media.length > 1 && <div className="ai-viewer-pager">
+      <Button variant="secondary" aria-label="Trang trước" disabled={index === 0} onClick={() => setIndex(index - 1)}><ChevronLeft className="size-4" aria-hidden /></Button>
+      <span>{index + 1}/{media.length}</span>
+      <Button variant="secondary" aria-label="Trang sau" disabled={index === media.length - 1} onClick={() => setIndex(index + 1)}><ChevronRight className="size-4" aria-hidden /></Button>
+    </div>}
+  </div>;
+}
+
+const statusLabels: Record<ContentView['status'], string> = { making: 'Đang làm', review: 'Chờ duyệt', approved: 'Đã duyệt', posted: 'Đã đăng' };
+type Filter = 'all' | ContentView['status'];
+const cardAction: Record<ContentView['status'], string> = { making: 'Gửi clip', review: 'Duyệt', approved: 'Đăng', posted: 'Nhập số' };
+
+export function ContentScreen() {
+  const brandId = useBrandId();
+  const [filter, setFilter] = useState<Filter>('all');
+  const [open, setOpen] = useState<ContentView | null>(null);
+  const list = useApi(`/brands/${brandId.data}/contents${filter === 'all' ? '' : `?status=${filter}`}`, contentListSchema, Boolean(brandId.data));
+  const counts = list.data?.counts;
+  return <>
+    <PageHeader title="Nội dung" compact />
+    <TabStrip label="Lọc theo trạng thái" value={filter} onChange={setFilter} items={[
+      { id: 'all', label: 'Tất cả', count: counts?.all }, { id: 'review', label: 'Chờ duyệt', count: counts?.review },
+      { id: 'approved', label: 'Đã duyệt', count: counts?.approved }, { id: 'posted', label: 'Đã đăng', count: counts?.posted },
+      { id: 'making', label: 'Đang làm', count: counts?.making },
+    ]} />
+    <Load loading={brandId.isLoading || list.isLoading} error={brandId.error ?? list.error} retry={() => void list.refetch()}>
+      {list.data && (list.data.data.length ? <ul className="ai-media-grid">{list.data.data.map((item) => <li key={item.id} className="ai-media-card">
+        <MediaThumb media={item.media} label={item.topic} onOpen={() => setOpen(item)} />
+        <span className="ai-post-status ai-media-status" data-status={item.status}>{statusLabels[item.status]}</span>
+        <div className="ai-media-meta">
+          <strong>{item.topic}</strong>
+          <span>{postTypeLabels[item.type]} · {channelLabels[item.channel]}</span>
+          <span className="ai-media-foot">
+            {item.status === 'posted' && item.views !== null
+              ? <span><strong>{number.format(item.views)}</strong> lượt xem</span>
+              : <span>{dayTime.format(new Date(item.postedAt ?? item.scheduledAt))}</span>}
+            {item.script && <button type="button" className="inline-link" onClick={() => setOpen(item)}>Xem nội dung</button>}
+            {item.cardId && <Link className="inline-link" href={`/brand?card=${item.cardId}`}>{cardAction[item.status]}</Link>}
+          </span>
+        </div>
+      </li>)}</ul> : <Empty text="Chưa có nội dung nào ở mục này." action={openChat} />)}
+    </Load>
+    <Modal open={open !== null} setOpen={(value) => { if (!value) setOpen(null); }} title={open?.topic ?? ''}
+      description={open ? `${postTypeLabels[open.type]} · ${channelLabels[open.channel]} · ${statusLabels[open.status]}` : undefined}>
+      {open && <ContentDetail item={open} />}
+    </Modal>
+  </>;
+}
+
+function ContentDetail({ item }: { item: ContentView }) {
+  return <div className="ai-detail">
+    {item.media.length > 0
+      ? <MediaViewer media={item.media} title={item.topic} autoPlay />
+      : !item.script && <p className="ai-muted">Bài này đang được làm, chưa có file để xem.</p>}
+    <div className="ai-detail-side">
+      {item.status === 'posted' && item.views !== null && <dl className="ai-detail-stats">
+        <div><dt>Lượt xem</dt><dd>{number.format(item.views)}</dd></div>
+        <div><dt>Tương tác</dt><dd>{number.format(item.engagement ?? 0)}</dd></div>
+      </dl>}
+      <p className="ai-muted">{item.postedAt ? `Đăng lúc ${dayTime.format(new Date(item.postedAt))}` : `Giờ đăng dự kiến ${dayTime.format(new Date(item.scheduledAt))}`}</p>
+      {item.script && <section><h3>Kịch bản</h3><ol>{item.script.beats.map((beat) => <li key={beat.section}><strong>{beat.seconds} giây.</strong> {beat.line}</li>)}</ol></section>}
+      {item.caption && <section><h3>Caption</h3><p className="ai-caption">{item.caption}</p><p className="ai-muted">{item.hashtags.join(' ')}</p></section>}
+      {item.editSpec && <section><h3>Brief quay và dựng</h3><ol>{item.editSpec.shots.map((shot) => <li key={shot.description}><strong>{shot.seconds} giây.</strong> {shot.description} <span className="ai-muted">Chữ trên màn hình «{shot.onScreen}»</span></li>)}</ol></section>}
+      {item.checks.length > 0 && <section><h3>Đã kiểm tra</h3><ul className="ai-checks">{item.checks.map((check) => <li key={check}>{check}</li>)}</ul></section>}
+      {item.revisionCount > 0 && <p className="ai-muted">Đã sửa {item.revisionCount} lần.</p>}
+      <div className="ai-detail-actions">
+        {item.cardId && <LinkButton href={`/brand?card=${item.cardId}`} variant="primary">Mở trong chat</LinkButton>}
+        {item.postUrl && <a className="inline-link" href={item.postUrl} target="_blank" rel="noreferrer">Xem bài đã đăng<ExternalLink className="size-3" aria-hidden /></a>}
+      </div>
+    </div>
+  </div>;
+}
+
+type Kind = 'all' | 'video' | 'image';
+
+export function LibraryScreen() {
+  const brandId = useBrandId();
+  const [kind, setKind] = useState<Kind>('all');
+  const [open, setOpen] = useState<LibraryItemView | null>(null);
+  const list = useApi(`/brands/${brandId.data}/library${kind === 'all' ? '' : `?kind=${kind}`}`, libraryListSchema, Boolean(brandId.data));
+  const counts = list.data?.counts;
+  return <>
+    <PageHeader title="Thư viện" compact />
+    <TabStrip label="Lọc theo loại" value={kind} onChange={setKind} items={[
+      { id: 'all', label: 'Tất cả', count: counts?.all }, { id: 'video', label: 'Clip', count: counts?.video }, { id: 'image', label: 'Ảnh', count: counts?.image },
+    ]} />
+    <Load loading={brandId.isLoading || list.isLoading} error={brandId.error ?? list.error} retry={() => void list.refetch()}>
+      {list.data && (list.data.data.length ? <ul className="ai-media-grid" data-dense>{list.data.data.map((item) => <li key={item.id} className="ai-media-card">
+        <MediaThumb media={[item.media]} label={item.title} onOpen={() => setOpen(item)} />
+        <div className="ai-media-meta">
+          <strong><span className="ai-kind-icon" aria-hidden>{item.media.kind === 'video' ? <Clapperboard className="size-3.5" /> : <ImageIcon className="size-3.5" />}</span>{item.title}</strong>
+          <span>{day.format(new Date(item.createdAt))} · {item.media.width}×{item.media.height}</span>
+          {item.labels.length > 0 && <ul className="ai-labels" aria-label="Nhãn">{item.labels.map((label) => <li key={label}>{label}</li>)}</ul>}
+        </div>
+      </li>)}</ul> : <Empty text="Chưa có clip hay ảnh nào. Khi bạn gửi file trong chat, chúng sẽ được lưu ở đây." action={openChat} />)}
+    </Load>
+    <Modal open={open !== null} setOpen={(value) => { if (!value) setOpen(null); }} title={open?.title ?? ''}
+      description={open ? `${open.media.kind === 'video' ? `Clip ${duration(open.media.durationSec ?? 0)}` : 'Ảnh'} · ${open.labels.join(', ')}` : undefined}>
+      {open && <MediaViewer media={[open.media]} title={open.title} autoPlay />}
+    </Modal>
+  </>;
+}

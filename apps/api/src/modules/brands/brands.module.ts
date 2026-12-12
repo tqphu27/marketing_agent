@@ -1,0 +1,17 @@
+import { Module } from '@nestjs/common';
+import { IDENTITY_PROVIDER, ManualIdentityProvider } from '../../integrations/identity';
+import { AuditModule } from '../audit/audit.module';
+import { FilesModule } from '../files/files.module';
+import { SettingsModule } from '../settings/settings.module';
+import { UsersModule } from '../users/users.module';
+import { BrandsController } from './brands.controller';
+import { BrandsRepository } from './brands.repository';
+import { BrandsService } from './brands.service';
+
+@Module({
+  imports: [AuditModule, FilesModule, SettingsModule, UsersModule],
+  controllers: [BrandsController],
+  providers: [BrandsRepository, BrandsService, { provide: IDENTITY_PROVIDER, useClass: ManualIdentityProvider }],
+  exports: [BrandsService],
+})
+export class BrandsModule {}

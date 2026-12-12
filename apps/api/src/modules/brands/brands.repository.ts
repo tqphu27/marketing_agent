@@ -1,0 +1,86 @@
+import { Injectable } from '@nestjs/common';
+import { type Prisma } from '@prisma/client';
+import { Database } from '../../core/database';
+
+@Injectable()
+export class BrandsRepository {
+  constructor(private readonly database: Database) {}
+
+  transaction<T>(run: (tx: Prisma.TransactionClient) => Promise<T>) {
+    return this.database.$transaction(run);
+  }
+
+  async lockMemberEmail(tx: Prisma.TransactionClient, email: string) {
+    await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${email}, 19707))`;
+  }
+
+  profile(id: string, tx: Prisma.TransactionClient = this.database) {
+    return tx.brand.findUnique({ where: { id } });
+  }
+
+  pending() {
+    return this.database.brand.findMany({
+      where: { verificationStatus: 'pending' },
+      orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }],
+      take: 100,
+    });
+  }
+
+  async update(tx: Prisma.TransactionClient, id: string, version: number, data: Prisma.BrandUncheckedUpdateManyInput) {
+    const updated = await tx.brand.updateMany({
+      where: { id, version }, data: { ...data, version: { increment: 1 } },
+    });
+    return updated.count === 1;
+  }
+
+  branches(brandId: string) {
+    return this.database.branch.findMany({ where: { brandId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+  }
+
+  addBranch(brandId: string, data: Omit<Prisma.BranchUncheckedCreateInput, 'brandId'>) {
+    return this.database.branch.create({ data: { brandId, ...data } });
+  }
+
+  editBranch(id: string, brandId: string, data: Prisma.BranchUncheckedUpdateInput) {
+    return this.database.branch.update({ where: { id, brandId }, data });
+  }
+
+  removeBranch(id: string, brandId: string) {
+    return this.database.branch.deleteMany({ where: { id, brandId } });
+  }
+
+  memberIds(brandId: string, tx: Prisma.TransactionClient = this.database) {
+    return tx.brandMember.findMany({ where: { brandId }, select: { userId: true } });
+  }
+
+  members(brandId: string) {
+    return this.database.brandMember.findMany({
+      where: { brandId }, include: { user: { select: { name: true, email: true } } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  addMember(tx: Prisma.TransactionClient, brandId: string, userId: string) {
+    return tx.brandMember.create({ data: { brandId, userId, role: 'brand_member' } });
+  }
+
+  removeMember(brandId: string, id: string) {
+    return this.database.brandMember.deleteMany({ where: { brandId, id, role: 'brand_member' } });
+  }
+
+  memberships(userId: string, tx: Prisma.TransactionClient = this.database) {
+    return tx.brandMember.findMany({
+      where: { userId },
+      include: { brand: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  branch(id: string, brandId: string, tx: Prisma.TransactionClient = this.database) {
+    return tx.branch.findUnique({ where: { id, brandId } });
+  }
+
+  createForOwner(tx: Prisma.TransactionClient, userId: string, name: string, industry: string) {
+    return tx.brand.create({ data: { name, industry, members: { create: { userId, role: 'brand_owner' } } } });
+  }
+}

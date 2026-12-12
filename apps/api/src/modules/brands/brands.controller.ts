@@ -1,0 +1,72 @@
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Req } from '@nestjs/common';
+import { addBrandMemberSchema, brandInputSchema, brandVerificationRequestSchema, branchInputSchema, type BrandInput, type BranchInput } from '@campaign/shared';
+import { z } from 'zod';
+import { ZodBody, type AuthenticatedRequest } from '../../core/http';
+import { Roles } from '../auth/access.guard';
+import { BrandsService } from './brands.service';
+
+const uuid = new ZodBody(z.uuid());
+const branch = new ZodBody(branchInputSchema);
+
+@Roles('brand_owner', 'brand_member')
+@Controller('brand')
+export class BrandsController {
+  constructor(private readonly brands: BrandsService) {}
+
+  @Get('profile')
+  profile(@Req() request: AuthenticatedRequest) {
+    return this.brands.get(request.session.user.id);
+  }
+
+  @Put('profile')
+  update(@Body(new ZodBody(brandInputSchema)) input: BrandInput, @Req() request: AuthenticatedRequest) {
+    return this.brands.update(request.session.user.id, input);
+  }
+
+  @Post('verification')
+  @HttpCode(200)
+  verify(
+    @Body(new ZodBody(brandVerificationRequestSchema)) input: { version: number; fileIds: string[] },
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.brands.submitVerification(request.session.user.id, input);
+  }
+
+  @Get('branches')
+  branches(@Req() request: AuthenticatedRequest) {
+    return this.brands.branches(request.session.user.id);
+  }
+
+  @Post('branches')
+  addBranch(@Body(branch) input: BranchInput, @Req() request: AuthenticatedRequest) {
+    return this.brands.saveBranch(request.session.user.id, input);
+  }
+
+  @Patch('branches/:id')
+  editBranch(@Param('id', uuid) id: string, @Body(branch) input: BranchInput, @Req() request: AuthenticatedRequest) {
+    return this.brands.saveBranch(request.session.user.id, input, id);
+  }
+
+  @Delete('branches/:id')
+  deleteBranch(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.brands.deleteBranch(request.session.user.id, id);
+  }
+
+  @Roles('brand_owner')
+  @Get('members')
+  members(@Req() request: AuthenticatedRequest) {
+    return this.brands.members(request.session.user.id);
+  }
+
+  @Roles('brand_owner')
+  @Post('members')
+  invite(@Body(new ZodBody(addBrandMemberSchema)) input: { email: string }, @Req() request: AuthenticatedRequest) {
+    return this.brands.addMember(request.session.user.id, input.email);
+  }
+
+  @Roles('brand_owner')
+  @Delete('members/:id')
+  removeMember(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.brands.removeMember(request.session.user.id, id);
+  }
+}
