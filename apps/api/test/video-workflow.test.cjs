@@ -11,6 +11,8 @@ const { JobsService, queues } = require('../dist/modules/jobs/jobs.service');
 const { VideoGenerator, hasContactOrPrice } = require('../dist/modules/assistant/video-generation');
 const { VideoWorkflow } = require('../dist/modules/assistant/video-workflow');
 const { weekStartOf } = require('../dist/modules/assistant/week');
+const { transition } = require('../dist/modules/assistant/pipeline-events');
+const { canTransition } = require('@campaign/shared');
 const { setup } = require('../dist/setup');
 
 jest.setTimeout(35_000);
@@ -349,6 +351,47 @@ test('staff see each idea as its chain of steps with checks, inputs and outputs;
   expect(detail.artifact.output.beats).toHaveLength(3);
   expect(detail.children.map((child) => child.kind).sort()).toEqual(['caption_write', 'edit_spec_write']);
   await ops.get(`/api/v1/admin/job-runs/${randomUUID()}`).expect(404);
+
+  await sample.agent.get(`/api/v1/admin/ideas/${sample.idea.id}/timeline`).expect(403);
+  const { entries } = (await ops.get(`/api/v1/admin/ideas/${sample.idea.id}/timeline`).expect(200)).body;
+  const moves = (runId) => entries.filter((entry) => entry.jobRunId === runId && entry.event === 'state_changed').map((entry) => [entry.fromState, entry.toState]);
+  expect(moves(script.id)).toEqual([[null, 'queued'], ['queued', 'waiting_user'], ['waiting_user', 'queued'], ['queued', 'committed']]);
+  for (const entry of entries.filter((row) => row.event === 'state_changed')) expect(canTransition(entry.fromState ?? 'new', entry.toState)).toBe(true);
+  expect(entries.filter((entry) => entry.type === 'attempt' && entry.jobRunId === script.id).map((entry) => entry.outcome)).toEqual(['needs_input', 'passed']);
+  const owner = entries.filter((entry) => entry.actor === 'owner').map((entry) => entry.event);
+  expect(owner).toEqual(expect.arrayContaining(['plan_approved', 'story_answered']));
+  expect(entries.filter((entry) => entry.actor === 'owner').every((entry) => entry.actorName === sample.owner.name)).toBe(true);
+  expect(entries.filter((entry) => entry.event === 'credit_charged')).toHaveLength(1);
+  // Time in the story wait is measured to the owner's answer; the finished steps are not left open.
+  expect(entries.find((entry) => entry.jobRunId === script.id && entry.toState === 'waiting_user').durationMs).toBeGreaterThanOrEqual(0);
+  const run = await database.jobRun.findUnique({ where: { id: script.id } });
+  expect(run.attemptCount).toBe(2);
+  expect(await database.jobAttempt.count({ where: { ideaId: sample.idea.id } })).toBe(5);
+  await ops.get(`/api/v1/admin/ideas/${randomUUID()}/timeline`).expect(404);
+});
+
+test('a move the pipeline does not allow is refused and leaves no trace', async () => {
+  const sample = await demo();
+  await cardFor(sample, 'plan_review');
+  const plan = await runOf(sample, 'plan_draft');
+  expect(plan.state).toBe('committed');
+  const before = await database.pipelineEvent.count({ where: { ideaId: sample.idea.id } });
+  await expect(database.$transaction((tx) => transition(tx, plan, 'queued'))).rejects.toThrow();
+  // A caller that read a stale state does not move the job and writes nothing.
+  expect(await database.$transaction((tx) => transition(tx, { ...plan, state: 'waiting_user' }, 'queued'))).toBe(false);
+  expect(await database.pipelineEvent.count({ where: { ideaId: sample.idea.id } })).toBe(before);
+  expect((await runOf(sample, 'plan_draft')).state).toBe('committed');
+});
+
+test('a step that crashes is kept as an error attempt while the job stays queued for pg-boss to retry', async () => {
+  const generator = app.get(VideoGenerator);
+  jest.spyOn(generator, 'generate').mockImplementation(() => { throw new Error('Dịch vụ viết nội dung không phản hồi.'); });
+  const sample = await demo();
+  const attempt = await until(() => database.jobAttempt.findFirst({ where: { ideaId: sample.idea.id, outcome: 'error' } }), 'lần chạy lỗi');
+  expect(attempt).toMatchObject({ kind: 'plan_draft', attempt: 1, detail: 'Dịch vụ viết nội dung không phản hồi.' });
+  const run = await runOf(sample, 'plan_draft');
+  expect(run).toMatchObject({ state: 'queued', attemptCount: 1 });
+  expect(await database.generationArtifact.count({ where: { jobRunId: run.id } })).toBe(0);
 });
 
 const created = (response) => { if (![200, 201].includes(response.status)) throw new Error(`Mã trả về ${response.status}: ${JSON.stringify(response.body)}`); };

@@ -32,6 +32,8 @@ export const jobCheckSchema = z.object({
 export const jobRunSummarySchema = z.object({
   id: z.uuid(), kind: jobRunKindSchema, state: jobRunStateSchema, parentRunId: z.uuid().nullable(),
   attempts: z.int().nonnegative(), lastCheck: jobCheckSchema.nullable(), waitUntil: iso.nullable(), updatedAt: iso,
+  /** When the job entered its current state, from the pipeline log; age is measured from here, not from the last edit. */
+  stateEnteredAt: iso,
 });
 export type JobRunSummary = z.infer<typeof jobRunSummarySchema>;
 

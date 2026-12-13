@@ -12,6 +12,7 @@ import { AuditService } from '../audit/audit.service';
 import { JobsService, queues } from '../jobs/jobs.service';
 import { createAssistantCard } from './assistant-cards';
 import { lockBrand, nextCreditEntry } from './credit-balance';
+import { recordAttempt, recordCreated, recordEvent, transition, type Actor } from './pipeline-events';
 import { KnowledgeService } from '../knowledge/knowledge.service';
 import { bannedPhraseIn } from '../knowledge/text-rules';
 import { checkVideoOutput, hasContactOrPrice, VideoGenerator, type VideoContext, type VideoKnowledge } from './video-generation';
@@ -36,12 +37,13 @@ export class VideoWorkflow {
     if (!await this.jobs.send(tx, queues.videoWorkflow, { jobRunId })) throw new Error('Không thể xếp lịch làm nội dung.');
   }
 
-  async enqueue(tx: Prisma.TransactionClient, brandId: string, ideaId: string, kind: GenerationJobKind, parentRunId?: string) {
+  async enqueue(tx: Prisma.TransactionClient, brandId: string, ideaId: string, kind: GenerationJobKind, parentRunId?: string, by?: Actor) {
     const existing = await tx.jobRun.findUnique({ where: { ideaId_kind: { ideaId, kind } } });
     if (existing) return existing;
     const run = await tx.jobRun.create({
       data: { brandId, ideaId, kind, parentRunId, promptVersion: `demo/${kind}@1`, playbookVersion: 'fnb-story@1' },
     });
+    await recordCreated(tx, run, by);
     await this.dispatch(tx, run.id);
     return run;
   }
@@ -49,8 +51,22 @@ export class VideoWorkflow {
   async run(jobRunId: string) {
     const target = await this.database.jobRun.findUnique({ where: { id: jobRunId }, select: { brandId: true } });
     if (!target) return;
+    const startedAt = new Date();
+    try {
+      await this.execute(jobRunId, target.brandId, startedAt);
+    } catch (error) {
+      // The work rolled back; the attempt is still part of the history, and pg-boss will try again.
+      await this.database.$transaction(async (tx) => {
+        const run = await tx.jobRun.findUnique({ where: { id: jobRunId } });
+        if (run?.state === 'queued') await recordAttempt(tx, run, { startedAt, outcome: 'error', detail: error instanceof Error ? error.message : String(error) });
+      }).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async execute(jobRunId: string, brandId: string, startedAt: Date) {
     await this.database.$transaction(async (tx) => {
-      await lockBrand(tx, target.brandId);
+      await lockBrand(tx, brandId);
       const run = await tx.jobRun.findUniqueOrThrow({ where: { id: jobRunId }, include: { artifact: true } });
       if (run.state !== 'queued') return;
       if (run.kind === 'script_write' && run.artifact) {
@@ -78,13 +94,17 @@ export class VideoWorkflow {
       const checkResults = [...previousChecks, {
         contextHash, status: result.status, ...(result.status === 'passed' ? {} : { rule: result.rule, detail: result.detail }),
       }] as Prisma.InputJsonArray;
+      await recordAttempt(tx, run, {
+        startedAt, outcome: result.status, contextHash, knowledgeRefs: refs,
+        ...(result.status === 'passed' ? {} : { rule: result.rule, detail: result.detail }),
+      });
 
       if (result.status === 'needs_input') {
         await this.askForStory(tx, run, checkResults, context.knowledge);
         return;
       }
       if (result.status === 'failed') {
-        await tx.jobRun.update({ where: { id: run.id }, data: { state: 'needs_review', checkResults } });
+        await transition(tx, run, 'needs_review', { data: { checkResults }, detail: { rule: result.rule } });
         await this.message(tx, run.brandId, 'Bản nháp cần được kiểm tra thêm trước khi gửi cho bạn. Chưa trừ credit.');
         return;
       }
@@ -92,7 +112,7 @@ export class VideoWorkflow {
       const artifact = await tx.generationArtifact.create({
         data: { jobRunId, schemaVersion: 1, contextSnapshot: snapshot, contextHash, output: result.output },
       });
-      await tx.jobRun.update({ where: { id: run.id }, data: { state: 'committed', checkResults } });
+      await transition(tx, run, 'committed', { data: { checkResults } });
 
       if (run.kind === 'plan_draft') await this.savePlan(tx, run, videoPlanSchema.parse(artifact.output));
       else if (run.kind === 'script_write') {
@@ -166,7 +186,7 @@ export class VideoWorkflow {
     const [ask] = knowledge.question?.questions ?? [];
     if (!ask) throw new Error('Chưa có câu hỏi xin câu chuyện.');
     const waitUntil = new Date(Date.now() + this.config.VIDEO_MATERIAL_TTL_HOURS * hour);
-    await tx.jobRun.update({ where: { id: run.id }, data: { state: 'waiting_user', waitUntil, checkResults } });
+    await transition(tx, run, 'waiting_user', { data: { waitUntil, checkResults }, detail: { waitUntil: waitUntil.toISOString() } });
     await createAssistantCard(tx, run.brandId, 'question', {
       title: 'Chia sẻ câu chuyện của quán', workflowRunId: run.id, dueAt: waitUntil.toISOString(),
       body: {
@@ -185,7 +205,7 @@ export class VideoWorkflow {
         await lockBrand(tx, brandId);
         const run = await tx.jobRun.findUniqueOrThrow({ where: { id } });
         if (!['waiting_user', 'waiting_credit'].includes(run.state) || !run.waitUntil || run.waitUntil > new Date()) return;
-        await this.cancel(tx, run);
+        await this.cancel(tx, run, run.state === 'waiting_user' ? 'Hết hạn chờ câu chuyện' : 'Hết hạn chờ nạp credit');
         await this.message(tx, brandId, run.state === 'waiting_user'
           ? 'Bài video này đã dừng vì chưa nhận được câu chuyện của quán. Chưa trừ credit.'
           : 'Bộ nội dung video đã hết hạn chờ nạp credit nên mình dừng bài này. Chưa trừ credit.');
@@ -193,17 +213,16 @@ export class VideoWorkflow {
     }
   }
 
-  private async cancel(tx: Prisma.TransactionClient, run: JobRun) {
-    await tx.jobRun.update({ where: { id: run.id }, data: { state: 'cancelled_no_charge', waitUntil: null } });
+  private async cancel(tx: Prisma.TransactionClient, run: JobRun, reason: string) {
+    await transition(tx, run, 'cancelled_no_charge', { data: { waitUntil: null }, reason, ...(run.state === 'waiting_credit' ? { step: 'bundle' } : {}) });
     await tx.planItem.updateMany({ where: { ideaId: run.ideaId, brandId: run.brandId, status: { notIn: ['posted', 'cancelled'] } }, data: { status: 'cancelled' } });
   }
 
   /** Every top-up gives waiting bundles another chance, whichever card or screen added the credit. */
-  async resumeCredit(tx: Prisma.TransactionClient, brandId: string) {
-    const waiting = await tx.jobRun.findMany({ where: { brandId, state: 'waiting_credit' }, select: { id: true } });
-    for (const { id } of waiting) {
-      await tx.jobRun.update({ where: { id }, data: { state: 'queued', waitUntil: null } });
-      await this.dispatch(tx, id);
+  async resumeCredit(tx: Prisma.TransactionClient, brandId: string, by?: Actor) {
+    const waiting = await tx.jobRun.findMany({ where: { brandId, state: 'waiting_credit' } });
+    for (const run of waiting) {
+      if (await transition(tx, run, 'queued', { data: { waitUntil: null }, by, reason: 'Đã nạp thêm credit', step: 'bundle' })) await this.dispatch(tx, run.id);
     }
   }
 
@@ -217,13 +236,21 @@ export class VideoWorkflow {
     await lockBrand(tx, run.brandId);
     const current = await tx.jobRun.findUniqueOrThrow({ where: { id: runId } });
     if (current.state !== 'needs_review') throw new ApiError(409, 'INVALID_STATE', 'Chỉ chạy lại được bài đang chờ kiểm tra.');
+    const by: Actor = { actor: 'staff', actorId };
+    await recordEvent(tx, { brandId: current.brandId, ideaId: current.ideaId, step: current.kind, event: 'staff_retried', run: current, by });
     if (current.kind === 'script_write') {
-      const children = await tx.jobRun.findMany({ where: { parentRunId: current.id }, select: { id: true } });
+      const children = await tx.jobRun.findMany({ where: { parentRunId: current.id } });
       const ids = children.map((child) => child.id);
+      for (const child of children) {
+        await recordEvent(tx, {
+          brandId: child.brandId, ideaId: child.ideaId, step: child.kind, event: 'discarded', run: child, from: child.state, by,
+          detail: { reason: 'Kịch bản được viết lại nên bản này không còn dùng' },
+        });
+      }
       await tx.generationArtifact.deleteMany({ where: { jobRunId: { in: [...ids, current.id] } } });
       await tx.jobRun.deleteMany({ where: { id: { in: ids } } });
     }
-    await tx.jobRun.update({ where: { id: current.id }, data: { state: 'queued', waitUntil: null } });
+    await transition(tx, current, 'queued', { data: { waitUntil: null }, by, reason: 'Chạy lại sau khi kiểm tra' });
     await this.audit.record(tx, { entity: 'job_run', entityId: current.id, from: 'needs_review', to: 'queued', actorId, reason: 'Chạy lại sau khi kiểm tra' });
     await this.dispatch(tx, current.id);
     return { id: current.id, state: 'queued' as const };
@@ -235,6 +262,8 @@ export class VideoWorkflow {
     const run = await tx.jobRun.findFirst({ where: { id: input.runId, brandId: input.brandId } });
     if (!run) throw notFound();
     const item = await tx.planItem.findFirstOrThrow({ where: { ideaId: run.ideaId, brandId: run.brandId } });
+    const by: Actor = { actor: 'owner', actorId: input.userId };
+    const event = { brandId: run.brandId, ideaId: run.ideaId, run, by };
 
     if (input.kind === 'plan_review' && run.kind === 'plan_draft' && input.action === 'primary') {
       // Approval belongs to this idea's item; the week counts as approved once no item is left to review.
@@ -243,15 +272,16 @@ export class VideoWorkflow {
         if (!await tx.planItem.count({ where: { planId: item.planId, status: 'review' } })) {
           await tx.plan.updateMany({ where: { id: item.planId, status: 'review' }, data: { status: 'approved' } });
         }
-        await this.enqueue(tx, run.brandId, run.ideaId, 'script_write', run.id);
+        await recordEvent(tx, { ...event, step: 'plan_approval', event: 'plan_approved' });
+        await this.enqueue(tx, run.brandId, run.ideaId, 'script_write', run.id, by);
       }
     } else if (input.kind === 'question' && run.kind === 'script_write') {
       const resume = input.action === 'primary';
-      const settled = await tx.jobRun.updateMany({
-        where: { id: run.id, state: 'waiting_user', waitUntil: { gt: new Date() } },
-        data: { state: resume ? 'queued' : 'cancelled_no_charge', waitUntil: null },
+      const settled = run.state === 'waiting_user' && await transition(tx, run, resume ? 'queued' : 'cancelled_no_charge', {
+        when: { waitUntil: { gt: new Date() } }, data: { waitUntil: null }, by,
       });
-      if (!settled.count) throw new ApiError(409, 'CARD_EXPIRED', 'Thẻ này đã hết hạn.');
+      if (!settled) throw new ApiError(409, 'CARD_EXPIRED', 'Thẻ này đã hết hạn.');
+      await recordEvent(tx, { ...event, step: run.kind, event: resume ? 'story_answered' : 'story_declined' });
       if (!resume) {
         await tx.planItem.updateMany({ where: { ideaId: run.ideaId, brandId: run.brandId, status: { notIn: ['posted', 'cancelled'] } }, data: { status: 'cancelled' } });
         return 'Mình đã dừng bài này. Chưa trừ credit.';
@@ -273,7 +303,8 @@ export class VideoWorkflow {
       await this.dispatch(tx, run.id);
       return 'Mình đã ghi lại câu chuyện và sẽ viết tiếp kịch bản.';
     } else if (input.kind === 'asset_review' && input.action === 'primary') {
-      await tx.content.updateMany({ where: { planItemId: item.id, brandId: run.brandId, status: 'review' }, data: { status: 'approved' } });
+      const approved = await tx.content.updateMany({ where: { planItemId: item.id, brandId: run.brandId, status: 'review' }, data: { status: 'approved' } });
+      if (approved.count) await recordEvent(tx, { ...event, step: 'bundle_approval', event: 'bundle_approved' });
     }
   }
 
@@ -295,7 +326,7 @@ export class VideoWorkflow {
     const context = await this.context(tx, run, (scriptArtifact.contextSnapshot as Partial<VideoContext>).knowledge);
     const current = checkVideoOutput('script_write', script, context);
     if (current.status !== 'passed') {
-      await tx.jobRun.update({ where: { id: run.id }, data: { state: 'needs_review' } });
+      await transition(tx, run, 'needs_review', { step: 'bundle', reason: 'Kiểm tra lại lúc gom bộ không đạt', detail: { rule: current.rule } });
       await this.message(tx, run.brandId, 'Thông tin của quán đã thay đổi trong lúc làm bài. Mình cần kiểm tra lại trước khi gửi. Chưa trừ credit.');
       return;
     }
@@ -304,7 +335,7 @@ export class VideoWorkflow {
     if (balance < item.estimateCredits) {
       // The card lives as long as the run waits, so a waiting bundle always has a way to be released.
       const waitUntil = new Date(Date.now() + this.config.VIDEO_MATERIAL_TTL_HOURS * hour);
-      await tx.jobRun.update({ where: { id: run.id }, data: { state: 'waiting_credit', waitUntil } });
+      await transition(tx, run, 'waiting_credit', { step: 'bundle', data: { waitUntil }, detail: { need: item.estimateCredits, have: balance } });
       await createAssistantCard(tx, run.brandId, 'budget_raise', {
         title: 'Nạp credit để nhận bộ nội dung', workflowRunId: run.id, dueAt: waitUntil.toISOString(),
         body: { need: item.estimateCredits, have: balance },
@@ -321,7 +352,9 @@ export class VideoWorkflow {
     await tx.creditLedger.create({
       data: { accountId: run.brandId, type: 'charge', jobId: run.id, credits: -item.estimateCredits, balanceAfter: balance - item.estimateCredits, createdAt, note: 'Kịch bản, caption và brief quay/dựng' },
     });
-    await tx.jobRun.update({ where: { id: run.id }, data: { state: 'committed' } });
+    await recordEvent(tx, { brandId: run.brandId, ideaId: run.ideaId, step: 'bundle', event: 'credit_charged', run, detail: { credits: item.estimateCredits, contentId: content.id } });
+    // Gathered from the last finished caption or edit spec, the script job is already committed; after a top-up it is queued.
+    if (run.state !== 'committed') await transition(tx, run, 'committed', { step: 'bundle' });
     await createAssistantCard(tx, run.brandId, 'asset_review', {
       title: 'Duyệt bộ nội dung video', workflowRunId: run.id,
       body: { contentId: content.id, caption, checks, revisionsLeft: 0 },

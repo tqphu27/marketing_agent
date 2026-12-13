@@ -990,6 +990,16 @@ a.ai-head-credit:hover { background: var(--hover); color: var(--text); }
 .run-caption { white-space: pre-line; font-size: 14px; }
 .run-chain { display: grid; gap: 6px; font-size: 14px; }
 .run-chain .inline-link:disabled { color: var(--text); text-decoration: none; font-weight: 600; cursor: default; }
+.run-timeline { display: grid; border-left: 1px solid var(--border); margin-left: 4px; }
+.run-timeline > li { display: grid; grid-template-columns: 112px 1fr; gap: 12px; padding: 8px 0 8px 14px; position: relative; color: var(--text-muted); font-size: 14px; }
+.run-timeline > li::before { content: ''; position: absolute; left: -4px; top: 14px; width: 7px; height: 7px; border-radius: 50%; background: var(--bg); border: 1px solid var(--border-strong); }
+.run-timeline > li[data-current] { color: var(--text); }
+.run-timeline > li[data-current]::before { background: var(--text); border-color: var(--text); }
+.run-timeline > li[data-failed]::before { background: var(--danger); border-color: var(--danger); }
+.run-timeline time { font-size: 13px; font-variant-numeric: tabular-nums; }
+.run-timeline-step { font-weight: 600; }
+.run-timeline p { margin: 0; }
+@media (max-width: 640px) { .run-timeline > li { grid-template-columns: 1fr; gap: 2px; } }
 .run-raw { max-height: 280px; overflow: auto; padding: 10px; border-radius: 6px; background: var(--bg-subtle); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .run-details summary { cursor: pointer; font-size: 13px; color: var(--text-secondary); }
 .run-details[open] summary { margin-bottom: 8px; }

@@ -1,7 +1,7 @@
 import { Controller, Get, Injectable, Param, Query } from '@nestjs/common';
 import {
-  jobCheckSchema, jobQueueFilterSchema, knowledgeRefSchema, jobQueueSchema, jobRunDetailSchema, videoPipelinesSchema,
-  type JobQueueFilter, type JobRunState,
+  jobCheckSchema, jobQueueFilterSchema, knowledgeRefSchema, jobQueueSchema, jobRunDetailSchema, pipelineTimelineSchema, videoPipelinesSchema,
+  type JobQueueFilter, type JobRunState, type PipelineTimelineEntry,
 } from '@campaign/shared';
 import type { JobRun, Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -30,7 +30,7 @@ function summary(run: JobRun) {
   const checks = checksOf(run);
   return {
     id: run.id, kind: run.kind, state: run.state, parentRunId: run.parentRunId, attempts: checks.length,
-    lastCheck: checks.at(-1) ?? null, waitUntil: run.waitUntil?.toISOString() ?? null, updatedAt: run.updatedAt.toISOString(),
+    lastCheck: checks.at(-1) ?? null, waitUntil: run.waitUntil?.toISOString() ?? null, updatedAt: run.updatedAt.toISOString(), stateEnteredAt: run.stateEnteredAt.toISOString(),
   };
 }
 
@@ -87,6 +87,10 @@ export class JobInspectorService {
     });
   }
 
+  timeline(ideaId: string) {
+    return ideaTimeline(this.database, ideaId);
+  }
+
   async detail(id: string) {
     const run = await this.database.jobRun.findUnique({
       where: { id },
@@ -127,6 +131,62 @@ export class JobInspectorService {
   }
 }
 
+/** Keeps the reason, rule or amount of an event as one readable line. */
+function describe(detail: Prisma.JsonValue): string | null {
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return null;
+  const value = detail as Record<string, unknown>;
+  const parts = [
+    typeof value.reason === 'string' ? value.reason : null,
+    typeof value.rule === 'string' ? `luật ${value.rule}` : null,
+    typeof value.credits === 'number' ? `${value.credits} credit` : null,
+    typeof value.need === 'number' && typeof value.have === 'number' ? `cần ${value.need}, có ${value.have} credit` : null,
+    value.backfilled === true ? 'ghi bù từ dữ liệu cũ' : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join(' · ') : null;
+}
+
+export async function ideaTimeline(database: Database, ideaId: string) {
+  const idea = await database.contentIdea.findUnique({ where: { id: ideaId }, select: { id: true, topic: true, brandId: true, brand: { select: { name: true } } } });
+  if (!idea) throw notFound();
+  const [events, attempts] = await Promise.all([
+    database.pipelineEvent.findMany({ where: { ideaId }, orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }] }),
+    database.jobAttempt.findMany({ where: { ideaId }, orderBy: [{ finishedAt: 'asc' }, { attempt: 'asc' }] }),
+  ]);
+  const people = await database.user.findMany({
+    where: { id: { in: events.flatMap((event) => (event.actorId ? [event.actorId] : [])) } }, select: { id: true, name: true },
+  });
+  const names = new Map(people.map((person) => [person.id, person.name]));
+  // Time spent in a state runs until the same job's next state change; the current state has no end yet.
+  const left = new Map<bigint, Date>();
+  const lastByRun = new Map<string, (typeof events)[number]>();
+  for (const event of events) {
+    if (event.event !== 'state_changed' || !event.jobRunId) continue;
+    const previous = lastByRun.get(event.jobRunId);
+    if (previous) left.set(previous.id, event.occurredAt);
+    lastByRun.set(event.jobRunId, event);
+  }
+  const entries: PipelineTimelineEntry[] = [
+    ...events.map((event) => {
+      const end = left.get(event.id);
+      return {
+        id: `e${event.id}`, at: event.occurredAt.toISOString(), type: 'event' as const, step: event.step, jobRunId: event.jobRunId, kind: event.kind,
+        event: event.event, fromState: event.fromState, toState: event.toState, actor: event.actor,
+        actorName: event.actorId ? names.get(event.actorId) ?? null : null, attempt: null, outcome: null, rule: null,
+        detail: describe(event.detail), durationMs: end ? end.getTime() - event.occurredAt.getTime() : null,
+      };
+    }),
+    ...attempts.map((attempt) => ({
+      id: `a${attempt.id}`, at: attempt.finishedAt.toISOString(), type: 'attempt' as const, step: attempt.kind, jobRunId: attempt.jobRunId,
+      kind: attempt.kind, event: null, fromState: null, toState: null, actor: 'system' as const, actorName: null, attempt: attempt.attempt,
+      outcome: attempt.outcome, rule: attempt.rule, detail: attempt.detail, // Attempts written back from old data have no start time of their own (started = finished): no duration to show.
+      durationMs: attempt.finishedAt > attempt.startedAt ? attempt.finishedAt.getTime() - attempt.startedAt.getTime() : null,
+    })),
+  ] as PipelineTimelineEntry[];
+  // An attempt finishes just before the state change it causes; at equal times it is listed first.
+  entries.sort((a, b) => a.at.localeCompare(b.at) || (a.type === b.type ? 0 : a.type === 'attempt' ? -1 : 1));
+  return pipelineTimelineSchema.parse({ ideaId: idea.id, topic: idea.topic, brandId: idea.brandId, brandName: idea.brand.name, entries });
+}
+
 @Controller('admin')
 export class JobInspectorController {
   constructor(private readonly inspector: JobInspectorService) {}
@@ -141,6 +201,12 @@ export class JobInspectorController {
   @Get('job-runs')
   queue(@Query(queueQuery) query: { filter: JobQueueFilter }) {
     return this.inspector.queue(query.filter);
+  }
+
+  @Roles('ops', 'admin')
+  @Get('ideas/:id/timeline')
+  timeline(@Param('id', uuid) id: string) {
+    return this.inspector.timeline(id);
   }
 
   @Roles('ops', 'admin')

@@ -57,3 +57,14 @@
 - Cụm từ bị cấm trong luật được kiểm ở kịch bản, caption, brief và ngay lúc chủ quán gửi câu chuyện.
 - Ops và admin thêm, sửa, nhập hàng loạt (JSON, tất cả hoặc không) ở dạng bản nháp; chỉ admin phát hành và lưu trữ. Không phát hành được khung có giá, số điện thoại, địa chỉ viết thẳng (phải dùng ô `{price}`, `{address}`) hoặc có cụm từ bị cấm. Quay lại bản cũ là "Dùng lại phiên bản này" rồi phát hành. Mục quy trình đang đọc không lưu trữ được, chỉ thay bằng bản mới. Mọi thao tác ghi audit `knowledge_item`.
 - Các loại tiêu chí chấm, bài mẫu, nguyên tắc, công thức concept đã lưu được nhưng chưa bước nào đọc; màn hình ghi rõ "Chưa bước nào đọc". Chưa có phiên bản prompt, bộ bài mẫu để thử trước khi phát hành, và lệnh nạp YAML (báo cáo 8.8).
+
+## 2026-12-13 · Nhật ký quy trình (giai đoạn 1 của trang quan sát)
+
+- Theo báo cáo `reports/Giao diện quan sát pipeline agent.md`: phải có dữ liệu trước rồi mới vẽ được "đang tắc ở đâu, bao lâu". pg-boss 10 chuyển job đã xong sang archive sau 12 giờ và xoá sau 7 ngày, nên lịch sử phải nằm trong bảng của ứng dụng.
+- `pipeline_events` (chỉ thêm, không sửa): mỗi lần job đổi trạng thái và mỗi thao tác trên bài, gồm chủ quán duyệt kế hoạch, gửi hoặc dừng câu chuyện, duyệt bộ nội dung; trừ credit; nhân viên cho chạy lại; bỏ caption/brief cũ khi viết lại kịch bản. Ghi trong cùng transaction với thay đổi. Mỗi dòng có bước trên sơ đồ (`step`), người làm (hệ thống, chủ quán, nhân viên) và chi tiết. Không có khoá ngoại tới `job_runs`, để job bị xoá khi viết lại vẫn còn lịch sử.
+- `job_attempts`: mỗi lần chạy một bước, gồm giờ bắt đầu và kết thúc, kết quả (đạt, trượt, thiếu chất liệu, lỗi hệ thống), luật trượt, mã ngữ cảnh, prompt và các phiên bản kiến thức đã đọc. Lần chạy bị lỗi rồi rollback cũng được ghi riêng, job vẫn ở hàng đợi để pg-boss thử lại.
+- `job_runs.state_entered_at` và `attempt_count`. Mọi đổi trạng thái đi qua một hàm `transition()`. Hàm này từ chối bước chuyển không có trong `allowedTransitions` (định nghĩa ở `@campaign/shared`), chỉ chuyển nếu job còn ở trạng thái đã đọc, rồi ghi sự kiện.
+- Việc chờ ở cổng credit của job kịch bản được ghi vào bước "Gom bộ và trừ credit", không vào bước Kịch bản, để sơ đồ đếm đúng chỗ.
+- Dữ liệu cũ được ghi bù trong migration: lúc tạo và trạng thái lúc cập nhật cuối của từng job, cùng các lần kiểm tra cũ, có đánh dấu "ghi bù từ dữ liệu cũ".
+- Xem được ở bảng chi tiết bước, mục "Dòng thời gian của bài" (`GET /api/v1/admin/ideas/:id/timeline`, chỉ ops/admin): mỗi dòng có thời gian ở trạng thái đó, thời gian chạy và người làm. Hàng đợi /admin/runs hiện "Ở trạng thái này" thay cho giờ cập nhật.
+- Chưa làm (giai đoạn sau): sơ đồ Đang chạy, bộ quét luật cảnh báo, bảng `pipeline_alerts`, đối soát credit.

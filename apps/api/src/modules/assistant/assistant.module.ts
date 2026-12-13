@@ -298,7 +298,7 @@ export class AssistantService {
         let text = acknowledgements[kind]?.[input.action] ?? `${cardLabels[kind].done[input.action]}.`;
         if (kind === 'budget_raise' && input.action === 'primary' && data) {
           const balance = await this.topUp(tx, card.brandId, Number(data.credits));
-          await this.videoWorkflow.resumeCredit(tx, card.brandId);
+          await this.videoWorkflow.resumeCredit(tx, card.brandId, { actor: 'owner', actorId: user.id });
           text = `Đã nạp ${number.format(Number(data.credits))} credit (giả lập, không thu tiền). Số dư mới: ${number.format(balance)} credit.`;
         }
         // Cards made for a planned post carry its contentId: settling them updates the post and its numbers (spec 8.1, 8.2).

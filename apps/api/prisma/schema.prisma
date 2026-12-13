@@ -118,6 +118,8 @@ model Brand {
   brandMaterials     BrandMaterial[]
   jobRuns            JobRun[]
   knowledgeItems     KnowledgeItem[]
+  pipelineEvents     PipelineEvent[]
+  jobAttempts        JobAttempt[]
 
   verificationFileIds String[] @default([]) @map("verification_file_ids") @db.Uuid
 
@@ -853,6 +855,8 @@ model ContentIdea {
   branch      Branch   @relation(fields: [branchId], references: [id])
   planItem    PlanItem?
   jobs        JobRun[]
+  events      PipelineEvent[]
+  attempts    JobAttempt[]
 
   @@index([brandId])
   @@map("content_ideas")
@@ -900,6 +904,9 @@ model JobRun {
   waitUntil       DateTime?          @map("wait_until") @db.Timestamptz(3)
   checkResults    Json               @default("[]") @map("check_results")
   knowledgeRefs   Json               @default("[]") @map("knowledge_refs")
+  /// When the job entered its current state; written only by the pipeline's transition function.
+  stateEnteredAt  DateTime           @default(now()) @map("state_entered_at") @db.Timestamptz(3)
+  attemptCount    Int                @default(0) @map("attempt_count")
   createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
   brand           Brand              @relation(fields: [brandId], references: [id])
@@ -911,6 +918,60 @@ model JobRun {
   @@unique([ideaId, kind])
   @@index([state, waitUntil])
   @@map("job_runs")
+}
+
+/// Append-only log of a post going through the pipeline: state changes and the owner's, staff's and system's actions.
+/// No foreign key to job_runs, because a script rerun deletes its caption and edit spec jobs and their history must stay.
+model PipelineEvent {
+  id         BigInt             @id @default(autoincrement())
+  occurredAt DateTime           @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  brandId    String             @map("brand_id") @db.Uuid
+  ideaId     String             @map("idea_id") @db.Uuid
+  jobRunId   String?            @map("job_run_id") @db.Uuid
+  kind       GenerationJobKind?
+  step       String
+  event      String
+  fromState  String?            @map("from_state")
+  toState    String?            @map("to_state")
+  actor      String
+  actorId    String?            @map("actor_id") @db.Uuid
+  detail     Json               @default("{}")
+  brand      Brand              @relation(fields: [brandId], references: [id])
+  idea       ContentIdea        @relation(fields: [ideaId], references: [id])
+
+  @@index([ideaId, occurredAt, id])
+  @@index([step, event, occurredAt])
+  @@index([brandId, occurredAt])
+  @@index([jobRunId])
+  @@map("pipeline_events")
+}
+
+/// One execution of a step, kept for good: pg-boss archives finished jobs after 12 hours and deletes them after 7 days.
+model JobAttempt {
+  id            String            @id @default(uuid()) @db.Uuid
+  jobRunId      String            @map("job_run_id") @db.Uuid
+  brandId       String            @map("brand_id") @db.Uuid
+  ideaId        String            @map("idea_id") @db.Uuid
+  kind          GenerationJobKind
+  attempt       Int
+  startedAt     DateTime          @map("started_at") @db.Timestamptz(3)
+  finishedAt    DateTime          @default(now()) @map("finished_at") @db.Timestamptz(3)
+  outcome       String
+  rule          String?
+  detail        String?
+  contextHash   String?           @map("context_hash")
+  promptVersion String            @map("prompt_version")
+  knowledgeRefs Json              @default("[]") @map("knowledge_refs")
+  inputTokens   Int               @default(0) @map("input_tokens")
+  outputTokens  Int               @default(0) @map("output_tokens")
+  brand         Brand             @relation(fields: [brandId], references: [id])
+  idea          ContentIdea       @relation(fields: [ideaId], references: [id])
+
+  @@unique([jobRunId, attempt])
+  @@index([kind, finishedAt])
+  @@index([brandId, finishedAt])
+  @@index([ideaId])
+  @@map("job_attempts")
 }
 
 model GenerationArtifact {

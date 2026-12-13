@@ -1,8 +1,8 @@
 'use client';
 
 import {
-  jobCheckRuleLabels, jobCheckStatusLabels, knowledgeLevelLabels, jobQueueSchema, jobRunDetailSchema, jobRunKindLabels, jobRunStateLabels,
-  videoCaptionSchema, videoEditSpecSchema, videoPipelinesSchema, videoPlanSchema, videoScriptSchema,
+  jobAttemptOutcomeLabels, jobCheckRuleLabels, jobCheckStatusLabels, knowledgeLevelLabels, jobQueueSchema, jobRunDetailSchema, jobRunKindLabels,
+  jobRunStateLabels, pipelineActorLabels, pipelineEventLabels, pipelineStepLabels, pipelineTimelineSchema, type PipelineTimelineEntry, videoCaptionSchema, videoEditSpecSchema, videoPipelinesSchema, videoPlanSchema, videoScriptSchema,
   type JobQueueFilter, type JobRunDetail, type JobRunKind, type JobRunState, type JobRunSummary, type VideoPipeline,
 } from '@campaign/shared';
 import { useState } from 'react';
@@ -20,6 +20,19 @@ function remaining(at: string | null) {
   if (hours <= 0) return 'đã quá hạn';
   return hours < 48 ? `còn ${hours} giờ` : `còn ${Math.round(hours / 24)} ngày`;
 }
+
+/** "4 phút", "2 giờ", "3 ngày": how long something took or has been waiting. */
+export function span(ms: number) {
+  if (ms < 1000) return 'dưới 1 giây';
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds} giây`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} phút`;
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? `${hours} giờ` : `${Math.round(hours / 24)} ngày`;
+}
+
+const ageOf = (at: string) => span(Date.now() - new Date(at).getTime());
 
 export function RunState({ state }: { state: JobRunState }) {
   return <span className="status-badge" data-run={state}><span className="status-dot" aria-hidden />{jobRunStateLabels[state]}</span>;
@@ -222,11 +235,52 @@ export function RunDetail({ runId }: { runId: string }) {
         </dl>
       </section>
 
-      {data.events.length > 0 && <section>
-        <h4>Thao tác của nhân viên</h4>
-        <ul className="run-list">{data.events.map((event) => <li key={event.id}>{dateTime(event.at)} · {event.actorName ?? 'Hệ thống'} · {event.reason ?? `${event.from ?? '—'} → ${event.to}`}</li>)}</ul>
-      </section>}
+      <section>
+        <h4>Dòng thời gian của bài</h4>
+        <p className="text-sm text-muted">Mọi lần đổi trạng thái, lần chạy và thao tác của chủ quán, nhân viên trên bài này. Dòng của bước đang xem được tô đậm.</p>
+        <Timeline ideaId={data.ideaId} runId={data.id} />
+      </section>
     </div>}
+  </Load>;
+}
+
+function entryText(entry: PipelineTimelineEntry) {
+  if (entry.type === 'attempt') {
+    const rule = entry.rule ? ` · ${jobCheckRuleLabels[entry.rule] ?? entry.rule}` : '';
+    return `Lần chạy ${entry.attempt}: ${entry.outcome ? jobAttemptOutcomeLabels[entry.outcome] : ''}${rule}`;
+  }
+  if (entry.event === 'state_changed' && entry.toState) {
+    return entry.fromState ? `${jobRunStateLabels[entry.fromState]} → ${jobRunStateLabels[entry.toState]}` : jobRunStateLabels[entry.toState];
+  }
+  return entry.event ? pipelineEventLabels[entry.event] : '';
+}
+
+function entryDuration(entry: PipelineTimelineEntry, open: boolean) {
+  if (entry.type === 'attempt') return entry.durationMs === null ? null : `chạy ${span(entry.durationMs)}`;
+  if (entry.event !== 'state_changed') return null;
+  if (entry.durationMs !== null) return `ở trạng thái này ${span(entry.durationMs)}`;
+  return open ? `đang ở đây ${ageOf(entry.at)}` : null;
+}
+
+/** The post's whole history from the pipeline log, oldest first. */
+function Timeline({ ideaId, runId }: { ideaId: string; runId: string }) {
+  const timeline = useApi(`/admin/ideas/${ideaId}/timeline`, pipelineTimelineSchema);
+  const entries = timeline.data?.entries ?? [];
+  const discarded = new Set(entries.flatMap((entry) => (entry.event === 'discarded' && entry.jobRunId ? [entry.jobRunId] : [])));
+  return <Load loading={timeline.isLoading} error={timeline.error} retry={() => void timeline.refetch()}>
+    {entries.length ? <ol className="run-timeline">{entries.map((entry) => {
+      const open = entry.toState !== null && !['committed', 'cancelled_no_charge'].includes(entry.toState) && !discarded.has(entry.jobRunId ?? '');
+      const duration = entryDuration(entry, open);
+      const failed = entry.outcome === 'failed' || entry.outcome === 'error';
+      return <li key={entry.id} data-current={entry.jobRunId === runId || undefined} data-failed={failed || undefined}>
+        <time dateTime={entry.at}>{dateTime(entry.at)}</time>
+        <div>
+          <p><span className="run-timeline-step">{pipelineStepLabels[entry.step]}</span> {entryText(entry)}</p>
+          {entry.detail && <p className="text-sm text-muted">{entry.detail}</p>}
+          <p className="text-sm text-muted">{entry.actorName ?? pipelineActorLabels[entry.actor]}{duration ? ` · ${duration}` : ''}</p>
+        </div>
+      </li>;
+    })}</ol> : <p className="text-muted">Chưa có sự kiện nào.</p>}
   </Load>;
 }
 
@@ -250,7 +304,7 @@ export function JobQueue() {
         { label: 'Bước', render: (row) => jobRunKindLabels[row.kind] },
         { label: 'Trạng thái', render: (row) => <RunState state={row.state} /> },
         { label: 'Lý do', render: (row) => reasonOf(row) ?? '—' },
-        { label: 'Cập nhật', render: (row) => dateTime(row.updatedAt) },
+        { label: 'Ở trạng thái này', render: (row) => ageOf(row.stateEnteredAt) },
       ]} /> : <Empty text={filter === 'attention' ? 'Không có bước nào cần kiểm tra.' : filter === 'waiting' ? 'Không có bước nào đang chờ chủ quán.' : 'Chưa có bài video nào.'} />}
     </Load>
     <RunDetailModal runId={runId} close={() => setRunId(null)} />
