@@ -1,0 +1,75 @@
+# Hiện trạng so với spec và thiết kế
+
+Cập nhật 13/12/2026. Ai làm xong một phần ở đây thì sửa lại dòng tương ứng trong cùng commit.
+
+## Tài liệu nào nói gì
+
+Khi các tài liệu nói khác nhau, tin theo thứ tự này:
+
+1. **`DECISIONS.md`**: những gì đã quyết định và đã làm. Đây là nguồn đúng nhất về hành vi hiện tại.
+2. **`docs/spec-doi-marketing-ai.md`**: spec gốc của chủ dự án cho giai đoạn đội marketing AI (9/12/2026). Mục 0–9 mô tả sản phẩm cần có. Các chỗ đã làm khác spec được ghi ở mục "Lệch so với spec" bên dưới.
+3. **`reports/Hệ thống agent viết kịch bản.md`**: báo cáo nghiên cứu và **đề xuất** kiến trúc cho luồng viết nội dung. Mục 7 là kiến trúc gốc; mục 8 là bản mở rộng từ tài liệu tham khảo (chiến lược, kho ý tưởng, nhân vật, chất liệu, `needs_input`, loại kênh). Chưa phải quyết định: chỉ phần nào đã ghi trong `DECISIONS.md` mới là đã chốt.
+4. **`reports/Giao diện quan sát pipeline agent.md`**: đề xuất trang quan sát cho admin (sơ đồ, cảnh báo, nhật ký sự kiện) và lộ trình 5 giai đoạn.
+5. **`docs/ui-theme.md`**: token màu, badge, quy ước CSS.
+6. Spec cũ của chợ creator (mục 0–18) nằm ngoài repo; phần đó đã xong và đang ẩn sau cờ.
+
+## Theo thứ tự dựng của spec (mục 9.1)
+
+| Bước | Spec yêu cầu | Hiện trạng |
+|---|---|---|
+| 1. Ẩn creator | Cờ `FEATURE_CREATOR_MARKET=false`, không còn đường vào | **Xong.** Có test `feature-flags` |
+| 2. Khung chat và thẻ | Chat SSE, `chat_messages`, `action_cards`, Cần bạn làm | **Xong phần khung.** Câu trả lời trong chat vẫn là câu cố định gửi qua SSE, **chưa có vòng lặp mô hình**, chưa có tool, chưa có trần token (`CHAT_DAILY_TOKEN_CAP`). Đủ 10 loại thẻ, thẻ xử lý đúng một lần, hết hạn sau `CARD_TTL_HOURS` (24 giờ) |
+| 3. Hồ sơ từ link | Job `brand_extract`, thẻ link_input/question/brand_review, màn Thương hiệu | **Chưa làm phần chạy thật.** Thẻ có trong giao diện nhưng không có job đọc link. Hồ sơ, món và chi nhánh hiện chỉ có từ seed (bảng `menu_items`, `branches` dùng chung với base). Màn Thương hiệu cho ops/admin đã có (`/admin/brands`) |
+| 4. Kế hoạch | Playbook, `plan_draft`, thẻ plan_review, màn Kế hoạch, sổ credit (giữ, trừ, trả) | **Một phần.** Có `plans`, `plan_items`, job `plan_draft`, thẻ duyệt theo từng mục, màn Kế hoạch. Playbook thành kho kiến thức phân tầng. **Chưa có** giữ credit lúc duyệt kế hoạch (xem phần lệch). **Chưa có** đường nào để chủ quán hay nhân viên tạo ý tưởng bài hoặc bắt đầu một kế hoạch: chỉ seed và test làm được |
+| 5. Nội dung văn bản và kiểm tra | `script_write`, `caption_write`, chuỗi kiểm tra, thẻ asset_review | **Có luồng chạy cho video kể chuyện.** Gồm script, caption và brief quay/dựng (`edit_spec_write`); kiểm tra cấu trúc, luật cứng, khớp dữ kiện, cụm từ bị cấm. **Bước viết chưa gọi mô hình**: hiện là điền khung từ dữ kiện. **Chưa có** chấm giọng điệu (spec 4.5 bước 4) và nhãn quảng cáo khi là bài quảng cáo. **Chưa có** yêu cầu sửa tạo phiên bản mới |
+| 6. Ảnh và slide | `image_make`, `slide_render` | **Chưa làm** |
+| 7. Thư viện và video | Tải clip, `clip_analyze`, `edit_spec_write`, worker dựng, `npm run doctor` | **Chưa làm phần chạy thật.** Có bảng `library_items`, `content_assets` và màn Thư viện, nhưng file chỉ từ seed (video demo dựng sẵn bằng `apps/api/scripts/demo-media.sh`). Chưa tải clip, chưa phân tích, chưa dựng bằng ffmpeg |
+| 8. Gói đăng, số liệu, bài học, báo cáo tuần | Thẻ publish_pack, metrics_request, bài học từ 5 bài, báo cáo tuần | **Một phần.** Thẻ đăng và nhập số liệu thủ công đã chạy, bảng `content_metrics` và `brand_lessons` có. Màn Kết quả có. Bài học và báo cáo tuần hiện từ seed, chưa có job tự sinh. Chưa nhập số liệu bằng ảnh chụp |
+| 9. Hoàn thiện | Trạng thái rỗng, lỗi, điện thoại, bàn phím | **Làm dần.** Đã biết: trên điện thoại, bấm dòng trong hàng đợi `/admin/runs` không mở bảng chi tiết |
+
+## Luồng làm nội dung đang chạy
+
+```
+content_ideas (seed tạo)
+  → plan_draft → [chủ quán duyệt mục kế hoạch]
+  → script_write ──(thiếu câu chuyện thật)──► chờ chủ quán kể, tối đa 7 ngày, hết hạn thì dừng, không trừ credit
+  → caption_write + edit_spec_write
+  → gom bộ: kiểm tra lại, trừ credit đúng một lần (thiếu credit thì chờ nạp, tối đa 7 ngày)
+  → [chủ quán duyệt bộ nội dung]
+```
+
+- Trạng thái job: `queued`, `waiting_user`, `needs_review`, `waiting_credit`, `committed`, `cancelled_no_charge`. Bài trượt kiểm tra vào `needs_review`; nhân viên cho chạy lại ở bảng chi tiết bước.
+- Mỗi job đọc kiến thức đã gộp từ 4 tầng (Hệ thống → Ngành → Ngành phụ → Quán) và ghi lại phiên bản đã dùng.
+- Mọi đổi trạng thái và thao tác được ghi vào `pipeline_events`, mỗi lần chạy vào `job_attempts`.
+- Admin xem ở:
+  - `/admin/brain`, tab "Đang chạy": sơ đồ 7 bước kèm số bài ở mỗi bước, đang chờ ai và bài chờ lâu nhất; dải sức khoẻ (cảnh báo, hàng đợi, toàn vẹn credit, bộ quét); danh sách cảnh báo; lọc theo quán. Tab "Tổng quan 30 ngày" là tám khối số liệu.
+  - `/admin/knowledge`: kho kiến thức.
+  - `/admin/runs`: hàng đợi và chi tiết từng bước, có dòng thời gian của bài.
+- Bộ quét chạy mỗi phút, có 13 luật cảnh báo (`pipelineAlertRules` trong `packages/shared/src/pipeline.ts`), lưu ở `pipeline_alerts` và `pipeline_sweeps`.
+
+## Ý tưởng bài: hiện trạng và hướng đi
+
+- **Hiện có:** bảng `content_ideas` gồm `topic`, `key_message`, `persona_name`, `material_key`, `menu_item_id`, `branch_id`, `scheduled_at`, `credits`. Mỗi ý tưởng có đúng một video kể chuyện. Câu chuyện thật nằm ở `brand_materials` theo `material_key`, chủ quán kể qua thẻ câu hỏi.
+- **Spec nói:** chủ quán nói mục tiêu trong chat, hệ thống tự lập kế hoạch (spec mục 1 bước 3, mục 4.3).
+- **Báo cáo đề xuất (mục 8.3):** chiến lược thương hiệu (trụ cột, tỉ lệ) → kho ý tưởng `idea_bank` (topic, góc, trụ cột, công thức, một key message, chất liệu cần có, khả thi) → chủ quán gắn sao hoặc loại → kế hoạch chọn bài từ kho.
+- **Chưa chốt** giữa hai hướng, và chưa có màn nào tạo ý tưởng. Agent làm khâu đầu vào thì dựng trên `content_ideas` hiện có, gọi `VideoWorkflow.enqueue(tx, brandId, ideaId, 'plan_draft')` để bắt đầu. Không tự dựng bảng chiến lược hay `idea_bank` khi chưa được yêu cầu.
+
+## Lệch so với spec (đã quyết định)
+
+- **Credit:** spec mục 8.6 giữ credit lúc duyệt kế hoạch, trừ khi giao, trả khi huỷ. Hiện tại không giữ; trừ một lần lúc gom đủ bộ nội dung đã qua kiểm tra, thiếu thì chờ nạp. Huỷ trước đó thì không trừ gì (`DECISIONS.md`, mục luồng video P0).
+- **Playbook** (spec 4.2) thành kho kiến thức phân tầng có phiên bản và phát hành, do ops soạn và admin phát hành.
+- **Thêm trạng thái chờ câu chuyện thật** (`waiting_user`) theo báo cáo mục 8.4; spec không có.
+- **Thanh 5 bước** ở đầu chat gộp thành một nút "Bước x/5" (bố cục chat v2).
+
+## Vùng bộ não
+
+Luồng làm nội dung và trang quan sát do một session riêng phụ trách; các file thuộc vùng này liệt kê trong `CLAUDE.md`. Theo `reports/Giao diện quan sát pipeline agent.md`, giai đoạn 1 (nhật ký sự kiện) và 2 (sơ đồ Đang chạy, cảnh báo) đã xong. Tiếp theo: chế độ Thiết kế, luật tỉ lệ trượt theo phiên bản kiến thức, xu hướng có mốc phát hành, gửi cảnh báo ra ngoài trang.
+
+## Còn mở, chưa ai nhận
+
+- Khâu đầu vào: màn nhập và sửa món, chi nhánh, tạo ý tưởng bài, nút bắt đầu làm bài.
+- Màn sửa hồ sơ quán: ngành phụ (`brands.sub_industry`) và loại kênh (`brands.channel_type`) đã có trong DB, chưa có màn.
+- Vòng lặp chat có mô hình thật, tool, trần token.
+- Gắn mô hình cho các bước viết; chấm giọng điệu; bộ bài mẫu chạy trước khi phát hành kiến thức.
+- Hồ sơ từ link (`brand_extract`), tải và dựng video, ảnh và slide.
+- Yêu cầu sửa tạo phiên bản mới và tính lượt sửa.

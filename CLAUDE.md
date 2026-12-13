@@ -1,6 +1,17 @@
 # Hướng dẫn cho agent làm việc trong repo này
 
-Sản phẩm: "đội marketing AI" cho một quán F&B ở Việt Nam. Phần chợ creator cũ vẫn còn trong code nhưng ẩn sau cờ `FEATURE_CREATOR_MARKET` (mặc định tắt); không xoá code, bảng hay migration của nó. Thiết kế tổng thể ở `reports/Hệ thống agent viết kịch bản.md`; quyết định đã chốt ở `DECISIONS.md` (đọc trước khi đổi hành vi có sẵn).
+Sản phẩm: "đội marketing AI" cho một quán F&B ở Việt Nam. Phần chợ creator cũ vẫn còn trong code nhưng ẩn sau cờ `FEATURE_CREATOR_MARKET` (mặc định tắt); không xoá code, bảng hay migration của nó.
+
+## Đọc trước khi làm
+
+- **`docs/hien-trang.md`**: phần nào đã làm, phần nào chưa, chỗ nào đã làm khác spec, ai đang làm gì, việc nào còn mở. Đọc đầu tiên. Làm xong một phần thì sửa dòng tương ứng trong cùng commit.
+- **`docs/spec-doi-marketing-ai.md`**: spec gốc của sản phẩm (luồng khách, giao diện chat và thẻ, các màn, lõi, video, job, dữ liệu, credit, thứ tự dựng và checklist nghiệm thu).
+- **`DECISIONS.md`**: quyết định đã chốt; đúng hơn spec ở những chỗ hai bên khác nhau.
+- **`reports/Hệ thống agent viết kịch bản.md`**: đề xuất kiến trúc luồng viết nội dung (mục 7, 8; kho ý tưởng ở 8.3). Là đề xuất, chưa phải quyết định.
+- **`reports/Giao diện quan sát pipeline agent.md`**: đề xuất trang quan sát cho admin.
+- **`docs/ui-theme.md`**: token màu, badge, quy ước CSS.
+
+Việc được giao mà tài liệu không nói rõ (ví dụ chọn giữa spec và báo cáo) thì hỏi lại, đừng tự chọn hướng lớn.
 
 ## Cấu trúc và lệnh
 
