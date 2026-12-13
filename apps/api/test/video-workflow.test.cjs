@@ -13,7 +13,9 @@ const { VideoWorkflow } = require('../dist/modules/assistant/video-workflow');
 const { weekStartOf } = require('../dist/modules/assistant/week');
 const { transition } = require('../dist/modules/assistant/pipeline-events');
 const { PipelineMonitorService } = require('../dist/modules/assistant/pipeline-monitor');
-const { canTransition } = require('@campaign/shared');
+const { allowedTransitions, blueprintRules, canTransition, pipelineBlueprint, pipelineEventKindSchema, pipelineStepSchema } = require('@campaign/shared');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
 const { setup } = require('../dist/setup');
 
 jest.setTimeout(35_000);
@@ -369,6 +371,35 @@ test('staff see each idea as its chain of steps with checks, inputs and outputs;
   expect(run.attemptCount).toBe(2);
   expect(await database.jobAttempt.count({ where: { ideaId: sample.idea.id } })).toBe(5);
   await ops.get(`/api/v1/admin/ideas/${randomUUID()}/timeline`).expect(404);
+
+  await sample.agent.get(`/api/v1/admin/brain/design?brand=${sample.brand.id}`).expect(403);
+  const design = (await ops.get(`/api/v1/admin/brain/design?brand=${sample.brand.id}`).expect(200)).body;
+  expect(design.brandName).toBe(sample.brand.name);
+  const scriptStep = design.steps.find((row) => row.step === 'script_write');
+  expect(scriptStep.moves).toEqual(expect.arrayContaining([{ from: 'queued', to: 'waiting_user', count: 1 }, { from: 'waiting_user', to: 'queued', count: 1 }]));
+  expect(scriptStep).toMatchObject({ runs: 2, passed: 1 });
+  expect(scriptStep.knowledge.find((row) => row.key === 'story_video.script').items[0]).toMatchObject({ level: 'industry', version: expect.any(Number) });
+  expect(scriptStep.knowledge.find((row) => row.kind === 'rule').items.length).toBeGreaterThanOrEqual(1);
+  expect(design.steps.find((row) => row.step === 'plan_approval').events).toEqual([{ event: 'plan_approved', count: 1 }]);
+  expect(design.steps.find((row) => row.step === 'bundle').events).toEqual([{ event: 'credit_charged', count: 1 }]);
+});
+
+test('the blueprint on the brain page names exactly the moves and checks the code makes', () => {
+  expect(pipelineBlueprint.map((row) => row.step)).toEqual(pipelineStepSchema.options);
+  const named = new Set(pipelineBlueprint.flatMap((row) => row.branches.flatMap((branch) => branch.moves.map(([from, to]) => `${from}>${to}`))));
+  const allowed = new Set(Object.entries(allowedTransitions).flatMap(([from, targets]) => targets.map((to) => `${from}>${to}`)));
+  expect([...named].sort()).toEqual([...allowed].sort());
+  for (const row of pipelineBlueprint) {
+    for (const branch of row.branches) {
+      if (branch.event) expect(pipelineEventKindSchema.options).toContain(branch.event);
+      expect(branch.moves.length > 0 || Boolean(branch.event)).toBe(true);
+    }
+  }
+  // Every rule the checker can return is drawn on the page.
+  const source = readFileSync(path.join(__dirname, '../src/modules/assistant/video-generation.ts'), 'utf8');
+  const returned = new Set([...source.matchAll(/invalid\('([a-z_]+)'/g), ...source.matchAll(/rule: '([a-z_]+)'/g)].map((match) => match[1]));
+  expect(returned.size).toBeGreaterThanOrEqual(4);
+  for (const rule of returned) expect(blueprintRules).toContain(rule);
 });
 
 test('a move the pipeline does not allow is refused and leaves no trace', async () => {

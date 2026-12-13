@@ -1,16 +1,18 @@
-import { Controller, Get, HttpCode, Injectable, Param, Post, Query, Req } from '@nestjs/common';
+import { Controller, Get, HttpCode, Inject, Injectable, Param, Post, Query, Req } from '@nestjs/common';
 import {
-  brainLiveSchema, jobRunStateLabels, pipelineAlertRules, pipelineAlertSchema, pipelineStepSchema,
+  brainDesignSchema, brainLiveSchema, jobRunStateLabels, pipelineBlueprint, pipelineAlertRules, pipelineAlertSchema, pipelineStepSchema,
   type BrainLiveItem, type PipelineAlertRule, type PipelineAlertSeverity, type PipelineStep, type PipelineWait,
 } from '@campaign/shared';
 import type { JobRun } from '@prisma/client';
 import { z } from 'zod';
+import { CONFIG, type Config } from '../../core/config';
 import { Database } from '../../core/database';
 import { notFound } from '../../core/domain-error';
 import { ApiError, ZodBody, type AuthenticatedRequest } from '../../core/http';
 import { AuditService } from '../audit/audit.service';
 import { Roles } from '../auth/access.guard';
 import { queues } from '../jobs/jobs.service';
+import { KnowledgeService } from '../knowledge/knowledge.service';
 
 const minute = 60_000;
 const hour = 60 * minute;
@@ -45,7 +47,50 @@ const stepOf = (run: Pick<JobRun, 'kind' | 'state'>, hasArtifact: boolean): Pipe
  */
 @Injectable()
 export class PipelineMonitorService {
-  constructor(private readonly database: Database, private readonly audit: AuditService) {}
+  constructor(
+    private readonly database: Database, private readonly audit: AuditService, private readonly knowledge: KnowledgeService,
+    @Inject(CONFIG) private readonly config: Config,
+  ) {}
+
+  /**
+   * The blueprint with what it points at today: the knowledge versions each step reads (for one brand, the ones its
+   * jobs would resolve; otherwise every published version), and 30 days of check outcomes and branch counts.
+   */
+  async design(brandId?: string) {
+    const db = this.database;
+    const since = new Date(Date.now() - 30 * day);
+    const brand = brandId ? await db.brand.findUnique({ where: { id: brandId }, select: { name: true } }) : null;
+    if (brandId && !brand) throw notFound();
+    const [published, resolved, attempts, moves, events] = await Promise.all([
+      db.knowledgeItem.findMany({ where: { status: 'published' }, select: { id: true, title: true, level: true, version: true, key: true, kind: true }, orderBy: [{ key: 'asc' }] }),
+      brandId ? this.knowledge.resolveFor(db, brandId) : null,
+      db.jobAttempt.groupBy({ by: ['kind', 'outcome', 'rule'], where: { finishedAt: { gte: since }, ...(brandId ? { brandId } : {}) }, _count: { _all: true } }),
+      db.pipelineEvent.groupBy({ by: ['step', 'fromState', 'toState'], where: { event: 'state_changed', occurredAt: { gte: since }, ...(brandId ? { brandId } : {}) }, _count: { _all: true } }),
+      db.pipelineEvent.groupBy({ by: ['step', 'event'], where: { event: { not: 'state_changed' }, occurredAt: { gte: since }, ...(brandId ? { brandId } : {}) }, _count: { _all: true } }),
+    ]);
+    const inUse = resolved ? new Set(resolved.refs.map((ref) => ref.id)) : null;
+    const items = published.filter((item) => !inUse || inUse.has(item.id));
+    return brainDesignSchema.parse({
+      since: since.toISOString(), brandName: brand?.name ?? null,
+      deadlines: { storyHours: this.config.VIDEO_MATERIAL_TTL_HOURS, cardHours: this.config.CARD_TTL_HOURS },
+      steps: pipelineBlueprint.map((blueprint) => {
+        const own = attempts.filter((row) => row.kind === blueprint.step);
+        return {
+          step: blueprint.step,
+          knowledge: blueprint.reads.filter((read) => read.source === 'knowledge').map((read) => ({
+            key: read.knowledgeKey ?? null, kind: read.knowledgeKind ?? null,
+            items: items.filter((item) => (read.knowledgeKey ? item.key === read.knowledgeKey : item.kind === read.knowledgeKind))
+              .map(({ id, title, level, version, key }) => ({ id, title, level, version, key })),
+          })),
+          runs: own.reduce((sum, row) => sum + row._count._all, 0),
+          passed: own.filter((row) => row.outcome === 'passed').reduce((sum, row) => sum + row._count._all, 0),
+          checks: own.filter((row) => row.outcome !== 'passed').map((row) => ({ rule: row.rule ?? 'error', outcome: row.outcome, count: row._count._all })),
+          moves: moves.filter((row) => row.step === blueprint.step && row.toState).map((row) => ({ from: row.fromState ?? 'new', to: row.toState, count: row._count._all })),
+          events: events.filter((row) => row.step === blueprint.step).map((row) => ({ event: row.event, count: row._count._all })),
+        };
+      }),
+    });
+  }
 
   private async queueStats(): Promise<QueueStats> {
     const [row] = await this.database.$queryRaw<QueueStats[]>`
@@ -311,6 +356,12 @@ export class PipelineMonitorController {
   @Get('brain/live')
   live(@Query(liveQuery) query: { brand?: string }) {
     return this.monitor.live(query.brand);
+  }
+
+  @Roles('ops', 'admin')
+  @Get('brain/design')
+  design(@Query(liveQuery) query: { brand?: string }) {
+    return this.monitor.design(query.brand);
   }
 
   @Roles('ops', 'admin')

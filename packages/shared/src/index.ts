@@ -76,3 +76,4 @@ export * from './video';
 export * from './job-runs';
 export * from './knowledge';
 export * from './pipeline';
+export * from './blueprint';

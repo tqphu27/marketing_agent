@@ -1,9 +1,9 @@
 'use client';
 
 import {
-  brainLiveSchema, brainOverviewSchema, jobCheckRuleLabels, jobRunKindLabels, jobRunStateLabels, knowledgeLevelLabels, knowledgeLevels,
-  pipelineStepLabels, pipelineWaitLabels, pipelineWaitSchema,
-  type BrainLive, type BrainLiveItem, type BrainLiveNode, type BrainOverview, type JobRunState, type PipelineAlert, type PipelineStep,
+  brainDesignSchema, brainLiveSchema, brainOverviewSchema, pipelineBlueprint, jobCheckRuleLabels, jobRunKindLabels, jobRunStateLabels, knowledgeLevelLabels, knowledgeLevels,
+  pipelineActorLabels, pipelineStepLabels, pipelineWaitLabels, pipelineWaitSchema,
+  type BlueprintBranch, type BlueprintStep, type BrainDesign, type BrainLive, type BrainLiveItem, type BrainLiveNode, type BrainOverview, type JobRunState, type PipelineAlert, type PipelineStep,
 } from '@campaign/shared';
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -277,8 +277,11 @@ function Live({ brand }: { brand: string }) {
   </Load>;
 }
 
-type Mode = 'live' | 'overview';
-const modes: { id: Mode; label: string }[] = [{ id: 'live', label: 'Đang chạy' }, { id: 'overview', label: 'Tổng quan 30 ngày' }];
+type Mode = 'live' | 'design' | 'overview';
+const modes: { id: Mode; label: string }[] = [
+  { id: 'live', label: 'Đang chạy' }, { id: 'design', label: 'Thiết kế' }, { id: 'overview', label: 'Tổng quan 30 ngày' },
+];
+const modeIds = new Set<string>(modes.map((item) => item.id));
 
 /** The control room: the pipeline as it runs now, the alerts on it, and the 30-day view of the whole loop. */
 export function Brain() {
@@ -287,7 +290,8 @@ export function Brain() {
   const brands = useApi('/admin/brain/live', brainLiveSchema);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('mode') === 'overview') setMode('overview');
+    const asked = params.get('mode');
+    if (asked && modeIds.has(asked)) setMode(asked as Mode);
     setBrand(params.get('brand') ?? '');
   }, []);
   useEffect(() => {
@@ -299,7 +303,7 @@ export function Brain() {
   }, [mode, brand]);
   return <>
     <PageHeader title="Bộ não" description="Quy trình làm nội dung đang chạy thế nào, tắc ở đâu và có gì nguy hiểm."
-      action={mode === 'live' ? <label className="brain-scope">
+      action={mode !== 'overview' ? <label className="brain-scope">
         <span className="sr-only">Phạm vi</span>
         <select className="control" value={brand} onChange={(event) => setBrand(event.currentTarget.value)}>
           <option value="">Tất cả quán</option>
@@ -307,8 +311,133 @@ export function Brain() {
         </select>
       </label> : undefined} />
     <TabStrip label="Chế độ xem" value={mode} onChange={setMode} items={modes} />
-    {mode === 'live' ? <Live brand={brand} /> : <Overview />}
+    {mode === 'live' ? <Live brand={brand} /> : mode === 'design' ? <Design brand={brand} /> : <Overview />}
   </>;
+}
+
+const readSources: Record<BlueprintStep['reads'][number]['source'], string> = {
+  knowledge: 'Kho kiến thức', facts: 'Hồ sơ quán', owner: 'Chủ quán', previous: 'Bước trước',
+};
+const outcomeLabels: Record<BlueprintBranch['outcome'], string> = { next: 'Đi tiếp', wait: 'Chờ', review: 'Chờ nhân viên', stop: 'Dừng', retry: 'Chạy lại' };
+
+function branchCount(branch: BlueprintBranch, stats: BrainDesign['steps'][number] | undefined) {
+  if (!stats) return 0;
+  if (branch.moves.length) return branch.moves.reduce((sum, [from, to]) => sum + stats.moves.filter((row) => row.from === from && row.to === to).reduce((total, row) => total + row.count, 0), 0);
+  return stats.events.filter((row) => row.event === branch.event).reduce((sum, row) => sum + row.count, 0);
+}
+
+function DesignNode({ blueprint, stats, selected, choose }: {
+  blueprint: BlueprintStep; stats?: BrainDesign['steps'][number]; selected: boolean; choose: (step: PipelineStep) => void;
+}) {
+  const built = blueprint.checks.filter((check) => check.built).length;
+  return <li className="brain-node" data-gate={blueprint.type === 'gate' || undefined} data-selected={selected || undefined}>
+    <button type="button" aria-pressed={selected} onClick={() => choose(blueprint.step)}>
+      <span className="brain-node-title">{pipelineStepLabels[blueprint.step]}</span>
+      <span className="brain-node-waits">
+        <span>{blueprint.type === 'gate' ? 'Cổng chủ quán' : `${n.format(built)} lớp kiểm tra`}</span>
+        <span>{n.format(blueprint.branches.length)} nhánh</span>
+        {blueprint.type === 'job' && stats && <span className="text-muted">{n.format(stats.runs)} lần chạy · {percent(stats.passed, stats.runs)} đạt</span>}
+      </span>
+    </button>
+  </li>;
+}
+
+function Spec({ blueprint, stats, design }: { blueprint: BlueprintStep; stats?: BrainDesign['steps'][number]; design: BrainDesign }) {
+  const deadline = (branch: BlueprintBranch) => branch.deadline === 'story'
+    ? `hạn ${span(design.deadlines.storyHours * 3_600_000)}` : branch.deadline === 'card' ? `hạn ${span(design.deadlines.cardHours * 3_600_000)}` : null;
+  const counted = new Set<string>();
+  let knowledgeIndex = 0;
+  return <article className="brain-spec">
+    <header>
+      <h3>{pipelineStepLabels[blueprint.step]} <span className="text-sm text-muted">· {blueprint.type === 'gate' ? 'Cổng chủ quán' : 'Bước hệ thống làm'}</span></h3>
+      <p>{blueprint.purpose}</p>
+    </header>
+    <div className="brain-spec-col">
+    <section>
+      <h4>Đọc gì</h4>
+      <ul className="brain-spec-list">{blueprint.reads.map((read) => {
+        const knowledge = read.source === 'knowledge' ? stats?.knowledge[knowledgeIndex++] : undefined;
+        return <li key={read.label}>
+          <span>{read.label}</span> <span className="text-sm text-muted">· {readSources[read.source]}</span>
+          {read.source === 'knowledge' && (knowledge?.items.length
+            ? <span className="brain-spec-refs">{knowledge.items.map((item) => <a key={item.id} className="inline-link" href={`/admin/knowledge?open=${item.id}`}>{item.title} · {knowledgeLevelLabels[item.level]} v{item.version}</a>)}</span>
+            : <span className="brain-spec-refs text-danger">Chưa có mục đang dùng</span>)}
+        </li>;
+      })}</ul>
+    </section>
+    <section>
+      <h4>Làm ra</h4>
+      <p>{blueprint.makes}</p>
+    </section>
+    <section>
+      <h4>Ai can thiệp</h4>
+      <p>{blueprint.people}</p>
+      {blueprint.gaps.length > 0 && <ul className="brain-missing mt-2" aria-label="Chưa có">{blueprint.gaps.map((gap) => <li key={gap}>{gap}</li>)}</ul>}
+    </section>
+    </div>
+    <div className="brain-spec-col">
+    {blueprint.checks.length > 0 ? <section>
+      <h4>Kiểm tra theo thứ tự</h4>
+      <ol className="brain-spec-checks">{blueprint.checks.map((check) => {
+        const fails = stats?.checks.filter((row) => row.rule === check.rule).reduce((sum, row) => sum + row.count, 0) ?? 0;
+        const first = !counted.has(check.rule);
+        counted.add(check.rule);
+        return <li key={`${check.rule}-${check.label}`} data-built={check.built || undefined}>
+          <strong>{check.label}</strong>{!check.built && <span className="text-sm text-muted"> · Chưa có</span>}
+          <p className="text-sm text-muted">{check.what}</p>
+          {check.built && first && blueprint.type === 'job' && <p className="text-sm">{fails ? `Dừng ở đây ${n.format(fails)} lần trong 30 ngày` : 'Chưa dừng bài nào trong 30 ngày'}</p>}
+        </li>;
+      })}</ol>
+      {stats?.checks.some((row) => row.outcome === 'error') && <p className="mt-2 text-sm">Lỗi hệ thống: {n.format(stats.checks.filter((row) => row.outcome === 'error').reduce((sum, row) => sum + row.count, 0))} lần trong 30 ngày</p>}
+    </section> : <section>
+      <h4>Kiểm tra</h4>
+      <p className="text-muted">Không có kiểm tra tự động. Chủ quán quyết định ở bước này.</p>
+    </section>}
+    </div>
+    <section className="brain-spec-wide">
+      <h4>Rẽ nhánh</h4>
+      <table className="brain-spec-branches">
+        <thead><tr><th>Khi</th><th>Thì</th><th>Ai</th><th className="text-right whitespace-nowrap">30 ngày</th></tr></thead>
+        <tbody>{blueprint.branches.map((branch) => <tr key={branch.when} data-outcome={branch.outcome}>
+          <td>{branch.when}</td>
+          <td>{branch.then}{deadline(branch) ? <span className="text-muted"> · {deadline(branch)}</span> : null} <span className="text-sm text-muted">({outcomeLabels[branch.outcome]})</span></td>
+          <td className="whitespace-nowrap">{pipelineActorLabels[branch.by]}</td>
+          <td className="text-right mono">{n.format(branchCount(branch, stats))}</td>
+        </tr>)}</tbody>
+      </table>
+    </section>
+  </article>;
+}
+
+/** The pipeline as designed: the same steps as the live map, each opened to what it reads, checks and decides. */
+function Design({ brand }: { brand: string }) {
+  const design = useApi(`/admin/brain/design${brand ? `?brand=${brand}` : ''}`, brainDesignSchema);
+  const [step, choose] = useState<PipelineStep>('script_write');
+  const statsOf = (value: PipelineStep) => design.data?.steps.find((row) => row.step === value);
+  const blueprint = pipelineBlueprint.find((row) => row.step === step) ?? pipelineBlueprint[0];
+  const node = (value: PipelineStep) => {
+    const item = pipelineBlueprint.find((row) => row.step === value);
+    return item ? <DesignNode key={value} blueprint={item} stats={statsOf(value)} selected={value === step} choose={choose} /> : null;
+  };
+  return <Load loading={design.isLoading} error={design.error} retry={() => void design.refetch()}>
+    {design.data && <>
+      <section className="brain-section">
+        <h2>Quy trình chuẩn</h2>
+        <p className="text-sm text-muted">
+          Mỗi bài đi qua đúng các bước này theo thứ tự. Chọn một bước để xem nó đọc gì, kiểm tra gì và rẽ nhánh khi nào.
+          {design.data.brandName ? ` Kiến thức hiển thị là bản quán ${design.data.brandName} đang dùng.` : ' Chọn một quán để xem đúng phiên bản kiến thức quán đó đang dùng.'}
+        </p>
+        <ol className="brain-map" aria-label="Sơ đồ quy trình chuẩn">
+          {node('plan_draft')}{node('plan_approval')}{node('script_write')}
+          <li className="brain-lanes"><ol>{node('caption_write')}{node('edit_spec_write')}</ol></li>
+          {node('bundle')}{node('bundle_approval')}
+          <li className="brain-node brain-end"><div><span className="brain-node-title">Kết thúc</span><span className="brain-node-waits"><span>Bộ nội dung đã duyệt</span><span>hoặc dừng, không trừ credit</span></span></div></li>
+        </ol>
+      </section>
+      <Spec blueprint={blueprint} stats={statsOf(blueprint.step)} design={design.data} />
+      <p className="mt-4 text-sm text-muted">Số liệu tính từ {dateTime(design.data.since)}. Bản thiết kế này được kiểm bằng test: đổi quy trình trong code mà không cập nhật ở đây thì test báo lỗi.</p>
+    </>}
+  </Load>;
 }
 
 function Overview() {

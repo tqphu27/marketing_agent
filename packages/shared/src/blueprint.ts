@@ -1,0 +1,170 @@
+import { z } from 'zod';
+import { jobRunStateSchema, type JobRunState } from './job-runs';
+import { knowledgeLevelSchema } from './knowledge';
+import { pipelineStepSchema, type PipelineStep, type PipelineWait } from './pipeline';
+
+/**
+ * The pipeline as designed: for each step, what it reads, what it makes, which checks run in which order, where it
+ * branches and who can step in. The brain page draws this; tests hold it to the code (every allowed state change is
+ * named by exactly the branches here, every check rule the generator returns is listed). Change the workflow, change
+ * this, or the tests fail.
+ */
+export type BlueprintRead = { label: string; source: 'knowledge' | 'facts' | 'owner' | 'previous'; knowledgeKey?: string; knowledgeKind?: 'rule' };
+export type BlueprintCheck = { rule: string; label: string; what: string; built: boolean };
+export type BlueprintBranch = {
+  when: string; then: string; by: PipelineWait; outcome: 'next' | 'wait' | 'review' | 'stop' | 'retry';
+  moves: [JobRunState | 'new', JobRunState][]; event?: string; deadline?: 'story' | 'card';
+};
+export type BlueprintStep = {
+  step: PipelineStep; type: 'job' | 'gate'; purpose: string; reads: BlueprintRead[]; makes: string; checks: BlueprintCheck[];
+  branches: BlueprintBranch[]; people: string; gaps: string[];
+};
+
+const structure = (what: string): BlueprintCheck => ({ rule: 'schema', label: 'Cấu trúc', what, built: true });
+const knowledgeReady: BlueprintCheck = { rule: 'knowledge', label: 'Kiến thức', what: 'Quán phải có khung kịch bản video đang dùng; thiếu thì dừng chờ nhân viên.', built: true };
+const banned: BlueprintCheck = { rule: 'hard_rule', label: 'Cụm từ bị cấm', what: 'Không chứa cụm từ trong các luật đang dùng (ví dụ "ngon nhất", "rẻ nhất").', built: true };
+const tone: BlueprintCheck = { rule: 'tone', label: 'Giọng văn', what: 'Một mô hình thứ hai chấm giọng văn và độ tự nhiên theo tiêu chí trong kho.', built: false };
+const rules: BlueprintRead = { label: 'Luật quảng cáo (cụm từ bị cấm)', source: 'knowledge', knowledgeKind: 'rule' };
+const template: BlueprintRead = { label: 'Khung kịch bản video', source: 'knowledge', knowledgeKey: 'story_video.script' };
+const retry: BlueprintBranch = {
+  when: 'Nhân viên xem lý do và cho chạy lại', then: 'Bước chạy lại từ dữ liệu hiện tại', by: 'staff', outcome: 'retry',
+  moves: [['needs_review', 'queued']], event: 'staff_retried',
+};
+const failed = (then = 'Dừng ở "Chờ kiểm tra", chưa trừ credit, báo chủ quán là đang kiểm tra thêm'): BlueprintBranch => ({
+  when: 'Trượt một lớp kiểm tra', then, by: 'staff', outcome: 'review', moves: [['queued', 'needs_review']],
+});
+
+export const pipelineBlueprint: BlueprintStep[] = [
+  {
+    step: 'plan_draft', type: 'job',
+    purpose: 'Biến một ý tưởng đã chọn thành một mục trong kế hoạch tuần của quán.',
+    reads: [{ label: 'Ý tưởng: chủ đề, thông điệp, người kể, giờ đăng', source: 'facts' }, template],
+    makes: 'Một mục kế hoạch video TikTok, gộp vào kế hoạch tuần, kèm thẻ để chủ quán duyệt.',
+    checks: [knowledgeReady, structure('Đủ chủ đề, thông điệp, người kể, giờ đăng, kênh.'),
+      { rule: 'hard_rule', label: 'Bám ý tưởng', what: 'Mục kế hoạch phải đúng từng chữ với ý tưởng được chọn.', built: true }],
+    branches: [
+      { when: 'Ý tưởng được đưa vào làm', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
+      { when: 'Qua mọi kiểm tra', then: 'Lưu kế hoạch, gửi thẻ "Duyệt kế hoạch" cho chủ quán', by: 'system', outcome: 'next', moves: [['queued', 'committed']] },
+      failed('Dừng ở "Chờ kiểm tra"'), retry,
+    ],
+    people: 'Nhân viên cho chạy lại khi trượt kiểm tra.', gaps: [],
+  },
+  {
+    step: 'plan_approval', type: 'gate',
+    purpose: 'Chủ quán quyết định bài này có được làm tiếp không. Chưa duyệt thì không viết, không tốn credit.',
+    reads: [{ label: 'Thẻ "Duyệt kế hoạch" gồm lịch đăng, số credit dự kiến và số dư', source: 'owner' }],
+    makes: 'Mục kế hoạch được duyệt; cả tuần được duyệt khi không còn mục nào chờ.',
+    checks: [],
+    branches: [
+      { when: 'Chủ quán bấm duyệt', then: 'Bắt đầu viết kịch bản', by: 'owner', outcome: 'next', moves: [], event: 'plan_approved' },
+    ],
+    people: 'Chủ quán duyệt trong thẻ chat.',
+    gaps: ['Chủ quán không duyệt thì bài nằm chờ, chưa có hạn tự dừng (thẻ hết hạn sau thời gian của thẻ).', 'Chưa có nút từ chối kèm lý do để sửa kế hoạch.'],
+  },
+  {
+    step: 'script_write', type: 'job',
+    purpose: 'Viết kịch bản video 3 cảnh từ câu chuyện thật của quán và dữ kiện trong hồ sơ.',
+    reads: [
+      { label: 'Kế hoạch đã duyệt', source: 'previous' },
+      { label: 'Tên món, giá, địa chỉ từ hồ sơ quán', source: 'facts' },
+      { label: 'Câu chuyện thật chủ quán đã xác nhận', source: 'owner' },
+      template, { label: 'Câu hỏi xin câu chuyện', source: 'knowledge', knowledgeKey: 'story_video.question' }, rules,
+    ],
+    makes: 'Kịch bản: hook, câu chuyện, lời mời ghé quán, với thời lượng từng cảnh theo khung.',
+    checks: [
+      knowledgeReady,
+      { rule: 'story', label: 'Câu chuyện thật', what: 'Phải có câu chuyện chủ quán đã xác nhận; chưa có thì hỏi, không tự bịa.', built: true },
+      structure('Đủ 3 cảnh, thời lượng và tham chiếu chất liệu.'),
+      { rule: 'hard_rule', label: 'Luật cứng', what: 'Đúng khung (hook, tổng thời lượng); đúng thông điệp, người kể và câu chuyện đã xác nhận.', built: true },
+      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Tên món, giá, địa chỉ khớp từng chữ với hồ sơ quán; câu chuyện không chứa giá hay số điện thoại.', built: true },
+      banned, tone,
+    ],
+    branches: [
+      { when: 'Chủ quán duyệt kế hoạch', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
+      { when: 'Chưa có câu chuyện thật', then: 'Gửi thẻ hỏi câu chuyện, chờ chủ quán', by: 'owner', outcome: 'wait', moves: [['queued', 'waiting_user']], deadline: 'story' },
+      { when: 'Chủ quán kể câu chuyện (đã kiểm giá, liên hệ, cụm từ cấm)', then: 'Viết tiếp đúng bước này', by: 'owner', outcome: 'next', moves: [['waiting_user', 'queued']], event: 'story_answered' },
+      { when: 'Chủ quán dừng bài, hoặc hết hạn chờ', then: 'Dừng bài, không trừ credit', by: 'owner', outcome: 'stop', moves: [['waiting_user', 'cancelled_no_charge']], event: 'story_declined', deadline: 'story' },
+      { when: 'Qua mọi kiểm tra', then: 'Viết caption và brief quay/dựng song song', by: 'system', outcome: 'next', moves: [['queued', 'committed']] },
+      failed(), { ...retry, then: 'Viết lại kịch bản; caption và brief cũ bị bỏ để viết lại theo kịch bản mới' },
+    ],
+    people: 'Chủ quán kể câu chuyện; nhân viên cho chạy lại khi trượt.', gaps: [],
+  },
+  {
+    step: 'caption_write', type: 'job',
+    purpose: 'Viết caption và hashtag từ kịch bản vừa duyệt qua kiểm tra.',
+    reads: [{ label: 'Kịch bản và đúng phiên bản kiến thức kịch bản đã dùng', source: 'previous' }, template, rules],
+    makes: 'Caption có thông điệp và lời mời ghé quán, tối đa 5 hashtag.',
+    checks: [knowledgeReady, structure('Caption và hashtag trong giới hạn.'),
+      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Giữ đúng thông điệp, món, giá, địa chỉ như kịch bản.', built: true }, banned, tone],
+    branches: [
+      { when: 'Kịch bản qua kiểm tra', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
+      { when: 'Qua mọi kiểm tra', then: 'Sang gom bộ khi brief cũng xong', by: 'system', outcome: 'next', moves: [['queued', 'committed']] },
+      failed(), retry,
+    ],
+    people: 'Nhân viên cho chạy lại khi trượt.', gaps: [],
+  },
+  {
+    step: 'edit_spec_write', type: 'job',
+    purpose: 'Viết brief quay và dựng: từng cảnh quay gì, bao lâu, chữ gì trên màn hình.',
+    reads: [{ label: 'Kịch bản và đúng phiên bản kiến thức kịch bản đã dùng', source: 'previous' }, template, rules],
+    makes: 'Danh sách cảnh quay khớp thời lượng từng cảnh của kịch bản.',
+    checks: [knowledgeReady, structure('Đủ cảnh quay.'),
+      { rule: 'hard_rule', label: 'Luật cứng', what: 'Thời lượng từng cảnh quay khớp kịch bản.', built: true },
+      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Chữ trên màn hình khớp kịch bản; mô tả cảnh không chứa giá hay liên hệ.', built: true }, banned],
+    branches: [
+      { when: 'Kịch bản qua kiểm tra', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
+      { when: 'Qua mọi kiểm tra', then: 'Sang gom bộ khi caption cũng xong', by: 'system', outcome: 'next', moves: [['queued', 'committed']] },
+      failed(), retry,
+    ],
+    people: 'Nhân viên cho chạy lại khi trượt.', gaps: [],
+  },
+  {
+    step: 'bundle', type: 'job',
+    purpose: 'Gom kịch bản, caption và brief thành một bộ, kiểm tra lại với dữ kiện mới nhất rồi trừ credit đúng một lần.',
+    reads: [{ label: 'Ba đầu ra đã qua kiểm tra', source: 'previous' }, { label: 'Dữ kiện quán hiện tại', source: 'facts' }, { label: 'Số dư credit', source: 'facts' }],
+    makes: 'Bộ nội dung trong mục Nội dung, một dòng trừ credit, thẻ "Duyệt bộ nội dung" cho chủ quán.',
+    checks: [{ rule: 'fact_match', label: 'Kiểm tra lại dữ kiện', what: 'Chạy lại kiểm tra kịch bản với giá, địa chỉ hiện tại nhưng giữ phiên bản kiến thức cũ.', built: true },
+      { rule: 'credit', label: 'Đủ credit', what: 'Số dư phải đủ số credit dự kiến của bài.', built: true }],
+    branches: [
+      { when: 'Dữ kiện quán đổi trong lúc làm', then: 'Dừng ở "Chờ kiểm tra", chưa trừ credit', by: 'staff', outcome: 'review', moves: [['committed', 'needs_review'], ['queued', 'needs_review']] },
+      { when: 'Thiếu credit', then: 'Gửi thẻ nạp credit, chờ chủ quán', by: 'owner', outcome: 'wait', moves: [['committed', 'waiting_credit'], ['queued', 'waiting_credit']], deadline: 'story' },
+      { when: 'Chủ quán nạp thêm credit', then: 'Gom bộ lại', by: 'owner', outcome: 'next', moves: [['waiting_credit', 'queued']] },
+      { when: 'Hết hạn chờ nạp', then: 'Dừng bài, không trừ credit', by: 'system', outcome: 'stop', moves: [['waiting_credit', 'cancelled_no_charge']], deadline: 'story' },
+      { when: 'Đủ credit và kiểm tra lại đạt', then: 'Trừ credit, giao bộ nội dung', by: 'system', outcome: 'next', moves: [['queued', 'committed']], event: 'credit_charged' },
+    ],
+    people: 'Chủ quán nạp credit; nhân viên xem khi kiểm tra lại không đạt.', gaps: [],
+  },
+  {
+    step: 'bundle_approval', type: 'gate',
+    purpose: 'Chủ quán xem bộ nội dung đã trừ credit và duyệt để đi quay, đăng.',
+    reads: [{ label: 'Thẻ "Duyệt bộ nội dung" và mục Nội dung', source: 'owner' }],
+    makes: 'Bộ nội dung được duyệt.',
+    checks: [],
+    branches: [{ when: 'Chủ quán bấm duyệt', then: 'Bộ nội dung sang "Đã duyệt"', by: 'owner', outcome: 'next', moves: [], event: 'bundle_approved' }],
+    people: 'Chủ quán duyệt trong thẻ chat hoặc mục Nội dung.',
+    gaps: ['Chưa có lượt sửa: chủ quán chưa yêu cầu sửa được bộ đã giao.'],
+  },
+];
+
+/** Every check rule the generator can return, plus the planned ones. Used by tests to keep the two in step. */
+export const blueprintRules = [...new Set(pipelineBlueprint.flatMap((step) => step.checks.map((check) => check.rule)))];
+
+export const blueprintKnowledgeSchema = z.object({
+  key: z.string().nullable(), kind: z.string().nullable(),
+  items: z.array(z.object({ id: z.uuid(), title: z.string(), level: knowledgeLevelSchema, version: z.int(), key: z.string() })),
+});
+
+export const brainDesignSchema = z.object({
+  since: z.iso.datetime({ offset: true }),
+  deadlines: z.object({ storyHours: z.int(), cardHours: z.int() }),
+  brandName: z.string().nullable(),
+  steps: z.array(z.object({
+    step: pipelineStepSchema,
+    knowledge: z.array(blueprintKnowledgeSchema),
+    runs: z.int(), passed: z.int(),
+    checks: z.array(z.object({ rule: z.string(), outcome: z.string(), count: z.int() })),
+    moves: z.array(z.object({ from: z.union([jobRunStateSchema, z.literal('new')]), to: jobRunStateSchema, count: z.int() })),
+    events: z.array(z.object({ event: z.string(), count: z.int() })),
+  })),
+});
+export type BrainDesign = z.infer<typeof brainDesignSchema>;

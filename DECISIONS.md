@@ -81,3 +81,10 @@
   - Chủ quán trả lời chậm không bao giờ bị tính là "cần xử lý ngay".
 - Bảng `pipeline_alerts`: mỗi luật và đối tượng chỉ có một cảnh báo còn hiệu lực (chỉ mục duy nhất có điều kiện trên `dedup_key`). Cảnh báo tự chuyển "resolved" khi lỗi hết. "Đã nhận" (ops/admin, ghi audit `pipeline_alert`) giữ cảnh báo trong danh sách, làm mờ, không tô màu ô nữa. Mỗi lần quét ghi một dòng `pipeline_sweeps`, giữ 7 ngày.
 - Các ngưỡng (15 phút ân hạn, 24 và 48 giờ) là điểm khởi đầu theo báo cáo, chưa có dữ liệu thật để hiệu chỉnh. Chưa gửi thông báo ra ngoài trang (email, chat). Chưa có chế độ Thiết kế, luật tỉ lệ trượt theo phiên bản kiến thức, xu hướng có mốc phát hành, biểu đồ tuổi bài.
+
+## 2026-12-13 · Bộ não chế độ Thiết kế (giai đoạn 3, phần bản thiết kế)
+
+- Tab "Thiết kế" trên /admin/brain dùng cùng sơ đồ 7 bước với tab "Đang chạy". Chọn một bước để xem: mục đích, đọc gì (kèm phiên bản kiến thức đang dùng, bấm để mở trong kho), làm ra gì, các lớp kiểm tra theo đúng thứ tự chạy, bảng rẽ nhánh (khi nào, đi đâu, ai quyết, bao nhiêu bài đi nhánh đó trong 30 ngày), ai can thiệp, phần còn thiếu. Chọn một quán thì kiến thức hiển thị là bản quán đó đang dùng.
+- Bản thiết kế nằm ở `pipelineBlueprint` (`packages/shared/src/blueprint.ts`), không vẽ tay. Test bắt buộc nó khớp code ở hai điểm: tập các bước chuyển trạng thái trong bảng rẽ nhánh phải đúng bằng `allowedTransitions`, và mọi luật mà bộ kiểm tra trả về phải có trong danh sách kiểm tra. Đổi quy trình mà không cập nhật bản thiết kế thì test đỏ.
+- Phần chưa có cũng được ghi lại ngay trong bản thiết kế, để nhìn là thấy: lớp chấm giọng văn; cổng duyệt kế hoạch chưa có hạn tự dừng và chưa có nút từ chối kèm lý do; bộ nội dung chưa có lượt sửa.
+- Số đếm nhánh đọc từ `pipeline_events`. Dữ liệu ghi bù trước khi có nhật ký không có trạng thái trước đó, nên không được tính vào nhánh nào.

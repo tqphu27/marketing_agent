@@ -42,7 +42,7 @@ content_ideas (seed tạo)
 - Mỗi job đọc kiến thức đã gộp từ 4 tầng (Hệ thống → Ngành → Ngành phụ → Quán) và ghi lại phiên bản đã dùng.
 - Mọi đổi trạng thái và thao tác được ghi vào `pipeline_events`, mỗi lần chạy vào `job_attempts`.
 - Admin xem ở:
-  - `/admin/brain`, tab "Đang chạy": sơ đồ 7 bước kèm số bài ở mỗi bước, đang chờ ai và bài chờ lâu nhất; dải sức khoẻ (cảnh báo, hàng đợi, toàn vẹn credit, bộ quét); danh sách cảnh báo; lọc theo quán. Tab "Tổng quan 30 ngày" là tám khối số liệu.
+  - `/admin/brain`, tab "Đang chạy": sơ đồ 7 bước kèm số bài ở mỗi bước, đang chờ ai và bài chờ lâu nhất; dải sức khoẻ (cảnh báo, hàng đợi, toàn vẹn credit, bộ quét); danh sách cảnh báo; lọc theo quán. Tab "Thiết kế": cùng sơ đồ, chọn một bước để xem đọc gì (kèm phiên bản kiến thức đang dùng), các lớp kiểm tra theo thứ tự, bảng rẽ nhánh có số đếm 30 ngày, ai can thiệp, phần còn thiếu; bản thiết kế ở `packages/shared/src/blueprint.ts`, có test giữ khớp với code. Tab "Tổng quan 30 ngày" là tám khối số liệu.
   - `/admin/knowledge`: kho kiến thức.
   - `/admin/runs`: hàng đợi và chi tiết từng bước, có dòng thời gian của bài.
 - Bộ quét chạy mỗi phút, có 13 luật cảnh báo (`pipelineAlertRules` trong `packages/shared/src/pipeline.ts`), lưu ở `pipeline_alerts` và `pipeline_sweeps`.
@@ -63,7 +63,7 @@ content_ideas (seed tạo)
 
 ## Vùng bộ não
 
-Luồng làm nội dung và trang quan sát do một session riêng phụ trách; các file thuộc vùng này liệt kê trong `CLAUDE.md`. Theo `reports/Giao diện quan sát pipeline agent.md`, giai đoạn 1 (nhật ký sự kiện) và 2 (sơ đồ Đang chạy, cảnh báo) đã xong. Tiếp theo: chế độ Thiết kế, luật tỉ lệ trượt theo phiên bản kiến thức, xu hướng có mốc phát hành, gửi cảnh báo ra ngoài trang.
+Luồng làm nội dung và trang quan sát do một session riêng phụ trách; các file thuộc vùng này liệt kê trong `CLAUDE.md`. Theo `reports/Giao diện quan sát pipeline agent.md`, giai đoạn 1 (nhật ký sự kiện), 2 (sơ đồ Đang chạy, cảnh báo) và chế độ Thiết kế đã xong. Tiếp theo: luật tỉ lệ trượt theo phiên bản kiến thức, xu hướng có mốc phát hành, gửi cảnh báo ra ngoài trang.
 
 ## Còn mở, chưa ai nhận
 
