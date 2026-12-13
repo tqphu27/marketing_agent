@@ -202,9 +202,9 @@ test('low balance waits without charging and the budget card releases the same c
   expect(await charges(sample)).toMatchObject([{ jobId: waiting.id, credits: -10, balanceAfter: 40 }]);
 });
 
-async function staff() {
+async function staff(role = 'ops') {
   const email = `${randomUUID()}@video-p0.test`;
-  await database.user.create({ data: { name: 'Vận hành', email, role: 'ops' } });
+  await database.user.create({ data: { name: 'Vận hành', email, role } });
   const agent = request.agent(app.getHttpAdapter().getInstance());
   await agent.post('/api/v1/auth/otp/request').set('Origin', config.WEB_ORIGIN).send({ identifier: email }).expect(200);
   await agent.post('/api/v1/auth/otp/verify').set('Origin', config.WEB_ORIGIN).send({ identifier: email, code: config.DEV_OTP_CODE }).expect(200);
@@ -349,4 +349,83 @@ test('staff see each idea as its chain of steps with checks, inputs and outputs;
   expect(detail.artifact.output.beats).toHaveLength(3);
   expect(detail.children.map((child) => child.kind).sort()).toEqual(['caption_write', 'edit_spec_write']);
   await ops.get(`/api/v1/admin/job-runs/${randomUUID()}`).expect(404);
+});
+
+const created = (response) => { if (![200, 201].includes(response.status)) throw new Error(`Mã trả về ${response.status}: ${JSON.stringify(response.body)}`); };
+
+test('staff push a brand template through draft and publish; the next script follows it and records the version', async () => {
+  const sample = await demo(100, undefined);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const post = (agent, path, body) => agent.post(`/api/v1/admin/knowledge${path}`).set('Origin', config.WEB_ORIGIN).send(body);
+  await sample.agent.get('/api/v1/admin/knowledge').expect(403);
+  await sample.agent.get('/api/v1/admin/brain').expect(403);
+
+  const list = (await ops.get('/api/v1/admin/knowledge').expect(200)).body;
+  expect(list.data.map((row) => row.key)).toEqual(expect.arrayContaining(['story_video.script', 'story_video.question', 'ads.no-superlatives']));
+  const base = list.data.find((row) => row.key === 'story_video.script' && row.level === 'industry');
+  expect(base.usedBy).toContain('Kịch bản');
+  const payload = structuredClone((await ops.get(`/api/v1/admin/knowledge/${base.published.id}`).expect(200)).body.item.payload);
+  payload.beats[0].line = 'Một mẻ {dish_lower} chỉ tráng khi bạn gọi món.';
+  const input = { level: 'brand', brandId: sample.brand.id, kind: 'script_template', key: 'story_video.script', title: 'Khung riêng của quán', payload };
+
+  await post(ops, '', { ...input, payload: { ...payload, beats: payload.beats.slice(0, 2) } }).expect(400);
+  await post(ops, '', { ...input, level: 'system' }).expect(400);
+  const { id } = (await post(ops, '', input).expect(created)).body;
+  await post(ops, '', input).expect(409);
+  await post(ops, `/${id}/publish`).expect(403);
+  await post(admin, `/${id}/publish`).expect(created);
+  expect((await database.knowledgeItem.findUniqueOrThrow({ where: { id } })).status).toBe('published');
+
+  // A price typed straight into a template would bypass the fact slots, so publishing is refused.
+  const draft = (await post(ops, `/${id}/draft`).expect(created)).body;
+  expect((await post(ops, `/${id}/draft`).expect(created)).body).toEqual({ id: draft.id, existing: true });
+  const priced = structuredClone(payload);
+  priced.beats[0].line = 'Chỉ 30k cho một đĩa {dish_lower}.';
+  await ops.patch(`/api/v1/admin/knowledge/${draft.id}`).set('Origin', config.WEB_ORIGIN).send({ title: 'Khung có giá', payload: priced }).expect(200);
+  expect((await ops.get(`/api/v1/admin/knowledge/${draft.id}`).expect(200)).body.issues[0]).toMatchObject({ path: 'payload.beats.0.line' });
+  await post(admin, `/${draft.id}/publish`).expect(400);
+  await post(admin, `/${draft.id}/archive`).expect(created);
+  await post(admin, `/${id}/archive`).expect(409);
+
+  const resolved = (await ops.get(`/api/v1/admin/knowledge/resolve/${sample.brand.id}`).expect(200)).body;
+  expect(resolved.missing).toEqual([]);
+  expect(resolved.items.find((item) => item.id === id)).toMatchObject({ effective: true, level: 'brand' });
+  expect(resolved.items.find((item) => item.id === base.published.id)).toMatchObject({ effective: false });
+
+  await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+  const question = await cardFor(sample, 'question');
+  const refused = await act(sample, question, 'primary', { answer: 'Đây là đĩa bánh cuốn ngon nhất phố này.' }).expect(400);
+  expect(refused.body.error.message).toContain('ngon nhất');
+  await act(sample, question, 'primary', { answer: story }).expect(200);
+  await cardFor(sample, 'asset_review');
+
+  const script = await runOf(sample, 'script_write');
+  expect(script.playbookVersion).toBe('story_video.script@v1');
+  expect(script.knowledgeRefs.map((ref) => ref.id)).toContain(id);
+  const artifact = await database.generationArtifact.findUniqueOrThrow({ where: { jobRunId: script.id } });
+  expect(artifact.output.beats[0].line).toBe('Một mẻ bánh cuốn nóng chỉ tráng khi bạn gọi món.');
+  const detail = (await ops.get(`/api/v1/admin/job-runs/${script.id}`).expect(200)).body;
+  expect(detail.knowledge.map((ref) => ref.level)).toEqual(expect.arrayContaining(['brand', 'industry', 'system']));
+  const row = (await ops.get(`/api/v1/admin/knowledge?level=brand&q=${encodeURIComponent('Khung riêng')}`).expect(200)).body.data
+    .find((entry) => entry.scope === `brand:${sample.brand.id}`);
+  expect(row.runs).toBeGreaterThanOrEqual(1);
+
+  const brain = (await ops.get('/api/v1/admin/brain').expect(200)).body;
+  expect(brain.knowledge.published.industry).toBeGreaterThanOrEqual(2);
+  expect(brain.jobs.find((job) => job.kind === 'script_write').total).toBeGreaterThanOrEqual(1);
+});
+
+test('a batch import is all or nothing and lands as drafts', async () => {
+  const ops = await staff();
+  const key = `principle.${randomUUID().slice(0, 8)}`;
+  const items = [
+    { level: 'system', kind: 'principle', key, title: 'Một ý mỗi video', payload: { text: 'Mỗi video chỉ nói một ý chính.' } },
+    { level: 'industry', scopeCode: 'fnb', kind: 'exemplar', key: `${key}.bad`, title: 'Thiếu nội dung', payload: {} },
+  ];
+  const failed = await ops.post('/api/v1/admin/knowledge/import').set('Origin', config.WEB_ORIGIN).send({ items }).expect(400);
+  expect(failed.body.error.details[0].path).toMatch(/^items\.1\.payload/);
+  expect(await database.knowledgeItem.count({ where: { key } })).toBe(0);
+  await ops.post('/api/v1/admin/knowledge/import').set('Origin', config.WEB_ORIGIN).send({ items: items.slice(0, 1) }).expect(created);
+  expect(await database.knowledgeItem.findFirstOrThrow({ where: { key } })).toMatchObject({ status: 'draft', version: 1, level: 'system' });
 });

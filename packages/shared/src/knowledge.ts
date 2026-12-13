@@ -1,0 +1,214 @@
+import { z } from 'zod';
+import { jobRunKindSchema, jobRunStateSchema, knowledgeRefSchema } from './job-runs';
+
+/**
+ * Layered knowledge (report 7 and 8.5): System → Industry → Sub-industry → Brand. Each piece is versioned; staff edit a
+ * draft and publish it, and every job records the versions it read.
+ */
+export const knowledgeLevelSchema = z.enum(['system', 'industry', 'sub_industry', 'brand']);
+export const knowledgeKindSchema = z.enum(['rule', 'question_set', 'script_template', 'rubric', 'exemplar', 'principle', 'concept_pattern']);
+export const knowledgeStatusSchema = z.enum(['draft', 'published', 'archived']);
+export const knowledgeMergeSchema = z.enum(['override', 'additive', 'locked']);
+export const channelTypeSchema = z.enum(['personal', 'business']);
+export type KnowledgeLevel = z.infer<typeof knowledgeLevelSchema>;
+export type KnowledgeKind = z.infer<typeof knowledgeKindSchema>;
+export type KnowledgeStatus = z.infer<typeof knowledgeStatusSchema>;
+export type KnowledgeMerge = z.infer<typeof knowledgeMergeSchema>;
+export type ChannelType = z.infer<typeof channelTypeSchema>;
+
+export const knowledgeLevels = knowledgeLevelSchema.options;
+export const knowledgeLevelLabels: Record<KnowledgeLevel, string> = {
+  system: 'Hệ thống', industry: 'Ngành', sub_industry: 'Nhóm nhỏ', brand: 'Thương hiệu',
+};
+export const knowledgeKindLabels: Record<KnowledgeKind, string> = {
+  rule: 'Luật', question_set: 'Bộ câu hỏi', script_template: 'Khung kịch bản', rubric: 'Tiêu chí chấm',
+  exemplar: 'Bài mẫu', principle: 'Nguyên tắc', concept_pattern: 'Công thức concept',
+};
+export const knowledgeStatusLabels: Record<KnowledgeStatus, string> = { draft: 'Bản nháp', published: 'Đang dùng', archived: 'Đã lưu trữ' };
+export const knowledgeMergeLabels: Record<KnowledgeMerge, string> = {
+  override: 'Tầng dưới được thay', additive: 'Cộng dồn với các tầng', locked: 'Khoá, tầng dưới không thay được',
+};
+export const channelTypeLabels: Record<ChannelType, string> = { personal: 'Kênh cá nhân', business: 'Kênh quán' };
+
+/** Keys the video pipeline reads. A key may exist at several levels; the most specific published one wins unless a wider one is locked. */
+export const knowledgeSlots = { storyScript: 'story_video.script', storyQuestion: 'story_video.question' } as const;
+
+const text = (max: number) => z.string().trim().min(1).max(max);
+const id = z.string().trim().regex(/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/, 'Chỉ dùng chữ thường không dấu, số, dấu chấm, gạch ngang.').max(80);
+
+/** Words a template may use; the generator fills them from the brand's typed facts and the owner's confirmed story. */
+export const templatePlaceholders = {
+  dish: 'Tên món', dish_lower: 'Tên món viết thường', price: 'Giá món', address: 'Địa chỉ chi nhánh',
+  persona: 'Người kể', story: 'Câu chuyện chủ quán đã xác nhận', key_message: 'Thông điệp chính',
+} as const;
+export type TemplatePlaceholder = keyof typeof templatePlaceholders;
+const placeholderPattern = /\{([a-z_]+)\}/g;
+export const placeholdersIn = (value: string) => [...value.matchAll(placeholderPattern)].map((match) => match[1]);
+export function renderTemplate(template: string, values: Record<TemplatePlaceholder, string>) {
+  return template.replace(placeholderPattern, (whole, name: string) => (name in values ? values[name as TemplatePlaceholder] : whole));
+}
+
+const beat = <T extends string>(section: T) => z.object({ section: z.literal(section), seconds: z.int().min(1).max(120), line: text(600) }).strict();
+const shot = z.object({ description: text(300), onScreen: z.enum(['dish', 'persona', 'address']) }).strict();
+
+export const scriptTemplatePayloadSchema = z.object({
+  format: z.literal('story_video'),
+  beats: z.tuple([beat('hook'), beat('story'), beat('visit')]),
+  duration: z.object({ min: z.int().min(5).max(180), max: z.int().min(5).max(180) }).strict(),
+  caption: text(1500),
+  hashtags: z.array(z.string().regex(/^#[\p{L}\p{N}_]+$/u, 'Hashtag bắt đầu bằng # và không có dấu cách.')).max(5),
+  shots: z.tuple([shot, shot, shot]),
+}).strict().superRefine((value, ctx) => {
+  const total = value.beats.reduce((sum, item) => sum + item.seconds, 0);
+  if (value.duration.min > value.duration.max) ctx.addIssue({ code: 'custom', path: ['duration'], message: 'Thời lượng tối thiểu phải nhỏ hơn tối đa.' });
+  if (total < value.duration.min || total > value.duration.max) {
+    ctx.addIssue({ code: 'custom', path: ['beats'], message: `Tổng thời lượng các cảnh là ${total} giây, nằm ngoài ${value.duration.min}–${value.duration.max} giây.` });
+  }
+  if (value.beats[0].seconds > 3) ctx.addIssue({ code: 'custom', path: ['beats', 0, 'seconds'], message: 'Hook phải nêu điều hấp dẫn trong 3 giây đầu.' });
+  if (!value.beats[1].line.includes('{story}')) ctx.addIssue({ code: 'custom', path: ['beats', 1, 'line'], message: 'Cảnh câu chuyện phải chứa {story}.' });
+  const lines: [string, (string | number)[]][] = [
+    ...value.beats.map((item, index): [string, (string | number)[]] => [item.line, ['beats', index, 'line']]),
+    [value.caption, ['caption']],
+  ];
+  for (const [line, path] of lines) {
+    const unknown = placeholdersIn(line).filter((name) => !(name in templatePlaceholders));
+    if (unknown.length) ctx.addIssue({ code: 'custom', path, message: `Không có ô {${unknown[0]}}.` });
+  }
+});
+export type ScriptTemplatePayload = z.infer<typeof scriptTemplatePayloadSchema>;
+
+export const questionSetPayloadSchema = z.object({
+  questions: z.array(z.object({ id, text: text(300), hint: text(300).optional() }).strict()).min(1).max(20),
+}).strict();
+export type QuestionSetPayload = z.infer<typeof questionSetPayloadSchema>;
+
+export const rulePayloadSchema = z.object({
+  text: text(1000),
+  bannedPhrases: z.array(z.string().trim().min(2).max(60)).max(100).default([]),
+}).strict();
+export type RulePayload = z.infer<typeof rulePayloadSchema>;
+
+export const knowledgePayloadSchemas = {
+  rule: rulePayloadSchema,
+  question_set: questionSetPayloadSchema,
+  script_template: scriptTemplatePayloadSchema,
+  rubric: z.object({
+    criteria: z.array(z.object({ id, text: text(300), checkedBy: z.enum(['code', 'reviewer', 'judge']) }).strict()).min(1).max(40),
+  }).strict(),
+  exemplar: z.object({ text: text(4000), note: text(500).optional() }).strict(),
+  principle: z.object({ text: text(1000), note: text(500).optional() }).strict(),
+  concept_pattern: z.object({ name: text(160), description: text(1000), example: text(1000).optional() }).strict(),
+} satisfies Record<KnowledgeKind, z.ZodType>;
+
+/** A fresh draft of each kind starts from this, so staff see the expected shape. */
+export const knowledgePayloadExamples: Record<KnowledgeKind, unknown> = {
+  rule: { text: 'Không dùng từ so sánh tuyệt đối khi không có bằng chứng.', bannedPhrases: ['ngon nhất', 'rẻ nhất'] },
+  question_set: { questions: [{ id: 'story', text: 'Kể một chuyện thật đã xảy ra tại quán.', hint: 'Không cần ghi giá hay địa chỉ.' }] },
+  script_template: {
+    format: 'story_video',
+    beats: [
+      { section: 'hook', seconds: 3, line: 'Bạn có biết vì sao {dish_lower} ở đây luôn nóng?' },
+      { section: 'story', seconds: 20, line: 'Mình là {persona}. {story}' },
+      { section: 'visit', seconds: 7, line: 'Ghé {address} thử {dish} giá {price} nhé.' },
+    ],
+    duration: { min: 25, max: 35 },
+    caption: '{key_message}\n\nGhé {address} thử {dish} giá {price} nhé.',
+    hashtags: ['#BepViet'],
+    shots: [
+      { description: 'Cận cảnh món vừa ra bếp.', onScreen: 'dish' },
+      { description: 'Người kể chuyện tại quán.', onScreen: 'persona' },
+      { description: 'Đặt món lên bàn, giữ chữ địa chỉ.', onScreen: 'address' },
+    ],
+  },
+  rubric: { criteria: [{ id: 'hook-3s', text: 'Hook nêu điều hấp dẫn trong 3 giây đầu.', checkedBy: 'code' }] },
+  exemplar: { text: 'Nội dung bài mẫu.', note: 'Vì sao bài này tốt.' },
+  principle: { text: 'Một ý chính cho mỗi video.' },
+  concept_pattern: { name: 'Tên công thức', description: 'Mô tả cách dựng concept.' },
+};
+
+/** Where each piece is read today. Kinds not listed are kept for later steps and read by no job yet. */
+export function knowledgeUsedBy(kind: KnowledgeKind, key: string): string[] {
+  if (kind === 'script_template' && key === knowledgeSlots.storyScript) return ['Kế hoạch', 'Kịch bản', 'Caption', 'Brief quay/dựng'];
+  if (kind === 'question_set' && key === knowledgeSlots.storyQuestion) return ['Câu hỏi xin câu chuyện'];
+  if (kind === 'rule') return ['Kiểm tra kịch bản, caption, brief', 'Kiểm tra câu chuyện chủ quán gửi'];
+  return [];
+}
+
+const iso = z.iso.datetime({ offset: true });
+const nullableCode = z.string().trim().regex(/^[a-z0-9_-]{1,40}$/, 'Mã chỉ gồm chữ thường không dấu, số, gạch dưới.').nullable();
+
+export const knowledgeSourceSchema = z.object({ doc: text(120), page: z.int().positive().optional() }).strict();
+
+const scopeFields = {
+  level: knowledgeLevelSchema, scopeCode: nullableCode.default(null), brandId: z.uuid().nullable().default(null),
+};
+const editable = {
+  title: text(160), payload: z.unknown(), mergePolicy: knowledgeMergeSchema.default('override'),
+  channelTypes: z.array(channelTypeSchema).max(2).default([]), changeNote: text(500).nullable().default(null),
+};
+
+export const knowledgeInputSchema = z.object({
+  ...scopeFields, kind: knowledgeKindSchema, key: id, ...editable, source: knowledgeSourceSchema.nullable().default(null),
+}).strict().superRefine((value, ctx) => {
+  const needsCode = value.level === 'industry' || value.level === 'sub_industry';
+  if (needsCode !== (value.scopeCode !== null)) ctx.addIssue({ code: 'custom', path: ['scopeCode'], message: needsCode ? 'Nhập mã ngành hoặc nhóm nhỏ.' : 'Tầng này không có mã ngành.' });
+  if ((value.level === 'brand') !== (value.brandId !== null)) ctx.addIssue({ code: 'custom', path: ['brandId'], message: value.level === 'brand' ? 'Chọn thương hiệu.' : 'Chỉ tầng Thương hiệu mới gắn với một quán.' });
+});
+export type KnowledgeInput = z.infer<typeof knowledgeInputSchema>;
+export const knowledgeUpdateSchema = z.object(editable).strict();
+export type KnowledgeUpdate = z.infer<typeof knowledgeUpdateSchema>;
+export const knowledgeImportSchema = z.object({ items: z.array(knowledgeInputSchema).min(1).max(100) }).strict();
+
+export const knowledgeItemSchema = z.object({
+  id: z.uuid(), scope: z.string(), level: knowledgeLevelSchema, scopeCode: z.string().nullable(), brandId: z.uuid().nullable(),
+  brandName: z.string().nullable(), kind: knowledgeKindSchema, key: z.string(), version: z.int(), title: z.string(),
+  payload: z.unknown(), mergePolicy: knowledgeMergeSchema, channelTypes: z.array(channelTypeSchema), status: knowledgeStatusSchema,
+  source: knowledgeSourceSchema.nullable(), changeNote: z.string().nullable(), createdAt: iso, updatedAt: iso,
+  publishedAt: iso.nullable(), createdByName: z.string().nullable(), publishedByName: z.string().nullable(),
+});
+export type KnowledgeItem = z.infer<typeof knowledgeItemSchema>;
+
+const versionRef = z.object({ id: z.uuid(), version: z.int(), at: iso });
+export const knowledgeEntrySchema = z.object({
+  scope: z.string(), level: knowledgeLevelSchema, scopeCode: z.string().nullable(), brandName: z.string().nullable(),
+  kind: knowledgeKindSchema, key: z.string(), title: z.string(), mergePolicy: knowledgeMergeSchema,
+  published: versionRef.nullable(), draft: versionRef.nullable(), usedBy: z.array(z.string()), runs: z.int(),
+});
+export type KnowledgeEntry = z.infer<typeof knowledgeEntrySchema>;
+export const knowledgeListSchema = z.object({
+  data: z.array(knowledgeEntrySchema),
+  counts: z.object({ all: z.int(), system: z.int(), industry: z.int(), sub_industry: z.int(), brand: z.int(), drafts: z.int() }),
+});
+
+export const knowledgeIssueSchema = z.object({ path: z.string(), message: z.string() });
+export type KnowledgeIssue = z.infer<typeof knowledgeIssueSchema>;
+export const knowledgeDetailSchema = z.object({
+  item: knowledgeItemSchema,
+  versions: z.array(z.object({
+    id: z.uuid(), version: z.int(), status: knowledgeStatusSchema, changeNote: z.string().nullable(), createdAt: iso,
+    publishedAt: iso.nullable(), createdByName: z.string().nullable(),
+  })),
+  usedBy: z.array(z.string()), runs: z.int(), issues: z.array(knowledgeIssueSchema),
+});
+export type KnowledgeDetail = z.infer<typeof knowledgeDetailSchema>;
+
+export const knowledgeResolvedSchema = z.object({
+  brand: z.object({ id: z.uuid(), name: z.string(), industry: z.string(), subIndustry: z.string().nullable(), channelType: z.string() }),
+  items: z.array(knowledgeRefSchema.extend({ kind: knowledgeKindSchema, mergePolicy: knowledgeMergeSchema, effective: z.boolean(), note: z.string().nullable() })),
+  missing: z.array(z.string()),
+});
+export type KnowledgeResolved = z.infer<typeof knowledgeResolvedSchema>;
+
+/** The whole loop on one screen, with live numbers: knowledge → facts → jobs → checks → approval and credit → content → metrics → lessons. */
+export const brainOverviewSchema = z.object({
+  since: iso,
+  knowledge: z.object({ published: z.record(knowledgeLevelSchema, z.int()), drafts: z.int(), readByJobs: z.int() }),
+  facts: z.object({ brands: z.int(), menuItems: z.int(), branches: z.int(), materials: z.int() }),
+  jobs: z.array(z.object({ kind: jobRunKindSchema, total: z.int(), states: z.partialRecord(jobRunStateSchema, z.int()) })),
+  checks: z.object({ attempts: z.int(), passed: z.int(), needsInput: z.int(), failed: z.array(z.object({ rule: z.string(), count: z.int() })) }),
+  approval: z.object({ plansWaiting: z.int(), cardsPending: z.int(), waitingCredit: z.int(), charged: z.int(), chargedCredits: z.int() }),
+  output: z.object({ review: z.int(), approved: z.int(), posted: z.int() }),
+  metrics: z.object({ snapshots: z.int(), posts: z.int() }),
+  lessons: z.object({ active: z.int() }),
+});
+export type BrainOverview = z.infer<typeof brainOverviewSchema>;

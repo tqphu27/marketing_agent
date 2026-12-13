@@ -12,7 +12,9 @@ import { AuditService } from '../audit/audit.service';
 import { JobsService, queues } from '../jobs/jobs.service';
 import { createAssistantCard } from './assistant-cards';
 import { lockBrand, nextCreditEntry } from './credit-balance';
-import { checkVideoOutput, hasContactOrPrice, VideoGenerator, type VideoContext } from './video-generation';
+import { KnowledgeService } from '../knowledge/knowledge.service';
+import { bannedPhraseIn } from '../knowledge/text-rules';
+import { checkVideoOutput, hasContactOrPrice, VideoGenerator, type VideoContext, type VideoKnowledge } from './video-generation';
 import { weekStartOf } from './week';
 
 const hour = 3_600_000;
@@ -26,6 +28,7 @@ export class VideoWorkflow {
     private readonly jobs: JobsService,
     private readonly generator: VideoGenerator,
     private readonly audit: AuditService,
+    private readonly knowledge: KnowledgeService,
     @Inject(CONFIG) private readonly config: Config,
   ) {}
 
@@ -58,16 +61,26 @@ export class VideoWorkflow {
       const context = await this.context(tx, run);
       const snapshot = context satisfies Prisma.InputJsonObject;
       const contextHash = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
-      const result = run.kind === 'script_write' && !context.material
-        ? { status: 'needs_input', rule: 'story', detail: 'Chưa có câu chuyện được xác nhận.' } as const
-        : checkVideoOutput(run.kind, this.generator.generate(run.kind, context), context);
+      const { template, question, refs } = context.knowledge;
+      const templateRef = refs.find((ref) => template && ref.key === 'story_video.script');
+      await tx.jobRun.update({
+        where: { id: run.id },
+        data: { knowledgeRefs: refs as Prisma.InputJsonArray, ...(templateRef ? { playbookVersion: `${templateRef.key}@v${templateRef.version}` } : {}) },
+      });
+      const result = !template
+        ? { status: 'failed', rule: 'knowledge', detail: 'Chưa có khung kịch bản video đang dùng cho quán này.' } as const
+        : run.kind === 'script_write' && !context.material && !question
+          ? { status: 'failed', rule: 'knowledge', detail: 'Chưa có câu hỏi xin câu chuyện đang dùng cho quán này.' } as const
+          : run.kind === 'script_write' && !context.material
+            ? { status: 'needs_input', rule: 'story', detail: 'Chưa có câu chuyện được xác nhận.' } as const
+            : checkVideoOutput(run.kind, this.generator.generate(run.kind, context), context);
       const previousChecks = Array.isArray(run.checkResults) ? run.checkResults : [];
       const checkResults = [...previousChecks, {
         contextHash, status: result.status, ...(result.status === 'passed' ? {} : { rule: result.rule, detail: result.detail }),
       }] as Prisma.InputJsonArray;
 
       if (result.status === 'needs_input') {
-        await this.askForStory(tx, run, checkResults);
+        await this.askForStory(tx, run, checkResults, context.knowledge);
         return;
       }
       if (result.status === 'failed') {
@@ -92,13 +105,18 @@ export class VideoWorkflow {
     });
   }
 
-  private async context(tx: Prisma.TransactionClient, run: JobRun): Promise<VideoContext> {
+  private async resolveKnowledge(tx: Prisma.TransactionClient, brandId: string): Promise<VideoKnowledge> {
+    return this.knowledge.resolveFor(tx, brandId);
+  }
+
+  /** Caption and edit spec read the script's snapshot, knowledge included, so all three follow the same versions. */
+  private async context(tx: Prisma.TransactionClient, run: JobRun, pinned?: VideoKnowledge): Promise<VideoContext> {
     if (run.kind === 'caption_write' || run.kind === 'edit_spec_write') {
       const artifact = await tx.generationArtifact.findFirstOrThrow({
         where: { jobRunId: run.parentRunId ?? '', jobRun: { brandId: run.brandId, ideaId: run.ideaId, kind: 'script_write', state: 'committed' } },
       });
-      const snapshot = artifact.contextSnapshot as VideoContext;
-      return { ...snapshot, script: videoScriptSchema.parse(artifact.output) };
+      const snapshot = artifact.contextSnapshot as Partial<VideoContext> & Omit<VideoContext, 'knowledge'>;
+      return { ...snapshot, knowledge: snapshot.knowledge ?? await this.resolveKnowledge(tx, run.brandId), script: videoScriptSchema.parse(artifact.output) };
     }
 
     const idea = await tx.contentIdea.findFirstOrThrow({ where: { id: run.ideaId, brandId: run.brandId } });
@@ -114,7 +132,10 @@ export class VideoWorkflow {
       : videoPlanSchema.parse((await tx.generationArtifact.findFirstOrThrow({
         where: { jobRunId: run.parentRunId ?? '', jobRun: { brandId: run.brandId, ideaId: run.ideaId, kind: 'plan_draft' } },
       })).output);
-    return { plan, facts: { menuItemId: menu.id, dish: menu.name, priceVnd: menu.priceVnd, branchId: branch.id, address: branch.address }, material, script: null };
+    return {
+      plan, facts: { menuItemId: menu.id, dish: menu.name, priceVnd: menu.priceVnd, branchId: branch.id, address: branch.address }, material, script: null,
+      knowledge: pinned ?? await this.resolveKnowledge(tx, run.brandId),
+    };
   }
 
   private async savePlan(tx: Prisma.TransactionClient, run: JobRun, draft: VideoPlan) {
@@ -141,14 +162,15 @@ export class VideoWorkflow {
     }, 'Kế hoạch cho video đầu tiên đã sẵn sàng. Bạn duyệt để mình bắt đầu viết nhé.', new Date(Date.now() + this.config.CARD_TTL_HOURS * hour));
   }
 
-  private async askForStory(tx: Prisma.TransactionClient, run: JobRun, checkResults: Prisma.InputJsonArray) {
+  private async askForStory(tx: Prisma.TransactionClient, run: JobRun, checkResults: Prisma.InputJsonArray, knowledge: VideoKnowledge) {
+    const [ask] = knowledge.question?.questions ?? [];
+    if (!ask) throw new Error('Chưa có câu hỏi xin câu chuyện.');
     const waitUntil = new Date(Date.now() + this.config.VIDEO_MATERIAL_TTL_HOURS * hour);
     await tx.jobRun.update({ where: { id: run.id }, data: { state: 'waiting_user', waitUntil, checkResults } });
     await createAssistantCard(tx, run.brandId, 'question', {
       title: 'Chia sẻ câu chuyện của quán', workflowRunId: run.id, dueAt: waitUntil.toISOString(),
       body: {
-        question: 'Vì sao bạn chọn cách làm món này? Kể một chuyện thật đã xảy ra tại quán mà bạn muốn đưa vào video.', options: [],
-        long: true, hint: 'Không cần ghi giá hay địa chỉ. Bấm Bỏ qua sẽ dừng bài này và không trừ credit.',
+        question: ask.text, options: [], long: true, ...(ask.hint ? { hint: ask.hint } : {}),
       },
     }, 'Mình cần một câu chuyện thật của quán để viết tiếp. Bạn kể trong thẻ này nhé.', waitUntil);
   }
@@ -241,6 +263,8 @@ export class VideoWorkflow {
       if (hasContactOrPrice(text)) {
         throw new ApiError(400, 'INVALID_INPUT', 'Bạn chỉ cần kể chuyện, không ghi giá, số điện thoại hay địa chỉ. Mình sẽ tự thêm thông tin đúng từ hồ sơ quán.');
       }
+      const banned = bannedPhraseIn(text, (await this.resolveKnowledge(tx, run.brandId)).bannedPhrases);
+      if (banned) throw new ApiError(400, 'INVALID_INPUT', `Bạn kể lại giúp mình, tránh cụm «${banned}» vì quảng cáo không được so sánh tuyệt đối khi chưa có bằng chứng.`);
       await tx.brandMaterial.upsert({
         where: { brandId_key: { brandId: run.brandId, key: idea.materialKey } },
         create: { brandId: run.brandId, key: idea.materialKey, text, confirmedById: input.userId },
@@ -266,7 +290,9 @@ export class VideoWorkflow {
     if (await tx.content.findUnique({ where: { planItemId: item.id } })) return;
 
     const script = videoScriptSchema.parse(scriptArtifact.output);
-    const context = await this.context(tx, run);
+    // Re-check against current facts but the knowledge the script was written with: publishing a new
+    // template meanwhile must not reject a bundle that followed the old one.
+    const context = await this.context(tx, run, (scriptArtifact.contextSnapshot as Partial<VideoContext>).knowledge);
     const current = checkVideoOutput('script_write', script, context);
     if (current.status !== 'passed') {
       await tx.jobRun.update({ where: { id: run.id }, data: { state: 'needs_review' } });

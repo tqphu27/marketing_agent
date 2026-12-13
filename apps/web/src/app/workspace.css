@@ -995,3 +995,44 @@ a.ai-head-credit:hover { background: var(--hover); color: var(--text); }
 .run-details[open] summary { margin-bottom: 8px; }
 .run-mono { font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
 @media (max-width: 640px) { .run-facts > div { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+
+/* 23 · Brain: the whole content loop, and the knowledge studio ------------------ */
+.brain-flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; counter-reset: brain; }
+.brain-stage { position: relative; display: grid; align-content: start; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.brain-stage[data-build=partial] { border-style: dashed; }
+.brain-stage header { display: flex; align-items: baseline; gap: 8px; }
+.brain-stage h2 { font-size: 15px; font-weight: 600; }
+.brain-index { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.brain-build { margin-left: auto; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.brain-lead { font-size: 13px; color: var(--text-secondary); }
+.brain-lead strong { font-size: 20px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.brain-rows { display: grid; gap: 0; border-top: 1px solid var(--border); }
+.brain-rows > div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.brain-rows dt { color: var(--text-secondary); }
+.brain-rows dd { text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.brain-missing { display: grid; gap: 4px; font-size: 12px; color: var(--text-muted); }
+.brain-missing li::before { content: "Chưa có: "; }
+.brain-link { justify-self: start; font-size: 13px; }
+/* Arrows between stages read left to right; the last one points back to knowledge. */
+.brain-stage:not(:nth-child(4n))::after { content: ""; position: absolute; top: 22px; right: -12px; width: 12px; height: 1px; background: var(--border-strong); }
+.brain-stage:last-child::after { content: "↺ về bước 1"; display: block; top: auto; bottom: -22px; right: 0; width: auto; height: auto; background: none; font-size: 12px; color: var(--text-muted); }
+
+.knowledge-form { display: grid; gap: 14px; }
+.knowledge-json { min-height: 220px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12.5px; line-height: 1.5; white-space: pre; }
+.knowledge-channels { display: grid; gap: 4px; }
+.knowledge-issues { display: grid; gap: 4px; padding: 10px 12px; border-left: 2px solid var(--danger); font-size: 13px; color: var(--danger); }
+.knowledge-issues code { font-size: 12px; color: var(--text-secondary); }
+.knowledge-status { font-size: 12px; font-weight: 500; color: var(--text-muted); }
+.knowledge-status[data-status=published] { color: var(--success); }
+.knowledge-status[data-status=draft] { color: var(--warning); }
+.knowledge-versions { display: grid; gap: 6px; }
+.knowledge-payload { display: grid; gap: 8px; }
+.dialog-side:has(.knowledge-form), .dialog-side:has(.run-detail) { width: min(680px, 100%); }
+
+@media (max-width: 1100px) {
+  .brain-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .brain-stage::after { display: none !important; }
+}
+@media (max-width: 640px) {
+  .brain-flow { grid-template-columns: minmax(0, 1fr); }
+}

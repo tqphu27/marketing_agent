@@ -4,7 +4,7 @@ import { APP_NAME, pageResponseSchema, taskResponseSchema, type Role } from '@ca
 import {
   ArrowUpRight, Bell, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, ClipboardCheck, Coins, ContactRound, FolderOpen, History,
   Images, Inbox, LayoutDashboard, ListTodo, LogOut, Megaphone, Menu, MessagesSquare, Moon, PanelLeftClose, PanelLeftOpen,
-  Settings, ShieldCheck, SlidersHorizontal, Store, Sun, UserRound, UsersRound, Wallet, Workflow, type LucideIcon,
+  Settings, ShieldCheck, SlidersHorizontal, Store, Sun, UserRound, UsersRound, Wallet, Workflow, BrainCircuit, BookOpen, type LucideIcon,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -55,6 +55,9 @@ const nav: Record<Area, Group[]> = {
     { path: '/admin/campaigns', title: 'campaigns', icon: Megaphone, roles: ['ops', 'admin'], market: true },
     { path: '/admin/disputes', title: 'disputes', icon: MessagesSquare, roles: ['ops', 'admin'], market: true },
     { path: '/admin/payouts', title: 'payouts', icon: Wallet, roles: ['finance', 'admin'], market: true },
+  ] }, { label: 'Làm nội dung', items: [
+    { path: '/admin/brain', title: 'brain', icon: BrainCircuit, roles: ['ops', 'admin'] },
+    { path: '/admin/knowledge', title: 'knowledge', icon: BookOpen, roles: ['ops', 'admin'] },
     { path: '/admin/runs', title: 'runs', icon: Workflow, roles: ['ops', 'admin'] },
   ] }, { label: 'Quản trị', items: [
     { path: '/admin/brands', title: 'brands', icon: Store, roles: ['ops', 'admin'] },

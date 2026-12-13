@@ -1,0 +1,153 @@
+import { Body, Controller, Get, Injectable, Module, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import {
+  brainOverviewSchema, jobCheckSchema, jobRunKindSchema, knowledgeImportSchema, knowledgeInputSchema, knowledgeLevelSchema, knowledgeLevels,
+  knowledgeUpdateSchema, knowledgeUsedBy,
+  type KnowledgeInput, type KnowledgeLevel, type KnowledgeUpdate,
+} from '@campaign/shared';
+import { z } from 'zod';
+import { Database } from '../../core/database';
+import { ZodBody, type AuthenticatedRequest } from '../../core/http';
+import { AuditModule } from '../audit/audit.module';
+import { Roles } from '../auth/access.guard';
+import { SettingsModule } from '../settings/settings.module';
+import { KnowledgeService } from './knowledge.service';
+
+const uuid = new ZodBody(z.uuid());
+const listQuery = new ZodBody(z.object({
+  level: z.union([knowledgeLevelSchema, z.literal('all')]).default('all'),
+  drafts: z.enum(['1', '0']).default('0').transform((value) => value === '1'),
+  q: z.string().max(120).optional(),
+}));
+const day = 86_400_000;
+
+/** Live numbers for each stage of the loop, so staff see where content stops and which stages are not built yet. */
+@Injectable()
+export class BrainService {
+  constructor(private readonly database: Database) {}
+
+  async overview() {
+    const since = new Date(Date.now() - 30 * day);
+    const db = this.database;
+    const [published, drafts, publishedKeys, brands, menuItems, branches, materials, jobs, checked, plansWaiting, cardsPending, waitingCredit, charges, contents, snapshots, posts, lessons] = await Promise.all([
+      db.knowledgeItem.groupBy({ by: ['level'], where: { status: 'published' }, _count: { _all: true } }),
+      db.knowledgeItem.count({ where: { status: 'draft' } }),
+      db.knowledgeItem.findMany({ where: { status: 'published' }, select: { kind: true, key: true } }),
+      db.brand.count(), db.menuItem.count(), db.branch.count(), db.brandMaterial.count(),
+      db.jobRun.groupBy({ by: ['kind', 'state'], where: { createdAt: { gte: since } }, _count: { _all: true } }),
+      db.jobRun.findMany({ where: { updatedAt: { gte: since } }, select: { checkResults: true } }),
+      db.planItem.count({ where: { status: 'review' } }),
+      db.actionCard.count({ where: { state: 'pending', expiresAt: { gt: new Date() } } }),
+      db.jobRun.count({ where: { state: 'waiting_credit' } }),
+      db.creditLedger.aggregate({ where: { type: 'charge', createdAt: { gte: since } }, _count: { _all: true }, _sum: { credits: true } }),
+      db.content.groupBy({ by: ['status'], _count: { _all: true } }),
+      db.contentMetric.count(),
+      db.contentMetric.groupBy({ by: ['contentId'] }).then((rows) => rows.length),
+      db.brandLesson.count({ where: { expiresAt: { gt: new Date() } } }),
+    ]);
+
+    let attempts = 0; let passed = 0; let needsInput = 0;
+    const failed = new Map<string, number>();
+    for (const run of checked) {
+      for (const raw of Array.isArray(run.checkResults) ? run.checkResults : []) {
+        const check = jobCheckSchema.safeParse(raw).data;
+        if (!check) continue;
+        attempts += 1;
+        if (check.status === 'passed') passed += 1;
+        else if (check.status === 'needs_input') needsInput += 1;
+        else failed.set(check.rule ?? 'other', (failed.get(check.rule ?? 'other') ?? 0) + 1);
+      }
+    }
+    const contentCount = (status: string) => contents.find((row) => row.status === status)?._count._all ?? 0;
+    return brainOverviewSchema.parse({
+      since: since.toISOString(),
+      knowledge: {
+        published: Object.fromEntries(knowledgeLevels.map((level) => [level, published.find((row) => row.level === level)?._count._all ?? 0])),
+        drafts, readByJobs: publishedKeys.filter((item) => knowledgeUsedBy(item.kind, item.key).length).length,
+      },
+      facts: { brands, menuItems, branches, materials },
+      jobs: jobRunKindSchema.options.map((kind) => {
+        const rows = jobs.filter((row) => row.kind === kind);
+        return { kind, total: rows.reduce((sum, row) => sum + row._count._all, 0), states: Object.fromEntries(rows.map((row) => [row.state, row._count._all])) };
+      }),
+      checks: { attempts, passed, needsInput, failed: [...failed.entries()].map(([rule, count]) => ({ rule, count })).sort((a, b) => b.count - a.count) },
+      approval: { plansWaiting, cardsPending, waitingCredit, charged: charges._count._all, chargedCredits: Math.abs(charges._sum.credits ?? 0) },
+      output: { review: contentCount('review'), approved: contentCount('approved'), posted: contentCount('posted') },
+      metrics: { snapshots, posts },
+      lessons: { active: lessons },
+    });
+  }
+}
+
+@Controller('admin')
+export class KnowledgeController {
+  constructor(private readonly knowledge: KnowledgeService, private readonly brain: BrainService) {}
+
+  @Roles('ops', 'admin')
+  @Get('brain')
+  overview() {
+    return this.brain.overview();
+  }
+
+  @Roles('ops', 'admin')
+  @Get('knowledge')
+  list(@Query(listQuery) query: { level: KnowledgeLevel | 'all'; drafts: boolean; q?: string }) {
+    return this.knowledge.list(query);
+  }
+
+  @Roles('ops', 'admin')
+  @Get('knowledge/resolve/:brandId')
+  resolved(@Param('brandId', uuid) brandId: string) {
+    return this.knowledge.resolved(brandId);
+  }
+
+  @Roles('ops', 'admin')
+  @Get('knowledge/:id')
+  detail(@Param('id', uuid) id: string) {
+    return this.knowledge.detail(id);
+  }
+
+  @Roles('ops', 'admin')
+  @Post('knowledge')
+  create(@Body(new ZodBody(knowledgeInputSchema)) body: KnowledgeInput, @Req() request: AuthenticatedRequest) {
+    return this.knowledge.create(body, request.session.user.id);
+  }
+
+  @Roles('ops', 'admin')
+  @Post('knowledge/import')
+  import(@Body(new ZodBody(knowledgeImportSchema)) body: { items: KnowledgeInput[] }, @Req() request: AuthenticatedRequest) {
+    return this.knowledge.import(body.items, request.session.user.id);
+  }
+
+  @Roles('ops', 'admin')
+  @Patch('knowledge/:id')
+  update(@Param('id', uuid) id: string, @Body(new ZodBody(knowledgeUpdateSchema)) body: KnowledgeUpdate, @Req() request: AuthenticatedRequest) {
+    return this.knowledge.update(id, body, request.session.user.id);
+  }
+
+  @Roles('ops', 'admin')
+  @Post('knowledge/:id/draft')
+  draftFrom(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.knowledge.draftFrom(id, request.session.user.id);
+  }
+
+  /** Publishing changes what every matching brand's jobs read, so only admins do it. */
+  @Roles('admin')
+  @Post('knowledge/:id/publish')
+  publish(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.knowledge.publish(id, request.session.user.id);
+  }
+
+  @Roles('admin')
+  @Post('knowledge/:id/archive')
+  archive(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.knowledge.archive(id, request.session.user.id);
+  }
+}
+
+@Module({
+  imports: [AuditModule, SettingsModule],
+  controllers: [KnowledgeController],
+  providers: [KnowledgeService, BrainService],
+  exports: [KnowledgeService],
+})
+export class KnowledgeModule {}

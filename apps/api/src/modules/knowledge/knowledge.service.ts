@@ -1,0 +1,322 @@
+import { Injectable } from '@nestjs/common';
+import {
+  knowledgeDetailSchema, knowledgeItemSchema, knowledgeLevels, knowledgeListSchema, knowledgePayloadSchemas, knowledgeResolvedSchema,
+  knowledgeSlots, knowledgeUsedBy, knowledgeLevelLabels, placeholdersIn, questionSetPayloadSchema, rulePayloadSchema,
+  scriptTemplatePayloadSchema,
+  type KnowledgeInput, type KnowledgeIssue, type KnowledgeLevel, type KnowledgeRef, type KnowledgeUpdate,
+  type QuestionSetPayload, type ScriptTemplatePayload,
+} from '@campaign/shared';
+import type { KnowledgeItem, Prisma } from '@prisma/client';
+import { Database } from '../../core/database';
+import { notFound } from '../../core/domain-error';
+import { ApiError } from '../../core/http';
+import { AuditService } from '../audit/audit.service';
+import { SettingsService } from '../settings/settings.service';
+import { bannedPhraseIn, hasContactOrPrice } from './text-rules';
+
+type Db = Prisma.TransactionClient | Database;
+type BrandScope = { id: string; industry: string; subIndustry: string | null; channelType: string };
+
+const rank: Record<KnowledgeLevel, number> = { system: 0, industry: 1, sub_industry: 2, brand: 3 };
+export const scopeOf = (input: { level: KnowledgeLevel; scopeCode: string | null; brandId: string | null }) =>
+  input.level === 'system' ? 'system' : input.level === 'brand' ? `brand:${input.brandId}` : `${input.level}:${input.scopeCode}`;
+const scopesFor = (brand: BrandScope) => [
+  'system', `industry:${brand.industry}`, ...(brand.subIndustry ? [`sub_industry:${brand.subIndustry}`] : []), `brand:${brand.id}`,
+];
+const refOf = (item: KnowledgeItem): KnowledgeRef => ({ id: item.id, key: item.key, version: item.version, level: item.level, title: item.title });
+
+/** What a job reads, resolved once and stored in its context snapshot. */
+export type ResolvedKnowledge = {
+  template: ScriptTemplatePayload | null;
+  question: QuestionSetPayload | null;
+  bannedPhrases: string[];
+  refs: KnowledgeRef[];
+};
+
+type Placed = { item: KnowledgeItem; effective: boolean; note: string | null };
+
+/**
+ * Inside one key, wider levels come first. A locked item wins over everything more specific; otherwise the most
+ * specific override wins and additive items always apply. Different keys never affect each other.
+ */
+function place(items: KnowledgeItem[]): Placed[] {
+  const groups = new Map<string, KnowledgeItem[]>();
+  for (const item of items) groups.set(item.key, [...groups.get(item.key) ?? [], item]);
+  const placed: Placed[] = [];
+  for (const group of groups.values()) {
+    group.sort((a, b) => rank[a.level] - rank[b.level]);
+    const locked = group.find((item) => item.mergePolicy === 'locked');
+    const winner = locked ?? [...group].reverse().find((item) => item.mergePolicy === 'override');
+    for (const item of group) {
+      if (locked) {
+        placed.push(item === locked
+          ? { item, effective: true, note: null }
+          : { item, effective: false, note: rank[item.level] > rank[locked.level] ? `Tầng ${knowledgeLevelLabels[locked.level]} đã khoá mục này` : `Tầng ${knowledgeLevelLabels[locked.level]} khoá và thay mục này` });
+      } else if (item.mergePolicy === 'additive' || item === winner) {
+        placed.push({ item, effective: true, note: null });
+      } else {
+        placed.push({ item, effective: false, note: `Bị thay bởi bản ở tầng ${knowledgeLevelLabels[winner?.level ?? item.level]}` });
+      }
+    }
+  }
+  return placed.sort((a, b) => rank[a.item.level] - rank[b.item.level] || a.item.key.localeCompare(b.item.key));
+}
+
+function payloadIssues(kind: KnowledgeItem['kind'], payload: unknown): KnowledgeIssue[] {
+  const parsed = knowledgePayloadSchemas[kind].safeParse(payload);
+  return parsed.success ? [] : parsed.error.issues.map((issue) => ({ path: ['payload', ...issue.path].join('.'), message: issue.message }));
+}
+
+const invalid = (issues: KnowledgeIssue[]) => new ApiError(400, 'INVALID_INPUT', issues[0]?.message ?? 'Kiểm tra lại nội dung.', issues);
+
+@Injectable()
+export class KnowledgeService {
+  constructor(private readonly database: Database, private readonly audit: AuditService, private readonly settings: SettingsService) {}
+
+  private async applicable(db: Db, brand: BrandScope) {
+    const items = await db.knowledgeItem.findMany({ where: { status: 'published', scope: { in: scopesFor(brand) } } });
+    return place(items.filter((item) => !item.channelTypes.length || item.channelTypes.includes(brand.channelType)));
+  }
+
+  /** The knowledge a brand's jobs read right now. */
+  async resolveFor(db: Db, brandId: string): Promise<ResolvedKnowledge> {
+    const brand = await db.brand.findUniqueOrThrow({ where: { id: brandId }, select: { id: true, industry: true, subIndustry: true, channelType: true } });
+    const effective = (await this.applicable(db, brand)).filter((row) => row.effective).map((row) => row.item);
+    const slot = (kind: KnowledgeItem['kind'], key: string) => effective.find((item) => item.kind === kind && item.key === key);
+    const templateItem = slot('script_template', knowledgeSlots.storyScript);
+    const questionItem = slot('question_set', knowledgeSlots.storyQuestion);
+    const rules = effective.filter((item) => item.kind === 'rule');
+    const template = templateItem ? scriptTemplatePayloadSchema.safeParse(templateItem.payload).data ?? null : null;
+    const question = questionItem ? questionSetPayloadSchema.safeParse(questionItem.payload).data ?? null : null;
+    const bannedPhrases = [...new Set(rules.flatMap((item) => rulePayloadSchema.safeParse(item.payload).data?.bannedPhrases ?? []))];
+    const used = [template && templateItem, question && questionItem, ...rules].filter((item): item is KnowledgeItem => Boolean(item));
+    return { template, question, bannedPhrases, refs: used.map(refOf) };
+  }
+
+  async resolved(brandId: string) {
+    const brand = await this.database.brand.findUnique({ where: { id: brandId }, select: { id: true, name: true, industry: true, subIndustry: true, channelType: true } });
+    if (!brand) throw notFound();
+    const placed = await this.applicable(this.database, brand);
+    const resolved = await this.resolveFor(this.database, brandId);
+    const missing = [
+      ...(resolved.template ? [] : ['Khung kịch bản video kể chuyện (story_video.script): chưa có bản đang dùng, các bài mới sẽ dừng ở bước Kế hoạch.']),
+      ...(resolved.question ? [] : ['Câu hỏi xin câu chuyện (story_video.question): chưa có bản đang dùng, bước Kịch bản sẽ dừng.']),
+    ];
+    return knowledgeResolvedSchema.parse({
+      brand,
+      items: placed.map(({ item, effective, note }) => ({ ...refOf(item), kind: item.kind, mergePolicy: item.mergePolicy, effective, note })),
+      missing,
+    });
+  }
+
+  private async names(ids: (string | null)[]) {
+    const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))];
+    const [users, brands] = await Promise.all([
+      this.database.user.findMany({ where: { id: { in: unique } }, select: { id: true, name: true } }),
+      this.database.brand.findMany({ where: { id: { in: unique } }, select: { id: true, name: true } }),
+    ]);
+    return new Map([...users, ...brands].map((row) => [row.id, row.name]));
+  }
+
+  private async runCounts() {
+    const rows = await this.database.$queryRaw<{ id: string; runs: bigint }[]>`
+      SELECT ref->>'id' AS id, count(*) AS runs FROM job_runs, jsonb_array_elements(knowledge_refs) AS ref GROUP BY 1`;
+    return new Map(rows.map((row) => [row.id, Number(row.runs)]));
+  }
+
+  private present(item: KnowledgeItem, names: Map<string, string>) {
+    return knowledgeItemSchema.parse({
+      ...item, createdAt: item.createdAt.toISOString(), updatedAt: item.updatedAt.toISOString(), publishedAt: item.publishedAt?.toISOString() ?? null,
+      brandName: item.brandId ? names.get(item.brandId) ?? null : null,
+      createdByName: item.createdById ? names.get(item.createdById) ?? null : null,
+      publishedByName: item.publishedById ? names.get(item.publishedById) ?? null : null,
+    });
+  }
+
+  async list(filter: { level: KnowledgeLevel | 'all'; drafts: boolean; q?: string }) {
+    const items = await this.database.knowledgeItem.findMany({ where: { status: { in: ['draft', 'published'] } }, orderBy: [{ scope: 'asc' }, { key: 'asc' }, { version: 'desc' }] });
+    const [names, runs] = await Promise.all([this.names(items.map((item) => item.brandId)), this.runCounts()]);
+    const allVersions = await this.database.knowledgeItem.findMany({ select: { id: true, scope: true, key: true } });
+    const entries = new Map<string, { published?: KnowledgeItem; draft?: KnowledgeItem }>();
+    for (const item of items) {
+      const entry = entries.get(`${item.scope} ${item.key}`) ?? {};
+      if (item.status === 'published') entry.published = item; else entry.draft = item;
+      entries.set(`${item.scope} ${item.key}`, entry);
+    }
+    const rows = [...entries.entries()].map(([id, entry]) => {
+      const head = (entry.draft ?? entry.published) as KnowledgeItem;
+      const ref = (item?: KnowledgeItem) => (item ? { id: item.id, version: item.version, at: (item.publishedAt ?? item.updatedAt).toISOString() } : null);
+      return {
+        scope: head.scope, level: head.level, scopeCode: head.scopeCode, brandName: head.brandId ? names.get(head.brandId) ?? null : null,
+        kind: head.kind, key: head.key, title: head.title, mergePolicy: head.mergePolicy,
+        published: ref(entry.published), draft: ref(entry.draft), usedBy: knowledgeUsedBy(head.kind, head.key),
+        runs: allVersions.filter((row) => `${row.scope} ${row.key}` === id).reduce((sum, row) => sum + (runs.get(row.id) ?? 0), 0),
+      };
+    });
+    const q = filter.q?.trim().toLowerCase();
+    const data = rows
+      .filter((row) => filter.level === 'all' || row.level === filter.level)
+      .filter((row) => !filter.drafts || row.draft)
+      .filter((row) => !q || `${row.title} ${row.key} ${row.scopeCode ?? ''} ${row.brandName ?? ''}`.toLowerCase().includes(q))
+      .sort((a, b) => rank[a.level] - rank[b.level] || a.key.localeCompare(b.key));
+    const counts = Object.fromEntries(knowledgeLevels.map((level) => [level, rows.filter((row) => row.level === level).length]));
+    return knowledgeListSchema.parse({ data, counts: { all: rows.length, ...counts, drafts: rows.filter((row) => row.draft).length } });
+  }
+
+  /** Problems that block publishing: the payload shape, and for templates, text that would bypass the fact slots or the banned phrases. */
+  private async issues(item: Pick<KnowledgeItem, 'kind' | 'payload' | 'scope' | 'key'>): Promise<KnowledgeIssue[]> {
+    const shape = payloadIssues(item.kind, item.payload);
+    if (shape.length || item.kind !== 'script_template') return shape;
+    const template = scriptTemplatePayloadSchema.parse(item.payload);
+    const rules = await this.database.knowledgeItem.findMany({ where: { status: 'published', kind: 'rule', scope: { in: ['system', item.scope] } } });
+    const banned = rules.flatMap((rule) => rulePayloadSchema.safeParse(rule.payload).data?.bannedPhrases ?? []);
+    const texts: [string, string][] = [
+      ...template.beats.map((beat, index): [string, string] => [`payload.beats.${index}.line`, beat.line]),
+      ['payload.caption', template.caption],
+      ...template.shots.map((shot, index): [string, string] => [`payload.shots.${index}.description`, shot.description]),
+    ];
+    const found: KnowledgeIssue[] = [];
+    for (const [path, value] of texts) {
+      const literal = value.replace(/\{[a-z_]+\}/g, ' ');
+      if (hasContactOrPrice(literal)) found.push({ path, message: 'Giá, số điện thoại và địa chỉ chỉ được lấy từ ô {price}, {address}; không viết thẳng vào khung.' });
+      const phrase = bannedPhraseIn(literal, banned);
+      if (phrase) found.push({ path, message: `Có cụm từ bị cấm «${phrase}».` });
+    }
+    if (!placeholdersIn(template.beats[2].line).includes('address') && !placeholdersIn(template.caption).includes('address')) {
+      found.push({ path: 'payload.beats.2.line', message: 'Cần {address} ở cảnh cuối hoặc caption để khách biết quán ở đâu.' });
+    }
+    return found;
+  }
+
+  async detail(id: string) {
+    const item = await this.database.knowledgeItem.findUnique({ where: { id } });
+    if (!item) throw notFound();
+    const versions = await this.database.knowledgeItem.findMany({ where: { scope: item.scope, key: item.key }, orderBy: { version: 'desc' } });
+    const [names, runs] = await Promise.all([this.names([item.brandId, ...versions.flatMap((row) => [row.createdById, row.publishedById])]), this.runCounts()]);
+    return knowledgeDetailSchema.parse({
+      item: this.present(item, names),
+      versions: versions.map((row) => ({
+        id: row.id, version: row.version, status: row.status, changeNote: row.changeNote, createdAt: row.createdAt.toISOString(),
+        publishedAt: row.publishedAt?.toISOString() ?? null, createdByName: row.createdById ? names.get(row.createdById) ?? null : null,
+      })),
+      usedBy: knowledgeUsedBy(item.kind, item.key),
+      runs: versions.reduce((sum, row) => sum + (runs.get(row.id) ?? 0), 0),
+      issues: item.status === 'draft' ? await this.issues(item) : [],
+    });
+  }
+
+  private async checkScope(tx: Prisma.TransactionClient, input: KnowledgeInput) {
+    if (input.level === 'industry') {
+      const { meta } = await this.settings.get(tx);
+      if (!meta.industries.some((industry) => industry.id === input.scopeCode)) throw invalid([{ path: 'scopeCode', message: 'Chưa có ngành với mã này trong Cài đặt.' }]);
+    }
+    if (input.level === 'brand' && !await tx.brand.findUnique({ where: { id: input.brandId ?? '' }, select: { id: true } })) {
+      throw invalid([{ path: 'brandId', message: 'Không tìm thấy thương hiệu.' }]);
+    }
+  }
+
+  private async createDraft(tx: Prisma.TransactionClient, input: KnowledgeInput, actorId: string, index?: number) {
+    const prefix = index === undefined ? '' : `items.${index}.`;
+    const shape = payloadIssues(input.kind, input.payload);
+    if (shape.length) throw invalid(shape.map((issue) => ({ ...issue, path: prefix + issue.path })));
+    await this.checkScope(tx, input);
+    const scope = scopeOf(input);
+    if (await tx.knowledgeItem.findFirst({ where: { scope, key: input.key }, select: { id: true } })) {
+      throw new ApiError(409, 'DUPLICATE', `Tầng này đã có mục «${input.key}». Mở mục đó và tạo bản nháp mới.`, [{ path: `${prefix}key`, message: 'Mã đã tồn tại ở tầng này.' }]);
+    }
+    const item = await tx.knowledgeItem.create({
+      data: {
+        scope, level: input.level, scopeCode: input.scopeCode, brandId: input.brandId, kind: input.kind, key: input.key, version: 1,
+        title: input.title, payload: input.payload as Prisma.InputJsonValue, mergePolicy: input.mergePolicy, channelTypes: input.channelTypes,
+        changeNote: input.changeNote, source: input.source ?? undefined, createdById: actorId,
+      },
+    });
+    await this.audit.record(tx, { entity: 'knowledge_item', entityId: item.id, to: 'draft', actorId, reason: `Tạo ${item.key} v1` });
+    return item;
+  }
+
+  create(input: KnowledgeInput, actorId: string) {
+    return this.database.$transaction(async (tx) => ({ id: (await this.createDraft(tx, input, actorId)).id }));
+  }
+
+  /** All or nothing: one bad item rejects the whole batch, with the item's index in the error path. */
+  import(items: KnowledgeInput[], actorId: string) {
+    const keys = items.map((item) => `${scopeOf(item)} ${item.key}`);
+    const duplicate = keys.findIndex((key, index) => keys.indexOf(key) !== index);
+    if (duplicate >= 0) throw invalid([{ path: `items.${duplicate}.key`, message: 'Mã bị lặp trong danh sách nhập.' }]);
+    return this.database.$transaction(async (tx) => {
+      for (const [index, item] of items.entries()) await this.createDraft(tx, item, actorId, index);
+      return { created: items.length };
+    });
+  }
+
+  async update(id: string, input: KnowledgeUpdate, actorId: string) {
+    return this.database.$transaction(async (tx) => {
+      const item = await tx.knowledgeItem.findUnique({ where: { id } });
+      if (!item) throw notFound();
+      if (item.status !== 'draft') throw new ApiError(409, 'INVALID_STATE', 'Chỉ sửa được bản nháp. Tạo bản nháp mới từ phiên bản này.');
+      const shape = payloadIssues(item.kind, input.payload);
+      if (shape.length) throw invalid(shape);
+      await tx.knowledgeItem.update({
+        where: { id },
+        data: { title: input.title, payload: input.payload as Prisma.InputJsonValue, mergePolicy: input.mergePolicy, channelTypes: input.channelTypes, changeNote: input.changeNote },
+      });
+      await this.audit.record(tx, { entity: 'knowledge_item', entityId: id, from: 'draft', to: 'draft', actorId, reason: 'Sửa bản nháp' });
+      return { id };
+    });
+  }
+
+  /** A new draft copies any version, so going back to an older version is "draft from v2, then publish". */
+  async draftFrom(id: string, actorId: string) {
+    return this.database.$transaction(async (tx) => {
+      const source = await tx.knowledgeItem.findUnique({ where: { id } });
+      if (!source) throw notFound();
+      const existing = await tx.knowledgeItem.findFirst({ where: { scope: source.scope, key: source.key, status: 'draft' } });
+      if (existing) return { id: existing.id, existing: true };
+      const last = await tx.knowledgeItem.aggregate({ where: { scope: source.scope, key: source.key }, _max: { version: true } });
+      const version = (last._max.version ?? 0) + 1;
+      const draft = await tx.knowledgeItem.create({
+        data: {
+          scope: source.scope, level: source.level, scopeCode: source.scopeCode, brandId: source.brandId, kind: source.kind, key: source.key,
+          version, title: source.title, payload: source.payload as Prisma.InputJsonValue, mergePolicy: source.mergePolicy,
+          channelTypes: source.channelTypes, source: source.source ?? undefined, changeNote: `Từ phiên bản ${source.version}`, createdById: actorId,
+        },
+      });
+      await this.audit.record(tx, { entity: 'knowledge_item', entityId: draft.id, to: 'draft', actorId, reason: `Bản nháp v${version} từ v${source.version}` });
+      return { id: draft.id, existing: false };
+    });
+  }
+
+  async publish(id: string, actorId: string) {
+    const item = await this.database.knowledgeItem.findUnique({ where: { id } });
+    if (!item) throw notFound();
+    if (item.status !== 'draft') throw new ApiError(409, 'INVALID_STATE', 'Chỉ phát hành được bản nháp.');
+    const issues = await this.issues(item);
+    if (issues.length) throw invalid(issues);
+    return this.database.$transaction(async (tx) => {
+      const current = await tx.knowledgeItem.findFirst({ where: { scope: item.scope, key: item.key, status: 'published' } });
+      if (current) {
+        await tx.knowledgeItem.update({ where: { id: current.id }, data: { status: 'archived' } });
+        await this.audit.record(tx, { entity: 'knowledge_item', entityId: current.id, from: 'published', to: 'archived', actorId, reason: `Thay bằng v${item.version}` });
+      }
+      const published = await tx.knowledgeItem.updateMany({ where: { id, status: 'draft' }, data: { status: 'published', publishedAt: new Date(), publishedById: actorId } });
+      if (!published.count) throw new ApiError(409, 'INVALID_STATE', 'Bản nháp vừa thay đổi. Tải lại và thử lại.');
+      await this.audit.record(tx, { entity: 'knowledge_item', entityId: id, from: 'draft', to: 'published', actorId, reason: `Phát hành ${item.key} v${item.version}` });
+      return { id, version: item.version };
+    });
+  }
+
+  async archive(id: string, actorId: string) {
+    return this.database.$transaction(async (tx) => {
+      const item = await tx.knowledgeItem.findUnique({ where: { id } });
+      if (!item) throw notFound();
+      if (item.status === 'archived') return { id };
+      if (item.status === 'published' && Object.values(knowledgeSlots).includes(item.key as never)) {
+        throw new ApiError(409, 'IN_USE', 'Quy trình video đang đọc mục này. Hãy phát hành bản mới thay vì lưu trữ.');
+      }
+      await tx.knowledgeItem.update({ where: { id }, data: { status: 'archived' } });
+      await this.audit.record(tx, { entity: 'knowledge_item', entityId: id, from: item.status, to: 'archived', actorId, reason: item.status === 'draft' ? 'Bỏ bản nháp' : 'Ngừng dùng' });
+      return { id };
+    });
+  }
+}

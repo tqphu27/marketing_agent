@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  jobCheckRuleLabels, jobCheckStatusLabels, jobQueueSchema, jobRunDetailSchema, jobRunKindLabels, jobRunStateLabels,
+  jobCheckRuleLabels, jobCheckStatusLabels, knowledgeLevelLabels, jobQueueSchema, jobRunDetailSchema, jobRunKindLabels, jobRunStateLabels,
   videoCaptionSchema, videoEditSpecSchema, videoPipelinesSchema, videoPlanSchema, videoScriptSchema,
   type JobQueueFilter, type JobRunDetail, type JobRunKind, type JobRunState, type JobRunSummary, type VideoPipeline,
 } from '@campaign/shared';
@@ -193,6 +193,13 @@ export function RunDetail({ runId }: { runId: string }) {
           <Output kind={data.kind} output={data.artifact.output} />
         </section>
       </>}
+
+      <section>
+        <h4>Kiến thức đã dùng</h4>
+        {data.knowledge.length ? <ul className="run-list">{data.knowledge.map((ref) => <li key={ref.id}>
+          <a className="inline-link" href={`/admin/knowledge?open=${ref.id}`}>{ref.title}</a> <span className="text-muted">· {knowledgeLevelLabels[ref.level]} · {ref.key} v{ref.version}</span>
+        </li>)}</ul> : <p className="text-muted">Chưa ghi lại (bước chạy trước khi có kho kiến thức).</p>}
+      </section>
 
       <section>
         <h4>Chuỗi bước</h4>

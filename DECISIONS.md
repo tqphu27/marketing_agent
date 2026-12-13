@@ -46,3 +46,14 @@
 - Bấm một bước mở bảng bên: các lần chạy và kết quả kiểm tra, đầu vào đã dùng (bản chụp ngữ cảnh), đầu ra, chuỗi bước cha con, phiên bản prompt/playbook, credit, thao tác của nhân viên. Nút "Chạy lại bước này" chỉ hiện khi bước đang chờ kiểm tra.
 - Trang /admin/runs là hàng đợi chung mọi quán, lọc "Cần kiểm tra" / "Chờ chủ quán" / "Tất cả", cũ nhất lên đầu.
 - Chỉ đọc, trừ nút chạy lại. Không sửa đầu ra, không thay chủ quán trả lời. Bước chưa qua kiểm tra lần nào thì chưa có bản chụp đầu vào để xem, vì hiện chỉ lưu bản chụp cùng đầu ra.
+
+## 2026-12-13 · Bộ não và kho kiến thức (bước 1 và 2)
+
+- Trang /admin/brain vẽ cả vòng làm nội dung thành 8 khối có số liệu thật: Kiến thức → Dữ kiện quán → Các bước làm bài → Kiểm tra → Duyệt và trừ credit → Nội dung → Số liệu → Bài học. Khối nào mới làm một phần thì ghi rõ phần chưa có (judge giọng văn, bộ bài mẫu, lấy số tự động, bài học thành kiến thức).
+- Bảng `knowledge_items` theo báo cáo mục 7 và 8.5: `scope` là `system`, `industry:<mã>`, `sub_industry:<mã>` hoặc `brand:<id>`; `key` giữ nguyên qua các phiên bản; mỗi key trong một tầng có tối đa một bản đang dùng và một bản nháp (chỉ mục duy nhất có điều kiện). Payload kiểm bằng Zod theo `kind`, sai thì không lưu.
+- Gộp tầng: trong cùng key, bản `locked` ở tầng rộng nhất thắng; nếu không có thì bản `override` hẹp nhất thắng; bản `additive` luôn áp dụng. Lọc theo loại kênh (`brands.channel_type`, cá nhân hoặc quán) trước khi gộp. Thêm `brands.sub_industry` (chưa có màn sửa).
+- Playbook F&B viết cứng trong `video-generation.ts` được chuyển thành ba mục đã phát hành ngay trong migration: khung `story_video.script` và câu hỏi `story_video.question` ở tầng Ngành fnb, luật `ads.no-superlatives` (khoá) ở tầng Hệ thống. Nội dung sinh ra giống hệt trước.
+- Job đọc kiến thức đã gộp, lưu vào bản chụp ngữ cảnh và vào `job_runs.knowledge_refs`; `playbook_version` thành `story_video.script@vN`. Caption, brief và lần kiểm tra lại lúc gửi bộ nội dung dùng đúng phiên bản kịch bản đã dùng, nên phát hành bản mới giữa chừng không làm hỏng bài đang làm. Thiếu khung hoặc câu hỏi thì bước dừng ở "Chờ kiểm tra" với lý do Kiến thức.
+- Cụm từ bị cấm trong luật được kiểm ở kịch bản, caption, brief và ngay lúc chủ quán gửi câu chuyện.
+- Ops và admin thêm, sửa, nhập hàng loạt (JSON, tất cả hoặc không) ở dạng bản nháp; chỉ admin phát hành và lưu trữ. Không phát hành được khung có giá, số điện thoại, địa chỉ viết thẳng (phải dùng ô `{price}`, `{address}`) hoặc có cụm từ bị cấm. Quay lại bản cũ là "Dùng lại phiên bản này" rồi phát hành. Mục quy trình đang đọc không lưu trữ được, chỉ thay bằng bản mới. Mọi thao tác ghi audit `knowledge_item`.
+- Các loại tiêu chí chấm, bài mẫu, nguyên tắc, công thức concept đã lưu được nhưng chưa bước nào đọc; màn hình ghi rõ "Chưa bước nào đọc". Chưa có phiên bản prompt, bộ bài mẫu để thử trước khi phát hành, và lệnh nạp YAML (báo cáo 8.8).

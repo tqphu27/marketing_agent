@@ -7,6 +7,9 @@ import { VideoGenerator } from '../src/modules/assistant/video-generation';
 import { VideoWorkflow } from '../src/modules/assistant/video-workflow';
 import { addDays, vnDate } from '../src/modules/assistant/week';
 import { JobsService } from '../src/modules/jobs/jobs.service';
+import { KnowledgeService } from '../src/modules/knowledge/knowledge.service';
+import { SettingsRepository } from '../src/modules/settings/settings.repository';
+import { SettingsService } from '../src/modules/settings/settings.service';
 
 const brandId = '62ab75fb-9ebc-4e08-b42a-8c0164d4a381';
 const branchId = '29d95109-0f6b-4ad8-b24a-9d40e1fc89e3';
@@ -17,7 +20,9 @@ async function main() {
   const config = { ...loadConfig(), WORKERS_ENABLED: false };
   const database = new Database(config);
   const jobs = new JobsService(config);
-  const workflow = new VideoWorkflow(database, jobs, new VideoGenerator(), new AuditService(new AuditRepository(database)), config);
+  const audit = new AuditService(new AuditRepository(database));
+  const knowledge = new KnowledgeService(database, audit, new SettingsService(new SettingsRepository(database)));
+  const workflow = new VideoWorkflow(database, jobs, new VideoGenerator(), audit, knowledge, config);
   await jobs.onModuleInit();
   try {
     await database.$transaction(async (tx) => {

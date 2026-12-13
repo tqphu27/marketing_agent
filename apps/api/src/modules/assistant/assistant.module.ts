@@ -19,6 +19,7 @@ import { BrandsModule } from '../brands/brands.module';
 import { BrandsService } from '../brands/brands.service';
 import { AuditModule } from '../audit/audit.module';
 import { FilesModule } from '../files/files.module';
+import { KnowledgeModule } from '../knowledge/knowledge.module';
 import { BrandOverviewController, BrandOverviewService } from './brand-overview';
 import { JobInspectorController, JobInspectorService } from './job-inspector';
 import { stageOf } from './stage';
@@ -383,5 +384,5 @@ class AssistantWorker implements OnApplicationBootstrap {
   }
 }
 
-@Module({ imports: [BrandsModule, AuditModule, FilesModule], controllers: [AssistantController, BrandOverviewController, InsightsController, JobInspectorController], providers: [AssistantService, JobInspectorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow] })
+@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule], controllers: [AssistantController, BrandOverviewController, InsightsController, JobInspectorController], providers: [AssistantService, JobInspectorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow] })
 export class AssistantModule {}

@@ -1,6 +1,6 @@
 import { Controller, Get, Injectable, Param, Query } from '@nestjs/common';
 import {
-  jobCheckSchema, jobQueueFilterSchema, jobQueueSchema, jobRunDetailSchema, videoPipelinesSchema,
+  jobCheckSchema, jobQueueFilterSchema, knowledgeRefSchema, jobQueueSchema, jobRunDetailSchema, videoPipelinesSchema,
   type JobQueueFilter, type JobRunState,
 } from '@campaign/shared';
 import type { JobRun, Prisma } from '@prisma/client';
@@ -119,6 +119,10 @@ export class JobInspectorService {
         actorName: event.actorId ? names.get(event.actorId) ?? null : null,
       })),
       canRetry: run.state === 'needs_review',
+      knowledge: (Array.isArray(run.knowledgeRefs) ? run.knowledgeRefs : []).flatMap((ref) => {
+        const parsed = knowledgeRefSchema.safeParse(ref);
+        return parsed.success ? [parsed.data] : [];
+      }),
     });
   }
 }

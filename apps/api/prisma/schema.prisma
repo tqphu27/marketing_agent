@@ -94,6 +94,8 @@ model Brand {
   legalName          String?            @map("legal_name")
   taxCode            String?            @map("tax_code")
   industry           String
+  subIndustry        String?            @map("sub_industry")
+  channelType        String             @default("business") @map("channel_type")
   verificationStatus VerificationStatus @default(draft) @map("verification_status")
   version            Int                @default(0)
   createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -115,6 +117,7 @@ model Brand {
   contentIdeas       ContentIdea[]
   brandMaterials     BrandMaterial[]
   jobRuns            JobRun[]
+  knowledgeItems     KnowledgeItem[]
 
   verificationFileIds String[] @default([]) @map("verification_file_ids") @db.Uuid
 
@@ -896,6 +899,7 @@ model JobRun {
   outputTokens    Int                @default(0) @map("output_tokens")
   waitUntil       DateTime?          @map("wait_until") @db.Timestamptz(3)
   checkResults    Json               @default("[]") @map("check_results")
+  knowledgeRefs   Json               @default("[]") @map("knowledge_refs")
   createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
   brand           Brand              @relation(fields: [brandId], references: [id])
@@ -1007,4 +1011,64 @@ model ContentAsset {
 
   @@index([contentId, position])
   @@map("content_assets")
+}
+
+enum KnowledgeLevel {
+  system
+  industry
+  sub_industry
+  brand
+}
+
+enum KnowledgeKind {
+  rule
+  question_set
+  script_template
+  rubric
+  exemplar
+  principle
+  concept_pattern
+}
+
+enum KnowledgeStatus {
+  draft
+  published
+  archived
+}
+
+enum KnowledgeMerge {
+  override
+  additive
+  locked
+}
+
+/// One version of one piece of knowledge (report 7 and 8.5). scope is "system", "industry:fnb", "sub_industry:<code>" or
+/// "brand:<id>"; a key names the same piece across versions within its scope. At most one published and one draft per key.
+model KnowledgeItem {
+  id            String          @id @default(uuid()) @db.Uuid
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  scope         String
+  level         KnowledgeLevel
+  scopeCode     String?         @map("scope_code")
+  brandId       String?         @map("brand_id") @db.Uuid
+  kind          KnowledgeKind
+  key           String
+  version       Int
+  title         String
+  payload       Json
+  mergePolicy   KnowledgeMerge  @default(override) @map("merge_policy")
+  channelTypes  String[]        @default([]) @map("applies_to_channel_types")
+  status        KnowledgeStatus @default(draft)
+  source        Json?
+  changeNote    String?         @map("change_note")
+  createdById   String?         @map("created_by_id") @db.Uuid
+  publishedById String?         @map("published_by_id") @db.Uuid
+  publishedAt   DateTime?       @map("published_at") @db.Timestamptz(3)
+  isDemo        Boolean         @default(false) @map("is_demo")
+  brand         Brand?          @relation(fields: [brandId], references: [id])
+
+  @@unique([scope, key, version])
+  @@index([status, kind])
+  @@map("knowledge_items")
 }

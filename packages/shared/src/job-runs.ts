@@ -15,8 +15,14 @@ export const jobRunStateLabels: Record<JobRunState, string> = {
 };
 export const jobCheckStatusLabels: Record<string, string> = { passed: 'Đạt', failed: 'Trượt', needs_input: 'Thiếu chất liệu' };
 export const jobCheckRuleLabels: Record<string, string> = {
-  schema: 'Cấu trúc', hard_rule: 'Luật cứng', fact_match: 'So khớp dữ kiện', story: 'Câu chuyện thật',
+  schema: 'Cấu trúc', hard_rule: 'Luật cứng', fact_match: 'So khớp dữ kiện', story: 'Câu chuyện thật', knowledge: 'Kiến thức',
 };
+
+/** One knowledge version a job read (see knowledge.ts). */
+export const knowledgeRefSchema = z.object({
+  id: z.uuid(), key: z.string(), version: z.int(), level: z.enum(['system', 'industry', 'sub_industry', 'brand']), title: z.string(),
+});
+export type KnowledgeRef = z.infer<typeof knowledgeRefSchema>;
 
 const iso = z.iso.datetime({ offset: true });
 export const jobCheckSchema = z.object({
@@ -51,7 +57,7 @@ export const jobRunDetailSchema = jobRunSummarySchema.extend({
   }).nullable(),
   parent: jobRunSummarySchema.nullable(), children: z.array(jobRunSummarySchema),
   charge: z.object({ credits: z.int(), createdAt: iso }).nullable(),
-  events: z.array(jobRunEventSchema), canRetry: z.boolean(),
+  events: z.array(jobRunEventSchema), canRetry: z.boolean(), knowledge: z.array(knowledgeRefSchema),
 });
 export type JobRunDetail = z.infer<typeof jobRunDetailSchema>;
 
