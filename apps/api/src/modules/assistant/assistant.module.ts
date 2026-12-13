@@ -28,6 +28,7 @@ import { createAssistantCard, type CardPayload } from './assistant-cards';
 import { lockBrand, nextCreditEntry } from './credit-balance';
 import { VideoGenerator } from './video-generation';
 import { VideoWorkflow } from './video-workflow';
+import { PipelineMonitorController, PipelineMonitorService } from './pipeline-monitor';
 
 /** Cards about one planned post carry its contentId in the body. */
 const contentOf = (card: { payload: unknown }) => {
@@ -372,7 +373,10 @@ class AssistantController {
 
 @Injectable()
 class AssistantWorker implements OnApplicationBootstrap {
-  constructor(private readonly assistant: AssistantService, private readonly jobs: JobsService, private readonly videoWorkflow: VideoWorkflow) {}
+  constructor(
+    private readonly assistant: AssistantService, private readonly jobs: JobsService, private readonly videoWorkflow: VideoWorkflow,
+    private readonly monitor: PipelineMonitorService,
+  ) {}
 
   async onApplicationBootstrap() {
     await this.jobs.listen(queues.cardExpire, async () => {
@@ -381,8 +385,10 @@ class AssistantWorker implements OnApplicationBootstrap {
     });
     await this.jobs.schedule(queues.cardExpire, '* * * * *');
     await this.jobs.listen<{ jobRunId: string }>(queues.videoWorkflow, ({ jobRunId }) => this.videoWorkflow.run(jobRunId));
+    await this.jobs.listen(queues.pipelineSweep, () => this.monitor.sweep());
+    await this.jobs.schedule(queues.pipelineSweep, '* * * * *');
   }
 }
 
-@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule], controllers: [AssistantController, BrandOverviewController, InsightsController, JobInspectorController], providers: [AssistantService, JobInspectorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow] })
+@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule], controllers: [AssistantController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow] })
 export class AssistantModule {}

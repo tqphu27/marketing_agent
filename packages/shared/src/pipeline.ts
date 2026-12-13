@@ -69,3 +69,75 @@ export const pipelineTimelineSchema = z.object({
   ideaId: z.uuid(), topic: z.string(), brandId: z.uuid(), brandName: z.string(), entries: z.array(pipelineTimelineEntrySchema),
 });
 export type PipelineTimeline = z.infer<typeof pipelineTimelineSchema>;
+
+/**
+ * Alerts. Critical means the system failed at its own job (money, a stalled line, a deadline it did not enforce) and
+ * someone must act now; warning is something to watch. An owner answering slowly is never critical.
+ */
+export const pipelineAlertSeveritySchema = z.enum(['critical', 'warning']);
+export type PipelineAlertSeverity = z.infer<typeof pipelineAlertSeveritySchema>;
+export const pipelineAlertStateSchema = z.enum(['open', 'acknowledged', 'resolved']);
+export type PipelineAlertState = z.infer<typeof pipelineAlertStateSchema>;
+
+export const pipelineAlertRuleSchema = z.enum([
+  'double_charge', 'charge_without_bundle', 'bundle_without_charge', 'balance_mismatch', 'queue_stalled', 'queue_maintenance_stale',
+  'job_lost', 'overdue_wait', 'review_backlog', 'plan_waiting', 'story_expiring', 'credit_waiting', 'repeated_errors',
+]);
+export type PipelineAlertRule = z.infer<typeof pipelineAlertRuleSchema>;
+
+/** What each rule means and what to do about it: the runbook line shown next to every alert. */
+export const pipelineAlertRules: Record<PipelineAlertRule, { severity: PipelineAlertSeverity; title: string; action: string }> = {
+  double_charge: { severity: 'critical', title: 'Một bài bị trừ credit hơn một lần', action: 'Hoàn lại phần trừ thừa và báo kỹ thuật kiểm tra bước gom bộ.' },
+  charge_without_bundle: { severity: 'critical', title: 'Đã trừ credit nhưng chưa có bộ nội dung', action: 'Kiểm tra bài; nếu bộ nội dung không thể giao thì hoàn credit.' },
+  bundle_without_charge: { severity: 'critical', title: 'Đã giao bộ nội dung nhưng không trừ credit', action: 'Kiểm tra sổ credit của quán và báo kỹ thuật.' },
+  balance_mismatch: { severity: 'critical', title: 'Số dư credit lệch với sổ', action: 'Đối chiếu sổ credit của quán trước khi quán nạp hoặc trừ tiếp.' },
+  queue_stalled: { severity: 'critical', title: 'Hàng đợi làm nội dung đứng', action: 'Kiểm tra worker còn chạy không; khởi động lại nếu cần.' },
+  queue_maintenance_stale: { severity: 'critical', title: 'Hàng đợi không còn được bảo trì', action: 'Worker hoặc lịch của pg-boss đã dừng; kiểm tra tiến trình nền.' },
+  job_lost: { severity: 'critical', title: 'Bước ghi là đang chạy nhưng không còn trong hàng đợi', action: 'Xếp lại bước này vào hàng đợi; báo kỹ thuật vì việc bị mất.' },
+  overdue_wait: { severity: 'critical', title: 'Quá hạn chờ mà hệ thống chưa dừng bài', action: 'Kiểm tra lịch dừng bài quá hạn; bài này cần được dừng, không trừ credit.' },
+  review_backlog: { severity: 'warning', title: 'Bước chờ nhân viên kiểm tra quá 24 giờ', action: 'Mở bước, xem lý do trượt rồi cho chạy lại hoặc sửa dữ kiện quán.' },
+  plan_waiting: { severity: 'warning', title: 'Kế hoạch chờ chủ quán duyệt quá 48 giờ', action: 'Nhắc chủ quán duyệt kế hoạch.' },
+  story_expiring: { severity: 'warning', title: 'Chờ câu chuyện, còn dưới 24 giờ là bài tự dừng', action: 'Nhắc chủ quán kể câu chuyện trước hạn.' },
+  credit_waiting: { severity: 'warning', title: 'Bộ nội dung chờ nạp credit quá 24 giờ', action: 'Nhắc chủ quán nạp credit để nhận bài.' },
+  repeated_errors: { severity: 'warning', title: 'Một bước lỗi hệ thống từ 3 lần trở lên', action: 'Xem lỗi trong dòng thời gian của bài; báo kỹ thuật nếu lỗi lặp lại.' },
+};
+
+export const pipelineAlertSchema = z.object({
+  id: z.uuid(), rule: pipelineAlertRuleSchema, severity: pipelineAlertSeveritySchema, state: pipelineAlertStateSchema,
+  title: z.string(), action: z.string(), detail: z.string().nullable(), step: pipelineStepSchema.nullable(),
+  brandId: z.uuid().nullable(), brandName: z.string().nullable(), ideaId: z.uuid().nullable(), topic: z.string().nullable(),
+  jobRunId: z.uuid().nullable(), firstSeenAt: iso, lastSeenAt: iso, acknowledgedAt: iso.nullable(), acknowledgedByName: z.string().nullable(),
+});
+export type PipelineAlert = z.infer<typeof pipelineAlertSchema>;
+
+/** Who the work at a node is waiting on: the system (queued or running), the owner, or staff. */
+export const pipelineWaitSchema = z.enum(['system', 'owner', 'staff']);
+export type PipelineWait = z.infer<typeof pipelineWaitSchema>;
+export const pipelineWaitLabels: Record<PipelineWait, string> = { system: 'Hệ thống đang làm', owner: 'Chờ chủ quán', staff: 'Chờ nhân viên' };
+
+export const brainLiveItemSchema = z.object({
+  ideaId: z.uuid(), jobRunId: z.uuid().nullable(), topic: z.string(), brandId: z.uuid(), brandName: z.string(),
+  wait: pipelineWaitSchema, label: z.string(), enteredAt: iso, dueAt: iso.nullable(), alert: pipelineAlertSeveritySchema.nullable(),
+});
+export type BrainLiveItem = z.infer<typeof brainLiveItemSchema>;
+
+export const brainLiveNodeSchema = z.object({
+  step: pipelineStepSchema, open: z.int(), byWait: z.record(pipelineWaitSchema, z.int()), oldestAt: iso.nullable(),
+  alerts: z.object({ critical: z.int(), warning: z.int() }), items: z.array(brainLiveItemSchema),
+});
+export type BrainLiveNode = z.infer<typeof brainLiveNodeSchema>;
+
+export const brainLiveSchema = z.object({
+  at: iso,
+  brands: z.array(z.object({ id: z.uuid(), name: z.string() })),
+  health: z.object({
+    queue: z.object({ ready: z.int(), active: z.int(), oldestReadyAt: iso.nullable(), lastCompletedAt: iso.nullable() }),
+    maintainedAt: iso.nullable(),
+    sweep: z.object({ lastRunAt: iso.nullable(), stale: z.boolean() }),
+    money: z.object({ violations: z.int() }),
+  }),
+  nodes: z.array(brainLiveNodeSchema),
+  done: z.object({ delivered: z.int(), approved: z.int(), cancelled: z.int() }),
+  alerts: z.array(pipelineAlertSchema),
+});
+export type BrainLive = z.infer<typeof brainLiveSchema>;

@@ -68,3 +68,16 @@
 - Dữ liệu cũ được ghi bù trong migration: lúc tạo và trạng thái lúc cập nhật cuối của từng job, cùng các lần kiểm tra cũ, có đánh dấu "ghi bù từ dữ liệu cũ".
 - Xem được ở bảng chi tiết bước, mục "Dòng thời gian của bài" (`GET /api/v1/admin/ideas/:id/timeline`, chỉ ops/admin): mỗi dòng có thời gian ở trạng thái đó, thời gian chạy và người làm. Hàng đợi /admin/runs hiện "Ở trạng thái này" thay cho giờ cập nhật.
 - Chưa làm (giai đoạn sau): sơ đồ Đang chạy, bộ quét luật cảnh báo, bảng `pipeline_alerts`, đối soát credit.
+
+## 2026-12-13 · Bộ não chế độ Đang chạy và cảnh báo (giai đoạn 2)
+
+- /admin/brain mở mặc định ở tab "Đang chạy". Tám khối số liệu 30 ngày chuyển sang tab "Tổng quan 30 ngày". Chọn quán ở góc trên thì sơ đồ, cảnh báo và danh sách chờ lâu nhất lọc theo quán đó. Phạm vi và tab được lưu trên URL (`?brand=`, `?mode=`). Trang tự làm mới mỗi 30 giây.
+- Dải sức khoẻ có 4 ô: cảnh báo cần xử lý ngay, hàng đợi làm nội dung (số việc chờ, việc chờ lâu nhất, số đang chạy, đọc từ `pgboss.job`), toàn vẹn credit, bộ quét cảnh báo. Ô chỉ đổi màu khi có vấn đề. Bộ quét quá 5 phút không chạy thì ô của nó đỏ, vì lúc đó các cảnh báo khác không còn đáng tin.
+- Sơ đồ có 7 bước cố định: Kế hoạch → Chủ quán duyệt kế hoạch → Kịch bản → Caption và Brief (hai làn song song) → Gom bộ và trừ credit → Chủ quán duyệt bộ nội dung → Kết quả 30 ngày. Mỗi ô ghi số bài đang ở đó, chia theo đang chờ ai (hệ thống, chủ quán, nhân viên), kèm bài lâu nhất. Ô chỉ có viền vàng hoặc đỏ khi có cảnh báo chưa ai nhận. Bấm ô để xem danh sách bài, bấm bài để xem chi tiết bước và dòng thời gian.
+- Job kịch bản đã lưu bản nháp mà còn mở, hoặc đang chờ credit, được tính vào ô "Gom bộ và trừ credit".
+- Bộ quét chạy mỗi phút trên hàng đợi `assistant.pipeline_sweep`. Có 13 luật trong `pipelineAlertRules` (`@campaign/shared`), mỗi luật kèm một câu hướng dẫn xử lý.
+  - **Cần xử lý ngay:** trừ hai lần, trừ mà chưa có bộ nội dung, giao bộ mà không trừ, số dư lệch sổ, hàng đợi đứng, pg-boss không còn được bảo trì, bước "đang chạy" mà không còn trong hàng đợi, quá hạn chờ mà hệ thống chưa dừng bài.
+  - **Cần theo dõi:** chờ nhân viên quá 24 giờ, kế hoạch chờ duyệt quá 48 giờ, chờ câu chuyện còn dưới 24 giờ, chờ credit quá 24 giờ, một bước lỗi hệ thống từ 3 lần.
+  - Chủ quán trả lời chậm không bao giờ bị tính là "cần xử lý ngay".
+- Bảng `pipeline_alerts`: mỗi luật và đối tượng chỉ có một cảnh báo còn hiệu lực (chỉ mục duy nhất có điều kiện trên `dedup_key`). Cảnh báo tự chuyển "resolved" khi lỗi hết. "Đã nhận" (ops/admin, ghi audit `pipeline_alert`) giữ cảnh báo trong danh sách, làm mờ, không tô màu ô nữa. Mỗi lần quét ghi một dòng `pipeline_sweeps`, giữ 7 ngày.
+- Các ngưỡng (15 phút ân hạn, 24 và 48 giờ) là điểm khởi đầu theo báo cáo, chưa có dữ liệu thật để hiệu chỉnh. Chưa gửi thông báo ra ngoài trang (email, chat). Chưa có chế độ Thiết kế, luật tỉ lệ trượt theo phiên bản kiến thức, xu hướng có mốc phát hành, biểu đồ tuổi bài.

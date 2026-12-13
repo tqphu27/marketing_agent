@@ -12,6 +12,7 @@ const { VideoGenerator, hasContactOrPrice } = require('../dist/modules/assistant
 const { VideoWorkflow } = require('../dist/modules/assistant/video-workflow');
 const { weekStartOf } = require('../dist/modules/assistant/week');
 const { transition } = require('../dist/modules/assistant/pipeline-events');
+const { PipelineMonitorService } = require('../dist/modules/assistant/pipeline-monitor');
 const { canTransition } = require('@campaign/shared');
 const { setup } = require('../dist/setup');
 
@@ -471,4 +472,72 @@ test('a batch import is all or nothing and lands as drafts', async () => {
   expect(await database.knowledgeItem.count({ where: { key } })).toBe(0);
   await ops.post('/api/v1/admin/knowledge/import').set('Origin', config.WEB_ORIGIN).send({ items: items.slice(0, 1) }).expect(created);
   expect(await database.knowledgeItem.findFirstOrThrow({ where: { key } })).toMatchObject({ status: 'draft', version: 1, level: 'system' });
+});
+
+test('the sweeper warns before a story wait runs out, raises it when the deadline passes unenforced, and staff acknowledge it', async () => {
+  // The worker sweeps every minute with the real clock; these tests sweep at chosen times, so the worker's pass is muted.
+  const service = app.get(PipelineMonitorService);
+  const monitor = { sweep: service.sweep.bind(service) };
+  jest.spyOn(service, 'sweep').mockResolvedValue({ findings: 0 });
+  const sample = await demo();
+  await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+  await cardFor(sample, 'question');
+  const script = await runOf(sample, 'script_write');
+  const alertsOf = () => database.pipelineAlert.findMany({ where: { brandId: sample.brand.id }, orderBy: { firstSeenAt: 'asc' } });
+
+  await monitor.sweep(new Date(script.waitUntil.getTime() - 3_600_000));
+  expect((await alertsOf()).map((alert) => [alert.rule, alert.severity, alert.state])).toEqual([['story_expiring', 'warning', 'open']]);
+
+  // Twenty minutes past the deadline and still waiting: the system failed to stop the post, which is critical.
+  await monitor.sweep(new Date(script.waitUntil.getTime() + 20 * 60_000));
+  const raised = await alertsOf();
+  expect(raised.map((alert) => [alert.rule, alert.state])).toEqual([['story_expiring', 'resolved'], ['overdue_wait', 'open']]);
+  const overdue = raised[1];
+  expect(overdue).toMatchObject({ severity: 'critical', jobRunId: script.id, step: 'script_write' });
+
+  // Seen again, it stays one alert.
+  await monitor.sweep(new Date(script.waitUntil.getTime() + 21 * 60_000));
+  expect(await database.pipelineAlert.count({ where: { brandId: sample.brand.id, rule: 'overdue_wait' } })).toBe(1);
+
+  const ops = await staff();
+  await sample.agent.get(`/api/v1/admin/brain/live?brand=${sample.brand.id}`).expect(403);
+  const live = (await ops.get(`/api/v1/admin/brain/live?brand=${sample.brand.id}`).expect(200)).body;
+  const node = live.nodes.find((row) => row.step === 'script_write');
+  expect(node).toMatchObject({ open: 1, byWait: { owner: 1, system: 0, staff: 0 }, alerts: { critical: 1, warning: 0 } });
+  expect(node.items[0]).toMatchObject({ jobRunId: script.id, wait: 'owner', alert: 'critical' });
+  expect(live.nodes.find((row) => row.step === 'plan_draft').open).toBe(0);
+  expect(live.alerts.map((alert) => alert.rule)).toEqual(['overdue_wait']);
+  expect(live.alerts[0]).toMatchObject({ title: expect.any(String), action: expect.any(String), topic: sample.idea.topic, brandName: sample.brand.name });
+  expect(live.health.sweep.stale).toBe(false);
+
+  await sample.agent.post(`/api/v1/admin/alerts/${overdue.id}/acknowledge`).set('Origin', config.WEB_ORIGIN).expect(403);
+  await ops.post(`/api/v1/admin/alerts/${overdue.id}/acknowledge`).set('Origin', config.WEB_ORIGIN).expect(200);
+  await ops.post(`/api/v1/admin/alerts/${overdue.id}/acknowledge`).set('Origin', config.WEB_ORIGIN).expect(409);
+  const acknowledged = (await ops.get(`/api/v1/admin/brain/live?brand=${sample.brand.id}`).expect(200)).body;
+  expect(acknowledged.alerts[0]).toMatchObject({ state: 'acknowledged', acknowledgedByName: 'Vận hành' });
+  // An acknowledged alert no longer lights the step; it stays listed until the condition clears.
+  expect(acknowledged.nodes.find((row) => row.step === 'script_write').alerts.critical).toBe(0);
+
+  await monitor.sweep();
+  expect(await database.pipelineAlert.findUnique({ where: { id: overdue.id } })).toMatchObject({ state: 'resolved' });
+});
+
+test('a delivered bundle with no charge is a critical money alert', async () => {
+  // The worker sweeps every minute with the real clock; these tests sweep at chosen times, so the worker's pass is muted.
+  const service = app.get(PipelineMonitorService);
+  const monitor = { sweep: service.sweep.bind(service) };
+  jest.spyOn(service, 'sweep').mockResolvedValue({ findings: 0 });
+  const sample = await demo(100, story);
+  await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+  await cardFor(sample, 'asset_review');
+  await monitor.sweep(new Date(Date.now() + 10 * 60_000));
+  expect(await database.pipelineAlert.count({ where: { brandId: sample.brand.id, state: { not: 'resolved' } } })).toBe(0);
+
+  await database.creditLedger.deleteMany({ where: { accountId: sample.brand.id, type: 'charge' } });
+  await monitor.sweep(new Date(Date.now() + 10 * 60_000));
+  const alert = await database.pipelineAlert.findFirst({ where: { brandId: sample.brand.id, rule: 'bundle_without_charge', state: 'open' } });
+  expect(alert).toMatchObject({ severity: 'critical', step: 'bundle' });
+  const ops = await staff();
+  const live = (await ops.get('/api/v1/admin/brain/live').expect(200)).body;
+  expect(live.health.money.violations).toBeGreaterThanOrEqual(1);
 });
