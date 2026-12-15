@@ -9,6 +9,7 @@ Sản phẩm: "đội marketing AI" cho một quán F&B ở Việt Nam. Phần c
 - **`DECISIONS.md`**: quyết định đã chốt; đúng hơn spec ở những chỗ hai bên khác nhau.
 - **`reports/Hệ thống agent viết kịch bản.md`**: đề xuất kiến trúc luồng viết nội dung (mục 7, 8; kho ý tưởng ở 8.3). Là đề xuất, chưa phải quyết định.
 - **`reports/Giao diện quan sát pipeline agent.md`**: đề xuất trang quan sát cho admin.
+- **`docs/ke-hoach-bo-nao.md`**: kế hoạch đã thống nhất cho bộ não (nạp tài liệu Content OS, trang Bộ não tối giản, phanh, cá nhân hoá) và nguyên tắc giao diện U1–U9 cho các màn của bộ não. Thay lộ trình giai đoạn 3–5 của báo cáo trên.
 - **`docs/ui-theme.md`**: token màu, badge, quy ước CSS.
 
 Việc được giao mà tài liệu không nói rõ (ví dụ chọn giữa spec và báo cáo) thì hỏi lại, đừng tự chọn hướng lớn.

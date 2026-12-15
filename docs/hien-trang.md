@@ -9,9 +9,10 @@ Khi các tài liệu nói khác nhau, tin theo thứ tự này:
 1. **`DECISIONS.md`**: những gì đã quyết định và đã làm. Đây là nguồn đúng nhất về hành vi hiện tại.
 2. **`docs/spec-doi-marketing-ai.md`**: spec gốc của chủ dự án cho giai đoạn đội marketing AI (9/12/2026). Mục 0–9 mô tả sản phẩm cần có. Các chỗ đã làm khác spec được ghi ở mục "Lệch so với spec" bên dưới.
 3. **`reports/Hệ thống agent viết kịch bản.md`**: báo cáo nghiên cứu và **đề xuất** kiến trúc cho luồng viết nội dung. Mục 7 là kiến trúc gốc; mục 8 là bản mở rộng từ tài liệu tham khảo (chiến lược, kho ý tưởng, nhân vật, chất liệu, `needs_input`, loại kênh). Chưa phải quyết định: chỉ phần nào đã ghi trong `DECISIONS.md` mới là đã chốt.
-4. **`reports/Giao diện quan sát pipeline agent.md`**: đề xuất trang quan sát cho admin (sơ đồ, cảnh báo, nhật ký sự kiện) và lộ trình 5 giai đoạn.
-5. **`docs/ui-theme.md`**: token màu, badge, quy ước CSS.
-6. Spec cũ của chợ creator (mục 0–18) nằm ngoài repo; phần đó đã xong và đang ẩn sau cờ.
+4. **`reports/Giao diện quan sát pipeline agent.md`**: đề xuất trang quan sát cho admin (sơ đồ, cảnh báo, nhật ký sự kiện) và lộ trình 5 giai đoạn. Giai đoạn 1–2 đã làm; phần sau thay bằng `docs/ke-hoach-bo-nao.md`.
+5. **`docs/ke-hoach-bo-nao.md`**: kế hoạch tiếp theo của bộ não (15/12/2026), gồm nguyên tắc giao diện tối giản, danh sách 52 mục nạp từ tài liệu Content OS V3, phanh và cá nhân hoá.
+6. **`docs/ui-theme.md`**: token màu, badge, quy ước CSS.
+7. Spec cũ của chợ creator (mục 0–18) nằm ngoài repo; phần đó đã xong và đang ẩn sau cờ.
 
 ## Theo thứ tự dựng của spec (mục 9.1)
 
@@ -63,13 +64,20 @@ content_ideas (seed tạo)
 
 ## Vùng bộ não
 
-Luồng làm nội dung và trang quan sát do một session riêng phụ trách; các file thuộc vùng này liệt kê trong `CLAUDE.md`. Theo `reports/Giao diện quan sát pipeline agent.md`, giai đoạn 1 (nhật ký sự kiện), 2 (sơ đồ Đang chạy, cảnh báo) và chế độ Thiết kế đã xong. Tiếp theo: luật tỉ lệ trượt theo phiên bản kiến thức, xu hướng có mốc phát hành, gửi cảnh báo ra ngoài trang.
+Luồng làm nội dung và trang quan sát do một session riêng phụ trách; các file thuộc vùng này liệt kê trong `CLAUDE.md`. Theo `reports/Giao diện quan sát pipeline agent.md`, giai đoạn 1 (nhật ký sự kiện), 2 (sơ đồ Đang chạy, cảnh báo) và chế độ Thiết kế đã xong. Tiếp theo theo `docs/ke-hoach-bo-nao.md`:
+
+1. Nạp tài liệu Content OS V3 thành 52 bản nháp, duyệt theo module. Nội dung tài liệu không lên repo.
+2. Làm lại `/admin/brain` thành 3 tab tối giản: Đội agent, Kiến thức, Vận hành. Lưu đầu vào cho cả lần trượt.
+3. Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản kiến thức, tạm dừng.
+4. Cá nhân hoá: giọng quán, cho bộ viết đọc bài học, nâng bài học lên tầng ngành.
+
+Kho kiến thức hiện chỉ có 3 mục do seed tạo (1 luật, 1 khung video, 1 bộ câu hỏi); chưa có mục nào ở tầng ngành con hay tầng quán. `brand_lessons` có dữ liệu nhưng bộ viết chưa đọc.
 
 ## Còn mở, chưa ai nhận
 
 - Khâu đầu vào: màn nhập và sửa món, chi nhánh, tạo ý tưởng bài, nút bắt đầu làm bài.
 - Màn sửa hồ sơ quán: ngành phụ (`brands.sub_industry`) và loại kênh (`brands.channel_type`) đã có trong DB, chưa có màn.
 - Vòng lặp chat có mô hình thật, tool, trần token.
-- Gắn mô hình cho các bước viết; chấm giọng điệu; bộ bài mẫu chạy trước khi phát hành kiến thức.
+- Gắn mô hình cho các bước viết; chấm giọng điệu (giai đoạn 5 của `docs/ke-hoach-bo-nao.md`, cần quyết định riêng).
 - Hồ sơ từ link (`brand_extract`), tải và dựng video, ảnh và slide.
 - Yêu cầu sửa tạo phiên bản mới và tính lượt sửa.

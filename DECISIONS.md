@@ -88,3 +88,10 @@
 - Bản thiết kế nằm ở `pipelineBlueprint` (`packages/shared/src/blueprint.ts`), không vẽ tay. Test bắt buộc nó khớp code ở hai điểm: tập các bước chuyển trạng thái trong bảng rẽ nhánh phải đúng bằng `allowedTransitions`, và mọi luật mà bộ kiểm tra trả về phải có trong danh sách kiểm tra. Đổi quy trình mà không cập nhật bản thiết kế thì test đỏ.
 - Phần chưa có cũng được ghi lại ngay trong bản thiết kế, để nhìn là thấy: lớp chấm giọng văn; cổng duyệt kế hoạch chưa có hạn tự dừng và chưa có nút từ chối kèm lý do; bộ nội dung chưa có lượt sửa.
 - Số đếm nhánh đọc từ `pipeline_events`. Dữ liệu ghi bù trước khi có nhật ký không có trạng thái trước đó, nên không được tính vào nhánh nào.
+
+## 2026-12-15 · Kế hoạch bộ não: lõi dùng chung, không agent điều phối, nạp tài liệu ngoài repo
+
+- Lõi dùng chung cho mọi quán gồm kiến thức nghề (nạp từ tài liệu Content OS V3), dây chuyền, bộ kiểm tra và bộ bài mẫu; mỗi quán thêm phần riêng là hồ sơ, câu chuyện, giọng, bài học. Kế hoạch chi tiết ở `docs/ke-hoach-bo-nao.md`.
+- Không dựng agent quản lý hay điều phối agent khác. Agent chỉ làm và đề xuất; code kiểm tra, chủ quán duyệt bài, admin duyệt thay đổi kiến thức. Lý do: đa agent tốn nhiều token, khó dò lỗi, tự chấm tiếng Việt kém (báo cáo viết kịch bản mục 1).
+- Nội dung tài liệu Content OS V3 không đưa lên repo (repo công khai, tài liệu của bên thứ ba). File nạp nằm trong `reports/sources/`, nạp thành bản nháp, chỉ dùng thật khi admin duyệt từng module.
+- Các màn của bộ não theo nguyên tắc giao diện U1–U9 trong kế hoạch: mặc định chỉ tên, số và chấm trạng thái; chữ giải thích chỉ hiện khi bấm.

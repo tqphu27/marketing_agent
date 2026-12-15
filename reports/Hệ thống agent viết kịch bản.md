@@ -446,6 +446,8 @@ Thứ tự resolve giọng văn: System → Industry → Sub-industry → Brand 
 | IX Ba tầng tài liệu | — | — | — | Xác nhận thiết kế phân tầng, không nạp |
 | X Module còn thiếu | — | — | — | Đưa vào backlog: Idea Evaluation → `idea_qc`; Concept Library → `concept_pattern` theo ngành; Production → `edit_spec_write`; Performance → `performance_review` |
 
+> **Cập nhật 15/12/2026:** repo là công khai nên nội dung tài liệu không đưa vào repo dưới dạng YAML như đề xuất dưới đây. File nạp nằm trong `reports/sources/` (git bỏ qua) và nạp bằng lệnh import. Chi tiết và danh sách 52 mục ở `docs/ke-hoach-bo-nao.md` mục 4.
+
 **Cách nạp:**
 - Không nạp PDF nguyên khối, không cắt đoạn cho RAG.
 - Viết tay hoặc bán tự động thành các file YAML trong repo, ví dụ `knowledge/system/content-os-v3/*.yaml`, mỗi mục có `source: {doc: "content_os_v3", page: N}` để truy ngược.
