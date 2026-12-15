@@ -14,6 +14,8 @@ const { weekStartOf } = require('../dist/modules/assistant/week');
 const { transition } = require('../dist/modules/assistant/pipeline-events');
 const { PipelineMonitorService } = require('../dist/modules/assistant/pipeline-monitor');
 const { KnowledgeService } = require('../dist/modules/knowledge/knowledge.service');
+const { TrialService } = require('../dist/modules/knowledge/trial.service');
+const { defaultEvalCases } = require('../dist/modules/knowledge/eval-defaults');
 const { allowedTransitions, blueprintRules, canTransition, pipelineBlueprint, pipelineEventKindSchema, pipelineStepSchema } = require('@campaign/shared');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
@@ -464,6 +466,8 @@ test('staff push a brand template through draft and publish; the next script fol
   const { id } = (await post(ops, '', input).expect(created)).body;
   await post(ops, '', input).expect(409);
   await post(ops, `/${id}/publish`).expect(403);
+  await post(admin, `/${id}/publish`).expect(409);
+  await post(ops, `/${id}/trial`).expect(created);
   await post(admin, `/${id}/publish`).expect(created);
   expect((await database.knowledgeItem.findUniqueOrThrow({ where: { id } })).status).toBe('published');
 
@@ -585,7 +589,7 @@ test('knowledge splits by line of work: video steps read only their line, and un
   expect(await knowledge.syncDrafts(items, actor.id)).toEqual({ created: 3, updated: 0, unchanged: 0 });
   expect(await knowledge.syncDrafts([{ ...items[0], streams: ['short_video', 'photo_post'] }, items[1], items[2]], actor.id)).toEqual({ created: 0, updated: 1, unchanged: 2 });
   await knowledge.syncDrafts(items, actor.id);
-  for (const draft of await database.knowledgeItem.findMany({ where: { key: { endsWith: tag } } })) await knowledge.publish(draft.id, actor.id);
+  for (const draft of await database.knowledgeItem.findMany({ where: { key: { endsWith: tag } } })) await knowledge.publish(draft.id, actor.id, 'Thử chia theo mảng');
 
   const video = await knowledge.resolveFor(database, sample.brand.id, 'short_video');
   expect(video.bannedPhrases).toEqual(expect.arrayContaining([`video${tag}`, `chung${tag}`]));
@@ -670,4 +674,95 @@ test('a delivered bundle with no charge is a critical money alert', async () => 
   const ops = await staff();
   const live = (await ops.get('/api/v1/admin/brain/live').expect(200)).body;
   expect(live.health.money.violations).toBeGreaterThanOrEqual(1);
+});
+
+test('a knowledge draft goes live only after a trial on the sample posts that is not worse, or with a reason, and can go back', async () => {
+  const trials = app.get(TrialService);
+  const knowledge = app.get(KnowledgeService);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const actor = await database.user.findFirstOrThrow({ where: { role: 'admin' } });
+  const post = (agent, path, body) => agent.post(`/api/v1/admin${path}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const tag = randomUUID().slice(0, 8);
+  const token = `mẻ${tag}`;
+
+  await database.evalCase.updateMany({ where: { archivedAt: null }, data: { archivedAt: new Date() } });
+  for (const sample of defaultEvalCases) await trials.createCase(sample, actor.id);
+  await post(ops, '/eval-cases', { ...defaultEvalCases[0], name: `Có ${token}`, story: `Mẹ dặn tráng từng ${token} nhỏ cho bánh còn nóng.` }).expect(created);
+  expect((await ops.get('/api/v1/admin/eval-cases').expect(200)).body.data).toHaveLength(21);
+
+  // A rule that bans a word one sample needs: the trial shows that sample stopping where it passed before.
+  const rule = (key, phrase) => ({
+    level: 'system', scopeCode: null, brandId: null, kind: 'rule', key, title: `Luật thử ${phrase}`, payload: { text: 'Không dùng cụm này.', bannedPhrases: [phrase] },
+    mergePolicy: 'additive', channelTypes: [], streams: [], changeNote: null, source: null,
+  });
+  const strict = (await post(ops, '/knowledge', rule(`rule.trial.${tag}`, token)).expect(created)).body;
+  expect((await post(admin, `/knowledge/${strict.id}/publish`).expect(409)).body.error.code).toBe('NEEDS_TRIAL');
+  await post(admin, `/knowledge/${strict.id}/trial`).expect(created);
+  await post(ops, `/knowledge/${strict.id}/trial`).expect(created);
+  const run = (await ops.get(`/api/v1/admin/knowledge/${strict.id}`).expect(200)).body.trial;
+  expect(run).toMatchObject({ total: 21, baselinePassed: 21, passed: 20, fresh: true, impact: { brands: expect.any(Number), openRuns: 0 } });
+  const stopped = run.results.find((row) => row.name === `Có ${token}`);
+  expect(stopped).toMatchObject({ outcome: 'failed', step: 'script_write', rule: 'hard_rule', matched: false });
+  expect(run.baseline.find((row) => row.name === `Có ${token}`)).toMatchObject({ outcome: 'passed', matched: true });
+  expect(run.baseline.find((row) => row.name === defaultEvalCases[0].name).outputs.caption_write.caption).toContain('55.000 đồng');
+  expect((await post(admin, `/knowledge/${strict.id}/publish`).expect(409)).body.error.code).toBe('WORSE_THAN_LIVE');
+
+  // Editing after the trial makes it stale; a reason publishes anyway and is kept in the audit log.
+  await ops.patch(`/api/v1/admin/knowledge/${strict.id}`).set('Origin', config.WEB_ORIGIN).send({ title: 'Luật thử đã sửa', payload: rule('x', token).payload }).expect(200);
+  expect((await ops.get(`/api/v1/admin/knowledge/${strict.id}`).expect(200)).body.trial.fresh).toBe(false);
+  await post(admin, `/knowledge/${strict.id}/publish`, { reason: 'Chủ dự án muốn chặn từ này' }).expect(created);
+  expect(await database.auditEvent.findFirst({ where: { entityId: strict.id, to: 'published' } })).toMatchObject({ reason: expect.stringContaining('Chủ dự án muốn chặn từ này') });
+
+  // A harmless rule passes its trial and goes live; a worse v2 is taken back to v1 with one action.
+  const loose = (await post(ops, '/knowledge', rule(`rule.loose.${tag}`, `zz${tag}`)).expect(created)).body;
+  await post(ops, `/knowledge/${loose.id}/trial`).expect(created);
+  await post(admin, `/knowledge/${loose.id}/publish`).expect(created);
+  const second = (await post(ops, `/knowledge/${loose.id}/draft`).expect(created)).body;
+  await ops.patch(`/api/v1/admin/knowledge/${second.id}`).set('Origin', config.WEB_ORIGIN).send({ title: 'Luật thử v2', payload: rule('x', token).payload }).expect(200);
+  await post(admin, `/knowledge/${second.id}/publish`, { reason: 'Thử về bản trước' }).expect(created);
+  const live = (await ops.get(`/api/v1/admin/knowledge/${second.id}`).expect(200)).body;
+  expect(live.release).toMatchObject({ previous: { id: loose.id, version: 1 }, after: { runs: 0, failed: 0 } });
+  await post(ops, `/knowledge/${second.id}/rollback`, { reason: 'Chặn nhầm' }).expect(403);
+  const back = (await post(admin, `/knowledge/${second.id}/rollback`, { reason: 'Chặn nhầm' }).expect(created)).body;
+  expect(back.version).toBe(3);
+  expect((await database.knowledgeItem.findUniqueOrThrow({ where: { id: back.id } })).payload.bannedPhrases).toEqual([`zz${tag}`]);
+  expect(await database.evalRun.count({ where: { itemId: back.id } })).toBe(1);
+
+  // A real attempt becomes a sample post without the brand's name.
+  const sample = await demo(100, story);
+  await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+  await cardFor(sample, 'asset_review');
+  const attempt = await database.jobAttempt.findFirstOrThrow({ where: { brandId: sample.brand.id, kind: 'script_write', outcome: 'passed' } });
+  const saved = (await post(ops, `/eval-cases/from-attempt/${attempt.id}`).expect(created)).body;
+  expect(saved).toMatchObject({ source: 'attempt', story, expected: { outcome: 'passed' }, industry: sample.brand.industry });
+  expect(JSON.stringify(saved)).not.toContain(sample.brand.name);
+  await post(ops, `/eval-cases/${saved.id}/archive`).expect(created);
+  await post(ops, `/eval-cases/${saved.id}/archive`).expect(404);
+});
+
+test('a paused brand keeps its step queued without charging; resuming lets it finish and charge once', async () => {
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const post = (agent, path, body) => agent.post(`/api/v1/admin${path}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const plan = await cardFor(sample, 'plan_review');
+  await post(sample.agent, '/pauses', { scope: 'brand', value: sample.brand.id, reason: 'Kiểm tra quán' }).expect(403);
+  const pause = (await post(ops, '/pauses', { scope: 'brand', value: sample.brand.id, reason: 'Kiểm tra quán' }).expect(created)).body;
+  await post(ops, '/pauses', { scope: 'brand', value: sample.brand.id, reason: 'Lần nữa' }).expect(409);
+  await post(ops, '/pauses', { scope: 'step', value: 'plan_approval', reason: 'Không phải bước hệ thống' }).expect(400);
+
+  await act(sample, plan, 'primary').expect(200);
+  await until(async () => database.pipelineEvent.findFirst({ where: { ideaId: sample.idea.id, event: 'paused' } }), 'bước bị giữ');
+  const held = await runOf(sample, 'script_write');
+  expect(held.state).toBe('queued');
+  expect(await database.jobAttempt.count({ where: { jobRunId: held.id } })).toBe(0);
+  expect(await charges(sample)).toHaveLength(0);
+  const live = (await ops.get(`/api/v1/admin/brain/live?brand=${sample.brand.id}`).expect(200)).body;
+  expect(live.pauses).toEqual(expect.arrayContaining([expect.objectContaining({ id: pause.id, scope: 'brand', label: sample.brand.name, reason: 'Kiểm tra quán' })]));
+
+  expect((await post(ops, `/pauses/${pause.id}/resume`).expect(200)).body.queued).toBeGreaterThanOrEqual(1);
+  await post(ops, `/pauses/${pause.id}/resume`).expect(404);
+  await cardFor(sample, 'asset_review');
+  expect(await charges(sample)).toHaveLength(1);
+  expect(await database.pipelineEvent.count({ where: { jobRunId: held.id, event: 'paused' } })).toBe(1);
 });

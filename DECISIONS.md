@@ -114,3 +114,11 @@
 - `/admin/brain` còn ba tab theo ba câu hỏi: Đội agent (làm thế nào), Kiến thức (biết gì), Vận hành (có gì cần xử lý). Bỏ tab Thiết kế và Tổng quan 30 ngày; nội dung của chúng chuyển vào khung chi tiết của từng bước và dòng "30 ngày" ở Vận hành. Bốn ô sức khoẻ gộp thành một chấm ở đầu trang; lỗi chỉ hiện thành dòng trong "Cần xử lý". Lý do: admin đọc ít chữ, mỗi màn trả lời một câu.
 - `job_attempts` lưu thêm đầu vào (`context_snapshot`, không có phần kiến thức khi hiển thị) và đầu ra của từng lần chạy, kể cả lần trượt. Trước đây chỉ bản đạt có đầu vào, nên không xem được vì sao một bài bị chặn. Đổi lại bảng nặng hơn; chưa có hạn xoá vì số lần chạy còn nhỏ.
 - Bản nháp kiến thức để quá 7 ngày làm chấm đầu trang chuyển vàng, để kho không đọng nháp.
+
+## 2026-12-15 · Phanh cho bộ não: bài mẫu, thử trước khi đăng, tạm dừng (giai đoạn 3 kế hoạch bộ não)
+
+- Mục kiến thức chỉ được đăng khi có lần thử trên bộ bài mẫu sau lần sửa cuối và kết quả không kém bản đang dùng. Ngoại lệ phải ghi lý do, lưu trong nhật ký. Duyệt cả module tự chạy thử từng mục; muốn duyệt cả mục kém hơn thì gửi `force`, ghi chú duyệt làm lý do. Lý do: kiến thức đổi là mọi quán đổi theo, cần một chốt chặn đo được trước khi lan ra.
+- Bài mẫu "đạt" khi bộ kiểm tra cho ra đúng kết quả mong đợi, kể cả mong đợi bị chặn. Lần thử gọi cùng hàm `runVideoStep` với luồng thật (đã tách ra từ `VideoWorkflow.execute`), nên bài mẫu dừng đúng chỗ bài thật dừng.
+- Bài mẫu là dữ liệu hệ thống, không gắn quán và không phải dữ liệu demo. 20 bài mặc định nằm trong code (`eval-defaults.ts`), nạp bằng `npm run eval:seed -w apps/api`.
+- Tạm dừng không đổi trạng thái job: bước vẫn `queued`, không trừ credit, pg-boss thử lại mỗi 5 phút; mỗi lần dừng ghi một sự kiện `paused` vào dòng thời gian của bài. Chạy lại thì xếp ngay các bước không còn bị lần dừng nào khác giữ. Chỉ dừng được các bước hệ thống chạy, không dừng cổng chủ quán.
+- Cảnh báo mới: `release_regression` (sau khi đăng, tỉ lệ trượt của các bước đọc mục đó cao hơn bản trước ít nhất 10 điểm, từ 10 lần chạy) và `pause_long` (dừng quá 24 giờ), cả hai mức cảnh báo thường.

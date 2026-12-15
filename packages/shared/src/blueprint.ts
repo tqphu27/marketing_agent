@@ -34,7 +34,12 @@ const failed = (then = 'Dừng ở "Chờ kiểm tra", chưa trừ credit, báo 
   when: 'Trượt một lớp kiểm tra', then, by: 'staff', outcome: 'review', moves: [['queued', 'needs_review']],
 });
 
-export const pipelineBlueprint: BlueprintStep[] = [
+const paused: BlueprintBranch = {
+  when: 'Nhân viên đang tạm dừng (cả hệ thống, bước này hoặc quán)', then: 'Giữ nguyên, không trừ credit, thử lại sau 5 phút; chạy lại thì đi tiếp ngay',
+  by: 'staff', outcome: 'wait', moves: [], event: 'paused',
+};
+
+const designed: BlueprintStep[] = [
   {
     step: 'plan_draft', type: 'job',
     purpose: 'Biến một ý tưởng đã chọn thành một mục trong kế hoạch tuần của quán.',
@@ -146,6 +151,9 @@ export const pipelineBlueprint: BlueprintStep[] = [
   },
 ];
 
+/** Every step the system runs can be held by a pause. */
+export const pipelineBlueprint: BlueprintStep[] = designed.map((step) => (step.type === 'job' ? { ...step, branches: [...step.branches, paused] } : step));
+
 /** Every check rule the generator can return, plus the planned ones. Used by tests to keep the two in step. */
 export const blueprintRules = [...new Set(pipelineBlueprint.flatMap((step) => step.checks.map((check) => check.rule)))];
 
@@ -168,3 +176,4 @@ export const brainDesignSchema = z.object({
   })),
 });
 export type BrainDesign = z.infer<typeof brainDesignSchema>;
+

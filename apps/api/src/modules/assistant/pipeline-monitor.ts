@@ -1,9 +1,10 @@
-import { Controller, Get, HttpCode, Inject, Injectable, Param, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Injectable, Param, Post, Query, Req } from '@nestjs/common';
 import {
-  brainDesignSchema, brainLiveSchema, brainSampleSchema, jobRunKindSchema, jobRunStateLabels, knowledgeRefSchema, pipelineBlueprint, pipelineAlertRules, pipelineAlertSchema, pipelineStepSchema,
+  brainDesignSchema, brainLiveSchema, brainSampleSchema, jobRunKindSchema, jobRunStateLabels, knowledgeRefSchema, pipelinePauseInputSchema,
+  pipelinePauseSchema, pipelineStepLabels, type PipelinePauseInput, pipelineBlueprint, pipelineAlertRules, pipelineAlertSchema, pipelineStepSchema,
   type BrainLiveItem, type PipelineAlertRule, type PipelineAlertSeverity, type PipelineStep, type PipelineWait,
 } from '@campaign/shared';
-import type { JobRun } from '@prisma/client';
+import type { JobRun, PipelinePause } from '@prisma/client';
 import { z } from 'zod';
 import { CONFIG, type Config } from '../../core/config';
 import { Database } from '../../core/database';
@@ -11,8 +12,9 @@ import { notFound } from '../../core/domain-error';
 import { ApiError, ZodBody, type AuthenticatedRequest } from '../../core/http';
 import { AuditService } from '../audit/audit.service';
 import { Roles } from '../auth/access.guard';
-import { queues } from '../jobs/jobs.service';
+import { JobsService, queues } from '../jobs/jobs.service';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
+import { activePause } from './pipeline-events';
 
 const minute = 60_000;
 const hour = 60 * minute;
@@ -50,8 +52,59 @@ const stepOf = (run: Pick<JobRun, 'kind' | 'state'>, hasArtifact: boolean): Pipe
 export class PipelineMonitorService {
   constructor(
     private readonly database: Database, private readonly audit: AuditService, private readonly knowledge: KnowledgeService,
-    @Inject(CONFIG) private readonly config: Config,
+    private readonly jobs: JobsService, @Inject(CONFIG) private readonly config: Config,
   ) {}
+
+  /** Active pauses, labelled the way staff named them. */
+  async pauses() {
+    const rows = await this.database.pipelinePause.findMany({ where: { resumedAt: null }, orderBy: { pausedAt: 'asc' } });
+    const ids = rows.flatMap((row) => [row.pausedById, ...(row.scope === 'brand' && row.value ? [row.value] : [])]);
+    const [users, brands] = await Promise.all([
+      this.database.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+      this.database.brand.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+    ]);
+    const name = new Map([...users, ...brands].map((row) => [row.id, row.name]));
+    return rows.map((row) => pipelinePauseSchema.parse({
+      id: row.id, scope: row.scope, value: row.value, reason: row.reason, pausedAt: row.pausedAt.toISOString(),
+      pausedByName: name.get(row.pausedById) ?? null, label: this.pauseLabel(row, name),
+    }));
+  }
+
+  private pauseLabel(row: Pick<PipelinePause, 'scope' | 'value'>, names: Map<string, string>) {
+    if (row.scope === 'all') return 'Cả hệ thống';
+    if (row.scope === 'step') return pipelineStepLabels[pipelineStepSchema.parse(row.value)];
+    return names.get(row.value ?? '') ?? 'Một quán';
+  }
+
+  async pause(input: PipelinePauseInput, actorId: string) {
+    return this.database.$transaction(async (tx) => {
+      const value = input.scope === 'all' ? null : input.value;
+      if (input.scope === 'brand' && !await tx.brand.findUnique({ where: { id: input.value }, select: { id: true } })) throw notFound();
+      if (await tx.pipelinePause.findFirst({ where: { resumedAt: null, scope: input.scope, value } })) {
+        throw new ApiError(409, 'ALREADY_PAUSED', 'Phạm vi này đang tạm dừng rồi.');
+      }
+      const pause = await tx.pipelinePause.create({ data: { scope: input.scope, value, reason: input.reason, pausedById: actorId } });
+      await this.audit.record(tx, { entity: 'pipeline_pause', entityId: pause.id, to: 'paused', actorId, reason: input.reason });
+      return { id: pause.id };
+    });
+  }
+
+  /** Lifting a pause queues at once every step it was holding that no other pause still holds. */
+  async resume(id: string, actorId: string) {
+    return this.database.$transaction(async (tx) => {
+      const lifted = await tx.pipelinePause.updateMany({ where: { id, resumedAt: null }, data: { resumedAt: new Date(), resumedById: actorId } });
+      if (!lifted.count) throw notFound();
+      await this.audit.record(tx, { entity: 'pipeline_pause', entityId: id, from: 'paused', to: 'resumed', actorId, reason: 'Chạy lại' });
+      const waiting = await tx.jobRun.findMany({ where: { state: 'queued' }, select: { id: true, brandId: true, kind: true, state: true, artifact: { select: { id: true } } } });
+      let queued = 0;
+      for (const run of waiting) {
+        if (await activePause(tx, run.brandId, stepOf(run, Boolean(run.artifact)))) continue;
+        await this.jobs.send(tx, queues.videoWorkflow, { jobRunId: run.id });
+        queued += 1;
+      }
+      return { id, queued };
+    });
+  }
 
   /**
    * The blueprint with what it points at today: the knowledge versions each step reads (for one brand, the ones its
@@ -209,6 +262,26 @@ export class PipelineMonitorService {
     for (const plan of plans) {
       if (!plan.ideaId) continue;
       found.push({ rule: 'plan_waiting', subject: plan.ideaId, brandId: plan.brandId, ideaId: plan.ideaId, jobRunId: plan.idea?.jobs[0]?.id, step: 'plan_approval' });
+    }
+
+    // Brakes: a pause nobody lifted, and knowledge whose release made the steps that read it fail more often.
+    const longPauses = await db.pipelinePause.findMany({ where: { resumedAt: null, pausedAt: { lt: before(day) } } });
+    if (longPauses.length) {
+      const brands = new Map((await db.brand.findMany({ where: { id: { in: longPauses.flatMap((row) => (row.scope === 'brand' && row.value ? [row.value] : [])) } }, select: { id: true, name: true } })).map((row) => [row.id, row.name]));
+      for (const row of longPauses) {
+        found.push({ rule: 'pause_long', subject: row.id, ...(row.scope === 'brand' && row.value ? { brandId: row.value } : {}),
+          ...(row.scope === 'step' ? { step: pipelineStepSchema.parse(row.value) } : {}), detail: this.pauseLabel(row, brands) });
+      }
+    }
+    const releases = await db.knowledgeItem.findMany({ where: { status: 'published', version: { gt: 1 }, publishedAt: { gte: before(7 * day) } } });
+    for (const item of releases) {
+      if (!item.publishedAt) continue;
+      const previous = await db.knowledgeItem.findFirst({ where: { scope: item.scope, key: item.key, version: { lt: item.version } }, orderBy: { version: 'desc' }, select: { id: true } });
+      const stats = await this.knowledge.releaseStats(item.id, previous?.id ?? null, item.publishedAt);
+      const rate = (part: { runs: number; failed: number }) => (part.runs ? part.failed / part.runs : 0);
+      if (stats.after.runs >= 10 && rate(stats.after) - rate(stats.before) >= 0.1) {
+        found.push({ rule: 'release_regression', subject: item.id, detail: `${item.title} v${item.version}: trượt ${Math.round(rate(stats.after) * 100)}% (trước ${Math.round(rate(stats.before) * 100)}%)` });
+      }
     }
     return found;
   }
@@ -373,7 +446,7 @@ export class PipelineMonitorService {
         sweep: { lastRunAt: lastSweep?.ranAt.toISOString() ?? null, stale: !lastSweep || lastSweep.ranAt.getTime() < now.getTime() - 5 * minute },
         money: { violations: (await this.alerts()).filter((alert) => moneyRules.includes(alert.rule)).length },
       },
-      nodes, done: { delivered, approved, cancelled }, alerts, knowledge: { staleDrafts },
+      nodes, done: { delivered, approved, cancelled }, alerts, knowledge: { staleDrafts }, pauses: await this.pauses(),
     });
   }
 }
@@ -392,6 +465,19 @@ export class PipelineMonitorController {
   @Get('brain/design')
   design(@Query(liveQuery) query: { brand?: string }) {
     return this.monitor.design(query.brand);
+  }
+
+  @Roles('ops', 'admin')
+  @Post('pauses')
+  pause(@Body(new ZodBody(pipelinePauseInputSchema)) body: PipelinePauseInput, @Req() request: AuthenticatedRequest) {
+    return this.monitor.pause(body, request.session.user.id);
+  }
+
+  @Roles('ops', 'admin')
+  @Post('pauses/:id/resume')
+  @HttpCode(200)
+  resume(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.monitor.resume(id, request.session.user.id);
   }
 
   @Roles('ops', 'admin')

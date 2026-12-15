@@ -1,8 +1,9 @@
 import { Body, Controller, Get, Injectable, Module, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import {
   brainOverviewSchema, jobCheckSchema, jobRunKindSchema, knowledgeImportSchema, knowledgeInputSchema, knowledgeLevelSchema, knowledgeLevels,
-  knowledgeSectionPublishSchema, knowledgeUpdateSchema, knowledgeUsedBy,
-  type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeLevel, type KnowledgeUpdate,
+  knowledgeSectionPublishSchema, knowledgeUpdateSchema, knowledgeUsedBy, evalCaseInputSchema, evalFromAttemptSchema, knowledgePublishSchema,
+  knowledgeRollbackSchema,
+  type EvalCaseInput, type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeLevel, type KnowledgeUpdate,
 } from '@campaign/shared';
 import { z } from 'zod';
 import { Database } from '../../core/database';
@@ -11,6 +12,7 @@ import { AuditModule } from '../audit/audit.module';
 import { Roles } from '../auth/access.guard';
 import { SettingsModule } from '../settings/settings.module';
 import { KnowledgeService } from './knowledge.service';
+import { TrialService } from './trial.service';
 
 const uuid = new ZodBody(z.uuid());
 const listQuery = new ZodBody(z.object({
@@ -81,7 +83,7 @@ export class BrainService {
 
 @Controller('admin')
 export class KnowledgeController {
-  constructor(private readonly knowledge: KnowledgeService, private readonly brain: BrainService) {}
+  constructor(private readonly knowledge: KnowledgeService, private readonly brain: BrainService, private readonly trials: TrialService) {}
 
   @Roles('ops', 'admin')
   @Get('brain')
@@ -135,14 +137,51 @@ export class KnowledgeController {
   @Roles('admin')
   @Post('knowledge/sections/publish')
   publishSection(@Body(new ZodBody(knowledgeSectionPublishSchema)) body: KnowledgeSectionPublish, @Req() request: AuthenticatedRequest) {
-    return this.knowledge.publishSection(body, request.session.user.id);
+    return this.trials.publishSection(body, request.session.user.id);
   }
 
   /** Publishing changes what every matching brand's jobs read, so only admins do it. */
   @Roles('admin')
   @Post('knowledge/:id/publish')
-  publish(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
-    return this.knowledge.publish(id, request.session.user.id);
+  publish(@Param('id', uuid) id: string, @Body(new ZodBody(knowledgePublishSchema.default({}))) body: { reason?: string }, @Req() request: AuthenticatedRequest) {
+    return this.knowledge.publish(id, request.session.user.id, body.reason);
+  }
+
+  /** Runs the draft on every sample post beside the knowledge in use. */
+  @Roles('ops', 'admin')
+  @Post('knowledge/:id/trial')
+  trial(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.trials.run(id, request.session.user.id);
+  }
+
+  @Roles('admin')
+  @Post('knowledge/:id/rollback')
+  rollback(@Param('id', uuid) id: string, @Body(new ZodBody(knowledgeRollbackSchema)) body: { reason: string }, @Req() request: AuthenticatedRequest) {
+    return this.trials.rollback(id, body.reason, request.session.user.id);
+  }
+
+  @Roles('ops', 'admin')
+  @Get('eval-cases')
+  cases() {
+    return this.trials.cases();
+  }
+
+  @Roles('ops', 'admin')
+  @Post('eval-cases')
+  createCase(@Body(new ZodBody(evalCaseInputSchema)) body: EvalCaseInput, @Req() request: AuthenticatedRequest) {
+    return this.trials.createCase(body, request.session.user.id);
+  }
+
+  @Roles('ops', 'admin')
+  @Post('eval-cases/from-attempt/:attemptId')
+  caseFromAttempt(@Param('attemptId', uuid) attemptId: string, @Body(new ZodBody(evalFromAttemptSchema.default({}))) body: { name?: string }, @Req() request: AuthenticatedRequest) {
+    return this.trials.caseFromAttempt(attemptId, body.name, request.session.user.id);
+  }
+
+  @Roles('ops', 'admin')
+  @Post('eval-cases/:id/archive')
+  archiveCase(@Param('id', uuid) id: string) {
+    return this.trials.archiveCase(id);
   }
 
   @Roles('admin')
@@ -155,7 +194,7 @@ export class KnowledgeController {
 @Module({
   imports: [AuditModule, SettingsModule],
   controllers: [KnowledgeController],
-  providers: [KnowledgeService, BrainService],
-  exports: [KnowledgeService],
+  providers: [KnowledgeService, BrainService, TrialService],
+  exports: [KnowledgeService, TrialService],
 })
 export class KnowledgeModule {}

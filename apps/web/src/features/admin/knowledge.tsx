@@ -4,8 +4,8 @@ import {
   brandOverviewPageSchema, channelTypeLabels, channelTypeSchema, knowledgeDetailSchema, knowledgeKindLabels, knowledgeKindSchema,
   knowledgeLevelLabels, knowledgeLevelSchema, knowledgeListSchema, knowledgeMergeLabels, knowledgeMergeSchema, knowledgePayloadExamples,
   knowledgePayloadSchemas, knowledgeResolvedSchema, knowledgeStatusLabels, questionSetPayloadSchema, rulePayloadSchema,
-  scriptTemplatePayloadSchema, templatePlaceholders,
-  type ChannelType, type KnowledgeCatalog, type KnowledgeDetail, type KnowledgeEntry, type KnowledgeIssue, type KnowledgeKind, type KnowledgeLevel, type KnowledgeMerge,
+  scriptTemplatePayloadSchema, templatePlaceholders, evalOutcomeLabels, jobCheckRuleLabels, jobRunKindLabels,
+  type ChannelType, type EvalResult, type EvalRun, type KnowledgeRelease, type KnowledgeCatalog, type KnowledgeDetail, type KnowledgeEntry, type KnowledgeIssue, type KnowledgeKind, type KnowledgeLevel, type KnowledgeMerge,
 } from '@campaign/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Button, Empty, ErrorText, Field, Load, Modal, PageHeader, TabStrip, Table } from '@/components/ui';
@@ -121,7 +121,6 @@ function DraftEditor({ detail, isAdmin }: { detail: KnowledgeDetail; isAdmin: bo
   const [payload, setPayload] = useState(pretty(item.payload));
   const [jsonError, setJsonError] = useState<string>();
   const save = useApiAction();
-  const publish = useApiAction();
   const discard = useApiAction();
   const dirty = title !== item.title || merge !== item.mergePolicy || note !== (item.changeNote ?? '') || payload !== pretty(item.payload) ||
     channels.join() !== item.channelTypes.join() || streams.join() !== item.streams.join();
@@ -141,15 +140,101 @@ function DraftEditor({ detail, isAdmin }: { detail: KnowledgeDetail; isAdmin: bo
     <Field label="Ghi chú thay đổi">{(props) => <input {...props} className="control" value={note} maxLength={500} onChange={(event) => setNote(event.currentTarget.value)} />}</Field>
     <Issues error={save.error} />
     {!dirty && detail.issues.length > 0 && <><p className="text-sm font-medium">Cần sửa trước khi phát hành</p><Issues issues={detail.issues} /></>}
-    <Issues error={publish.error ?? discard.error} />
     <div className="flex flex-wrap items-center gap-2">
-      {isAdmin && <Button variant="primary" pending={publish.isPending} disabled={dirty || detail.issues.length > 0}
-        onClick={() => publish.mutate({ path: `/admin/knowledge/${item.id}/publish` })}>Phát hành v{item.version}</Button>}
-      <Button type="submit" pending={save.isPending} disabled={!dirty}>Lưu bản nháp</Button>
+      <Button type="submit" variant={dirty ? 'primary' : 'secondary'} pending={save.isPending} disabled={!dirty}>Lưu bản nháp</Button>
       {isAdmin && <Button variant="ghost" pending={discard.isPending} onClick={() => discard.mutate({ path: `/admin/knowledge/${item.id}/archive` })}>Bỏ bản nháp</Button>}
     </div>
-    <p className="text-sm text-muted">{dirty ? 'Lưu bản nháp trước khi phát hành. ' : ''}{isAdmin ? 'Phát hành xong, các bài làm sau đó dùng bản mới; bài đang làm giữ bản cũ.' : 'Quản trị viên sẽ phát hành bản nháp này.'}</p>
+    <Issues error={discard.error} />
   </form>;
+}
+
+const trialStep = (dirty: boolean, run: EvalRun | null) => (dirty ? 1 : !run?.fresh ? 2 : 3);
+
+function Steps({ current }: { current: number }) {
+  return <ol className="knowledge-steps" aria-label="Các bước sửa">
+    {['Sửa', 'Thử', 'So sánh', 'Đăng'].map((label, index) => <li key={label} data-state={index + 1 < current ? 'done' : index + 1 === current ? 'now' : undefined}>
+      <span aria-hidden>{index + 1}</span>{label}
+    </li>)}
+  </ol>;
+}
+
+const endOf = (row: EvalResult) => (row.outcome === 'passed' ? evalOutcomeLabels.passed
+  : `${evalOutcomeLabels[row.outcome]}${row.step ? ` ở ${jobRunKindLabels[row.step]}` : ''}${row.rule ? ` · ${jobCheckRuleLabels[row.rule] ?? row.rule}` : ''}`);
+const textOf = (row: EvalResult) => {
+  const caption = (row.outputs.caption_write as { caption?: string } | undefined)?.caption;
+  const beats = (row.outputs.script_write as { beats?: { line: string }[] } | undefined)?.beats;
+  return caption ?? beats?.map((beat) => beat.line).join(' ') ?? row.detail ?? '';
+};
+
+/** Samples whose result changed with the draft, before and after side by side. */
+function Compare({ run }: { run: EvalRun }) {
+  const before = new Map(run.baseline.map((row) => [row.caseId, row]));
+  const changed = run.results.filter((row) => {
+    const old = before.get(row.caseId);
+    return !old || old.matched !== row.matched || old.outcome !== row.outcome || JSON.stringify(old.outputs) !== JSON.stringify(row.outputs);
+  });
+  if (!changed.length) return <p className="text-sm text-muted">Không bài mẫu nào đổi kết quả.</p>;
+  return <ol className="knowledge-compare">{changed.map((row) => {
+    const old = before.get(row.caseId);
+    return <li key={row.caseId}>
+      <p className="font-medium">{row.name}</p>
+      <div><span className="text-sm text-muted">Trước</span><p data-matched={old?.matched}>{old ? endOf(old) : '—'}</p><p className="text-sm text-muted">{old ? textOf(old) : ''}</p></div>
+      <div><span className="text-sm text-muted">Sau</span><p data-matched={row.matched}>{endOf(row)}</p><p className="text-sm text-muted">{textOf(row)}</p></div>
+    </li>;
+  })}</ol>;
+}
+
+/** Thử, So sánh, Đăng: the draft runs on every sample post beside the version in use before it can go live. */
+function Trial({ detail, isAdmin }: { detail: KnowledgeDetail; isAdmin: boolean }) {
+  const { item, trial: run } = detail;
+  const trial = useApiAction();
+  const publish = useApiAction();
+  const [reason, setReason] = useState('');
+  const fresh = Boolean(run?.fresh);
+  const worse = Boolean(run && run.passed < run.baselinePassed);
+  const blocked = detail.issues.length > 0;
+  const go = (withReason: boolean) => publish.mutate({ path: `/admin/knowledge/${item.id}/publish`, body: withReason ? { reason: reason.trim() } : {} });
+  return <div className="grid gap-3">
+    {run && <>
+      <p><strong>{run.passed}/{run.total}</strong> bài mẫu đạt · bản đang dùng {run.baselinePassed}/{run.total}{!fresh && <span className="text-warning"> · đã sửa sau lần thử này</span>}</p>
+      <p className="text-sm text-muted">Áp cho {run.impact.brands} quán · {run.impact.openRuns} bài đang làm dở vẫn dùng bản cũ · thử lúc {dateTime(run.at)}{run.byName ? ` bởi ${run.byName}` : ''}</p>
+      {run.total > 0 && <Compare run={run} />}
+    </>}
+    {!run && <p className="text-sm text-muted">Chưa thử bản này trên bộ bài mẫu.</p>}
+    <div className="flex flex-wrap items-center gap-2">
+      <Button variant={fresh ? 'secondary' : 'primary'} pending={trial.isPending} disabled={blocked} onClick={() => trial.mutate({ path: `/admin/knowledge/${item.id}/trial` })}>
+        {run ? 'Chạy thử lại' : 'Chạy thử'}</Button>
+      {isAdmin && fresh && !worse && <Button variant="primary" pending={publish.isPending} disabled={blocked} onClick={() => go(false)}>Đăng v{item.version}</Button>}
+    </div>
+    {isAdmin && (worse || !fresh) && <details className="run-details" open={worse}>
+      <summary>{worse ? 'Bản nháp kém hơn bản đang dùng. Vẫn đăng?' : 'Đăng mà không thử'}</summary>
+      <div className="grid gap-2">
+        <Field label="Lý do">{(props) => <input {...props} className="control" value={reason} maxLength={300} onChange={(event) => setReason(event.currentTarget.value)} />}</Field>
+        <div><Button pending={publish.isPending} disabled={!reason.trim() || blocked} onClick={() => go(true)}>Vẫn đăng v{item.version}</Button></div>
+      </div>
+    </details>}
+    {!isAdmin && <p className="text-sm text-muted">Quản trị viên sẽ đăng bản nháp này.</p>}
+    <Issues error={trial.error ?? publish.error} />
+  </div>;
+}
+
+/** After going live: how the steps that read it fare, and one action back to the version before. */
+function Release({ release, id, isAdmin }: { release: KnowledgeRelease; id: string; isAdmin: boolean }) {
+  const back = useApiAction();
+  const [reason, setReason] = useState('');
+  const rate = (part: { runs: number; failed: number }) => (part.runs ? `${Math.round((part.failed / part.runs) * 100)}%` : '—');
+  return <section>
+    <h4>Sau khi đăng</h4>
+    <p className="text-sm">7 ngày: trượt {rate(release.after)} ({release.after.runs} lần chạy){release.previous ? ` · bản v${release.previous.version} trước đó ${rate(release.before)}` : ''}</p>
+    {isAdmin && release.previous && <details className="run-details mt-2">
+      <summary>Về bản v{release.previous.version}</summary>
+      <div className="grid gap-2">
+        <Field label="Lý do">{(props) => <input {...props} className="control" value={reason} maxLength={300} onChange={(event) => setReason(event.currentTarget.value)} />}</Field>
+        <div><Button pending={back.isPending} disabled={!reason.trim()} onClick={() => back.mutate({ path: `/admin/knowledge/${id}/rollback`, body: { reason: reason.trim() } })}>Về bản v{release.previous.version}</Button></div>
+        <Issues error={back.error} />
+      </div>
+    </details>}
+  </section>;
 }
 
 function Detail({ initialId }: { initialId: string }) {
@@ -178,10 +263,14 @@ function Detail({ initialId }: { initialId: string }) {
       </header>
 
       {data.item.status === 'draft'
-        ? <><section><h4>Nội dung</h4><PayloadView kind={data.item.kind} payload={data.item.payload} /></section>
-          <section><h4>Sửa bản nháp</h4><DraftEditor key={data.item.updatedAt} detail={data} isAdmin={isAdmin} /></section></>
+        ? <><Steps current={trialStep(false, data.trial)} />
+          <section><h4>Nội dung</h4><PayloadView kind={data.item.kind} payload={data.item.payload} /></section>
+          <section><h4>① Sửa</h4><DraftEditor key={data.item.updatedAt} detail={data} isAdmin={isAdmin} /></section>
+          <section><h4>② Thử · ③ So sánh · ④ Đăng</h4><Trial detail={data} isAdmin={isAdmin} /></section></>
         : <section><h4>Nội dung</h4><PayloadView kind={data.item.kind} payload={data.item.payload} />
           <details className="run-details"><summary>Xem JSON</summary><pre className="run-raw">{pretty(data.item.payload)}</pre></details></section>}
+
+      {data.release && <Release release={data.release} id={data.item.id} isAdmin={isAdmin} />}
 
       <section>
         <h4>Cách áp dụng</h4>

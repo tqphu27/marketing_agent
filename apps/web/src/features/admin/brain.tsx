@@ -1,14 +1,15 @@
 'use client';
 
 import {
-  brainDesignSchema, brainLiveSchema, brainSampleSchema, jobAttemptOutcomeLabels, jobCheckRuleLabels, knowledgeKindLabels, knowledgeLevelLabels,
+  brainDesignSchema, brainLiveSchema, brainSampleSchema, evalCaseListSchema, evalOutcomeLabels, jobAttemptOutcomeLabels, jobRunKindLabels,
+  pausableStepSchema, jobCheckRuleLabels, knowledgeKindLabels, knowledgeLevelLabels,
   knowledgeListSchema, knowledgeResolvedSchema, pipelineActorLabels, pipelineBlueprint, pipelineStepLabels, pipelineWaitLabels,
   type BlueprintBranch, type BlueprintStep, type BrainDesign, type BrainLive, type BrainLiveItem, type BrainSample, type KnowledgeEntry,
-  type KnowledgeKind, type PipelineAlert, type PipelineStep,
+  type KnowledgeKind, type PipelineAlert, type PipelinePause, type PipelineStep,
 } from '@campaign/shared';
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Button, Load, Modal, PageHeader, TabStrip } from '@/components/ui';
+import { Button, ErrorText, Field, Load, Modal, PageHeader, TabStrip } from '@/components/ui';
 import { dateTime } from '@/lib/format';
 import { useApi, useApiAction, useMeta, useSession } from '@/lib/use-api';
 import { Sources } from './knowledge';
@@ -50,7 +51,7 @@ function todosOf(live: BrainLive, now: number): Todo[] {
 }
 
 const statusLabels: Record<Tone, string> = { ok: 'Ổn', warning: 'Cần xem', critical: 'Cần xử lý' };
-const worst = (todos: Todo[]): Tone => (todos.some((todo) => todo.tone === 'critical') ? 'critical' : todos.length ? 'warning' : 'ok');
+const worst = (todos: Todo[], paused: boolean): Tone => (todos.some((todo) => todo.tone === 'critical') ? 'critical' : todos.length || paused ? 'warning' : 'ok');
 
 /* ── Tab 1: Đội agent ─────────────────────────────────────────────────────────────────────────── */
 
@@ -209,12 +210,23 @@ function Sample({ step, brand }: { step: PipelineStep; brand: string }) {
         <span className="text-sm text-muted">{n.format(offset + 1)} / {n.format(total)}</span>
         <Button variant="ghost" disabled={offset + 1 >= total} onClick={() => { setOffset(offset + 1); setShowRun(false); }}>Cũ hơn →</Button>
       </div>
+      <SaveSample attemptId={attempt.id} disabled={attempt.outcome === 'error' || attempt.input === null} />
       <details className="run-details" open={showRun} onToggle={(event) => setShowRun(event.currentTarget.open)}>
         <summary>Cả quá trình của bài này</summary>
         {showRun && <RunDetail runId={attempt.jobRunId} />}
       </details>
     </div>)}
   </Load>;
+}
+
+/** A real attempt becomes a sample post for trials, without the brand's name, expecting what happened. */
+function SaveSample({ attemptId, disabled }: { attemptId: string; disabled: boolean }) {
+  const save = useApiAction();
+  if (save.isSuccess) return <p className="text-sm">Đã lưu thành bài mẫu.</p>;
+  return <div>
+    <button type="button" className="inline-link" disabled={disabled || save.isPending} onClick={() => save.mutate({ path: `/admin/eval-cases/from-attempt/${attemptId}` })}>Lưu thành bài mẫu</button>
+    <ErrorText error={save.error} />
+  </div>;
 }
 
 /* ── Tab 2: Kiến thức ─────────────────────────────────────────────────────────────────────────── */
@@ -264,6 +276,26 @@ function BrandKnowledge({ brand }: { brand: string }) {
   </Load>;
 }
 
+/** The sample posts every knowledge draft is tried on before it goes live. */
+function Samples() {
+  const cases = useApi('/admin/eval-cases', evalCaseListSchema);
+  const archive = useApiAction();
+  const rows = cases.data?.data ?? [];
+  return <section className="brain-section">
+    <h2>Bài mẫu <span className="mono text-muted">{n.format(rows.length)}</span></h2>
+    {!rows.length ? <p className="text-sm text-muted">Chưa có bài mẫu. Chạy <code>npm run eval:seed -w apps/api</code>, hoặc mở một bài thật và bấm «Lưu thành bài mẫu».</p>
+      : <details className="run-details">
+        <summary>Mỗi bản nháp kiến thức được thử trên các bài này trước khi đăng</summary>
+        <ul className="brain-tree">{rows.map((row) => <li key={row.id}>
+          <span>{row.name}</span>
+          <span className="text-sm text-muted">{evalOutcomeLabels[row.expected.outcome]}{row.expected.step ? ` ở ${jobRunKindLabels[row.expected.step]}` : ''}
+            {' '}<button type="button" className="inline-link" disabled={archive.isPending} onClick={() => archive.mutate({ path: `/admin/eval-cases/${row.id}/archive` })}>Bỏ</button></span>
+        </li>)}</ul>
+        <ErrorText error={archive.error} />
+      </details>}
+  </section>;
+}
+
 function Knowledge({ brand }: { brand: string }) {
   const list = useApi('/admin/knowledge?level=all&drafts=0', knowledgeListSchema, !brand);
   const session = useSession();
@@ -279,6 +311,7 @@ function Knowledge({ brand }: { brand: string }) {
           <span className="text-sm text-muted">{[branch.live ? `${n.format(branch.live)} đang dùng` : null, branch.drafts ? `${n.format(branch.drafts)} nháp` : null].filter(Boolean).join(' · ') || '—'}</span>
         </li>)}</ul>
       </section>
+      <Samples />
       <section className="brain-section">
         <h2>Theo tài liệu</h2>
         <Sources rows={list.data.data} catalog={list.data.catalog} open={open} isAdmin={session.data?.user.role === 'admin'} />
@@ -324,6 +357,7 @@ type OpsPanel = { todo: Todo } | { step: PipelineStep } | { runId: string };
 
 function Operations({ live, design, now, goKnowledge }: { live: BrainLive; design?: BrainDesign; now: number; goKnowledge: () => void }) {
   const [panel, setPanel] = useState<OpsPanel | null>(null);
+  const [pausing, setPausing] = useState(false);
   const todos = todosOf(live, now);
   const runs = design?.steps.reduce((sum, step) => sum + step.runs, 0) ?? 0;
   const failed = design?.steps.reduce((sum, step) => sum + step.checks.filter((row) => row.outcome === 'failed').reduce((total, row) => total + row.count, 0), 0) ?? 0;
@@ -355,7 +389,11 @@ function Operations({ live, design, now, goKnowledge }: { live: BrainLive; desig
       <h2>30 ngày</h2>
       <p>Giao {n.format(live.done.delivered)} bộ · Chủ quán duyệt {n.format(live.done.approved)} · Dừng {n.format(live.done.cancelled)} · Trượt kiểm tra {percent(failed, runs)}</p>
     </section>
+    <div className="mb-4"><Button onClick={() => setPausing(true)}>Tạm dừng…</Button></div>
     <p className="text-sm text-muted">Cập nhật lúc {clock.format(new Date(live.at))}, tự làm mới mỗi 30 giây.</p>
+    <Modal side open={pausing} setOpen={setPausing} title="Tạm dừng">
+      <PauseForm brands={live.brands} close={() => setPausing(false)} />
+    </Modal>
     <Modal side open={panel !== null} setOpen={(value) => { if (!value) setPanel(null); }}
       title={panel && 'step' in panel ? pipelineStepLabels[panel.step] : panel && 'todo' in panel ? 'Cần xử lý' : 'Chi tiết bài'}>
       {panel && 'todo' in panel && <TodoPanel todo={panel.todo} view={view} />}
@@ -363,6 +401,47 @@ function Operations({ live, design, now, goKnowledge }: { live: BrainLive; desig
       {panel && 'runId' in panel && <RunDetail key={panel.runId} runId={panel.runId} />}
     </Modal>
   </>;
+}
+
+function PauseBand({ pause }: { pause: PipelinePause }) {
+  const resume = useApiAction();
+  return <div className="brain-pause" role="status">
+    <Dot tone="warning">Đang tạm dừng {pause.label}</Dot>
+    <span className="text-sm">· từ {clock.format(new Date(pause.pausedAt))} · {pause.reason}</span>
+    <button type="button" className="inline-link" disabled={resume.isPending} onClick={() => resume.mutate({ path: `/admin/pauses/${pause.id}/resume` })}>Chạy lại</button>
+    <ErrorText error={resume.error} />
+  </div>;
+}
+
+type PauseScope = 'all' | 'step' | 'brand';
+const pauseScopes: { id: PauseScope; label: string }[] = [{ id: 'all', label: 'Cả hệ thống' }, { id: 'step', label: 'Một bước' }, { id: 'brand', label: 'Một quán' }];
+
+/** Stop all of it, one step or one brand. Steps keep their state and nothing is charged until someone resumes. */
+function PauseForm({ brands, close }: { brands: BrainLive['brands']; close: () => void }) {
+  const [scope, setScope] = useState<PauseScope>('step');
+  const [step, setStep] = useState<string>('script_write');
+  const [brand, setBrand] = useState(brands[0]?.id ?? '');
+  const [reason, setReason] = useState('');
+  const pause = useApiAction();
+  const body = scope === 'all' ? { scope, reason: reason.trim() } : { scope, value: scope === 'step' ? step : brand, reason: reason.trim() };
+  return <form className="grid gap-4" onSubmit={(event) => { event.preventDefault(); pause.mutate({ path: '/admin/pauses', body }, { onSuccess: close }); }}>
+    <fieldset className="brain-pause-scope">
+      <legend className="field-label text-[13px] font-medium">Dừng</legend>
+      {pauseScopes.map((item) => <label key={item.id} className="inline-flex min-h-9 items-center gap-2 text-sm">
+        <input type="radio" name="pause-scope" checked={scope === item.id} onChange={() => setScope(item.id)} />{item.label}
+      </label>)}
+    </fieldset>
+    {scope === 'step' && <Field label="Bước">{(props) => <select {...props} className="control" value={step} onChange={(event) => setStep(event.currentTarget.value)}>
+      {pausableStepSchema.options.map((value) => <option key={value} value={value}>{pipelineStepLabels[value]}</option>)}
+    </select>}</Field>}
+    {scope === 'brand' && <Field label="Quán">{(props) => <select {...props} className="control" value={brand} onChange={(event) => setBrand(event.currentTarget.value)}>
+      {brands.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
+    </select>}</Field>}
+    <Field label="Lý do">{(props) => <input {...props} className="control" value={reason} maxLength={300} onChange={(event) => setReason(event.currentTarget.value)} />}</Field>
+    <p className="text-sm text-muted">Bài đang ở bước bị dừng giữ nguyên, không trừ credit; chạy lại thì đi tiếp ngay.</p>
+    <div><Button type="submit" variant="primary" pending={pause.isPending} disabled={!reason.trim() || (scope === 'brand' && !brand)}>Tạm dừng</Button></div>
+    <ErrorText error={pause.error} />
+  </form>;
 }
 
 /* ── The page ─────────────────────────────────────────────────────────────────────────────────── */
@@ -400,7 +479,7 @@ export function Brain() {
     const timer = setInterval(() => { setNow(Date.now()); void live.refetch(); }, 30_000);
     return () => clearInterval(timer);
   }, [live]);
-  const status = live.data ? worst(todosOf(live.data, now)) : null;
+  const status = live.data ? worst(todosOf(live.data, now), live.data.pauses.length > 0) : null;
   const blueprint = agent ? pipelineBlueprint.find((row) => row.step === agent.step) : undefined;
   return <>
     <PageHeader title="Bộ não" action={<div className="brain-head">
@@ -413,6 +492,7 @@ export function Brain() {
         </select>
       </label>
     </div>} />
+    {live.data?.pauses.map((pause) => <PauseBand key={pause.id} pause={pause} />)}
     <TabStrip label="Bộ não" value={mode} onChange={setMode} items={modes} />
     {mode === 'agents' && <Load loading={design.isLoading} error={design.error} retry={() => void design.refetch()}>
       {design.data && <Agents design={design.data} live={live.data} open={(step) => setAgent({ step, sample: false })} />}

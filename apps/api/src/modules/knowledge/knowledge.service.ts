@@ -1,12 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import {
-  knowledgeDetailSchema, knowledgeItemSchema, knowledgeLevels, knowledgeListSchema, knowledgePayloadSchemas, knowledgeResolvedSchema,
+  evalRunSchema, knowledgeDetailSchema, knowledgeItemSchema, knowledgeReleaseSchema, knowledgeLevels, knowledgeListSchema, knowledgePayloadSchemas, knowledgeResolvedSchema,
   knowledgeSlots, knowledgeSourceSchema, knowledgeUsedBy, knowledgeLevelLabels, placeholdersIn, questionSetPayloadSchema, rulePayloadSchema,
   storyTemplatePayloadSchema,
   type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeIssue, type KnowledgeLevel, type KnowledgeRef, type KnowledgeUpdate,
   type QuestionSetPayload, type ScriptTemplatePayload,
 } from '@campaign/shared';
-import type { KnowledgeItem, Prisma } from '@prisma/client';
+import type { EvalRun, KnowledgeItem, Prisma } from '@prisma/client';
 import { Database } from '../../core/database';
 import { notFound } from '../../core/domain-error';
 import { ApiError } from '../../core/http';
@@ -15,7 +15,8 @@ import { SettingsService } from '../settings/settings.service';
 import { bannedPhraseIn, hasContactOrPrice } from './text-rules';
 
 type Db = Prisma.TransactionClient | Database;
-type BrandScope = { id: string; industry: string; subIndustry: string | null; channelType: string };
+/** Where knowledge is read from: a brand, or a sample post that stands in for one (no brand tier). */
+type BrandScope = { id: string | null; industry: string; subIndustry: string | null; channelType: string };
 
 /** The only line of work with jobs today; the story video steps read its knowledge. */
 export const videoStream = 'short_video';
@@ -24,11 +25,13 @@ const rank: Record<KnowledgeLevel, number> = { system: 0, industry: 1, sub_indus
 export const scopeOf = (input: { level: KnowledgeLevel; scopeCode: string | null; brandId: string | null }) =>
   input.level === 'system' ? 'system' : input.level === 'brand' ? `brand:${input.brandId}` : `${input.level}:${input.scopeCode}`;
 const scopesFor = (brand: BrandScope) => [
-  'system', `industry:${brand.industry}`, ...(brand.subIndustry ? [`sub_industry:${brand.subIndustry}`] : []), `brand:${brand.id}`,
+  'system', `industry:${brand.industry}`, ...(brand.subIndustry ? [`sub_industry:${brand.subIndustry}`] : []), ...(brand.id ? [`brand:${brand.id}`] : []),
 ];
 const refOf = (item: KnowledgeItem): KnowledgeRef => ({ id: item.id, key: item.key, version: item.version, level: item.level, title: item.title });
 
 /** What a job reads, resolved once and stored in its context snapshot. */
+export type { BrandScope };
+
 export type ResolvedKnowledge = {
   template: ScriptTemplatePayload | null;
   question: QuestionSetPayload | null;
@@ -81,9 +84,14 @@ const invalid = (issues: KnowledgeIssue[]) => new ApiError(400, 'INVALID_INPUT',
 export class KnowledgeService {
   constructor(private readonly database: Database, private readonly audit: AuditService, private readonly settings: SettingsService) {}
 
-  /** Published items for a brand's tiers and channel type; with a line of work, only the items for that line or for all lines. */
-  private async applicable(db: Db, brand: BrandScope, stream?: string) {
-    const items = await db.knowledgeItem.findMany({ where: { status: 'published', scope: { in: scopesFor(brand) } } });
+  /**
+   * Published items for a brand's tiers and channel type; with a line of work, only the items for that line or for all
+   * lines. A trial passes the draft as `swap`: it stands in for the published version of its key on its tier.
+   */
+  private async applicable(db: Db, brand: BrandScope, stream?: string, swap?: KnowledgeItem) {
+    const scopes = scopesFor(brand);
+    let items = await db.knowledgeItem.findMany({ where: { status: 'published', scope: { in: scopes } } });
+    if (swap) items = [...items.filter((item) => item.scope !== swap.scope || item.key !== swap.key), ...(scopes.includes(swap.scope) ? [swap] : [])];
     return place(items.filter((item) => (!item.channelTypes.length || item.channelTypes.includes(brand.channelType)) &&
       (!stream || !item.streams.length || item.streams.includes(stream))));
   }
@@ -91,7 +99,12 @@ export class KnowledgeService {
   /** The knowledge a brand's jobs of one line of work read right now. */
   async resolveFor(db: Db, brandId: string, stream: string): Promise<ResolvedKnowledge> {
     const brand = await db.brand.findUniqueOrThrow({ where: { id: brandId }, select: { id: true, industry: true, subIndustry: true, channelType: true } });
-    const effective = (await this.applicable(db, brand, stream)).filter((row) => row.effective).map((row) => row.item);
+    return this.resolveWith(db, brand, stream);
+  }
+
+  /** The same resolution for any scope, with a draft in place of its published version when trying it. */
+  async resolveWith(db: Db, brand: BrandScope, stream: string, swap?: KnowledgeItem): Promise<ResolvedKnowledge> {
+    const effective = (await this.applicable(db, brand, stream, swap)).filter((row) => row.effective).map((row) => row.item);
     const slot = (kind: KnowledgeItem['kind'], key: string) => effective.find((item) => item.kind === kind && item.key === key);
     const templateItem = slot('script_template', knowledgeSlots.storyScript);
     const questionItem = slot('question_set', knowledgeSlots.storyQuestion);
@@ -220,7 +233,80 @@ export class KnowledgeService {
       usedBy: knowledgeUsedBy(item.kind, item.key),
       runs: versions.reduce((sum, row) => sum + (runs.get(row.id) ?? 0), 0),
       issues: item.status === 'draft' ? await this.issues(item) : [],
+      trial: item.status === 'draft' ? await this.latestTrial(item) : null,
+      release: item.status === 'published' ? await this.release(item, versions) : null,
     });
+  }
+
+  /** The newest trial of this draft, shown with who it would reach. */
+  async latestTrial(item: KnowledgeItem) {
+    const run = await this.database.evalRun.findFirst({ where: { itemId: item.id }, orderBy: { createdAt: 'desc' } });
+    return run ? this.presentTrial(run, item) : null;
+  }
+
+  async presentTrial(run: EvalRun, item: KnowledgeItem | null) {
+    const [by, impact] = await Promise.all([
+      this.database.user.findUnique({ where: { id: run.createdById }, select: { name: true } }),
+      item ? this.impact(item) : { brands: 0, openRuns: 0 },
+    ]);
+    return evalRunSchema.parse({
+      id: run.id, itemId: run.itemId, itemVersion: run.itemVersion, at: run.createdAt.toISOString(), byName: by?.name ?? null,
+      total: run.total, passed: run.passed, baselinePassed: run.baselinePassed, results: run.results, baseline: run.baseline, impact,
+      fresh: !item || run.createdAt >= item.updatedAt,
+    });
+  }
+
+  /** Brands whose jobs would read this tier, and their open steps still pinned to the version now in use. */
+  private async impact(item: KnowledgeItem) {
+    const channel = item.channelTypes.length ? { channelType: { in: item.channelTypes } } : {};
+    const brands = await this.database.brand.count({
+      where: item.level === 'system' ? channel : item.level === 'industry' ? { ...channel, industry: item.scopeCode ?? '' }
+        : item.level === 'sub_industry' ? { ...channel, subIndustry: item.scopeCode ?? '' } : { id: item.brandId ?? '' },
+    });
+    const current = await this.database.knowledgeItem.findFirst({ where: { scope: item.scope, key: item.key, status: 'published' }, select: { id: true } });
+    const [row] = current ? await this.database.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM job_runs WHERE state IN ('queued','waiting_user','waiting_credit','needs_review')
+        AND knowledge_refs @> ${JSON.stringify([{ id: current.id }])}::jsonb` : [];
+    return { brands, openRuns: row?.n ?? 0 };
+  }
+
+  /** Steps that read a version fail at what rate in the 7 days after it went live, against the version before it. */
+  async releaseStats(id: string, previousId: string | null, publishedAt: Date) {
+    const week = 7 * 24 * 3_600_000;
+    const count = async (refId: string, from: Date, to: Date) => {
+      const [row] = await this.database.$queryRaw<{ runs: number; failed: number }[]>`
+        SELECT count(*)::int AS runs, count(*) FILTER (WHERE outcome = 'failed')::int AS failed FROM job_attempts
+        WHERE knowledge_refs @> ${JSON.stringify([{ id: refId }])}::jsonb AND finished_at >= ${from} AND finished_at < ${to}`;
+      return row ?? { runs: 0, failed: 0 };
+    };
+    return {
+      after: await count(id, publishedAt, new Date(publishedAt.getTime() + week)),
+      before: previousId ? await count(previousId, new Date(publishedAt.getTime() - week), publishedAt) : { runs: 0, failed: 0 },
+    };
+  }
+
+  private async release(item: KnowledgeItem, versions: KnowledgeItem[]) {
+    if (!item.publishedAt) return null;
+    const previous = versions.find((row) => row.version < item.version && row.status === 'archived') ?? null;
+    return knowledgeReleaseSchema.parse({
+      ...await this.releaseStats(item.id, previous?.id ?? null, item.publishedAt),
+      previous: previous && { id: previous.id, version: previous.version },
+    });
+  }
+
+  /**
+   * The brake: a draft goes live only after a trial run since its last edit that is not worse than what is in use,
+   * unless someone writes why it should go live anyway.
+   */
+  private async gate(db: Db, item: KnowledgeItem, reason?: string) {
+    if (reason) return;
+    const trial = await db.evalRun.findFirst({ where: { itemId: item.id }, orderBy: { createdAt: 'desc' } });
+    if (!trial || trial.createdAt < item.updatedAt) {
+      throw new ApiError(409, 'NEEDS_TRIAL', `${item.title}: chạy thử trên bộ bài mẫu trước khi đăng, hoặc ghi lý do vẫn đăng.`);
+    }
+    if (trial.passed < trial.baselinePassed) {
+      throw new ApiError(409, 'WORSE_THAN_LIVE', `${item.title}: bản nháp đạt ${trial.passed}/${trial.total}, bản đang dùng ${trial.baselinePassed}/${trial.total}. Ghi lý do nếu vẫn đăng.`);
+    }
   }
 
   private async checkStreams(tx: Prisma.TransactionClient, streams: string[], path = 'streams') {
@@ -328,14 +414,15 @@ export class KnowledgeService {
     await this.audit.record(tx, { entity: 'knowledge_item', entityId: item.id, from: 'draft', to: 'published', actorId, reason: reason ?? `Phát hành ${item.key} v${item.version}` });
   }
 
-  async publish(id: string, actorId: string) {
+  async publish(id: string, actorId: string, reason?: string) {
     const item = await this.database.knowledgeItem.findUnique({ where: { id } });
     if (!item) throw notFound();
     if (item.status !== 'draft') throw new ApiError(409, 'INVALID_STATE', 'Chỉ phát hành được bản nháp.');
     const issues = await this.issues(item);
     if (issues.length) throw invalid(issues);
+    await this.gate(this.database, item, reason);
     return this.database.$transaction(async (tx) => {
-      await this.publishIn(tx, item, actorId);
+      await this.publishIn(tx, item, actorId, reason ? `Đăng ${item.key} v${item.version}: ${reason}` : undefined);
       return { id, version: item.version };
     });
   }
@@ -348,6 +435,7 @@ export class KnowledgeService {
       const issues = await this.issues(item);
       if (issues.length) throw invalid(issues.map((issue) => ({ path: `${item.key}.${issue.path}`, message: `${item.title}: ${issue.message}` })));
     }
+    for (const item of drafts) await this.gate(this.database, item, input.force ? input.note : undefined);
     return this.database.$transaction(async (tx) => {
       const locked = await this.sectionDrafts(tx, input.doc, input.section);
       if (locked.length !== drafts.length) throw new ApiError(409, 'INVALID_STATE', 'Module vừa thay đổi. Tải lại và thử lại.');

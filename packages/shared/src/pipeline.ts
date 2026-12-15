@@ -13,6 +13,7 @@ export type PipelineStep = z.infer<typeof pipelineStepSchema>;
 
 export const pipelineEventKindSchema = z.enum([
   'state_changed', 'plan_approved', 'story_answered', 'story_declined', 'credit_charged', 'bundle_approved', 'staff_retried', 'discarded',
+  'paused',
 ]);
 export type PipelineEventKind = z.infer<typeof pipelineEventKindSchema>;
 
@@ -45,7 +46,7 @@ export const pipelineStepLabels: Record<PipelineStep, string> = {
 export const pipelineEventLabels: Record<PipelineEventKind, string> = {
   state_changed: 'Đổi trạng thái', plan_approved: 'Chủ quán duyệt kế hoạch', story_answered: 'Chủ quán gửi câu chuyện',
   story_declined: 'Chủ quán dừng bài', credit_charged: 'Trừ credit', bundle_approved: 'Chủ quán duyệt bộ nội dung',
-  staff_retried: 'Nhân viên cho chạy lại', discarded: 'Bỏ bản cũ để viết lại',
+  staff_retried: 'Nhân viên cho chạy lại', discarded: 'Bỏ bản cũ để viết lại', paused: 'Đang tạm dừng, chờ chạy lại',
 };
 export const jobAttemptOutcomeLabels: Record<JobAttemptOutcome, string> = {
   passed: 'Đạt', failed: 'Trượt kiểm tra', needs_input: 'Thiếu chất liệu', error: 'Lỗi hệ thống',
@@ -82,6 +83,7 @@ export type PipelineAlertState = z.infer<typeof pipelineAlertStateSchema>;
 export const pipelineAlertRuleSchema = z.enum([
   'double_charge', 'charge_without_bundle', 'bundle_without_charge', 'balance_mismatch', 'queue_stalled', 'queue_maintenance_stale',
   'job_lost', 'overdue_wait', 'review_backlog', 'plan_waiting', 'story_expiring', 'credit_waiting', 'repeated_errors',
+  'release_regression', 'pause_long',
 ]);
 export type PipelineAlertRule = z.infer<typeof pipelineAlertRuleSchema>;
 
@@ -100,6 +102,8 @@ export const pipelineAlertRules: Record<PipelineAlertRule, { severity: PipelineA
   story_expiring: { severity: 'warning', title: 'Chờ câu chuyện, còn dưới 24 giờ là bài tự dừng', action: 'Nhắc chủ quán kể câu chuyện trước hạn.' },
   credit_waiting: { severity: 'warning', title: 'Bộ nội dung chờ nạp credit quá 24 giờ', action: 'Nhắc chủ quán nạp credit để nhận bài.' },
   repeated_errors: { severity: 'warning', title: 'Một bước lỗi hệ thống từ 3 lần trở lên', action: 'Xem lỗi trong dòng thời gian của bài; báo kỹ thuật nếu lỗi lặp lại.' },
+  release_regression: { severity: 'warning', title: 'Sau khi đăng một mục kiến thức, tỉ lệ trượt tăng', action: 'Mở mục kiến thức, xem các lần trượt; nếu do bản mới thì bấm "Về bản trước".' },
+  pause_long: { severity: 'warning', title: 'Đang tạm dừng quá 24 giờ', action: 'Chạy lại, hoặc báo chủ quán bị ảnh hưởng là bài sẽ chậm.' },
 };
 
 export const pipelineAlertSchema = z.object({
@@ -141,6 +145,7 @@ export const brainLiveSchema = z.object({
   alerts: z.array(pipelineAlertSchema),
   /** Knowledge drafts nobody has published or thrown away for more than 7 days. */
   knowledge: z.object({ staleDrafts: z.int() }),
+  pauses: z.array(z.lazy(() => pipelinePauseSchema)),
 });
 export type BrainLive = z.infer<typeof brainLiveSchema>;
 
@@ -157,3 +162,23 @@ export const brainSampleSchema = z.object({
   }).nullable(),
 });
 export type BrainSample = z.infer<typeof brainSampleSchema>;
+
+/**
+ * Pauses. Staff stop all of the pipeline, one step or one brand. A paused step keeps its state (still queued, nothing
+ * charged) and is tried again every 5 minutes; resuming queues the waiting steps at once.
+ */
+export const pipelinePauseScopeSchema = z.enum(['all', 'step', 'brand']);
+export type PipelinePauseScope = z.infer<typeof pipelinePauseScopeSchema>;
+/** Steps a pause can name: the ones the system runs. */
+export const pausableStepSchema = z.enum(['plan_draft', 'script_write', 'caption_write', 'edit_spec_write', 'bundle']);
+export const pipelinePauseInputSchema = z.discriminatedUnion('scope', [
+  z.object({ scope: z.literal('all'), reason: z.string().trim().min(1).max(300) }).strict(),
+  z.object({ scope: z.literal('step'), value: pausableStepSchema, reason: z.string().trim().min(1).max(300) }).strict(),
+  z.object({ scope: z.literal('brand'), value: z.uuid(), reason: z.string().trim().min(1).max(300) }).strict(),
+]);
+export type PipelinePauseInput = z.infer<typeof pipelinePauseInputSchema>;
+export const pipelinePauseSchema = z.object({
+  id: z.uuid(), scope: pipelinePauseScopeSchema, value: z.string().nullable(), label: z.string(), reason: z.string(),
+  pausedAt: iso, pausedByName: z.string().nullable(),
+});
+export type PipelinePause = z.infer<typeof pipelinePauseSchema>;

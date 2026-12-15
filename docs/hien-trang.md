@@ -67,8 +67,8 @@ content_ideas (seed tạo)
 Luồng làm nội dung và trang quan sát do một session riêng phụ trách; các file thuộc vùng này liệt kê trong `CLAUDE.md`. Theo `reports/Giao diện quan sát pipeline agent.md`, giai đoạn 1 (nhật ký sự kiện), 2 (sơ đồ Đang chạy, cảnh báo) và chế độ Thiết kế đã xong. Tiếp theo theo `docs/ke-hoach-bo-nao.md`:
 
 1. ~~Nạp tài liệu Content OS V3~~ **Xong 15/12:** 52 bản nháp trên DB dev (lệnh `knowledge:import`, file nạp trong `reports/sources/`), duyệt theo module ở `/admin/knowledge` tab "Theo tài liệu". Chưa module nào được duyệt; chưa bước nào đọc các mục này. **Giai đoạn 1b xong:** kho chia theo mảng (Video ngắn, Bài ảnh, Quảng cáo, Chăm sóc khách, sửa ở Cài đặt → Danh mục), bước video chỉ đọc mục của mảng Video ngắn và mục dùng chung; tài liệu nguồn và tên module cũng nằm trong Cài đặt.
-2. ~~Làm lại `/admin/brain` thành 3 tab tối giản~~ **Xong 15/12.** Còn để giai đoạn 3: luồng sửa 4 bước của kiến thức (cần bộ bài mẫu) và nút Tạm dừng.
-3. Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản kiến thức, tạm dừng.
+2. ~~Làm lại `/admin/brain` thành 3 tab tối giản~~ **Xong 15/12.**
+3. ~~Phanh~~ **Xong 15/12 (giai đoạn 3):** 20 bài mẫu (`npm run eval:seed -w apps/api`), mỗi bản nháp kiến thức phải Thử trên bộ bài mẫu và không kém bản đang dùng mới đăng được (hoặc ghi lý do), "Về bản trước", tỉ lệ trượt 7 ngày sau khi đăng kèm cảnh báo `release_regression`, Tạm dừng cả hệ thống / một bước / một quán. Xem `docs/ke-hoach-bo-nao.md` mục 6.4.
 4. Cá nhân hoá: giọng quán, cho bộ viết đọc bài học, nâng bài học lên tầng ngành.
 
 Kho kiến thức đang dùng vẫn chỉ có 3 mục do seed tạo (1 luật, 1 khung video, 1 bộ câu hỏi); 52 mục Content OS đang ở bản nháp. Chưa có mục nào ở tầng ngành con hay tầng quán. DB khác (test, máy khác) không có các mục này cho tới khi chạy lệnh nạp. `brand_lessons` có dữ liệu nhưng bộ viết chưa đọc.

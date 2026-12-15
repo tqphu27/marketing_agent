@@ -294,6 +294,17 @@ Làm sau giai đoạn 1 để tab Kiến thức có dữ liệu thật để hi�
 - Worker kiểm tra trước khi chạy một bước: đang bị dừng thì không chạy, ghi sự kiện `paused` (bước giữ nguyên `queued`, không đổi trạng thái, không trừ credit), xếp lại sau 5 phút.
 - Chạy lại thì xếp lại các bước đang chờ. Bộ quét có luật `pause_long` khi tạm dừng quá 24 giờ.
 
+### 6.4 Đã làm (15/12/2026)
+
+- Bảng `eval_cases`, `eval_runs`, `pipeline_pauses` (migration `20261215140000_brakes`).
+- 20 bài mẫu mặc định ở `apps/api/src/modules/knowledge/eval-defaults.ts`, nạp bằng `npm run eval:seed -w apps/api` (chỉ thêm bài còn thiếu theo tên). Bài mẫu là dữ liệu hệ thống, không phải dữ liệu demo. "Lưu thành bài mẫu" ở khung "Xem một bài thật" lấy đầu vào của lần chạy, thay tên quán bằng "quán", mong đợi đúng kết quả lần đó.
+- Một bài mẫu "đạt" khi kết quả khớp mong đợi (bài có cụm từ cấm đạt khi bị chặn đúng chỗ). Thử chạy cùng hàm `runVideoStep` mà luồng thật dùng, hai lần: với kiến thức đang dùng và với bản nháp thay bản đang dùng cùng mã, cùng tầng.
+- Đăng (`POST /admin/knowledge/:id/publish`) cần lần thử sau lần sửa cuối và không kém bản đang dùng; nếu không thì phải gửi `reason` (ghi vào nhật ký). Duyệt cả module tự chạy thử từng mục trước; mục kém hơn chặn cả module trừ khi gửi `force` (ghi chú duyệt là lý do).
+- "Về bản trước" (`POST /admin/knowledge/:id/rollback`, admin, bắt ghi lý do): tạo bản nháp từ bản lưu trữ gần nhất, chạy thử, đăng.
+- Khung chi tiết mục kiến thức: thanh ① Sửa → ② Thử → ③ So sánh → ④ Đăng; So sánh chỉ hiện bài mẫu đổi kết quả, hai cột Trước/Sau; mục đang dùng có dòng "7 ngày: trượt x% · bản trước y%".
+- Tạm dừng: `POST /admin/pauses` (cả hệ thống, một bước hệ thống chạy, một quán), `POST /admin/pauses/:id/resume`. Bước bị giữ vẫn `queued`, ghi sự kiện `paused` một lần cho mỗi lần dừng, pg-boss thử lại sau 5 phút. Trang Bộ não: dải vàng "Đang tạm dừng … [Chạy lại]", nút "Tạm dừng…" ở tab Vận hành, chấm đầu trang vàng khi đang dừng.
+- Luật cảnh báo `release_regression` và `pause_long` trong bộ quét.
+
 **Xong khi:** không mục kiến thức nào được đăng mà chưa có lần "Thử" sau lần sửa cuối, hoặc có lý do "Vẫn đăng"; có test cho tạm dừng (bước không chạy, không trừ tiền, chạy lại thì đi tiếp).
 
 ---
@@ -336,7 +347,7 @@ Làm sau giai đoạn 1 để tab Kiến thức có dữ liệu thật để hi�
 | 1 | Nạp Content OS V3 (bản nháp) + duyệt theo module | — | **Xong 15/12/2026.** 52 bản nháp trên DB dev, chờ duyệt từng module |
 | 1b | Chia kho theo mảng, tài liệu nguồn trong Cài đặt, nạp không giới hạn 100 | 1 | **Xong 15/12/2026** |
 | 2 | Trang Bộ não 3 tab tối giản + lưu đầu vào cho lần trượt | 1 | **Xong 15/12/2026.** Chưa có luồng sửa 4 bước (Thử, So sánh cần bộ bài mẫu của GĐ3) và nút Tạm dừng (GĐ3) |
-| 3 | Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản, tạm dừng | 2 | Chưa làm |
+| 3 | Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản, tạm dừng | 2 | **Xong 15/12/2026.** Luật `release_regression` chưa có test riêng |
 | 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành | 3 | Chưa làm |
 | 5 | Người viết dùng mô hình, chấm giọng | 3, quyết định riêng | Chưa lên kế hoạch |
 

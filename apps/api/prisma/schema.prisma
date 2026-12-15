@@ -1173,3 +1173,55 @@ model KnowledgeItem {
   @@index([status, kind])
   @@map("knowledge_items")
 }
+
+/// A made-up post the brain is tried on before knowledge goes live: facts, idea, story and what the checks should say.
+model EvalCase {
+  id          String    @id @default(uuid()) @db.Uuid
+  name        String
+  channelType String    @map("channel_type")
+  industry    String
+  subIndustry String?   @map("sub_industry")
+  facts       Json
+  idea        Json
+  story       String?
+  expected    Json
+  source      String    @default("manual")
+  createdById String?   @map("created_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  archivedAt  DateTime? @map("archived_at") @db.Timestamptz(3)
+
+  @@map("eval_cases")
+}
+
+/// One trial of a knowledge draft on every case, beside the same cases on the knowledge in use.
+model EvalRun {
+  id             String   @id @default(uuid()) @db.Uuid
+  itemId         String?  @map("item_id") @db.Uuid
+  itemVersion    Int?     @map("item_version")
+  knowledgeRefs  Json     @default("[]") @map("knowledge_refs")
+  results        Json
+  baseline       Json
+  total          Int
+  passed         Int
+  baselinePassed Int      @map("baseline_passed")
+  createdById    String   @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([itemId, createdAt])
+  @@map("eval_runs")
+}
+
+/// Staff stop the pipeline (all of it, one step or one brand) without changing any job's state; resuming re-queues.
+model PipelinePause {
+  id          String    @id @default(uuid()) @db.Uuid
+  scope       String
+  value       String?
+  reason      String
+  pausedById  String    @map("paused_by_id") @db.Uuid
+  pausedAt    DateTime  @default(now()) @map("paused_at") @db.Timestamptz(3)
+  resumedById String?   @map("resumed_by_id") @db.Uuid
+  resumedAt   DateTime? @map("resumed_at") @db.Timestamptz(3)
+
+  @@index([resumedAt])
+  @@map("pipeline_pauses")
+}

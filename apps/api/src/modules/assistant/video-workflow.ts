@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
-  videoCaptionSchema, videoEditSpecSchema, videoPlanSchema, videoScriptSchema, type CardKind, type VideoPlan,
+  videoCaptionSchema, videoEditSpecSchema, videoPlanSchema, videoScriptSchema, type CardKind, type PipelineStep, type VideoPlan,
 } from '@campaign/shared';
 import type { GenerationJobKind, JobRun, Prisma } from '@prisma/client';
 import { createHash } from 'node:crypto';
@@ -12,10 +12,10 @@ import { AuditService } from '../audit/audit.service';
 import { JobsService, queues } from '../jobs/jobs.service';
 import { createAssistantCard } from './assistant-cards';
 import { lockBrand, nextCreditEntry } from './credit-balance';
-import { recordAttempt, recordCreated, recordEvent, transition, type Actor } from './pipeline-events';
+import { activePause, recordAttempt, recordCreated, recordEvent, transition, type Actor } from './pipeline-events';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { bannedPhraseIn } from '../knowledge/text-rules';
-import { checkVideoOutput, hasContactOrPrice, VideoGenerator, type VideoContext, type VideoKnowledge } from './video-generation';
+import { checkVideoOutput, hasContactOrPrice, runVideoStep, VideoGenerator, type VideoContext, type VideoKnowledge } from './video-generation';
 import { weekStartOf } from './week';
 
 const hour = 3_600_000;
@@ -49,8 +49,11 @@ export class VideoWorkflow {
   }
 
   async run(jobRunId: string) {
-    const target = await this.database.jobRun.findUnique({ where: { id: jobRunId }, select: { brandId: true } });
+    const target = await this.database.jobRun.findUnique({
+      where: { id: jobRunId }, select: { id: true, brandId: true, ideaId: true, kind: true, state: true, artifact: { select: { id: true } } },
+    });
     if (!target) return;
+    if (target.state === 'queued' && await this.held(target)) return;
     const startedAt = new Date();
     try {
       await this.execute(jobRunId, target.brandId, startedAt);
@@ -62,6 +65,23 @@ export class VideoWorkflow {
       }).catch(() => undefined);
       throw error;
     }
+  }
+
+  /**
+   * A paused step is not run: it stays queued, nothing is charged, and it is tried again in 5 minutes. The first time a
+   * pause holds a job it is written to the job's timeline; resuming queues it at once.
+   */
+  private async held(run: Pick<JobRun, 'id' | 'brandId' | 'ideaId' | 'kind'> & { artifact: { id: string } | null }) {
+    const step: PipelineStep = run.kind === 'script_write' && run.artifact ? 'bundle' : run.kind;
+    return this.database.$transaction(async (tx) => {
+      const pause = await activePause(tx, run.brandId, step);
+      if (!pause) return false;
+      const last = await tx.pipelineEvent.findFirst({ where: { jobRunId: run.id }, orderBy: { occurredAt: 'desc' }, select: { event: true, detail: true } });
+      const sameHold = last?.event === 'paused' && (last.detail as { pauseId?: string } | null)?.pauseId === pause.id;
+      if (!sameHold) await recordEvent(tx, { brandId: run.brandId, ideaId: run.ideaId, step, event: 'paused', run, detail: { pauseId: pause.id, scope: pause.scope } });
+      if (!await this.jobs.send(tx, queues.videoWorkflow, { jobRunId: run.id }, new Date(Date.now() + 5 * 60_000))) throw new Error('Không thể xếp lịch làm nội dung.');
+      return true;
+    });
   }
 
   private async execute(jobRunId: string, brandId: string, startedAt: Date) {
@@ -77,20 +97,13 @@ export class VideoWorkflow {
       const context = await this.context(tx, run);
       const snapshot = context satisfies Prisma.InputJsonObject;
       const contextHash = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
-      const { template, question, refs } = context.knowledge;
+      const { template, refs } = context.knowledge;
       const templateRef = refs.find((ref) => template && ref.key === 'story_video.script');
       await tx.jobRun.update({
         where: { id: run.id },
         data: { knowledgeRefs: refs as Prisma.InputJsonArray, ...(templateRef ? { playbookVersion: `${templateRef.key}@v${templateRef.version}` } : {}) },
       });
-      let generated: unknown;
-      const result = !template
-        ? { status: 'failed', rule: 'knowledge', detail: 'Chưa có khung kịch bản video đang dùng cho quán này.' } as const
-        : run.kind === 'script_write' && !context.material && !question
-          ? { status: 'failed', rule: 'knowledge', detail: 'Chưa có câu hỏi xin câu chuyện đang dùng cho quán này.' } as const
-          : run.kind === 'script_write' && !context.material
-            ? { status: 'needs_input', rule: 'story', detail: 'Chưa có câu chuyện được xác nhận.' } as const
-            : checkVideoOutput(run.kind, generated = this.generator.generate(run.kind, context), context);
+      const { result, generated } = runVideoStep(this.generator, run.kind, context);
       const previousChecks = Array.isArray(run.checkResults) ? run.checkResults : [];
       const checkResults = [...previousChecks, {
         contextHash, status: result.status, ...(result.status === 'passed' ? {} : { rule: result.rule, detail: result.detail }),

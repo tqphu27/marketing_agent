@@ -84,6 +84,20 @@ const bannedIn = (context: VideoContext, texts: string[]) => {
   return null;
 };
 
+/**
+ * One step as the pipeline runs it: the knowledge and story it needs first, then the writer, then the checks. The
+ * workflow and the trials on sample posts both call this, so a trial tells what a real post would get.
+ */
+export function runVideoStep(generator: VideoGenerator, kind: GenerationJobKind, context: VideoContext): { result: Result; generated?: unknown } {
+  if (!context.knowledge.template) return { result: invalid('knowledge', 'Chưa có khung kịch bản video đang dùng cho quán này.') };
+  if (kind === 'script_write' && !context.material && !context.knowledge.question) {
+    return { result: invalid('knowledge', 'Chưa có câu hỏi xin câu chuyện đang dùng cho quán này.') };
+  }
+  if (kind === 'script_write' && !context.material) return { result: { status: 'needs_input', rule: 'story', detail: 'Chưa có câu chuyện được xác nhận.' } };
+  const generated = generator.generate(kind, context);
+  return { result: checkVideoOutput(kind, generated, context), generated };
+}
+
 export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context: VideoContext): Result {
   if (!context.knowledge.template) return invalid('knowledge', 'Chưa có khung kịch bản video đang dùng cho quán này.');
   switch (kind) {

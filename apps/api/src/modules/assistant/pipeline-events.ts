@@ -66,3 +66,14 @@ export async function recordAttempt(tx: Prisma.TransactionClient, run: RunRef & 
     },
   });
 }
+
+/**
+ * The pause that holds a step of a brand right now, if any: all of the pipeline, that step, or that brand. Steps are
+ * named as on the map, so the script job gathering its bundle is held by a pause of `bundle`.
+ */
+export function activePause(db: Prisma.TransactionClient, brandId: string, step: PipelineStep) {
+  return db.pipelinePause.findFirst({
+    where: { resumedAt: null, OR: [{ scope: 'all' }, { scope: 'step', value: step }, { scope: 'brand', value: brandId }] },
+    orderBy: { pausedAt: 'asc' },
+  });
+}

@@ -1122,3 +1122,20 @@ a.brain-chip:hover { border-color: var(--border-hover); background: var(--hover)
   .brain-todos > li > :nth-child(3) { display: none; }
   .brain-value > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
+
+/* ── Phanh: Sửa → Thử → So sánh → Đăng, tạm dừng ─────────────────────── */
+.knowledge-steps { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--text-muted); }
+.knowledge-steps li { display: inline-flex; align-items: center; gap: 6px; }
+.knowledge-steps li span { display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--border-strong); border-radius: 50%; font-size: 11px; }
+.knowledge-steps li[data-state=done] { color: var(--text-secondary); }
+.knowledge-steps li[data-state=done] span { background: var(--bg-subtle); }
+.knowledge-steps li[data-state=now] { color: var(--text); font-weight: 600; }
+.knowledge-steps li[data-state=now] span { border-color: var(--text); background: var(--text); color: var(--bg); }
+.knowledge-compare { display: grid; border-top: 1px solid var(--border); }
+.knowledge-compare > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 16px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.knowledge-compare > li > p:first-child { grid-column: 1 / -1; }
+.knowledge-compare p[data-matched=false] { color: var(--status-danger); }
+.brain-pause { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; padding: 8px 12px; border: 1px solid var(--hue-amber); border-radius: 8px; color: var(--status-warning); font-size: 14px; }
+.brain-pause .inline-link { margin-left: auto; }
+.brain-pause-scope { display: grid; gap: 6px; }
+@media (max-width: 640px) { .knowledge-compare > li { grid-template-columns: minmax(0, 1fr); } }

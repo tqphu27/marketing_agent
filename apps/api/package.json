@@ -12,7 +12,8 @@
     "test": "dotenv -e ../../.env -- jest --runInBand",
     "db:migrate:test": "dotenv -e ../../.env -- node prisma/on-test-db.cjs migrate",
     "db:seed:test": "dotenv -e ../../.env -- node prisma/on-test-db.cjs seed",
-    "knowledge:import": "tsc -p tsconfig.build.json && dotenv -e ../../.env -- node dist/cli/knowledge-import.js"
+    "knowledge:import": "tsc -p tsconfig.build.json && dotenv -e ../../.env -- node dist/cli/knowledge-import.js",
+    "eval:seed": "tsc -p tsconfig.build.json && dotenv -e ../../.env -- node dist/cli/eval-seed.js"
   },
   "dependencies": {
     "@campaign/shared": "0.0.0",

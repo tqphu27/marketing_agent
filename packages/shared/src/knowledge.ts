@@ -158,6 +158,8 @@ export type KnowledgeSource = z.infer<typeof knowledgeSourceSchema>;
 
 export const knowledgeSectionPublishSchema = z.object({
   doc: text(120), section: z.string().trim().regex(/^[0-9a-z_-]{1,20}$/), note: text(300),
+  /** Approve even items whose trial is worse than what is in use; the note is the reason. */
+  force: z.boolean().default(false),
 }).strict();
 export type KnowledgeSectionPublish = z.infer<typeof knowledgeSectionPublishSchema>;
 
@@ -224,6 +226,7 @@ export const knowledgeDetailSchema = z.object({
     publishedAt: iso.nullable(), createdByName: z.string().nullable(),
   })),
   usedBy: z.array(z.string()), runs: z.int(), issues: z.array(knowledgeIssueSchema),
+  trial: z.lazy(() => evalRunSchema).nullable(), release: z.lazy(() => knowledgeReleaseSchema).nullable(),
 });
 export type KnowledgeDetail = z.infer<typeof knowledgeDetailSchema>;
 
@@ -247,3 +250,59 @@ export const brainOverviewSchema = z.object({
   lessons: z.object({ active: z.int() }),
 });
 export type BrainOverview = z.infer<typeof brainOverviewSchema>;
+
+/**
+ * Brakes (plan GĐ3). A sample post is made up, tied to no brand: the facts, idea and story a real brand would give, and
+ * what the checks should say about it. A trial runs the writer and the real checks on every sample twice, once on the
+ * knowledge in use and once with the draft in place of its published version; a sample passes when the checks say what
+ * it expects (a post with a banned phrase passes when the check stops it).
+ */
+const code = z.string().trim().regex(/^[a-z0-9][a-z0-9_-]*$/).max(80);
+export const evalOutcomeSchema = z.enum(['passed', 'needs_input', 'failed']);
+export type EvalOutcome = z.infer<typeof evalOutcomeSchema>;
+export const evalOutcomeLabels: Record<EvalOutcome, string> = { passed: 'Ra đủ bộ', needs_input: 'Hỏi thêm chủ quán', failed: 'Bị chặn' };
+export const evalExpectedSchema = z.object({
+  outcome: evalOutcomeSchema, step: jobRunKindSchema.nullable().default(null), rule: z.string().trim().max(40).nullable().default(null),
+}).strict();
+export type EvalExpected = z.infer<typeof evalExpectedSchema>;
+export const evalCaseInputSchema = z.object({
+  name: text(120), channelType: channelTypeSchema, industry: code, subIndustry: code.nullable().default(null),
+  facts: z.object({ dish: text(120), priceVnd: z.int().positive().max(100_000_000), address: text(300) }).strict(),
+  idea: z.object({ topic: text(200), keyMessage: text(300), personaName: text(120) }).strict(),
+  story: text(2000).nullable(),
+  expected: evalExpectedSchema,
+}).strict();
+export type EvalCaseInput = z.infer<typeof evalCaseInputSchema>;
+export const evalCaseSchema = evalCaseInputSchema.extend({ id: z.uuid(), source: z.enum(['manual', 'attempt']), createdAt: iso });
+export type EvalCase = z.infer<typeof evalCaseSchema>;
+export const evalCaseListSchema = z.object({ data: z.array(evalCaseSchema) });
+export const evalFromAttemptSchema = z.object({ name: text(120).optional() }).strict();
+
+export const evalResultSchema = z.object({
+  caseId: z.uuid(), name: z.string(), outcome: evalOutcomeSchema, step: jobRunKindSchema.nullable(), rule: z.string().nullable(),
+  detail: z.string().nullable(), matched: z.boolean(),
+  /** What each step that ran wrote, by step. */
+  outputs: z.record(z.string(), z.unknown()),
+});
+export type EvalResult = z.infer<typeof evalResultSchema>;
+export const evalRunSchema = z.object({
+  id: z.uuid(), itemId: z.uuid().nullable(), itemVersion: z.int().nullable(), at: iso, byName: z.string().nullable(),
+  total: z.int(), passed: z.int(), baselinePassed: z.int(), results: z.array(evalResultSchema), baseline: z.array(evalResultSchema),
+  /** Who the draft reaches if published: brands on its tiers, and open posts that keep the version they started with. */
+  impact: z.object({ brands: z.int(), openRuns: z.int() }),
+  /** The trial is after the draft's last edit. */
+  fresh: z.boolean(),
+});
+export type EvalRun = z.infer<typeof evalRunSchema>;
+
+/** Publishing needs a fresh trial that is not worse than what is in use, or a reason. */
+export const knowledgePublishSchema = z.object({ reason: text(300).optional() }).strict();
+export type KnowledgePublish = z.infer<typeof knowledgePublishSchema>;
+export const knowledgeRollbackSchema = z.object({ reason: text(300) }).strict();
+
+/** Failure rate of the steps that read a version, 7 days after it went live against 7 days before. */
+export const knowledgeReleaseSchema = z.object({
+  after: z.object({ runs: z.int(), failed: z.int() }), before: z.object({ runs: z.int(), failed: z.int() }),
+  previous: z.object({ id: z.uuid(), version: z.int() }).nullable(),
+});
+export type KnowledgeRelease = z.infer<typeof knowledgeReleaseSchema>;
