@@ -1,8 +1,8 @@
 import { Body, Controller, Get, Injectable, Module, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import {
   brainOverviewSchema, jobCheckSchema, jobRunKindSchema, knowledgeImportSchema, knowledgeInputSchema, knowledgeLevelSchema, knowledgeLevels,
-  knowledgeUpdateSchema, knowledgeUsedBy,
-  type KnowledgeInput, type KnowledgeLevel, type KnowledgeUpdate,
+  knowledgeSectionPublishSchema, knowledgeUpdateSchema, knowledgeUsedBy,
+  type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeLevel, type KnowledgeUpdate,
 } from '@campaign/shared';
 import { z } from 'zod';
 import { Database } from '../../core/database';
@@ -128,6 +128,13 @@ export class KnowledgeController {
   @Post('knowledge/:id/draft')
   draftFrom(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
     return this.knowledge.draftFrom(id, request.session.user.id);
+  }
+
+  /** Publishing a whole document module at once: admins only, with a note naming who approved the module. */
+  @Roles('admin')
+  @Post('knowledge/sections/publish')
+  publishSection(@Body(new ZodBody(knowledgeSectionPublishSchema)) body: KnowledgeSectionPublish, @Req() request: AuthenticatedRequest) {
+    return this.knowledge.publishSection(body, request.session.user.id);
   }
 
   /** Publishing changes what every matching brand's jobs read, so only admins do it. */

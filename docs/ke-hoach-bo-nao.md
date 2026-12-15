@@ -220,7 +220,17 @@ Công thức hợp với quán (kênh `business`): Storytelling (đổi thành c
 - Lệnh `knowledge:import` và thao tác "Duyệt cả module": phát hành mọi bản nháp cùng `source.doc` và cùng module trong một giao dịch, ghi một dòng nhật ký.
 - `knowledgeUsedBy` trả "Chưa agent nào đọc" cho mục chưa dùng, để giao diện hiện rõ.
 
-### 4.4 Xong khi
+### 4.4 Cách nạp (đã làm)
+
+```
+npm run knowledge:import -w apps/api -- ../../reports/sources/content-os-v3.json
+```
+
+- File `reports/sources/content-os-v3.json` (git bỏ qua) có 52 mục, mỗi mục có `source: {doc: 'content_os_v3', page, section}`. Sửa nội dung thì sửa file này rồi chạy lại lệnh.
+- Chạy lại: mục mới thành v1 nháp; bản nháp đang mở được cập nhật; mục đã duyệt mà nội dung đổi thì thành bản nháp phiên bản mới, bản đang dùng giữ nguyên. Kết quả in ra "tạo mới / cập nhật / không đổi".
+- Duyệt: `/admin/knowledge`, tab "Theo tài liệu", mỗi module một dòng, nút "Duyệt cả module" (admin).
+
+### 4.5 Xong khi
 
 - Lệnh nạp chạy hai lần liên tiếp cho cùng kết quả, 52 bản nháp, mọi payload qua schema.
 - Tab Kiến thức hiện nhóm "Content OS V3" theo module. Duyệt một module thì các mục của module đó thành "đang dùng".
@@ -303,7 +313,7 @@ Làm sau giai đoạn 1 để tab Kiến thức có dữ liệu thật để hi�
 
 | GĐ | Việc | Phụ thuộc | Tình trạng |
 |---|---|---|---|
-| 1 | Nạp Content OS V3 (bản nháp) + duyệt theo module | — | Chưa làm |
+| 1 | Nạp Content OS V3 (bản nháp) + duyệt theo module | — | **Xong 15/12/2026.** 52 bản nháp trên DB dev, chờ duyệt từng module |
 | 2 | Trang Bộ não 3 tab tối giản + lưu đầu vào cho lần trượt | 1 | Chưa làm |
 | 3 | Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản, tạm dừng | 2 | Chưa làm |
 | 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành | 3 | Chưa làm |
@@ -313,7 +323,7 @@ Mỗi giai đoạn: migration riêng (nếu có), test API, kiểm tra trên tr�
 
 ## 10. Câu hỏi mở (cần chủ dự án trả lời trước khi làm phần tương ứng)
 
-- **Q1** (GĐ1): ai được bấm "Duyệt cả module"? Đề xuất: tài khoản admin, ghi lý do "Linh đã duyệt module 0x" trong ghi chú thay đổi.
-- **Q2** (GĐ1): ba công thức Case Study, Tier List, Opinion có cần bản viết lại cho quán không, hay chỉ giữ cho kênh cá nhân?
-- **Q3** (GĐ1): bảng ưu tiên S–D của Linh có nạp như quan điểm tác giả (không khoá, ghi rõ nguồn) không?
+- **Q1** (GĐ1): **đã chốt** theo đề xuất: chỉ tài khoản admin bấm "Duyệt cả module", bắt buộc ghi ai đã duyệt (mặc định "Linh đã duyệt module 0x"), ghi vào nhật ký từng mục.
+- **Q2** (GĐ1, đang tạm theo mặc định: chỉ kênh cá nhân): ba công thức Case Study, Tier List, Opinion có cần bản viết lại cho quán không, hay chỉ giữ cho kênh cá nhân?
+- **Q3** (GĐ1, đang tạm theo mặc định: không nạp): bảng ưu tiên S–D của Linh có nạp như quan điểm tác giả (không khoá, ghi rõ nguồn) không?
 - **Q4** (GĐ4): giọng quán do admin nhập trước, hay đợi chủ quán trả lời trong chat?

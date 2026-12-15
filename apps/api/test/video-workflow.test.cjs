@@ -13,6 +13,7 @@ const { VideoWorkflow } = require('../dist/modules/assistant/video-workflow');
 const { weekStartOf } = require('../dist/modules/assistant/week');
 const { transition } = require('../dist/modules/assistant/pipeline-events');
 const { PipelineMonitorService } = require('../dist/modules/assistant/pipeline-monitor');
+const { KnowledgeService } = require('../dist/modules/knowledge/knowledge.service');
 const { allowedTransitions, blueprintRules, canTransition, pipelineBlueprint, pipelineEventKindSchema, pipelineStepSchema } = require('@campaign/shared');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
@@ -503,6 +504,54 @@ test('a batch import is all or nothing and lands as drafts', async () => {
   expect(await database.knowledgeItem.count({ where: { key } })).toBe(0);
   await ops.post('/api/v1/admin/knowledge/import').set('Origin', config.WEB_ORIGIN).send({ items: items.slice(0, 1) }).expect(created);
   expect(await database.knowledgeItem.findFirstOrThrow({ where: { key } })).toMatchObject({ status: 'draft', version: 1, level: 'system' });
+});
+
+test('a document loads as drafts, reloads without duplicates, and admins approve it one module at a time', async () => {
+  const knowledge = app.get(KnowledgeService);
+  const doc = `doc_${randomUUID().slice(0, 8)}`;
+  const actor = await database.user.create({ data: { name: 'Người nạp', email: `${randomUUID()}@video-p0.test`, role: 'admin' } });
+  const source = (section, page) => ({ doc, page, section });
+  const items = [
+    { level: 'system', kind: 'script_template', key: `${doc}.story`, title: 'Công thức: Câu chuyện thật', channelTypes: [],
+      payload: { format: 'formula', name: 'Câu chuyện thật', structure: ['Conflict', 'Giới thiệu', 'Kết quả'], principle: 'Hỏi từng câu, không bịa.', questionSetKey: `${doc}.story.questions` },
+      source: source('04', 7) },
+    { level: 'system', kind: 'question_set', key: `${doc}.story.questions`, title: 'Câu hỏi: Câu chuyện thật', channelTypes: [],
+      payload: { questions: [{ id: 'when', text: 'Chuyện xảy ra khi nào?' }] }, source: source('04', 7) },
+    { level: 'system', kind: 'principle', key: `${doc}.p12`, title: 'Nguyên tắc 12', channelTypes: ['personal'],
+      payload: { text: 'Tính cách thật là chất liệu của kênh cá nhân.', group: 'mindset' }, source: source('05', 11) },
+  ];
+  const input = (list) => list.map((item) => ({ scopeCode: null, brandId: null, mergePolicy: 'override', changeNote: null, ...item }));
+
+  // A formula with one part fails its schema, and nothing of the batch is written.
+  const broken = items.map((item, index) => (index === 0 ? { ...item, payload: { ...item.payload, structure: ['Chỉ một phần'] } } : item));
+  await expect(knowledge.syncDrafts(input(broken), actor.id)).rejects.toMatchObject({ details: [expect.objectContaining({ path: 'items.0.payload.structure' })] });
+  expect(await database.knowledgeItem.count({ where: { key: { startsWith: doc } } })).toBe(0);
+
+  expect(await knowledge.syncDrafts(input(items), actor.id)).toEqual({ created: 3, updated: 0, unchanged: 0 });
+  expect(await knowledge.syncDrafts(input(items), actor.id)).toEqual({ created: 0, updated: 0, unchanged: 3 });
+  const edited = items.map((item, index) => (index === 2 ? { ...item, payload: { ...item.payload, note: 'Thêm ghi chú.' } } : item));
+  expect(await knowledge.syncDrafts(input(edited), actor.id)).toEqual({ created: 0, updated: 1, unchanged: 2 });
+  expect(await database.knowledgeItem.count({ where: { key: { startsWith: doc } } })).toBe(3);
+
+  const ops = await staff();
+  const list = (await ops.get(`/api/v1/admin/knowledge?q=${doc}`).expect(200)).body.data;
+  expect(list.find((row) => row.key === `${doc}.p12`)).toMatchObject({ source: source('05', 11), channelTypes: ['personal'], draft: { version: 1 }, published: null });
+
+  const approve = (agent, section) => agent.post('/api/v1/admin/knowledge/sections/publish').set('Origin', config.WEB_ORIGIN).send({ doc, section, note: `Linh đã duyệt module ${section}` });
+  await approve(ops, '04').expect(403);
+  const admin = await staff('admin');
+  expect((await approve(admin, '04').expect(created)).body).toEqual({ published: 2 });
+  await approve(admin, '04').expect(409);
+  const statuses = await database.knowledgeItem.findMany({ where: { key: { startsWith: doc } }, select: { key: true, status: true } });
+  expect(Object.fromEntries(statuses.map((row) => [row.key, row.status]))).toEqual({ [`${doc}.story`]: 'published', [`${doc}.story.questions`]: 'published', [`${doc}.p12`]: 'draft' });
+  const audit = await database.auditEvent.findFirstOrThrow({ where: { entityId: (await database.knowledgeItem.findFirstOrThrow({ where: { key: `${doc}.story` } })).id, to: 'published' } });
+  expect(audit.reason).toBe('Duyệt module 04: Linh đã duyệt module 04');
+
+  // A published item whose document text changed comes back as a new draft version; the live one keeps running.
+  const reworded = edited.map((item, index) => (index === 1 ? { ...item, payload: { questions: [{ id: 'when', text: 'Chuyện xảy ra vào lúc nào?' }] } } : item));
+  expect(await knowledge.syncDrafts(input(reworded), actor.id)).toEqual({ created: 0, updated: 1, unchanged: 2 });
+  const versions = await database.knowledgeItem.findMany({ where: { key: `${doc}.story.questions` }, orderBy: { version: 'asc' }, select: { version: true, status: true } });
+  expect(versions).toEqual([{ version: 1, status: 'published' }, { version: 2, status: 'draft' }]);
 });
 
 test('the sweeper warns before a story wait runs out, raises it when the deadline passes unenforced, and staff acknowledge it', async () => {

@@ -66,12 +66,12 @@ content_ideas (seed tạo)
 
 Luồng làm nội dung và trang quan sát do một session riêng phụ trách; các file thuộc vùng này liệt kê trong `CLAUDE.md`. Theo `reports/Giao diện quan sát pipeline agent.md`, giai đoạn 1 (nhật ký sự kiện), 2 (sơ đồ Đang chạy, cảnh báo) và chế độ Thiết kế đã xong. Tiếp theo theo `docs/ke-hoach-bo-nao.md`:
 
-1. Nạp tài liệu Content OS V3 thành 52 bản nháp, duyệt theo module. Nội dung tài liệu không lên repo.
+1. ~~Nạp tài liệu Content OS V3~~ **Xong 15/12:** 52 bản nháp trên DB dev (lệnh `knowledge:import`, file nạp trong `reports/sources/`), duyệt theo module ở `/admin/knowledge` tab "Theo tài liệu". Chưa module nào được duyệt; chưa bước nào đọc các mục này.
 2. Làm lại `/admin/brain` thành 3 tab tối giản: Đội agent, Kiến thức, Vận hành. Lưu đầu vào cho cả lần trượt.
 3. Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản kiến thức, tạm dừng.
 4. Cá nhân hoá: giọng quán, cho bộ viết đọc bài học, nâng bài học lên tầng ngành.
 
-Kho kiến thức hiện chỉ có 3 mục do seed tạo (1 luật, 1 khung video, 1 bộ câu hỏi); chưa có mục nào ở tầng ngành con hay tầng quán. `brand_lessons` có dữ liệu nhưng bộ viết chưa đọc.
+Kho kiến thức đang dùng vẫn chỉ có 3 mục do seed tạo (1 luật, 1 khung video, 1 bộ câu hỏi); 52 mục Content OS đang ở bản nháp. Chưa có mục nào ở tầng ngành con hay tầng quán. DB khác (test, máy khác) không có các mục này cho tới khi chạy lệnh nạp. `brand_lessons` có dữ liệu nhưng bộ viết chưa đọc.
 
 ## Còn mở, chưa ai nhận
 

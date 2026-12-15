@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import {
   knowledgeDetailSchema, knowledgeItemSchema, knowledgeLevels, knowledgeListSchema, knowledgePayloadSchemas, knowledgeResolvedSchema,
-  knowledgeSlots, knowledgeUsedBy, knowledgeLevelLabels, placeholdersIn, questionSetPayloadSchema, rulePayloadSchema,
-  scriptTemplatePayloadSchema,
-  type KnowledgeInput, type KnowledgeIssue, type KnowledgeLevel, type KnowledgeRef, type KnowledgeUpdate,
+  knowledgeSlots, knowledgeSourceSchema, knowledgeUsedBy, knowledgeLevelLabels, placeholdersIn, questionSetPayloadSchema, rulePayloadSchema,
+  storyTemplatePayloadSchema,
+  type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeIssue, type KnowledgeLevel, type KnowledgeRef, type KnowledgeUpdate,
   type QuestionSetPayload, type ScriptTemplatePayload,
 } from '@campaign/shared';
 import type { KnowledgeItem, Prisma } from '@prisma/client';
@@ -67,6 +67,11 @@ function payloadIssues(kind: KnowledgeItem['kind'], payload: unknown): Knowledge
   return parsed.success ? [] : parsed.error.issues.map((issue) => ({ path: ['payload', ...issue.path].join('.'), message: issue.message }));
 }
 
+/** JSON with object keys sorted: Postgres jsonb does not keep key order, so plain stringify cannot tell "same content". */
+const canonical = (value: unknown): string => JSON.stringify(value, (_key, inner: unknown) => (inner && typeof inner === 'object' && !Array.isArray(inner)
+  ? Object.fromEntries(Object.entries(inner as Record<string, unknown>).sort(([left], [right]) => left.localeCompare(right)))
+  : inner));
+
 const invalid = (issues: KnowledgeIssue[]) => new ApiError(400, 'INVALID_INPUT', issues[0]?.message ?? 'Kiểm tra lại nội dung.', issues);
 
 @Injectable()
@@ -86,7 +91,7 @@ export class KnowledgeService {
     const templateItem = slot('script_template', knowledgeSlots.storyScript);
     const questionItem = slot('question_set', knowledgeSlots.storyQuestion);
     const rules = effective.filter((item) => item.kind === 'rule');
-    const template = templateItem ? scriptTemplatePayloadSchema.safeParse(templateItem.payload).data ?? null : null;
+    const template = templateItem ? storyTemplatePayloadSchema.safeParse(templateItem.payload).data ?? null : null;
     const question = questionItem ? questionSetPayloadSchema.safeParse(questionItem.payload).data ?? null : null;
     const bannedPhrases = [...new Set(rules.flatMap((item) => rulePayloadSchema.safeParse(item.payload).data?.bannedPhrases ?? []))];
     const used = [template && templateItem, question && questionItem, ...rules].filter((item): item is KnowledgeItem => Boolean(item));
@@ -150,6 +155,7 @@ export class KnowledgeService {
         scope: head.scope, level: head.level, scopeCode: head.scopeCode, brandName: head.brandId ? names.get(head.brandId) ?? null : null,
         kind: head.kind, key: head.key, title: head.title, mergePolicy: head.mergePolicy,
         published: ref(entry.published), draft: ref(entry.draft), usedBy: knowledgeUsedBy(head.kind, head.key),
+        source: knowledgeSourceSchema.nullable().catch(null).parse(head.source ?? null), channelTypes: head.channelTypes,
         runs: allVersions.filter((row) => `${row.scope} ${row.key}` === id).reduce((sum, row) => sum + (runs.get(row.id) ?? 0), 0),
       };
     });
@@ -167,7 +173,9 @@ export class KnowledgeService {
   private async issues(item: Pick<KnowledgeItem, 'kind' | 'payload' | 'scope' | 'key'>): Promise<KnowledgeIssue[]> {
     const shape = payloadIssues(item.kind, item.payload);
     if (shape.length || item.kind !== 'script_template') return shape;
-    const template = scriptTemplatePayloadSchema.parse(item.payload);
+    const story = storyTemplatePayloadSchema.safeParse(item.payload);
+    if (!story.success) return shape;
+    const template = story.data;
     const rules = await this.database.knowledgeItem.findMany({ where: { status: 'published', kind: 'rule', scope: { in: ['system', item.scope] } } });
     const banned = rules.flatMap((rule) => rulePayloadSchema.safeParse(rule.payload).data?.bannedPhrases ?? []);
     const texts: [string, string][] = [
@@ -287,6 +295,17 @@ export class KnowledgeService {
     });
   }
 
+  private async publishIn(tx: Prisma.TransactionClient, item: KnowledgeItem, actorId: string, reason?: string) {
+    const current = await tx.knowledgeItem.findFirst({ where: { scope: item.scope, key: item.key, status: 'published' } });
+    if (current) {
+      await tx.knowledgeItem.update({ where: { id: current.id }, data: { status: 'archived' } });
+      await this.audit.record(tx, { entity: 'knowledge_item', entityId: current.id, from: 'published', to: 'archived', actorId, reason: `Thay bằng v${item.version}` });
+    }
+    const published = await tx.knowledgeItem.updateMany({ where: { id: item.id, status: 'draft' }, data: { status: 'published', publishedAt: new Date(), publishedById: actorId } });
+    if (!published.count) throw new ApiError(409, 'INVALID_STATE', 'Bản nháp vừa thay đổi. Tải lại và thử lại.');
+    await this.audit.record(tx, { entity: 'knowledge_item', entityId: item.id, from: 'draft', to: 'published', actorId, reason: reason ?? `Phát hành ${item.key} v${item.version}` });
+  }
+
   async publish(id: string, actorId: string) {
     const item = await this.database.knowledgeItem.findUnique({ where: { id } });
     if (!item) throw notFound();
@@ -294,15 +313,80 @@ export class KnowledgeService {
     const issues = await this.issues(item);
     if (issues.length) throw invalid(issues);
     return this.database.$transaction(async (tx) => {
-      const current = await tx.knowledgeItem.findFirst({ where: { scope: item.scope, key: item.key, status: 'published' } });
-      if (current) {
-        await tx.knowledgeItem.update({ where: { id: current.id }, data: { status: 'archived' } });
-        await this.audit.record(tx, { entity: 'knowledge_item', entityId: current.id, from: 'published', to: 'archived', actorId, reason: `Thay bằng v${item.version}` });
-      }
-      const published = await tx.knowledgeItem.updateMany({ where: { id, status: 'draft' }, data: { status: 'published', publishedAt: new Date(), publishedById: actorId } });
-      if (!published.count) throw new ApiError(409, 'INVALID_STATE', 'Bản nháp vừa thay đổi. Tải lại và thử lại.');
-      await this.audit.record(tx, { entity: 'knowledge_item', entityId: id, from: 'draft', to: 'published', actorId, reason: `Phát hành ${item.key} v${item.version}` });
+      await this.publishIn(tx, item, actorId);
       return { id, version: item.version };
+    });
+  }
+
+  /** Every draft of one document module goes live together, after the module's owner has approved it; one bad item stops all. */
+  async publishSection(input: KnowledgeSectionPublish, actorId: string) {
+    const drafts = await this.sectionDrafts(this.database, input.doc, input.section);
+    if (!drafts.length) throw new ApiError(409, 'NOTHING_TO_PUBLISH', 'Module này không còn bản nháp nào.');
+    for (const item of drafts) {
+      const issues = await this.issues(item);
+      if (issues.length) throw invalid(issues.map((issue) => ({ path: `${item.key}.${issue.path}`, message: `${item.title}: ${issue.message}` })));
+    }
+    return this.database.$transaction(async (tx) => {
+      const locked = await this.sectionDrafts(tx, input.doc, input.section);
+      if (locked.length !== drafts.length) throw new ApiError(409, 'INVALID_STATE', 'Module vừa thay đổi. Tải lại và thử lại.');
+      for (const item of locked) await this.publishIn(tx, item, actorId, `Duyệt module ${input.section}: ${input.note}`);
+      return { published: locked.length };
+    });
+  }
+
+  private sectionDrafts(db: Db, doc: string, section: string) {
+    return db.knowledgeItem.findMany({
+      where: { status: 'draft', AND: [{ source: { path: ['doc'], equals: doc } }, { source: { path: ['section'], equals: section } }] },
+      orderBy: { key: 'asc' },
+    });
+  }
+
+  /**
+   * Loads a document's items as drafts and can run again: a new key becomes v1, an open draft takes the new content, and a
+   * published item whose content changed gets a new draft version. Nothing is published here.
+   */
+  async syncDrafts(items: KnowledgeInput[], actorId: string) {
+    const keys = items.map((item) => `${scopeOf(item)} ${item.key}`);
+    const duplicate = keys.findIndex((key, index) => keys.indexOf(key) !== index);
+    if (duplicate >= 0) throw invalid([{ path: `items.${duplicate}.key`, message: 'Mã bị lặp trong danh sách nhập.' }]);
+    for (const [index, item] of items.entries()) {
+      const shape = payloadIssues(item.kind, item.payload);
+      if (shape.length) throw invalid(shape.map((issue) => ({ ...issue, path: `items.${index}.${issue.path}` })));
+    }
+    return this.database.$transaction(async (tx) => {
+      const counts = { created: 0, updated: 0, unchanged: 0 };
+      for (const [index, input] of items.entries()) {
+        const scope = scopeOf(input);
+        const versions = await tx.knowledgeItem.findMany({ where: { scope, key: input.key }, orderBy: { version: 'desc' } });
+        if (!versions.length) {
+          await this.createDraft(tx, input, actorId, index);
+          counts.created += 1;
+          continue;
+        }
+        if (versions[0].kind !== input.kind) throw invalid([{ path: `items.${index}.kind`, message: `Mục «${input.key}» đã có với loại khác.` }]);
+        const content = { title: input.title, payload: input.payload as Prisma.InputJsonValue, mergePolicy: input.mergePolicy, channelTypes: input.channelTypes, source: input.source ?? undefined };
+        const same = (item: KnowledgeItem) => item.title === input.title && canonical(item.payload) === canonical(input.payload) &&
+          item.mergePolicy === input.mergePolicy && canonical(item.channelTypes) === canonical(input.channelTypes) &&
+          canonical(item.source ?? null) === canonical(input.source ?? null);
+        const draft = versions.find((item) => item.status === 'draft');
+        const live = versions.find((item) => item.status === 'published');
+        if (draft) {
+          if (same(draft)) { counts.unchanged += 1; continue; }
+          await tx.knowledgeItem.update({ where: { id: draft.id }, data: content });
+          await this.audit.record(tx, { entity: 'knowledge_item', entityId: draft.id, from: 'draft', to: 'draft', actorId, reason: 'Nạp lại từ tài liệu' });
+          counts.updated += 1;
+        } else if (live && same(live)) {
+          counts.unchanged += 1;
+        } else {
+          const version = versions[0].version + 1;
+          const created = await tx.knowledgeItem.create({
+            data: { ...content, scope, level: input.level, scopeCode: input.scopeCode, brandId: input.brandId, kind: input.kind, key: input.key, version, changeNote: 'Nạp lại từ tài liệu', createdById: actorId },
+          });
+          await this.audit.record(tx, { entity: 'knowledge_item', entityId: created.id, to: 'draft', actorId, reason: `Bản nháp v${version} nạp từ tài liệu` });
+          counts.updated += 1;
+        }
+      }
+      return counts;
     });
   }
 

@@ -11,7 +11,8 @@
     "db:seed:p0": "dotenv -e ../../.env -- tsx prisma/seed-video-demo.ts",
     "test": "dotenv -e ../../.env -- jest --runInBand",
     "db:migrate:test": "dotenv -e ../../.env -- node prisma/on-test-db.cjs migrate",
-    "db:seed:test": "dotenv -e ../../.env -- node prisma/on-test-db.cjs seed"
+    "db:seed:test": "dotenv -e ../../.env -- node prisma/on-test-db.cjs seed",
+    "knowledge:import": "tsc -p tsconfig.build.json && dotenv -e ../../.env -- node dist/cli/knowledge-import.js"
   },
   "dependencies": {
     "@campaign/shared": "0.0.0",

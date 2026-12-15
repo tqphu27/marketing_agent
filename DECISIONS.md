@@ -95,3 +95,10 @@
 - Không dựng agent quản lý hay điều phối agent khác. Agent chỉ làm và đề xuất; code kiểm tra, chủ quán duyệt bài, admin duyệt thay đổi kiến thức. Lý do: đa agent tốn nhiều token, khó dò lỗi, tự chấm tiếng Việt kém (báo cáo viết kịch bản mục 1).
 - Nội dung tài liệu Content OS V3 không đưa lên repo (repo công khai, tài liệu của bên thứ ba). File nạp nằm trong `reports/sources/`, nạp thành bản nháp, chỉ dùng thật khi admin duyệt từng module.
 - Các màn của bộ não theo nguyên tắc giao diện U1–U9 trong kế hoạch: mặc định chỉ tên, số và chấm trạng thái; chữ giải thích chỉ hiện khi bấm.
+
+## 2026-12-15 · Nạp tài liệu Content OS V3 vào kho kiến thức (giai đoạn 1 kế hoạch bộ não)
+
+- Tài liệu thành 52 mục bản nháp ở tầng Hệ thống: 1 luật (khoá), 4 bộ câu hỏi khai thác, 1 mẫu concept, 4 nguyên tắc chiến lược, 2 bộ tiêu chí (kiểm ý tưởng, kiểm kịch bản), 7 công thức kịch bản kèm 7 bộ câu hỏi, 1 công thức chung, 18 nguyên tắc tư duy, 7 bài học feedback. Câu hỏi viết lại theo giọng quán; mục chỉ hợp kênh cá nhân gắn `personal` (bộ câu hỏi A, công thức Case Study, Tier List, Opinion, nguyên tắc 12, 14, 15). Không nạp giọng văn và thư viện case của module 07, bảng S–D của module 05.
+- Nội dung nằm ở `reports/sources/content-os-v3.json` (git bỏ qua), nạp bằng `npm run knowledge:import -w apps/api -- <file>`. Lệnh chạy lại an toàn: so nội dung theo khoá đã sắp xếp (jsonb không giữ thứ tự khoá), mục đã duyệt mà đổi nội dung thì thành bản nháp phiên bản mới.
+- Khung kịch bản có thêm dạng `formula` (các phần theo thứ tự, nguyên tắc, bộ câu hỏi đi kèm). Bộ điền khung chỉ đọc dạng `story_video` như cũ; chưa bước nào đọc `formula`.
+- Nguồn có thêm `section` (module). Admin duyệt cả module một lần ở tab "Theo tài liệu" (`POST /admin/knowledge/sections/publish`), bắt buộc ghi ai đã duyệt; một mục lỗi thì cả module không được duyệt. Bản nháp hiện phần xem trước dễ đọc trên khung sửa JSON.

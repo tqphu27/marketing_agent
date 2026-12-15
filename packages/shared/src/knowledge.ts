@@ -51,7 +51,8 @@ export function renderTemplate(template: string, values: Record<TemplatePlacehol
 const beat = <T extends string>(section: T) => z.object({ section: z.literal(section), seconds: z.int().min(1).max(120), line: text(600) }).strict();
 const shot = z.object({ description: text(300), onScreen: z.enum(['dish', 'persona', 'address']) }).strict();
 
-export const scriptTemplatePayloadSchema = z.object({
+/** The template the story video writer fills today. */
+export const storyTemplatePayloadSchema = z.object({
   format: z.literal('story_video'),
   beats: z.tuple([beat('hook'), beat('story'), beat('visit')]),
   duration: z.object({ min: z.int().min(5).max(180), max: z.int().min(5).max(180) }).strict(),
@@ -75,7 +76,18 @@ export const scriptTemplatePayloadSchema = z.object({
     if (unknown.length) ctx.addIssue({ code: 'custom', path, message: `Không có ô {${unknown[0]}}.` });
   }
 });
-export type ScriptTemplatePayload = z.infer<typeof scriptTemplatePayloadSchema>;
+export type ScriptTemplatePayload = z.infer<typeof storyTemplatePayloadSchema>;
+
+/** A script formula from the craft documents: its parts in order and the rule that holds it together. No writer reads it yet. */
+export const formulaTemplatePayloadSchema = z.object({
+  format: z.literal('formula'),
+  name: text(80),
+  structure: z.array(text(80)).min(2).max(12),
+  principle: text(500),
+  questionSetKey: id.optional(),
+}).strict();
+export type FormulaTemplatePayload = z.infer<typeof formulaTemplatePayloadSchema>;
+export const scriptTemplatePayloadSchema = z.discriminatedUnion('format', [storyTemplatePayloadSchema, formulaTemplatePayloadSchema]);
 
 export const questionSetPayloadSchema = z.object({
   questions: z.array(z.object({ id, text: text(300), hint: text(300).optional() }).strict()).min(1).max(20),
@@ -96,7 +108,7 @@ export const knowledgePayloadSchemas = {
     criteria: z.array(z.object({ id, text: text(300), checkedBy: z.enum(['code', 'reviewer', 'judge']) }).strict()).min(1).max(40),
   }).strict(),
   exemplar: z.object({ text: text(4000), note: text(500).optional() }).strict(),
-  principle: z.object({ text: text(1000), note: text(500).optional() }).strict(),
+  principle: z.object({ text: text(1000), note: text(500).optional(), group: z.enum(['mindset', 'strategy', 'script', 'feedback']).optional() }).strict(),
   concept_pattern: z.object({ name: text(160), description: text(1000), example: text(1000).optional() }).strict(),
 } satisfies Record<KnowledgeKind, z.ZodType>;
 
@@ -137,7 +149,27 @@ export function knowledgeUsedBy(kind: KnowledgeKind, key: string): string[] {
 const iso = z.iso.datetime({ offset: true });
 const nullableCode = z.string().trim().regex(/^[a-z0-9_-]{1,40}$/, 'Mã chỉ gồm chữ thường không dấu, số, gạch dưới.').nullable();
 
-export const knowledgeSourceSchema = z.object({ doc: text(120), page: z.int().positive().optional() }).strict();
+export const knowledgeSourceSchema = z.object({
+  doc: text(120), page: z.int().positive().optional(),
+  /** The document's own module or chapter, so staff review and publish it one module at a time. */
+  section: z.string().trim().regex(/^[0-9a-z_-]{1,20}$/, 'Mã module chỉ gồm chữ thường, số, gạch.').optional(),
+}).strict();
+export type KnowledgeSource = z.infer<typeof knowledgeSourceSchema>;
+
+/** Documents whose items are reviewed module by module. Titles are what staff see; the content itself is never in this repo. */
+export const knowledgeSourceDocs: Record<string, { title: string; sections: Record<string, string> }> = {
+  content_os_v3: {
+    title: 'Content OS V3',
+    sections: {
+      '01': 'Quy trình tổng', '02': 'Khai thác thương hiệu', '03': 'Chiến lược nội dung', '04': 'Công thức kịch bản',
+      '05': 'Tư duy truyền thông', '06': 'Kiểm duyệt chất lượng', '07': 'Giọng văn và bài mẫu', '08': 'Feedback và tối ưu',
+    },
+  },
+};
+export const knowledgeSectionPublishSchema = z.object({
+  doc: text(120), section: z.string().trim().regex(/^[0-9a-z_-]{1,20}$/), note: text(300),
+}).strict();
+export type KnowledgeSectionPublish = z.infer<typeof knowledgeSectionPublishSchema>;
 
 const scopeFields = {
   level: knowledgeLevelSchema, scopeCode: nullableCode.default(null), brandId: z.uuid().nullable().default(null),
@@ -173,6 +205,7 @@ export const knowledgeEntrySchema = z.object({
   scope: z.string(), level: knowledgeLevelSchema, scopeCode: z.string().nullable(), brandName: z.string().nullable(),
   kind: knowledgeKindSchema, key: z.string(), title: z.string(), mergePolicy: knowledgeMergeSchema,
   published: versionRef.nullable(), draft: versionRef.nullable(), usedBy: z.array(z.string()), runs: z.int(),
+  source: knowledgeSourceSchema.nullable(), channelTypes: z.array(channelTypeSchema),
 });
 export type KnowledgeEntry = z.infer<typeof knowledgeEntrySchema>;
 export const knowledgeListSchema = z.object({

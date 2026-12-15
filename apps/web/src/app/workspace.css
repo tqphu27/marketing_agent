@@ -1131,3 +1131,16 @@ a.ai-head-credit:hover { background: var(--hover); color: var(--text); }
 @media (max-width: 640px) {
   .brain-flow { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ── Kho kiến thức: nhóm theo tài liệu ─────────────────────────── */
+.knowledge-formula { font-weight: 500; }
+.knowledge-sections { border-top: 1px solid var(--border); }
+.knowledge-sections > li { border-bottom: 1px solid var(--border); }
+.knowledge-section-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; min-height: 52px; padding: 6px 0; }
+.knowledge-section-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.knowledge-section-items { display: grid; gap: 6px; padding: 0 0 14px 44px; }
+@media (max-width: 640px) {
+  .knowledge-section-row { grid-template-columns: 28px minmax(0, 1fr); }
+  .knowledge-section-row > :nth-child(3), .knowledge-section-actions { grid-column: 2; justify-content: flex-start; }
+  .knowledge-section-items { padding-left: 28px; }
+}
