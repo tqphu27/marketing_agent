@@ -962,6 +962,9 @@ model JobAttempt {
   contextHash   String?           @map("context_hash")
   promptVersion String            @map("prompt_version")
   knowledgeRefs Json              @default("[]") @map("knowledge_refs")
+  /// What this attempt read and wrote, kept for failed attempts too so staff can see why one stopped.
+  contextSnapshot Json?           @map("context_snapshot")
+  output        Json?
   inputTokens   Int               @default(0) @map("input_tokens")
   outputTokens  Int               @default(0) @map("output_tokens")
   brand         Brand             @relation(fields: [brandId], references: [id])

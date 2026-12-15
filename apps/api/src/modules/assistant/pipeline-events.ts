@@ -53,6 +53,7 @@ export async function transition(tx: Prisma.TransactionClient, run: RunRef & Pic
 /** One execution of a step, kept after pg-boss forgets the job. */
 export async function recordAttempt(tx: Prisma.TransactionClient, run: RunRef & Pick<JobRun, 'promptVersion'>, input: {
   startedAt: Date; outcome: JobAttemptOutcome; rule?: string; detail?: string; contextHash?: string; knowledgeRefs?: KnowledgeRef[];
+  contextSnapshot?: Prisma.InputJsonValue; output?: Prisma.InputJsonValue;
 }) {
   const { attemptCount } = await tx.jobRun.update({ where: { id: run.id }, data: { attemptCount: { increment: 1 } }, select: { attemptCount: true } });
   return tx.jobAttempt.create({
@@ -61,6 +62,7 @@ export async function recordAttempt(tx: Prisma.TransactionClient, run: RunRef & 
       startedAt: input.startedAt, outcome: input.outcome, rule: input.rule ?? null, detail: input.detail?.slice(0, 2000) ?? null,
       contextHash: input.contextHash ?? null, promptVersion: run.promptVersion,
       knowledgeRefs: (input.knowledgeRefs ?? []) as Prisma.InputJsonArray,
+      contextSnapshot: input.contextSnapshot, output: input.output,
     },
   });
 }

@@ -43,7 +43,7 @@ content_ideas (seed tạo)
 - Mỗi job đọc kiến thức đã gộp từ 4 tầng (Hệ thống → Ngành → Ngành phụ → Quán) và ghi lại phiên bản đã dùng.
 - Mọi đổi trạng thái và thao tác được ghi vào `pipeline_events`, mỗi lần chạy vào `job_attempts`.
 - Admin xem ở:
-  - `/admin/brain`, tab "Đang chạy": sơ đồ 7 bước kèm số bài ở mỗi bước, đang chờ ai và bài chờ lâu nhất; dải sức khoẻ (cảnh báo, hàng đợi, toàn vẹn credit, bộ quét); danh sách cảnh báo; lọc theo quán. Tab "Thiết kế": cùng sơ đồ, chọn một bước để xem đọc gì (kèm phiên bản kiến thức đang dùng), các lớp kiểm tra theo thứ tự, bảng rẽ nhánh có số đếm 30 ngày, ai can thiệp, phần còn thiếu; bản thiết kế ở `packages/shared/src/blueprint.ts`, có test giữ khớp với code. Tab "Tổng quan 30 ngày" là tám khối số liệu.
+  - `/admin/brain` (làm lại 15/12, giai đoạn 2 kế hoạch bộ não): chấm trạng thái đầu trang (Ổn, Cần xem, Cần xử lý) và ô chọn quán dùng chung cho ba tab. **Đội agent**: 5 bước làm bài kèm tỉ lệ đạt 30 ngày; bấm một bước ra khung Vào, Đọc, Kiểm, Ra, mục gập rẽ nhánh, và "Xem một bài thật" với giá trị thật của từng lần chạy, kể cả lần trượt (`job_attempts.context_snapshot`, `output`). **Kiến thức**: cây theo tầng và duyệt theo module, hoặc khi chọn quán thì gom theo việc. **Vận hành**: Cần xử lý (cảnh báo, hàng đợi đứng, bộ quét dừng, nháp kiến thức quá 7 ngày), Ngay lúc này (số bài mỗi bước), 30 ngày. Bản thiết kế ở `packages/shared/src/blueprint.ts`, có test giữ khớp với code.
   - `/admin/knowledge`: kho kiến thức.
   - `/admin/runs`: hàng đợi và chi tiết từng bước, có dòng thời gian của bài.
 - Bộ quét chạy mỗi phút, có 13 luật cảnh báo (`pipelineAlertRules` trong `packages/shared/src/pipeline.ts`), lưu ở `pipeline_alerts` và `pipeline_sweeps`.
@@ -67,7 +67,7 @@ content_ideas (seed tạo)
 Luồng làm nội dung và trang quan sát do một session riêng phụ trách; các file thuộc vùng này liệt kê trong `CLAUDE.md`. Theo `reports/Giao diện quan sát pipeline agent.md`, giai đoạn 1 (nhật ký sự kiện), 2 (sơ đồ Đang chạy, cảnh báo) và chế độ Thiết kế đã xong. Tiếp theo theo `docs/ke-hoach-bo-nao.md`:
 
 1. ~~Nạp tài liệu Content OS V3~~ **Xong 15/12:** 52 bản nháp trên DB dev (lệnh `knowledge:import`, file nạp trong `reports/sources/`), duyệt theo module ở `/admin/knowledge` tab "Theo tài liệu". Chưa module nào được duyệt; chưa bước nào đọc các mục này. **Giai đoạn 1b xong:** kho chia theo mảng (Video ngắn, Bài ảnh, Quảng cáo, Chăm sóc khách, sửa ở Cài đặt → Danh mục), bước video chỉ đọc mục của mảng Video ngắn và mục dùng chung; tài liệu nguồn và tên module cũng nằm trong Cài đặt.
-2. Làm lại `/admin/brain` thành 3 tab tối giản: Đội agent, Kiến thức, Vận hành. Lưu đầu vào cho cả lần trượt.
+2. ~~Làm lại `/admin/brain` thành 3 tab tối giản~~ **Xong 15/12.** Còn để giai đoạn 3: luồng sửa 4 bước của kiến thức (cần bộ bài mẫu) và nút Tạm dừng.
 3. Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản kiến thức, tạm dừng.
 4. Cá nhân hoá: giọng quán, cho bộ viết đọc bài học, nâng bài học lên tầng ngành.
 

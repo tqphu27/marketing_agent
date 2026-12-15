@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { jobRunKindSchema, jobRunStateSchema, type JobRunState } from './job-runs';
+import { jobRunKindSchema, jobRunStateSchema, knowledgeRefSchema, type JobRunState } from './job-runs';
 
 /**
  * The pipeline's own log. Every state change of a job and every action of the owner, staff or the system on a post is
@@ -139,5 +139,21 @@ export const brainLiveSchema = z.object({
   nodes: z.array(brainLiveNodeSchema),
   done: z.object({ delivered: z.int(), approved: z.int(), cancelled: z.int() }),
   alerts: z.array(pipelineAlertSchema),
+  /** Knowledge drafts nobody has published or thrown away for more than 7 days. */
+  knowledge: z.object({ staleDrafts: z.int() }),
 });
 export type BrainLive = z.infer<typeof brainLiveSchema>;
+
+/**
+ * One real attempt of one step, newest first by `offset`: what it was given (the snapshot without knowledge), the
+ * knowledge versions it read, how the checks ended and what it wrote. Attempts from before snapshots were kept show
+ * the artifact when they passed and nothing otherwise.
+ */
+export const brainSampleSchema = z.object({
+  total: z.int(), offset: z.int(),
+  attempt: z.object({
+    id: z.uuid(), jobRunId: z.uuid(), attempt: z.int(), finishedAt: iso, outcome: jobAttemptOutcomeSchema, rule: z.string().nullable(),
+    detail: z.string().nullable(), topic: z.string(), brandName: z.string(), input: z.unknown(), output: z.unknown(), refs: z.array(knowledgeRefSchema),
+  }).nullable(),
+});
+export type BrainSample = z.infer<typeof brainSampleSchema>;

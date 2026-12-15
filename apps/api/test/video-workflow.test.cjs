@@ -309,14 +309,28 @@ test('staff can rerun a draft that failed its checks; the brand owner cannot, an
   }, 'caption không qua kiểm tra');
   spy.mockRestore();
 
-  await sample.agent.post(`/api/v1/job-runs/${failed.id}/retry`).set('Origin', config.WEB_ORIGIN).expect(403);
+  // The brain page shows the blocked attempt with what it was given and what it wrote, not only the passed ones.
   const ops = await staff();
+  const path = `/api/v1/admin/brain/sample?step=caption_write&brand=${sample.brand.id}`;
+  await sample.agent.get(path).expect(403);
+  const blocked = (await ops.get(path).expect(200)).body;
+  expect(blocked).toMatchObject({ total: 1, offset: 0, attempt: { jobRunId: failed.id, outcome: 'failed', rule: 'fact_match' } });
+  expect(blocked.attempt.input).toMatchObject({ facts: { priceVnd: 39000 }, script: expect.any(Object) });
+  expect(blocked.attempt.input).not.toHaveProperty('knowledge');
+  expect(blocked.attempt.output.caption).toContain('49.000 đồng');
+  expect(blocked.attempt.refs.length).toBeGreaterThan(0);
+
+  await sample.agent.post(`/api/v1/job-runs/${failed.id}/retry`).set('Origin', config.WEB_ORIGIN).expect(403);
   await ops.post(`/api/v1/job-runs/${failed.id}/retry`).set('Origin', config.WEB_ORIGIN).expect(200);
   await ops.post(`/api/v1/job-runs/${failed.id}/retry`).set('Origin', config.WEB_ORIGIN).expect((response) => {
     if (![200, 409].includes(response.status)) throw new Error(`Mã trả về ${response.status}`);
   });
   await cardFor(sample, 'asset_review');
   expect(await charges(sample)).toHaveLength(1);
+  const newest = (await ops.get(path).expect(200)).body;
+  expect(newest).toMatchObject({ total: 2, attempt: { outcome: 'passed' } });
+  expect(newest.attempt.output.caption).toContain('39.000 đồng');
+  expect((await ops.get(`${path}&offset=1`).expect(200)).body.attempt).toMatchObject({ outcome: 'failed', rule: 'fact_match' });
   expect(await database.auditEvent.count({ where: { entity: 'job_run', entityId: failed.id, to: 'queued' } })).toBeGreaterThanOrEqual(1);
 });
 
@@ -617,6 +631,7 @@ test('the sweeper warns before a story wait runs out, raises it when the deadlin
   const ops = await staff();
   await sample.agent.get(`/api/v1/admin/brain/live?brand=${sample.brand.id}`).expect(403);
   const live = (await ops.get(`/api/v1/admin/brain/live?brand=${sample.brand.id}`).expect(200)).body;
+  expect(live.knowledge).toEqual({ staleDrafts: expect.any(Number) });
   const node = live.nodes.find((row) => row.step === 'script_write');
   expect(node).toMatchObject({ open: 1, byWait: { owner: 1, system: 0, staff: 0 }, alerts: { critical: 1, warning: 0 } });
   expect(node.items[0]).toMatchObject({ jobRunId: script.id, wait: 'owner', alert: 'critical' });

@@ -1,6 +1,6 @@
 import { Controller, Get, HttpCode, Inject, Injectable, Param, Post, Query, Req } from '@nestjs/common';
 import {
-  brainDesignSchema, brainLiveSchema, jobRunStateLabels, pipelineBlueprint, pipelineAlertRules, pipelineAlertSchema, pipelineStepSchema,
+  brainDesignSchema, brainLiveSchema, brainSampleSchema, jobRunKindSchema, jobRunStateLabels, knowledgeRefSchema, pipelineBlueprint, pipelineAlertRules, pipelineAlertSchema, pipelineStepSchema,
   type BrainLiveItem, type PipelineAlertRule, type PipelineAlertSeverity, type PipelineStep, type PipelineWait,
 } from '@campaign/shared';
 import type { JobRun } from '@prisma/client';
@@ -22,6 +22,7 @@ const grace = 15 * minute;
 const moneyRules: PipelineAlertRule[] = ['double_charge', 'charge_without_bundle', 'bundle_without_charge', 'balance_mismatch'];
 const uuid = new ZodBody(z.uuid());
 const liveQuery = new ZodBody(z.object({ brand: z.uuid().optional() }));
+const sampleQuery = new ZodBody(z.object({ brand: z.uuid().optional(), step: jobRunKindSchema, offset: z.coerce.number().int().min(0).max(10_000).default(0) }));
 
 type Finding = { rule: PipelineAlertRule; subject: string; brandId?: string; ideaId?: string; jobRunId?: string; step?: PipelineStep; detail?: string };
 type QueueStats = { ready: number; active: number; oldest_ready: Date | null; last_completed: Date | null };
@@ -89,6 +90,34 @@ export class PipelineMonitorService {
           events: events.filter((row) => row.step === blueprint.step).map((row) => ({ event: row.event, count: row._count._all })),
         };
       }),
+    });
+  }
+
+  /** The attempt at `offset` among a step's attempts, newest first, with what it read and wrote. */
+  async sample(step: JobRun['kind'], offset: number, brandId?: string) {
+    const where = { kind: step, ...(brandId ? { brandId } : {}) };
+    const [total, row] = await Promise.all([
+      this.database.jobAttempt.count({ where }),
+      this.database.jobAttempt.findFirst({
+        where, orderBy: [{ finishedAt: 'desc' }, { attempt: 'desc' }], skip: offset,
+        include: { idea: { select: { topic: true } }, brand: { select: { name: true } } },
+      }),
+    ]);
+    let input = row?.contextSnapshot ?? null;
+    let output = row?.output ?? null;
+    if (row && input === null && row.outcome === 'passed') {
+      // Older attempts kept nothing; a passed one's artifact holds the same context and output.
+      const artifact = await this.database.generationArtifact.findUnique({ where: { jobRunId: row.jobRunId } });
+      if (artifact && artifact.contextHash === row.contextHash) ({ contextSnapshot: input, output } = artifact);
+    }
+    const shown = input && typeof input === 'object' && !Array.isArray(input) ? Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'knowledge')) : input;
+    return brainSampleSchema.parse({
+      total, offset,
+      attempt: row && {
+        id: row.id, jobRunId: row.jobRunId, attempt: row.attempt, finishedAt: row.finishedAt.toISOString(), outcome: row.outcome, rule: row.rule,
+        detail: row.detail, topic: row.idea.topic, brandName: row.brand.name, input: shown, output,
+        refs: z.array(knowledgeRefSchema).catch([]).parse(row.knowledgeRefs),
+      },
     });
   }
 
@@ -262,7 +291,7 @@ export class PipelineMonitorService {
     const since = new Date(now.getTime() - 30 * day);
     if (brandId && !await db.brand.findUnique({ where: { id: brandId }, select: { id: true } })) throw notFound();
     const brandScope = brandId ? { brandId } : {};
-    const [runs, plans, bundles, alerts, brands, queue, maintainedAt, lastSweep, delivered, approved, cancelled] = await Promise.all([
+    const [runs, plans, bundles, alerts, brands, queue, maintainedAt, lastSweep, delivered, approved, cancelled, staleDrafts] = await Promise.all([
       db.jobRun.findMany({
         where: { ...brandScope, state: { in: ['queued', 'waiting_user', 'waiting_credit', 'needs_review'] } },
         select: {
@@ -286,6 +315,7 @@ export class PipelineMonitorService {
       db.content.count({ where: { ...brandScope, createdAt: { gte: since }, planItem: { ideaId: { not: null } } } }),
       db.content.count({ where: { ...brandScope, status: { in: ['approved', 'posted'] }, createdAt: { gte: since }, planItem: { ideaId: { not: null } } } }),
       db.jobRun.count({ where: { ...brandScope, state: 'cancelled_no_charge', stateEnteredAt: { gte: since } } }),
+      db.knowledgeItem.count({ where: { status: 'draft', updatedAt: { lt: new Date(now.getTime() - 7 * day) } } }),
     ]);
 
     const severityFor = new Map<string, PipelineAlertSeverity>();
@@ -343,7 +373,7 @@ export class PipelineMonitorService {
         sweep: { lastRunAt: lastSweep?.ranAt.toISOString() ?? null, stale: !lastSweep || lastSweep.ranAt.getTime() < now.getTime() - 5 * minute },
         money: { violations: (await this.alerts()).filter((alert) => moneyRules.includes(alert.rule)).length },
       },
-      nodes, done: { delivered, approved, cancelled }, alerts,
+      nodes, done: { delivered, approved, cancelled }, alerts, knowledge: { staleDrafts },
     });
   }
 }
@@ -362,6 +392,12 @@ export class PipelineMonitorController {
   @Get('brain/design')
   design(@Query(liveQuery) query: { brand?: string }) {
     return this.monitor.design(query.brand);
+  }
+
+  @Roles('ops', 'admin')
+  @Get('brain/sample')
+  sample(@Query(sampleQuery) query: { brand?: string; step: JobRun['kind']; offset: number }) {
+    return this.monitor.sample(query.step, query.offset, query.brand);
   }
 
   @Roles('ops', 'admin')

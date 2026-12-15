@@ -83,19 +83,21 @@ export class VideoWorkflow {
         where: { id: run.id },
         data: { knowledgeRefs: refs as Prisma.InputJsonArray, ...(templateRef ? { playbookVersion: `${templateRef.key}@v${templateRef.version}` } : {}) },
       });
+      let generated: unknown;
       const result = !template
         ? { status: 'failed', rule: 'knowledge', detail: 'Chưa có khung kịch bản video đang dùng cho quán này.' } as const
         : run.kind === 'script_write' && !context.material && !question
           ? { status: 'failed', rule: 'knowledge', detail: 'Chưa có câu hỏi xin câu chuyện đang dùng cho quán này.' } as const
           : run.kind === 'script_write' && !context.material
             ? { status: 'needs_input', rule: 'story', detail: 'Chưa có câu chuyện được xác nhận.' } as const
-            : checkVideoOutput(run.kind, this.generator.generate(run.kind, context), context);
+            : checkVideoOutput(run.kind, generated = this.generator.generate(run.kind, context), context);
       const previousChecks = Array.isArray(run.checkResults) ? run.checkResults : [];
       const checkResults = [...previousChecks, {
         contextHash, status: result.status, ...(result.status === 'passed' ? {} : { rule: result.rule, detail: result.detail }),
       }] as Prisma.InputJsonArray;
       await recordAttempt(tx, run, {
-        startedAt, outcome: result.status, contextHash, knowledgeRefs: refs,
+        startedAt, outcome: result.status, contextHash, knowledgeRefs: refs, contextSnapshot: snapshot,
+        ...(generated === undefined ? {} : { output: generated as Prisma.InputJsonValue }),
         ...(result.status === 'passed' ? {} : { rule: result.rule, detail: result.detail }),
       });
 

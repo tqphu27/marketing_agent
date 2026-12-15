@@ -261,6 +261,15 @@ Làm sau giai đoạn 1 để tab Kiến thức có dữ liệu thật để hi�
 - Bỏ tab Thiết kế và Tổng quan 30 ngày; nội dung chuyển như mục 3.
 - Test giữ: bản thiết kế khớp code (đã có), trang không tràn ở 375px (kiểm trên trình duyệt).
 
+**Đã làm (15/12/2026):**
+
+- `job_attempts` có thêm `context_snapshot` và `output`, ghi cho mọi lần chạy kể cả lần trượt. Lần chạy cũ chưa lưu thì lấy từ bản đạt (`generation_artifacts`) nếu khớp `context_hash`.
+- `GET /admin/brain/sample?step=&brand=&offset=`: một lần chạy thật của một bước, mới nhất trước; trang hiện theo bốn dòng Vào, Đọc, Kiểm, Ra, có nút Mới hơn, Cũ hơn và mục gập "Cả quá trình của bài này".
+- `brain/live` có thêm `knowledge.staleDrafts` (bản nháp quá 7 ngày) cho chấm đầu trang.
+- Tab Kiến thức: chưa chọn quán thì cây theo tầng và nhóm theo tài liệu (dùng lại khối duyệt module của kho); chọn quán thì gom theo việc (Hỏi chủ quán, Lên ý tưởng, Viết kịch bản, Nguyên tắc, Kiểm tra, Giọng quán).
+- Link cũ `?mode=live|design|overview` chuyển sang tab mới. Màn "Tổng quan 30 ngày" bỏ khỏi giao diện; API `/admin/brain` vẫn giữ.
+- Chưa làm, để GĐ3: luồng sửa 4 bước trong khung chi tiết kiến thức, nút "Tạm dừng…".
+
 **Xong khi:** admin mới vào trang trả lời được ba câu "bộ não làm thế nào, biết gì, có gì cần xử lý" mà không cần đọc đoạn văn nào; mỗi màn đạt U1–U9.
 
 ---
@@ -326,7 +335,7 @@ Làm sau giai đoạn 1 để tab Kiến thức có dữ liệu thật để hi�
 |---|---|---|---|
 | 1 | Nạp Content OS V3 (bản nháp) + duyệt theo module | — | **Xong 15/12/2026.** 52 bản nháp trên DB dev, chờ duyệt từng module |
 | 1b | Chia kho theo mảng, tài liệu nguồn trong Cài đặt, nạp không giới hạn 100 | 1 | **Xong 15/12/2026** |
-| 2 | Trang Bộ não 3 tab tối giản + lưu đầu vào cho lần trượt | 1 | Chưa làm |
+| 2 | Trang Bộ não 3 tab tối giản + lưu đầu vào cho lần trượt | 1 | **Xong 15/12/2026.** Chưa có luồng sửa 4 bước (Thử, So sánh cần bộ bài mẫu của GĐ3) và nút Tạm dừng (GĐ3) |
 | 3 | Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản, tạm dừng | 2 | Chưa làm |
 | 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành | 3 | Chưa làm |
 | 5 | Người viết dùng mô hình, chấm giọng | 3, quyết định riêng | Chưa lên kế hoạch |

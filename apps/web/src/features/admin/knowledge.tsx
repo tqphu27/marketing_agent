@@ -335,7 +335,7 @@ function ApproveSection({ section, close }: { section: Section; close: () => voi
 }
 
 /** A source document, one line per module: staff read a module's drafts, then an admin approves the whole module. */
-function Sources({ rows, catalog, open, isAdmin }: { rows: KnowledgeEntry[]; catalog: KnowledgeCatalog; open: (id: string) => void; isAdmin: boolean }) {
+export function Sources({ rows, catalog, open, isAdmin }: { rows: KnowledgeEntry[]; catalog: KnowledgeCatalog; open: (id: string) => void; isAdmin: boolean }) {
   const sections = sectionsOf(rows, catalog);
   const streamLabel = useStreamLabel();
   const [shown, setShown] = useState<string | null>(null);

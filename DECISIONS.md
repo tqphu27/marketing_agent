@@ -108,3 +108,9 @@
 - Mỗi mục kiến thức có thêm danh sách mảng (`streams`). Rỗng là dùng cho mọi mảng. Agent đọc kiến thức qua `resolveFor(db, brandId, stream)`, chỉ lấy mục của mảng mình và mục dùng chung; bước video dùng `short_video`. Lý do: kho sẽ chứa kiến thức của nhiều mảng (bài ảnh, quảng cáo, chăm sóc khách), agent mảng này không được đọc nhầm nguyên tắc của mảng khác (ví dụ "hook 3 giây" cho caption ảnh).
 - Danh sách mảng và danh sách tài liệu nguồn (kèm tên module) nằm trong Cài đặt (`meta.knowledgeStreams`, `meta.knowledgeSources`), có giá trị mặc định nên dữ liệu Cài đặt cũ vẫn đọc được. Không dùng tên `areas` vì đã là khu vực địa lý.
 - Lệnh `knowledge:import` nhận tới 5.000 mục một file, chạy trong một giao dịch có hạn 2 phút; API nhập vẫn giới hạn 100.
+
+## 2026-12-15 · Trang Bộ não ba tab, lưu đầu vào và đầu ra của mọi lần chạy (giai đoạn 2 kế hoạch bộ não)
+
+- `/admin/brain` còn ba tab theo ba câu hỏi: Đội agent (làm thế nào), Kiến thức (biết gì), Vận hành (có gì cần xử lý). Bỏ tab Thiết kế và Tổng quan 30 ngày; nội dung của chúng chuyển vào khung chi tiết của từng bước và dòng "30 ngày" ở Vận hành. Bốn ô sức khoẻ gộp thành một chấm ở đầu trang; lỗi chỉ hiện thành dòng trong "Cần xử lý". Lý do: admin đọc ít chữ, mỗi màn trả lời một câu.
+- `job_attempts` lưu thêm đầu vào (`context_snapshot`, không có phần kiến thức khi hiển thị) và đầu ra của từng lần chạy, kể cả lần trượt. Trước đây chỉ bản đạt có đầu vào, nên không xem được vì sao một bài bị chặn. Đổi lại bảng nặng hơn; chưa có hạn xoá vì số lần chạy còn nhỏ.
+- Bản nháp kiến thức để quá 7 ngày làm chấm đầu trang chuyển vàng, để kho không đọng nháp.
