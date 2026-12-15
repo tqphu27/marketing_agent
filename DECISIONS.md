@@ -102,3 +102,9 @@
 - Nội dung nằm ở `reports/sources/content-os-v3.json` (git bỏ qua), nạp bằng `npm run knowledge:import -w apps/api -- <file>`. Lệnh chạy lại an toàn: so nội dung theo khoá đã sắp xếp (jsonb không giữ thứ tự khoá), mục đã duyệt mà đổi nội dung thì thành bản nháp phiên bản mới.
 - Khung kịch bản có thêm dạng `formula` (các phần theo thứ tự, nguyên tắc, bộ câu hỏi đi kèm). Bộ điền khung chỉ đọc dạng `story_video` như cũ; chưa bước nào đọc `formula`.
 - Nguồn có thêm `section` (module). Admin duyệt cả module một lần ở tab "Theo tài liệu" (`POST /admin/knowledge/sections/publish`), bắt buộc ghi ai đã duyệt; một mục lỗi thì cả module không được duyệt. Bản nháp hiện phần xem trước dễ đọc trên khung sửa JSON.
+
+## 2026-12-15 · Kho kiến thức chia theo mảng (giai đoạn 1b kế hoạch bộ não)
+
+- Mỗi mục kiến thức có thêm danh sách mảng (`streams`). Rỗng là dùng cho mọi mảng. Agent đọc kiến thức qua `resolveFor(db, brandId, stream)`, chỉ lấy mục của mảng mình và mục dùng chung; bước video dùng `short_video`. Lý do: kho sẽ chứa kiến thức của nhiều mảng (bài ảnh, quảng cáo, chăm sóc khách), agent mảng này không được đọc nhầm nguyên tắc của mảng khác (ví dụ "hook 3 giây" cho caption ảnh).
+- Danh sách mảng và danh sách tài liệu nguồn (kèm tên module) nằm trong Cài đặt (`meta.knowledgeStreams`, `meta.knowledgeSources`), có giá trị mặc định nên dữ liệu Cài đặt cũ vẫn đọc được. Không dùng tên `areas` vì đã là khu vực địa lý.
+- Lệnh `knowledge:import` nhận tới 5.000 mục một file, chạy trong một giao dịch có hạn 2 phút; API nhập vẫn giới hạn 100.

@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { readFileSync } from 'node:fs';
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { knowledgeImportSchema } from '@campaign/shared';
+import { knowledgeDocumentSchema } from '@campaign/shared';
 import { CoreModule } from '../core/core.module';
 import { Database } from '../core/database';
 import { KnowledgeModule } from '../modules/knowledge/knowledge.module';
@@ -19,7 +19,7 @@ class ImportModule {}
 async function main() {
   const file = process.argv[2];
   if (!file) throw new Error('Cách dùng: npm run knowledge:import -w apps/api -- <file.json>');
-  const parsed = knowledgeImportSchema.safeParse(JSON.parse(readFileSync(file, 'utf8')));
+  const parsed = knowledgeDocumentSchema.safeParse(JSON.parse(readFileSync(file, 'utf8')));
   if (!parsed.success) {
     for (const issue of parsed.error.issues.slice(0, 20)) console.error(`${issue.path.join('.')}: ${issue.message}`);
     process.exitCode = 1;

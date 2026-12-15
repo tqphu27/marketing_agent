@@ -3,15 +3,15 @@
 import {
   brandOverviewPageSchema, channelTypeLabels, channelTypeSchema, knowledgeDetailSchema, knowledgeKindLabels, knowledgeKindSchema,
   knowledgeLevelLabels, knowledgeLevelSchema, knowledgeListSchema, knowledgeMergeLabels, knowledgeMergeSchema, knowledgePayloadExamples,
-  knowledgePayloadSchemas, knowledgeResolvedSchema, knowledgeSourceDocs, knowledgeStatusLabels, questionSetPayloadSchema, rulePayloadSchema,
+  knowledgePayloadSchemas, knowledgeResolvedSchema, knowledgeStatusLabels, questionSetPayloadSchema, rulePayloadSchema,
   scriptTemplatePayloadSchema, templatePlaceholders,
-  type ChannelType, type KnowledgeDetail, type KnowledgeEntry, type KnowledgeIssue, type KnowledgeKind, type KnowledgeLevel, type KnowledgeMerge,
+  type ChannelType, type KnowledgeCatalog, type KnowledgeDetail, type KnowledgeEntry, type KnowledgeIssue, type KnowledgeKind, type KnowledgeLevel, type KnowledgeMerge,
 } from '@campaign/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Button, Empty, ErrorText, Field, Load, Modal, PageHeader, TabStrip, Table } from '@/components/ui';
 import { ApiFailure } from '@/lib/api';
 import { dateTime } from '@/lib/format';
-import { useApi, useApiAction, useSession } from '@/lib/use-api';
+import { useApi, useApiAction, useMeta, useSession } from '@/lib/use-api';
 
 type View = KnowledgeLevel | 'all' | 'drafts' | 'resolve' | 'sources';
 const pretty = (value: unknown) => JSON.stringify(value, null, 2);
@@ -80,6 +80,26 @@ function ChannelPicker({ value, onChange }: { value: ChannelType[]; onChange: (v
   </fieldset>;
 }
 
+/** Lines of work from Settings. None ticked: every line reads the item. */
+function StreamPicker({ value, onChange }: { value: string[]; onChange: (value: string[]) => void }) {
+  const meta = useMeta();
+  return <fieldset className="knowledge-channels">
+    <legend className="field-label text-[13px] font-medium">Mảng</legend>
+    {meta.data?.knowledgeStreams.map((stream) => <label key={stream.id} className="inline-flex min-h-9 items-center gap-2 text-sm">
+      <input type="checkbox" checked={value.includes(stream.id)} onChange={(event) => onChange(event.currentTarget.checked ? [...value, stream.id] : value.filter((item) => item !== stream.id))} />
+      {stream.label}
+    </label>)}
+    <small className="text-muted">Không chọn là dùng cho mọi mảng.</small>
+  </fieldset>;
+}
+
+function useStreamLabel() {
+  const meta = useMeta();
+  return (streams: string[]) => (streams.length
+    ? streams.map((id) => meta.data?.knowledgeStreams.find((stream) => stream.id === id)?.label ?? id).join(', ')
+    : 'Mọi mảng');
+}
+
 function MergeSelect({ value, onChange }: { value: KnowledgeMerge; onChange: (value: KnowledgeMerge) => void }) {
   return <Field label="Khi tầng khác có cùng mã">{(props) => <select {...props} className="control" value={value} onChange={(event) => onChange(event.currentTarget.value as KnowledgeMerge)}>
     {knowledgeMergeSchema.options.map((merge) => <option key={merge} value={merge}>{knowledgeMergeLabels[merge]}</option>)}
@@ -96,6 +116,7 @@ function DraftEditor({ detail, isAdmin }: { detail: KnowledgeDetail; isAdmin: bo
   const [title, setTitle] = useState(item.title);
   const [merge, setMerge] = useState(item.mergePolicy);
   const [channels, setChannels] = useState(item.channelTypes);
+  const [streams, setStreams] = useState(item.streams);
   const [note, setNote] = useState(item.changeNote ?? '');
   const [payload, setPayload] = useState(pretty(item.payload));
   const [jsonError, setJsonError] = useState<string>();
@@ -103,17 +124,18 @@ function DraftEditor({ detail, isAdmin }: { detail: KnowledgeDetail; isAdmin: bo
   const publish = useApiAction();
   const discard = useApiAction();
   const dirty = title !== item.title || merge !== item.mergePolicy || note !== (item.changeNote ?? '') || payload !== pretty(item.payload) ||
-    channels.join() !== item.channelTypes.join();
+    channels.join() !== item.channelTypes.join() || streams.join() !== item.streams.join();
   const submit = () => {
     const parsed = parseJson(payload);
     setJsonError(parsed.error);
     if (parsed.error) return;
-    save.mutate({ path: `/admin/knowledge/${item.id}`, method: 'PATCH', body: { title, payload: parsed.value, mergePolicy: merge, channelTypes: channels, changeNote: note.trim() || null } });
+    save.mutate({ path: `/admin/knowledge/${item.id}`, method: 'PATCH', body: { title, payload: parsed.value, mergePolicy: merge, channelTypes: channels, streams, changeNote: note.trim() || null } });
   };
   return <form className="knowledge-form" onSubmit={(event) => { event.preventDefault(); submit(); }}>
     <Field label="Tên">{(props) => <input {...props} className="control" value={title} maxLength={160} onChange={(event) => setTitle(event.currentTarget.value)} />}</Field>
     <MergeSelect value={merge} onChange={setMerge} />
     <ChannelPicker value={channels} onChange={setChannels} />
+    <StreamPicker value={streams} onChange={setStreams} />
     <Field label="Nội dung (JSON)" error={jsonError}>{(props) => <textarea {...props} className="control knowledge-json" rows={16} spellCheck={false} value={payload} onChange={(event) => setPayload(event.currentTarget.value)} />}</Field>
     <PlaceholderHint kind={item.kind} payload={item.payload} />
     <Field label="Ghi chú thay đổi">{(props) => <input {...props} className="control" value={note} maxLength={500} onChange={(event) => setNote(event.currentTarget.value)} />}</Field>
@@ -136,7 +158,10 @@ function Detail({ initialId }: { initialId: string }) {
   const session = useSession();
   const isAdmin = session.data?.user.role === 'admin';
   const draft = useApiAction<{ id: string }>();
+  const meta = useMeta();
+  const streamLabel = useStreamLabel();
   const data = detail.data;
+  const doc = data?.item.source ? meta.data?.knowledgeSources.find((item) => item.id === data.item.source?.doc) : undefined;
   return <Load loading={detail.isLoading} error={detail.error} retry={() => void detail.refetch()}>
     {data && <div className="run-detail">
       <header>
@@ -163,8 +188,9 @@ function Detail({ initialId }: { initialId: string }) {
         <dl className="run-facts">
           <div><dt>Khi trùng mã</dt><dd>{knowledgeMergeLabels[data.item.mergePolicy]}</dd></div>
           <div><dt>Loại kênh</dt><dd>{data.item.channelTypes.length ? data.item.channelTypes.map((type) => channelTypeLabels[type]).join(', ') : 'Mọi loại'}</dd></div>
-          {data.item.source && <div><dt>Nguồn</dt><dd>{knowledgeSourceDocs[data.item.source.doc]?.title ?? data.item.source.doc}
-            {data.item.source.section ? ` · module ${data.item.source.section}` : ''}{data.item.source.page ? ` · trang ${data.item.source.page}` : ''}</dd></div>}
+          <div><dt>Mảng</dt><dd>{streamLabel(data.item.streams)}</dd></div>
+          {data.item.source && <div><dt>Nguồn</dt><dd>{doc?.label ?? data.item.source.doc}
+            {data.item.source.section ? ` · ${doc?.sections.find((section) => section.id === data.item.source?.section)?.label ?? `module ${data.item.source.section}`}` : ''}{data.item.source.page ? ` · trang ${data.item.source.page}` : ''}</dd></div>}
         </dl>
       </section>
 
@@ -189,6 +215,7 @@ function Create({ open, setOpen, onCreated }: { open: boolean; setOpen: (open: b
   const [key, setKey] = useState('');
   const [title, setTitle] = useState('');
   const [merge, setMerge] = useState<KnowledgeMerge>('override');
+  const [streams, setStreams] = useState<string[]>([]);
   const [payload, setPayload] = useState(pretty(knowledgePayloadExamples.principle));
   const [jsonError, setJsonError] = useState<string>();
   const create = useApiAction<{ id: string }>();
@@ -197,7 +224,7 @@ function Create({ open, setOpen, onCreated }: { open: boolean; setOpen: (open: b
     setJsonError(parsed.error);
     if (parsed.error) return;
     create.mutate({ path: '/admin/knowledge', body: {
-      level, kind, key, title, payload: parsed.value, mergePolicy: merge,
+      level, kind, key, title, payload: parsed.value, mergePolicy: merge, streams,
       scopeCode: level === 'industry' || level === 'sub_industry' ? scopeCode : null, brandId: level === 'brand' ? brandId || null : null,
     } }, { onSuccess: (result) => { setOpen(false); onCreated(result.id); } });
   };
@@ -222,6 +249,7 @@ function Create({ open, setOpen, onCreated }: { open: boolean; setOpen: (open: b
         {(props) => <input {...props} className="control mono" value={key} maxLength={80} required onChange={(event) => setKey(event.currentTarget.value.trim())} />}</Field>
       <Field label="Tên">{(props) => <input {...props} className="control" value={title} maxLength={160} required onChange={(event) => setTitle(event.currentTarget.value)} />}</Field>
       <MergeSelect value={merge} onChange={setMerge} />
+      <StreamPicker value={streams} onChange={setStreams} />
       <Field label="Nội dung (JSON)" error={jsonError}>{(props) => <textarea {...props} className="control knowledge-json" rows={14} spellCheck={false} value={payload} onChange={(event) => setPayload(event.currentTarget.value)} />}</Field>
       <PlaceholderHint kind={kind} />
       <Issues error={create.error} />
@@ -279,13 +307,14 @@ function Resolved() {
 
 type Section = { doc: string; section: string; name: string; rows: KnowledgeEntry[]; drafts: number; live: number };
 
-function sectionsOf(rows: KnowledgeEntry[]): Section[] {
+function sectionsOf(rows: KnowledgeEntry[], catalog: KnowledgeCatalog): Section[] {
   const sections = new Map<string, Section>();
   for (const row of rows) {
     const source = row.source;
-    if (!source?.section || !knowledgeSourceDocs[source.doc]) continue;
+    const doc = catalog.sources.find((item) => item.id === source?.doc);
+    if (!source?.section || !doc) continue;
     const id = `${source.doc} ${source.section}`;
-    const section = sections.get(id) ?? { doc: source.doc, section: source.section, name: knowledgeSourceDocs[source.doc].sections[source.section] ?? `Module ${source.section}`, rows: [], drafts: 0, live: 0 };
+    const section = sections.get(id) ?? { doc: source.doc, section: source.section, name: doc.sections.find((item) => item.id === source.section)?.label ?? `Module ${source.section}`, rows: [], drafts: 0, live: 0 };
     section.rows.push(row);
     if (row.draft) section.drafts += 1;
     if (row.published) section.live += 1;
@@ -306,15 +335,16 @@ function ApproveSection({ section, close }: { section: Section; close: () => voi
 }
 
 /** A source document, one line per module: staff read a module's drafts, then an admin approves the whole module. */
-function Sources({ rows, open, isAdmin }: { rows: KnowledgeEntry[]; open: (id: string) => void; isAdmin: boolean }) {
-  const sections = sectionsOf(rows);
+function Sources({ rows, catalog, open, isAdmin }: { rows: KnowledgeEntry[]; catalog: KnowledgeCatalog; open: (id: string) => void; isAdmin: boolean }) {
+  const sections = sectionsOf(rows, catalog);
+  const streamLabel = useStreamLabel();
   const [shown, setShown] = useState<string | null>(null);
   const [approving, setApproving] = useState<Section | null>(null);
   if (!sections.length) return <Empty text="Chưa nạp tài liệu nào. Nạp bằng lệnh knowledge:import." />;
   const docs = [...new Set(sections.map((section) => section.doc))];
   return <div className="grid gap-6">
     {docs.map((doc) => <section key={doc}>
-      <h3 className="mb-2 font-medium">{knowledgeSourceDocs[doc].title}</h3>
+      <h3 className="mb-2 font-medium">{catalog.sources.find((item) => item.id === doc)?.label ?? doc}</h3>
       <ol className="knowledge-sections">{sections.filter((section) => section.doc === doc).map((section) => {
         const id = `${section.doc} ${section.section}`;
         return <li key={id}>
@@ -330,7 +360,7 @@ function Sources({ rows, open, isAdmin }: { rows: KnowledgeEntry[]; open: (id: s
           </div>
           {shown === id && <ul className="knowledge-section-items">{section.rows.map((row) => <li key={row.key}>
             <button type="button" className="inline-link" onClick={() => open(row.draft?.id ?? row.published?.id ?? '')}>{row.title}</button>
-            <span className="text-sm text-muted"> · {knowledgeKindLabels[row.kind]}{row.channelTypes.length === 1 ? ` · chỉ ${channelTypeLabels[row.channelTypes[0]].toLowerCase()}` : ''}</span>
+            <span className="text-sm text-muted"> · {knowledgeKindLabels[row.kind]} · {streamLabel(row.streams)}{row.channelTypes.length === 1 ? ` · chỉ ${channelTypeLabels[row.channelTypes[0]].toLowerCase()}` : ''}</span>
           </li>)}</ul>}
         </li>;
       })}</ol>
@@ -339,6 +369,11 @@ function Sources({ rows, open, isAdmin }: { rows: KnowledgeEntry[]; open: (id: s
       {approving && <ApproveSection key={`${approving.doc}${approving.section}`} section={approving} close={() => setApproving(null)} />}
     </Modal>
   </div>;
+}
+
+function StreamCell({ streams }: { streams: string[] }) {
+  const label = useStreamLabel();
+  return streams.length ? label(streams) : <span className="text-muted">Mọi mảng</span>;
 }
 
 function Used({ row }: { row: KnowledgeEntry }): ReactNode {
@@ -350,6 +385,7 @@ export function KnowledgeStudio() {
   const [view, setView] = useState<View>('all');
   const [typed, setTyped] = useState('');
   const [q, setQ] = useState('');
+  const [stream, setStream] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -363,7 +399,7 @@ export function KnowledgeStudio() {
     if (id) setOpenId(id);
   }, []);
   const params = new URLSearchParams({
-    level: view === 'all' || view === 'drafts' || view === 'resolve' || view === 'sources' ? 'all' : view, drafts: view === 'drafts' ? '1' : '0', ...(q ? { q } : {}),
+    level: view === 'all' || view === 'drafts' || view === 'resolve' || view === 'sources' ? 'all' : view, drafts: view === 'drafts' ? '1' : '0', ...(q ? { q } : {}), ...(stream ? { stream } : {}),
   });
   const list = useApi(`/admin/knowledge?${params}`, knowledgeListSchema, view !== 'resolve');
   const counts = list.data?.counts;
@@ -377,15 +413,22 @@ export function KnowledgeStudio() {
       { id: 'resolve', label: 'Theo quán' },
       { id: 'sources', label: 'Theo tài liệu' },
     ]} />
+    {view !== 'resolve' && <div className="mb-4 flex flex-wrap items-end gap-3">
+      {view !== 'sources' && <div className="w-full max-w-sm"><Field label="Tìm">{(props) => <input {...props} className="control" type="search" placeholder="Tên, mã, ngành hoặc quán" value={typed} onChange={(event) => setTyped(event.currentTarget.value)} />}</Field></div>}
+      <div className="w-56"><Field label="Mảng">{(props) => <select {...props} className="control" value={stream} onChange={(event) => setStream(event.currentTarget.value)}>
+        <option value="">Tất cả mảng</option>
+        {list.data?.catalog.streams.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+      </select>}</Field></div>
+    </div>}
     {view === 'resolve' ? <Resolved /> : view === 'sources' ? <Load loading={list.isLoading} error={list.error} retry={() => void list.refetch()}>
-      {list.data && <Sources rows={list.data.data} open={setOpenId} isAdmin={session.data?.user.role === 'admin'} />}
+      {list.data && <Sources rows={list.data.data} catalog={list.data.catalog} open={setOpenId} isAdmin={session.data?.user.role === 'admin'} />}
     </Load> : <>
-      <div className="mb-4 max-w-sm"><Field label="Tìm">{(props) => <input {...props} className="control" type="search" placeholder="Tên, mã, ngành hoặc quán" value={typed} onChange={(event) => setTyped(event.currentTarget.value)} />}</Field></div>
       <Load loading={list.isLoading} error={list.error} retry={() => void list.refetch()}>
         {list.data?.data.length ? <Table rows={list.data.data} keyOf={(row) => `${row.scope} ${row.key}`} onRowClick={(row) => setOpenId(row.draft?.id ?? row.published?.id ?? null)} columns={[
           { label: 'Mục', render: (row) => <><span className="font-medium">{row.title}</span><span className="block run-mono text-xs text-muted">{row.key}</span></> },
           { label: 'Loại', render: (row) => knowledgeKindLabels[row.kind] },
           { label: 'Tầng', render: (row) => scopeLabel(row) },
+          { label: 'Mảng', render: (row) => <StreamCell streams={row.streams} /> },
           { label: 'Đang dùng', render: (row) => (row.published ? `v${row.published.version}` : <span className="text-muted">—</span>) },
           { label: 'Bản nháp', render: (row) => (row.draft ? `v${row.draft.version}` : <span className="text-muted">—</span>) },
           { label: 'Được đọc ở', render: (row) => <Used row={row} /> },

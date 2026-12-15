@@ -17,6 +17,9 @@ import { bannedPhraseIn, hasContactOrPrice } from './text-rules';
 type Db = Prisma.TransactionClient | Database;
 type BrandScope = { id: string; industry: string; subIndustry: string | null; channelType: string };
 
+/** The only line of work with jobs today; the story video steps read its knowledge. */
+export const videoStream = 'short_video';
+
 const rank: Record<KnowledgeLevel, number> = { system: 0, industry: 1, sub_industry: 2, brand: 3 };
 export const scopeOf = (input: { level: KnowledgeLevel; scopeCode: string | null; brandId: string | null }) =>
   input.level === 'system' ? 'system' : input.level === 'brand' ? `brand:${input.brandId}` : `${input.level}:${input.scopeCode}`;
@@ -78,15 +81,17 @@ const invalid = (issues: KnowledgeIssue[]) => new ApiError(400, 'INVALID_INPUT',
 export class KnowledgeService {
   constructor(private readonly database: Database, private readonly audit: AuditService, private readonly settings: SettingsService) {}
 
-  private async applicable(db: Db, brand: BrandScope) {
+  /** Published items for a brand's tiers and channel type; with a line of work, only the items for that line or for all lines. */
+  private async applicable(db: Db, brand: BrandScope, stream?: string) {
     const items = await db.knowledgeItem.findMany({ where: { status: 'published', scope: { in: scopesFor(brand) } } });
-    return place(items.filter((item) => !item.channelTypes.length || item.channelTypes.includes(brand.channelType)));
+    return place(items.filter((item) => (!item.channelTypes.length || item.channelTypes.includes(brand.channelType)) &&
+      (!stream || !item.streams.length || item.streams.includes(stream))));
   }
 
-  /** The knowledge a brand's jobs read right now. */
-  async resolveFor(db: Db, brandId: string): Promise<ResolvedKnowledge> {
+  /** The knowledge a brand's jobs of one line of work read right now. */
+  async resolveFor(db: Db, brandId: string, stream: string): Promise<ResolvedKnowledge> {
     const brand = await db.brand.findUniqueOrThrow({ where: { id: brandId }, select: { id: true, industry: true, subIndustry: true, channelType: true } });
-    const effective = (await this.applicable(db, brand)).filter((row) => row.effective).map((row) => row.item);
+    const effective = (await this.applicable(db, brand, stream)).filter((row) => row.effective).map((row) => row.item);
     const slot = (kind: KnowledgeItem['kind'], key: string) => effective.find((item) => item.kind === kind && item.key === key);
     const templateItem = slot('script_template', knowledgeSlots.storyScript);
     const questionItem = slot('question_set', knowledgeSlots.storyQuestion);
@@ -102,7 +107,7 @@ export class KnowledgeService {
     const brand = await this.database.brand.findUnique({ where: { id: brandId }, select: { id: true, name: true, industry: true, subIndustry: true, channelType: true } });
     if (!brand) throw notFound();
     const placed = await this.applicable(this.database, brand);
-    const resolved = await this.resolveFor(this.database, brandId);
+    const resolved = await this.resolveFor(this.database, brandId, videoStream);
     const missing = [
       ...(resolved.template ? [] : ['Khung kịch bản video kể chuyện (story_video.script): chưa có bản đang dùng, các bài mới sẽ dừng ở bước Kế hoạch.']),
       ...(resolved.question ? [] : ['Câu hỏi xin câu chuyện (story_video.question): chưa có bản đang dùng, bước Kịch bản sẽ dừng.']),
@@ -138,7 +143,7 @@ export class KnowledgeService {
     });
   }
 
-  async list(filter: { level: KnowledgeLevel | 'all'; drafts: boolean; q?: string }) {
+  async list(filter: { level: KnowledgeLevel | 'all'; drafts: boolean; q?: string; stream?: string }) {
     const items = await this.database.knowledgeItem.findMany({ where: { status: { in: ['draft', 'published'] } }, orderBy: [{ scope: 'asc' }, { key: 'asc' }, { version: 'desc' }] });
     const [names, runs] = await Promise.all([this.names(items.map((item) => item.brandId)), this.runCounts()]);
     const allVersions = await this.database.knowledgeItem.findMany({ select: { id: true, scope: true, key: true } });
@@ -155,7 +160,7 @@ export class KnowledgeService {
         scope: head.scope, level: head.level, scopeCode: head.scopeCode, brandName: head.brandId ? names.get(head.brandId) ?? null : null,
         kind: head.kind, key: head.key, title: head.title, mergePolicy: head.mergePolicy,
         published: ref(entry.published), draft: ref(entry.draft), usedBy: knowledgeUsedBy(head.kind, head.key),
-        source: knowledgeSourceSchema.nullable().catch(null).parse(head.source ?? null), channelTypes: head.channelTypes,
+        source: knowledgeSourceSchema.nullable().catch(null).parse(head.source ?? null), channelTypes: head.channelTypes, streams: head.streams,
         runs: allVersions.filter((row) => `${row.scope} ${row.key}` === id).reduce((sum, row) => sum + (runs.get(row.id) ?? 0), 0),
       };
     });
@@ -163,10 +168,15 @@ export class KnowledgeService {
     const data = rows
       .filter((row) => filter.level === 'all' || row.level === filter.level)
       .filter((row) => !filter.drafts || row.draft)
+      .filter((row) => !filter.stream || !row.streams.length || row.streams.includes(filter.stream))
       .filter((row) => !q || `${row.title} ${row.key} ${row.scopeCode ?? ''} ${row.brandName ?? ''}`.toLowerCase().includes(q))
       .sort((a, b) => rank[a.level] - rank[b.level] || a.key.localeCompare(b.key));
     const counts = Object.fromEntries(knowledgeLevels.map((level) => [level, rows.filter((row) => row.level === level).length]));
-    return knowledgeListSchema.parse({ data, counts: { all: rows.length, ...counts, drafts: rows.filter((row) => row.draft).length } });
+    const { meta } = await this.settings.get();
+    return knowledgeListSchema.parse({
+      data, counts: { all: rows.length, ...counts, drafts: rows.filter((row) => row.draft).length },
+      catalog: { streams: meta.knowledgeStreams, sources: meta.knowledgeSources },
+    });
   }
 
   /** Problems that block publishing: the payload shape, and for templates, text that would bypass the fact slots or the banned phrases. */
@@ -213,7 +223,15 @@ export class KnowledgeService {
     });
   }
 
+  private async checkStreams(tx: Prisma.TransactionClient, streams: string[], path = 'streams') {
+    if (!streams.length) return;
+    const { meta } = await this.settings.get(tx);
+    const unknown = streams.find((stream) => !meta.knowledgeStreams.some((item) => item.id === stream));
+    if (unknown) throw invalid([{ path, message: `Chưa có mảng «${unknown}» trong Cài đặt.` }]);
+  }
+
   private async checkScope(tx: Prisma.TransactionClient, input: KnowledgeInput) {
+    await this.checkStreams(tx, input.streams);
     if (input.level === 'industry') {
       const { meta } = await this.settings.get(tx);
       if (!meta.industries.some((industry) => industry.id === input.scopeCode)) throw invalid([{ path: 'scopeCode', message: 'Chưa có ngành với mã này trong Cài đặt.' }]);
@@ -236,7 +254,7 @@ export class KnowledgeService {
       data: {
         scope, level: input.level, scopeCode: input.scopeCode, brandId: input.brandId, kind: input.kind, key: input.key, version: 1,
         title: input.title, payload: input.payload as Prisma.InputJsonValue, mergePolicy: input.mergePolicy, channelTypes: input.channelTypes,
-        changeNote: input.changeNote, source: input.source ?? undefined, createdById: actorId,
+        streams: input.streams, changeNote: input.changeNote, source: input.source ?? undefined, createdById: actorId,
       },
     });
     await this.audit.record(tx, { entity: 'knowledge_item', entityId: item.id, to: 'draft', actorId, reason: `Tạo ${item.key} v1` });
@@ -265,9 +283,13 @@ export class KnowledgeService {
       if (item.status !== 'draft') throw new ApiError(409, 'INVALID_STATE', 'Chỉ sửa được bản nháp. Tạo bản nháp mới từ phiên bản này.');
       const shape = payloadIssues(item.kind, input.payload);
       if (shape.length) throw invalid(shape);
+      await this.checkStreams(tx, input.streams);
       await tx.knowledgeItem.update({
         where: { id },
-        data: { title: input.title, payload: input.payload as Prisma.InputJsonValue, mergePolicy: input.mergePolicy, channelTypes: input.channelTypes, changeNote: input.changeNote },
+        data: {
+          title: input.title, payload: input.payload as Prisma.InputJsonValue, mergePolicy: input.mergePolicy, channelTypes: input.channelTypes,
+          streams: input.streams, changeNote: input.changeNote,
+        },
       });
       await this.audit.record(tx, { entity: 'knowledge_item', entityId: id, from: 'draft', to: 'draft', actorId, reason: 'Sửa bản nháp' });
       return { id };
@@ -287,7 +309,7 @@ export class KnowledgeService {
         data: {
           scope: source.scope, level: source.level, scopeCode: source.scopeCode, brandId: source.brandId, kind: source.kind, key: source.key,
           version, title: source.title, payload: source.payload as Prisma.InputJsonValue, mergePolicy: source.mergePolicy,
-          channelTypes: source.channelTypes, source: source.source ?? undefined, changeNote: `Từ phiên bản ${source.version}`, createdById: actorId,
+          channelTypes: source.channelTypes, streams: source.streams, source: source.source ?? undefined, changeNote: `Từ phiên bản ${source.version}`, createdById: actorId,
         },
       });
       await this.audit.record(tx, { entity: 'knowledge_item', entityId: draft.id, to: 'draft', actorId, reason: `Bản nháp v${version} từ v${source.version}` });
@@ -345,7 +367,9 @@ export class KnowledgeService {
    * Loads a document's items as drafts and can run again: a new key becomes v1, an open draft takes the new content, and a
    * published item whose content changed gets a new draft version. Nothing is published here.
    */
-  async syncDrafts(items: KnowledgeInput[], actorId: string) {
+  async syncDrafts(input: KnowledgeInput[], actorId: string) {
+    // Callers inside the API pass items that skipped schema defaults; a missing list means "every line".
+    const items = input.map((item) => ({ ...item, channelTypes: item.channelTypes ?? [], streams: item.streams ?? [] }));
     const keys = items.map((item) => `${scopeOf(item)} ${item.key}`);
     const duplicate = keys.findIndex((key, index) => keys.indexOf(key) !== index);
     if (duplicate >= 0) throw invalid([{ path: `items.${duplicate}.key`, message: 'Mã bị lặp trong danh sách nhập.' }]);
@@ -354,6 +378,7 @@ export class KnowledgeService {
       if (shape.length) throw invalid(shape.map((issue) => ({ ...issue, path: `items.${index}.${issue.path}` })));
     }
     return this.database.$transaction(async (tx) => {
+      for (const [index, item] of items.entries()) await this.checkStreams(tx, item.streams, `items.${index}.streams`);
       const counts = { created: 0, updated: 0, unchanged: 0 };
       for (const [index, input] of items.entries()) {
         const scope = scopeOf(input);
@@ -364,9 +389,9 @@ export class KnowledgeService {
           continue;
         }
         if (versions[0].kind !== input.kind) throw invalid([{ path: `items.${index}.kind`, message: `Mục «${input.key}» đã có với loại khác.` }]);
-        const content = { title: input.title, payload: input.payload as Prisma.InputJsonValue, mergePolicy: input.mergePolicy, channelTypes: input.channelTypes, source: input.source ?? undefined };
+        const content = { title: input.title, payload: input.payload as Prisma.InputJsonValue, mergePolicy: input.mergePolicy, channelTypes: input.channelTypes, streams: input.streams, source: input.source ?? undefined };
         const same = (item: KnowledgeItem) => item.title === input.title && canonical(item.payload) === canonical(input.payload) &&
-          item.mergePolicy === input.mergePolicy && canonical(item.channelTypes) === canonical(input.channelTypes) &&
+          item.mergePolicy === input.mergePolicy && canonical(item.channelTypes) === canonical(input.channelTypes) && canonical(item.streams) === canonical(input.streams) &&
           canonical(item.source ?? null) === canonical(input.source ?? null);
         const draft = versions.find((item) => item.status === 'draft');
         const live = versions.find((item) => item.status === 'published');
@@ -387,7 +412,7 @@ export class KnowledgeService {
         }
       }
       return counts;
-    });
+    }, { timeout: 120_000 });
   }
 
   async archive(id: string, actorId: string) {

@@ -12,7 +12,7 @@ import { ApiError, ZodBody, type AuthenticatedRequest } from '../../core/http';
 import { AuditService } from '../audit/audit.service';
 import { Roles } from '../auth/access.guard';
 import { queues } from '../jobs/jobs.service';
-import { KnowledgeService } from '../knowledge/knowledge.service';
+import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 
 const minute = 60_000;
 const hour = 60 * minute;
@@ -63,7 +63,7 @@ export class PipelineMonitorService {
     if (brandId && !brand) throw notFound();
     const [published, resolved, attempts, moves, events] = await Promise.all([
       db.knowledgeItem.findMany({ where: { status: 'published' }, select: { id: true, title: true, level: true, version: true, key: true, kind: true }, orderBy: [{ key: 'asc' }] }),
-      brandId ? this.knowledge.resolveFor(db, brandId) : null,
+      brandId ? this.knowledge.resolveFor(db, brandId, videoStream) : null,
       db.jobAttempt.groupBy({ by: ['kind', 'outcome', 'rule'], where: { finishedAt: { gte: since }, ...(brandId ? { brandId } : {}) }, _count: { _all: true } }),
       db.pipelineEvent.groupBy({ by: ['step', 'fromState', 'toState'], where: { event: 'state_changed', occurredAt: { gte: since }, ...(brandId ? { brandId } : {}) }, _count: { _all: true } }),
       db.pipelineEvent.groupBy({ by: ['step', 'event'], where: { event: { not: 'state_changed' }, occurredAt: { gte: since }, ...(brandId ? { brandId } : {}) }, _count: { _all: true } }),

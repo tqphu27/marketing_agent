@@ -35,6 +35,19 @@ export function pageResponseSchema<T>(item: z.ZodType<T>) {
 const catalogKey = z.string().trim().regex(/^[a-z0-9][a-z0-9_-]*$/).max(80);
 const catalogItem = z.object({ id: catalogKey, label: z.string().trim().min(1).max(120) });
 
+export const defaultKnowledgeStreams = [
+  { id: 'short_video', label: 'Video ngắn' }, { id: 'photo_post', label: 'Bài ảnh và slide' },
+  { id: 'paid_ads', label: 'Quảng cáo trả phí' }, { id: 'customer_care', label: 'Chăm sóc khách' },
+];
+export const defaultKnowledgeSources = [{
+  id: 'content_os_v3', label: 'Content OS V3',
+  sections: [
+    { id: '01', label: 'Quy trình tổng' }, { id: '02', label: 'Khai thác thương hiệu' }, { id: '03', label: 'Chiến lược nội dung' },
+    { id: '04', label: 'Công thức kịch bản' }, { id: '05', label: 'Tư duy truyền thông' }, { id: '06', label: 'Kiểm duyệt chất lượng' },
+    { id: '07', label: 'Giọng văn và bài mẫu' }, { id: '08', label: 'Feedback và tối ưu' },
+  ],
+}];
+
 export const metaResponseSchema = z.object({
   industries: z.array(catalogItem).min(1),
   channels: z.array(catalogItem.extend({ domains: z.array(z.hostname()).min(1) })).min(1),
@@ -42,6 +55,10 @@ export const metaResponseSchema = z.object({
   areas: z.array(catalogItem).min(1),
   templates: z.array(catalogItem.extend({ brief: z.string().min(1) })).min(1),
   adLabels: z.array(z.string().trim().min(1).max(120)).min(1),
+  /** Lines of work the knowledge store is split by (short video, photo posts, ads...). An item with none applies to all. */
+  knowledgeStreams: z.array(catalogItem).min(1).default(defaultKnowledgeStreams),
+  /** Documents loaded into the knowledge store, with their modules, so staff review one module at a time. */
+  knowledgeSources: z.array(catalogItem.extend({ sections: z.array(catalogItem).max(40) })).max(50).default(defaultKnowledgeSources),
 });
 export type Meta = z.infer<typeof metaResponseSchema>;
 

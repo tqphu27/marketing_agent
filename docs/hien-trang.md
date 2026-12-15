@@ -66,7 +66,7 @@ content_ideas (seed tạo)
 
 Luồng làm nội dung và trang quan sát do một session riêng phụ trách; các file thuộc vùng này liệt kê trong `CLAUDE.md`. Theo `reports/Giao diện quan sát pipeline agent.md`, giai đoạn 1 (nhật ký sự kiện), 2 (sơ đồ Đang chạy, cảnh báo) và chế độ Thiết kế đã xong. Tiếp theo theo `docs/ke-hoach-bo-nao.md`:
 
-1. ~~Nạp tài liệu Content OS V3~~ **Xong 15/12:** 52 bản nháp trên DB dev (lệnh `knowledge:import`, file nạp trong `reports/sources/`), duyệt theo module ở `/admin/knowledge` tab "Theo tài liệu". Chưa module nào được duyệt; chưa bước nào đọc các mục này.
+1. ~~Nạp tài liệu Content OS V3~~ **Xong 15/12:** 52 bản nháp trên DB dev (lệnh `knowledge:import`, file nạp trong `reports/sources/`), duyệt theo module ở `/admin/knowledge` tab "Theo tài liệu". Chưa module nào được duyệt; chưa bước nào đọc các mục này. **Giai đoạn 1b xong:** kho chia theo mảng (Video ngắn, Bài ảnh, Quảng cáo, Chăm sóc khách, sửa ở Cài đặt → Danh mục), bước video chỉ đọc mục của mảng Video ngắn và mục dùng chung; tài liệu nguồn và tên module cũng nằm trong Cài đặt.
 2. Làm lại `/admin/brain` thành 3 tab tối giản: Đội agent, Kiến thức, Vận hành. Lưu đầu vào cho cả lần trượt.
 3. Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản kiến thức, tạm dừng.
 4. Cá nhân hoá: giọng quán, cho bộ viết đọc bài học, nâng bài học lên tầng ngành.

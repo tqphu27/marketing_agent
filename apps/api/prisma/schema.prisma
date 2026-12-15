@@ -1155,6 +1155,8 @@ model KnowledgeItem {
   payload       Json
   mergePolicy   KnowledgeMerge  @default(override) @map("merge_policy")
   channelTypes  String[]        @default([]) @map("applies_to_channel_types")
+  /// Lines of work from Settings (short_video, photo_post...); empty means every line reads the item.
+  streams       String[]        @default([]) @map("applies_to_streams")
   status        KnowledgeStatus @default(draft)
   source        Json?
   changeNote    String?         @map("change_note")

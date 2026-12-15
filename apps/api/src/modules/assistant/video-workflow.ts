@@ -13,7 +13,7 @@ import { JobsService, queues } from '../jobs/jobs.service';
 import { createAssistantCard } from './assistant-cards';
 import { lockBrand, nextCreditEntry } from './credit-balance';
 import { recordAttempt, recordCreated, recordEvent, transition, type Actor } from './pipeline-events';
-import { KnowledgeService } from '../knowledge/knowledge.service';
+import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { bannedPhraseIn } from '../knowledge/text-rules';
 import { checkVideoOutput, hasContactOrPrice, VideoGenerator, type VideoContext, type VideoKnowledge } from './video-generation';
 import { weekStartOf } from './week';
@@ -126,7 +126,7 @@ export class VideoWorkflow {
   }
 
   private async resolveKnowledge(tx: Prisma.TransactionClient, brandId: string): Promise<VideoKnowledge> {
-    return this.knowledge.resolveFor(tx, brandId);
+    return this.knowledge.resolveFor(tx, brandId, videoStream);
   }
 
   /** Caption and edit spec read the script's snapshot, knowledge included, so all three follow the same versions. */

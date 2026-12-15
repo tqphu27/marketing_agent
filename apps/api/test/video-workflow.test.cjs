@@ -554,6 +554,41 @@ test('a document loads as drafts, reloads without duplicates, and admins approve
   expect(versions).toEqual([{ version: 1, status: 'published' }, { version: 2, status: 'draft' }]);
 });
 
+test('knowledge splits by line of work: video steps read only their line, and unknown lines are refused', async () => {
+  const knowledge = app.get(KnowledgeService);
+  const sample = await demo();
+  const actor = await database.user.create({ data: { name: 'Người nạp', email: `${randomUUID()}@video-p0.test`, role: 'admin' } });
+  const tag = randomUUID().slice(0, 8);
+  const rule = (stream, phrase) => ({
+    level: 'brand', scopeCode: null, brandId: sample.brand.id, kind: 'rule', key: `rule.${stream ?? 'all'}.${tag}`, title: `Luật ${stream ?? 'chung'}`,
+    payload: { text: 'Không dùng cụm này.', bannedPhrases: [phrase] }, mergePolicy: 'additive', channelTypes: [], streams: stream ? [stream] : [],
+    changeNote: null, source: null,
+  });
+  const items = [rule('short_video', `video${tag}`), rule('photo_post', `anh${tag}`), rule(null, `chung${tag}`)];
+
+  await expect(knowledge.syncDrafts([{ ...items[0], key: `rule.bad.${tag}`, streams: ['podcast'] }], actor.id))
+    .rejects.toMatchObject({ details: [{ path: 'items.0.streams', message: 'Chưa có mảng «podcast» trong Cài đặt.' }] });
+  expect(await knowledge.syncDrafts(items, actor.id)).toEqual({ created: 3, updated: 0, unchanged: 0 });
+  expect(await knowledge.syncDrafts([{ ...items[0], streams: ['short_video', 'photo_post'] }, items[1], items[2]], actor.id)).toEqual({ created: 0, updated: 1, unchanged: 2 });
+  await knowledge.syncDrafts(items, actor.id);
+  for (const draft of await database.knowledgeItem.findMany({ where: { key: { endsWith: tag } } })) await knowledge.publish(draft.id, actor.id);
+
+  const video = await knowledge.resolveFor(database, sample.brand.id, 'short_video');
+  expect(video.bannedPhrases).toEqual(expect.arrayContaining([`video${tag}`, `chung${tag}`]));
+  expect(video.bannedPhrases).not.toContain(`anh${tag}`);
+  const photo = await knowledge.resolveFor(database, sample.brand.id, 'photo_post');
+  expect(photo.bannedPhrases).toEqual(expect.arrayContaining([`anh${tag}`, `chung${tag}`]));
+  expect(photo.bannedPhrases).not.toContain(`video${tag}`);
+
+  const ops = await staff();
+  const listed = (await ops.get(`/api/v1/admin/knowledge?q=${tag}&stream=photo_post`).expect(200)).body;
+  expect(listed.data.map((row) => row.key).sort()).toEqual([`rule.all.${tag}`, `rule.photo_post.${tag}`]);
+  expect(listed.catalog.streams.map((stream) => stream.id)).toEqual(['short_video', 'photo_post', 'paid_ads', 'customer_care']);
+  expect(listed.catalog.sources[0]).toMatchObject({ id: 'content_os_v3', sections: expect.arrayContaining([{ id: '04', label: 'Công thức kịch bản' }]) });
+  await ops.patch(`/api/v1/admin/knowledge/${(await database.knowledgeItem.findFirstOrThrow({ where: { key: `rule.all.${tag}` } })).id}`)
+    .set('Origin', config.WEB_ORIGIN).send({ title: 'x', payload: { text: 'x' }, streams: ['podcast'] }).expect(409);
+});
+
 test('the sweeper warns before a story wait runs out, raises it when the deadline passes unenforced, and staff acknowledge it', async () => {
   // The worker sweeps every minute with the real clock; these tests sweep at chosen times, so the worker's pass is muted.
   const service = app.get(PipelineMonitorService);

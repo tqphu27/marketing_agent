@@ -237,6 +237,17 @@ npm run knowledge:import -w apps/api -- ../../reports/sources/content-os-v3.json
 - Không file nào chứa nội dung tài liệu nằm trong `git ls-files`.
 - Bộ điền khung chạy y như trước: test hiện có vẫn xanh.
 
+### 4.6 Giai đoạn 1b: chia kho theo mảng (xong 15/12/2026)
+
+Kho phải chứa kiến thức của nhiều mảng, không chỉ video ngắn.
+
+- **Chiều mảng** (`streams`, cột `applies_to_streams`): mỗi mục ghi nó thuộc mảng nào. Không chọn mảng nào thì dùng cho mọi mảng. Danh sách mảng nằm trong Cài đặt (`knowledgeStreams`), mặc định: Video ngắn, Bài ảnh và slide, Quảng cáo trả phí, Chăm sóc khách. Mảng lạ bị từ chối khi tạo, sửa hay nạp.
+- Agent chỉ đọc mục của mảng mình và mục dùng chung: `resolveFor(db, brandId, stream)`. Các bước video đọc mảng `short_video`.
+- **Tài liệu nguồn và tên module** nằm trong Cài đặt (`knowledgeSources`), không còn viết trong code. Thêm tài liệu mới: thêm một dòng ở Cài đặt → Danh mục, rồi nạp file.
+- **Lệnh nạp** nhận tới 5.000 mục một file (API vẫn giữ 100 mục một lần nhập).
+- 52 mục Content OS: 26 gắn Video ngắn (công thức, câu hỏi kịch bản, concept, kiểm duyệt kịch bản, các nguyên tắc về hook, flow, quay), 1 gắn Video ngắn và Bài ảnh (nguồn lực quay), còn lại dùng chung.
+- Kho kiến thức có ô lọc "Mảng" và cột "Mảng"; khi sửa hay tạo mục chọn mảng như chọn loại kênh.
+
 ---
 
 ## 5. Giai đoạn 2: trang Bộ não tối giản (mục 3)
@@ -314,6 +325,7 @@ Làm sau giai đoạn 1 để tab Kiến thức có dữ liệu thật để hi�
 | GĐ | Việc | Phụ thuộc | Tình trạng |
 |---|---|---|---|
 | 1 | Nạp Content OS V3 (bản nháp) + duyệt theo module | — | **Xong 15/12/2026.** 52 bản nháp trên DB dev, chờ duyệt từng module |
+| 1b | Chia kho theo mảng, tài liệu nguồn trong Cài đặt, nạp không giới hạn 100 | 1 | **Xong 15/12/2026** |
 | 2 | Trang Bộ não 3 tab tối giản + lưu đầu vào cho lần trượt | 1 | Chưa làm |
 | 3 | Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản, tạm dừng | 2 | Chưa làm |
 | 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành | 3 | Chưa làm |

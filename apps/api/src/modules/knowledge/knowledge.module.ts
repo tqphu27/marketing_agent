@@ -17,6 +17,7 @@ const listQuery = new ZodBody(z.object({
   level: z.union([knowledgeLevelSchema, z.literal('all')]).default('all'),
   drafts: z.enum(['1', '0']).default('0').transform((value) => value === '1'),
   q: z.string().max(120).optional(),
+  stream: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/).max(80).optional(),
 }));
 const day = 86_400_000;
 
@@ -90,7 +91,7 @@ export class KnowledgeController {
 
   @Roles('ops', 'admin')
   @Get('knowledge')
-  list(@Query(listQuery) query: { level: KnowledgeLevel | 'all'; drafts: boolean; q?: string }) {
+  list(@Query(listQuery) query: { level: KnowledgeLevel | 'all'; drafts: boolean; q?: string; stream?: string }) {
     return this.knowledge.list(query);
   }
 

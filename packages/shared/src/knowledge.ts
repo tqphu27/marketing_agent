@@ -156,16 +156,6 @@ export const knowledgeSourceSchema = z.object({
 }).strict();
 export type KnowledgeSource = z.infer<typeof knowledgeSourceSchema>;
 
-/** Documents whose items are reviewed module by module. Titles are what staff see; the content itself is never in this repo. */
-export const knowledgeSourceDocs: Record<string, { title: string; sections: Record<string, string> }> = {
-  content_os_v3: {
-    title: 'Content OS V3',
-    sections: {
-      '01': 'Quy trình tổng', '02': 'Khai thác thương hiệu', '03': 'Chiến lược nội dung', '04': 'Công thức kịch bản',
-      '05': 'Tư duy truyền thông', '06': 'Kiểm duyệt chất lượng', '07': 'Giọng văn và bài mẫu', '08': 'Feedback và tối ưu',
-    },
-  },
-};
 export const knowledgeSectionPublishSchema = z.object({
   doc: text(120), section: z.string().trim().regex(/^[0-9a-z_-]{1,20}$/), note: text(300),
 }).strict();
@@ -176,7 +166,10 @@ const scopeFields = {
 };
 const editable = {
   title: text(160), payload: z.unknown(), mergePolicy: knowledgeMergeSchema.default('override'),
-  channelTypes: z.array(channelTypeSchema).max(2).default([]), changeNote: text(500).nullable().default(null),
+  channelTypes: z.array(channelTypeSchema).max(2).default([]),
+  /** Lines of work from Settings (`knowledgeStreams`); empty means every line reads it. */
+  streams: z.array(z.string().trim().regex(/^[a-z0-9][a-z0-9_-]*$/).max(80)).max(10).default([]),
+  changeNote: text(500).nullable().default(null),
 };
 
 export const knowledgeInputSchema = z.object({
@@ -190,11 +183,13 @@ export type KnowledgeInput = z.infer<typeof knowledgeInputSchema>;
 export const knowledgeUpdateSchema = z.object(editable).strict();
 export type KnowledgeUpdate = z.infer<typeof knowledgeUpdateSchema>;
 export const knowledgeImportSchema = z.object({ items: z.array(knowledgeInputSchema).min(1).max(100) }).strict();
+/** The import command takes a whole document; the API keeps its batch of 100. */
+export const knowledgeDocumentSchema = z.object({ items: z.array(knowledgeInputSchema).min(1).max(5000) }).strict();
 
 export const knowledgeItemSchema = z.object({
   id: z.uuid(), scope: z.string(), level: knowledgeLevelSchema, scopeCode: z.string().nullable(), brandId: z.uuid().nullable(),
   brandName: z.string().nullable(), kind: knowledgeKindSchema, key: z.string(), version: z.int(), title: z.string(),
-  payload: z.unknown(), mergePolicy: knowledgeMergeSchema, channelTypes: z.array(channelTypeSchema), status: knowledgeStatusSchema,
+  payload: z.unknown(), mergePolicy: knowledgeMergeSchema, channelTypes: z.array(channelTypeSchema), streams: z.array(z.string()), status: knowledgeStatusSchema,
   source: knowledgeSourceSchema.nullable(), changeNote: z.string().nullable(), createdAt: iso, updatedAt: iso,
   publishedAt: iso.nullable(), createdByName: z.string().nullable(), publishedByName: z.string().nullable(),
 });
@@ -205,13 +200,20 @@ export const knowledgeEntrySchema = z.object({
   scope: z.string(), level: knowledgeLevelSchema, scopeCode: z.string().nullable(), brandName: z.string().nullable(),
   kind: knowledgeKindSchema, key: z.string(), title: z.string(), mergePolicy: knowledgeMergeSchema,
   published: versionRef.nullable(), draft: versionRef.nullable(), usedBy: z.array(z.string()), runs: z.int(),
-  source: knowledgeSourceSchema.nullable(), channelTypes: z.array(channelTypeSchema),
+  source: knowledgeSourceSchema.nullable(), channelTypes: z.array(channelTypeSchema), streams: z.array(z.string()),
 });
 export type KnowledgeEntry = z.infer<typeof knowledgeEntrySchema>;
+const knowledgeCatalogItem = z.object({ id: z.string(), label: z.string() });
 export const knowledgeListSchema = z.object({
   data: z.array(knowledgeEntrySchema),
   counts: z.object({ all: z.int(), system: z.int(), industry: z.int(), sub_industry: z.int(), brand: z.int(), drafts: z.int() }),
+  /** The Settings catalogs the page labels items with. */
+  catalog: z.object({
+    streams: z.array(knowledgeCatalogItem),
+    sources: z.array(knowledgeCatalogItem.extend({ sections: z.array(knowledgeCatalogItem) })),
+  }),
 });
+export type KnowledgeCatalog = z.infer<typeof knowledgeListSchema>['catalog'];
 
 export const knowledgeIssueSchema = z.object({ path: z.string(), message: z.string() });
 export type KnowledgeIssue = z.infer<typeof knowledgeIssueSchema>;

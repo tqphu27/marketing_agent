@@ -1,4 +1,4 @@
-import type { BusinessSettings, Meta } from '@campaign/shared';
+import { defaultKnowledgeSources, defaultKnowledgeStreams, type BusinessSettings, type Meta } from '@campaign/shared';
 
 export const defaultBusinessSettings: BusinessSettings = {
   INVITE_TTL_HOURS: 12,
@@ -39,6 +39,8 @@ export const defaultMeta: Meta = {
     { id: 'custom', label: 'Tự tạo', brief: 'Chia sẻ trải nghiệm thật và các thông tin có thể kiểm chứng.' },
   ],
   adLabels: ['#quangcao', 'Nội dung quảng cáo'],
+  knowledgeStreams: defaultKnowledgeStreams,
+  knowledgeSources: defaultKnowledgeSources,
 };
 
 export const settingKeys = {
