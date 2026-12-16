@@ -1,14 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import {
-  modelWriterStepSchema, writerSettingsSchema, type VideoScript, type Writer, type WriterSettingInput,
-} from '@campaign/shared';
-import type { GenerationJobKind, Prisma } from '@prisma/client';
+import type { AiRouteValue, VideoScript } from '@campaign/shared';
 import { z } from 'zod';
-import { Database } from '../../core/database';
-import { notFound } from '../../core/domain-error';
-import { AuditService } from '../audit/audit.service';
 import type { StepWriter, VideoContext, VideoGenerator, Written } from '../assistant/video-generation';
-import { MODEL_CLIENT, ModelWriteError, writerModel, type ModelClient } from './model-client';
+import { AiRouteService } from './ai-routes';
+import { MODEL_CLIENT, ModelWriteError, type ModelClient, type ModelProvider } from './model-client';
 
 /** The model writes only the three spoken lines; the code puts them into the template's beats with the plan's facts. */
 const linesJsonSchema = {
@@ -66,47 +61,42 @@ function scriptPrompt(context: VideoContext) {
   ].join('\n');
 }
 
-/** Who writes each step, and the model writer itself (plan GĐ5a). */
+/** The model writer (plan GĐ5a). Which model writes, if any, comes from `ai_routes` (plan 9b). */
 @Injectable()
 export class VideoWriter {
   private readonly logger = new Logger('VideoWriter');
-  private warnedNoKey = false;
+  private readonly warnedNoKey = new Set<ModelProvider>();
 
   constructor(
-    private readonly database: Database,
-    private readonly audit: AuditService,
+    private readonly routes: AiRouteService,
     @Inject(MODEL_CLIENT) private readonly client: ModelClient,
   ) {}
 
-  /** The brand's own setting wins over the one for all brands; with neither, the template writes. */
-  async writerOf(step: GenerationJobKind, brandId: string | null): Promise<Writer> {
-    if (!modelWriterStepSchema.safeParse(step).success) return 'template';
-    const rows = await this.database.writerSetting.findMany({ where: { step, scopeKey: { in: brandId ? ['all', brandId] : ['all'] } } });
-    const row = rows.find((item) => item.scopeKey === brandId) ?? rows.find((item) => item.scopeKey === 'all');
-    return row?.writer === 'model' ? 'model' : 'template';
-  }
-
   /**
-   * The writer the pipeline and the trials call for a brand (`null`: the setting for all brands). A post with no story
-   * is never sent to the model: the template answers that it needs one, at no cost.
+   * The writer the pipeline and the trials call for a brand (`null`: the route for all brands). A post with no story
+   * is never sent to the model: the template answers that it needs one, at no cost. A route to a provider the server
+   * has no key for falls back to the template.
    */
   forBrand(generator: VideoGenerator, brandId: string | null): StepWriter {
     return async (kind, context) => {
-      if (kind === 'script_write' && context.material && await this.writerOf(kind, brandId) === 'model') {
-        if (this.client.readyFor('anthropic')) return this.writeScript(context, brandId);
-        if (!this.warnedNoKey) this.logger.warn('Bước viết kịch bản đang chọn mô hình nhưng máy chủ chưa có khoá; tạm viết theo khung.');
-        this.warnedNoKey = true;
+      if (kind === 'script_write' && context.material) {
+        const route = await this.routes.routeOf('script_write', brandId);
+        if (route && this.client.readyFor(route.provider)) return this.writeScript(context, brandId, route);
+        if (route && !this.warnedNoKey.has(route.provider)) {
+          this.logger.warn(`Bước viết kịch bản đang chọn ${route.provider} nhưng máy chủ chưa có khoá; tạm viết theo khung.`);
+          this.warnedNoKey.add(route.provider);
+        }
       }
       return { generated: generator.generate(kind, context), writer: 'template' };
     };
   }
 
-  private async writeScript(context: VideoContext, brandId: string | null): Promise<Written> {
+  private async writeScript(context: VideoContext, brandId: string | null, route: AiRouteValue): Promise<Written> {
     const template = context.knowledge.template;
     if (!template || !context.material) throw new Error('Thiếu khung hoặc câu chuyện để viết kịch bản.');
     const reply = await this.client.complete({
-      task: 'script_write', brandId, provider: 'anthropic', model: writerModel, system: scriptSystem(context), prompt: scriptPrompt(context),
-      schema: linesJsonSchema, maxTokens: 16_000, effort: 'medium',
+      task: 'script_write', brandId, provider: route.provider, model: route.model, system: scriptSystem(context), prompt: scriptPrompt(context),
+      schema: linesJsonSchema, maxTokens: 16_000, effort: route.effort,
     });
     const lines = linesSchema.safeParse(reply.data);
     if (!lines.success) throw new ModelWriteError('Mô hình trả về thiếu lời cho một nhịp.', reply.usage);
@@ -116,43 +106,5 @@ export class VideoWriter {
       materialRefs: [context.material.id], facts: context.facts, beats: [hook, story, visit],
     } satisfies VideoScript;
     return { generated, writer: 'model', usage: reply.usage };
-  }
-
-  async settings() {
-    const rows = await this.database.writerSetting.findMany({ orderBy: [{ step: 'asc' }, { scopeKey: 'asc' }] });
-    const brandIds = rows.flatMap((row) => row.brandId ? [row.brandId] : []);
-    const [brands, users] = await Promise.all([
-      this.database.brand.findMany({ where: { id: { in: brandIds } }, select: { id: true, name: true } }),
-      this.database.user.findMany({ where: { id: { in: rows.map((row) => row.updatedById) } }, select: { id: true, name: true } }),
-    ]);
-    return writerSettingsSchema.parse({
-      modelReady: this.client.readyFor('anthropic'),
-      data: rows.map((row) => ({
-        step: row.step, brandId: row.brandId, brandName: brands.find((brand) => brand.id === row.brandId)?.name ?? null,
-        writer: row.writer, updatedAt: row.updatedAt.toISOString(), updatedByName: users.find((user) => user.id === row.updatedById)?.name ?? null,
-      })),
-    });
-  }
-
-  async set(input: WriterSettingInput, actorId: string) {
-    await this.database.$transaction(async (tx: Prisma.TransactionClient) => {
-      if (input.brandId && !await tx.brand.findUnique({ where: { id: input.brandId }, select: { id: true } })) throw notFound();
-      const scopeKey = input.brandId ?? 'all';
-      const where = { step_scopeKey: { step: input.step, scopeKey } };
-      const before = await tx.writerSetting.findUnique({ where });
-      const reason = `${input.step} · ${input.brandId ? 'một quán' : 'mọi quán'}`;
-      if (input.writer === null) {
-        if (!before) return;
-        await tx.writerSetting.delete({ where });
-        await this.audit.record(tx, { entity: 'writer_setting', entityId: before.id, from: before.writer, to: 'inherit', actorId, reason });
-        return;
-      }
-      const row = await tx.writerSetting.upsert({
-        where, update: { writer: input.writer, updatedById: actorId },
-        create: { step: input.step, scopeKey, brandId: input.brandId, writer: input.writer, updatedById: actorId },
-      });
-      await this.audit.record(tx, { entity: 'writer_setting', entityId: row.id, from: before?.writer ?? null, to: input.writer, actorId, reason });
-    });
-    return this.settings();
   }
 }

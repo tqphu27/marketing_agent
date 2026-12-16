@@ -818,26 +818,42 @@ test('the gateway sends each task to its provider, prices it from the database a
   expect(calls[2].detail).toBe('mạng lỗi');
 });
 
-test('a brand set to the model writer gets its script from the model, checked like any draft, with the cost on the attempt', async () => {
+/** Saves a route straight in the database, as the admin API would. */
+const routeTo = (sample, route, scopeKey = sample.brand.id) => database.aiRoute.create({ data: {
+  task: 'script_write', scopeKey, brandId: scopeKey === 'all' ? null : sample.brand.id,
+  provider: route.provider, model: route.model, effort: route.effort ?? 'medium', enabled: route.enabled ?? true, updatedById: sample.owner.id,
+} });
+
+test('a brand routed to a model gets its script from the model, checked like any draft, with the cost on the attempt', async () => {
   const sample = await demo(100, story);
   const ops = await staff();
   const admin = await staff('admin');
-  const post = (agent, body) => agent.post('/api/v1/admin/writers').set('Origin', config.WEB_ORIGIN).send(body);
-  await post(sample.agent, { step: 'script_write', brandId: sample.brand.id, writer: 'model' }).expect(403);
-  await post(ops, { step: 'script_write', brandId: sample.brand.id, writer: 'model' }).expect(403);
-  await post(admin, { step: 'caption_write', brandId: sample.brand.id, writer: 'model' }).expect(400);
-  await post(admin, { step: 'script_write', brandId: null, writer: null }).expect(400);
-  await post(admin, { step: 'script_write', brandId: randomUUID(), writer: 'model' }).expect(404);
-  const settings = (await post(admin, { step: 'script_write', brandId: sample.brand.id, writer: 'model' }).expect(created)).body;
-  expect(settings.modelReady).toBe(true);
-  expect(settings.data).toEqual(expect.arrayContaining([expect.objectContaining({ step: 'script_write', brandId: sample.brand.id, brandName: sample.brand.name, writer: 'model', updatedByName: 'Vận hành' })]));
-  expect((await ops.get('/api/v1/admin/writers').expect(200)).body.data).toEqual(settings.data);
-  await sample.agent.get('/api/v1/admin/writers').expect(403);
+  const post = (agent, body) => agent.post('/api/v1/admin/ai-routes').set('Origin', config.WEB_ORIGIN).send(body);
+  const opus = { provider: 'anthropic', model: 'claude-opus-5-5', effort: 'medium', enabled: true };
+  const reason = 'Thử mô hình cho quán này';
+  await post(sample.agent, { task: 'script_write', brandId: sample.brand.id, route: opus, reason }).expect(403);
+  await post(ops, { task: 'script_write', brandId: sample.brand.id, route: opus, reason }).expect(403);
+  // Only wired tasks can be routed; a change needs a reason; model ids are checked.
+  await post(admin, { task: 'caption_write', brandId: sample.brand.id, route: opus, reason }).expect(400);
+  await post(admin, { task: 'script_write', brandId: sample.brand.id, route: opus }).expect(400);
+  await post(admin, { task: 'script_write', brandId: sample.brand.id, route: { ...opus, model: 'Claude Opus' }, reason }).expect(400);
+  await post(admin, { task: 'script_write', brandId: sample.brand.id, route: { ...opus, provider: 'mistral' }, reason }).expect(400);
+  await post(admin, { task: 'script_write', brandId: randomUUID(), route: opus, reason }).expect(404);
+  const routes = (await post(admin, { task: 'script_write', brandId: sample.brand.id, route: opus, reason }).expect(created)).body;
+  expect(routes.providers).toEqual([{ provider: 'anthropic', ready: true }, { provider: 'openai', ready: true }, { provider: 'google', ready: true }]);
+  expect(routes.tasks.find((task) => task.key === 'script_write')).toMatchObject({ label: 'Viết kịch bản', wired: true, fallback: 'template' });
+  expect(routes.tasks.find((task) => task.key === 'chat_reply')).toMatchObject({ wired: false, fallback: 'fixed_reply' });
+  expect(routes.data).toEqual(expect.arrayContaining([expect.objectContaining({
+    task: 'script_write', brandId: sample.brand.id, brandName: sample.brand.name, ...opus, priced: true, updatedByName: 'Vận hành',
+  })]));
+  expect((await ops.get('/api/v1/admin/ai-routes').expect(200)).body.data).toEqual(routes.data);
+  await sample.agent.get('/api/v1/admin/ai-routes').expect(403);
 
   const usage = { model: 'claude-opus-5-5', inputTokens: 900, outputTokens: 400, cacheReadTokens: 6000, cacheWriteTokens: 0, costMicroUsd: 12800, latencyMs: 2100 };
   const calls = [];
   jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
-    calls.push(request);
+    // Jobs of other brands left in the queue may still run; count only this brand's calls.
+    if (request.brandId === sample.brand.id) calls.push(request);
     return { data: { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé.' }, usage };
   });
   await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
@@ -860,7 +876,7 @@ test('a brand set to the model writer gets its script from the model, checked li
   expect(await charges(sample)).toHaveLength(0);
 
   // Back to the template for this brand: the retry is written from the template, passes, and charges once.
-  const back = (await post(admin, { step: 'script_write', brandId: sample.brand.id, writer: null }).expect(created)).body;
+  const back = (await post(admin, { task: 'script_write', brandId: sample.brand.id, route: null, reason: 'Quay về khung' }).expect(created)).body;
   expect(back.data.find((row) => row.brandId === sample.brand.id)).toBeUndefined();
   await ops.post(`/api/v1/job-runs/${held.id}/retry`).set('Origin', config.WEB_ORIGIN).expect(200);
   await cardFor(sample, 'asset_review');
@@ -868,12 +884,14 @@ test('a brand set to the model writer gets its script from the model, checked li
   expect(await charges(sample)).toHaveLength(1);
   const attempts = await database.jobAttempt.findMany({ where: { jobRunId: held.id }, orderBy: { attempt: 'asc' } });
   expect(attempts.map((row) => [row.writer, row.outcome, row.costMicroUsd])).toEqual([['model', 'failed', 12800], ['template', 'passed', 0]]);
-  expect(await database.auditEvent.count({ where: { entity: 'writer_setting', to: { in: ['model', 'inherit'] } } })).toBeGreaterThanOrEqual(2);
+  const audit = (text) => database.auditEvent.findFirstOrThrow({ where: { entity: 'ai_route', reason: { contains: text } }, orderBy: { createdAt: 'desc' } });
+  expect(await audit(reason)).toMatchObject({ from: null, to: 'anthropic/claude-opus-5-5/medium' });
+  expect(await audit('Quay về khung')).toMatchObject({ from: 'anthropic/claude-opus-5-5/medium', to: 'inherit' });
 });
 
 test('an unusable model answer is kept as an error attempt with its cost, and the step stays queued for a retry', async () => {
   const sample = await demo(100, story);
-  await database.writerSetting.create({ data: { step: 'script_write', scopeKey: sample.brand.id, brandId: sample.brand.id, writer: 'model', updatedById: sample.owner.id } });
+  await routeTo(sample, { provider: 'anthropic', model: 'claude-opus-5-5' });
   const usage = { model: 'claude-opus-5-5', inputTokens: 900, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 6000, costMicroUsd: 33600, latencyMs: 800 };
   jest.spyOn(fakeModel, 'complete').mockImplementation(async () => { throw new ModelWriteError('Mô hình từ chối viết bài này.', usage); });
   await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
@@ -885,7 +903,7 @@ test('an unusable model answer is kept as an error attempt with its cost, and th
 
 test('without a model key, a step set to the model is written from the template', async () => {
   const sample = await demo(100, story);
-  await database.writerSetting.create({ data: { step: 'script_write', scopeKey: sample.brand.id, brandId: sample.brand.id, writer: 'model', updatedById: sample.owner.id } });
+  await routeTo(sample, { provider: 'anthropic', model: 'claude-opus-5-5' });
   jest.spyOn(fakeModel, 'readyFor').mockReturnValue(false);
   const complete = jest.spyOn(fakeModel, 'complete');
   await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
@@ -893,4 +911,44 @@ test('without a model key, a step set to the model is written from the template'
   expect(complete).not.toHaveBeenCalled();
   const attempt = await database.jobAttempt.findFirstOrThrow({ where: { ideaId: sample.idea.id, kind: 'script_write' } });
   expect(attempt).toMatchObject({ writer: 'template', model: null, costMicroUsd: 0, outcome: 'passed' });
+});
+
+test('the route picks provider, model and effort; a brand row wins over the row for all, and a disabled one keeps the template', async () => {
+  const routed = await demo(100, story);
+  const optedOut = await demo(100, story);
+  await routeTo(routed, { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low' }, 'all');
+  await routeTo(routed, { provider: 'openai', model: 'gpt-6.1-terra', effort: 'high' });
+  await routeTo(optedOut, { provider: 'anthropic', model: 'claude-sonnet-5-5', enabled: false });
+  try {
+    const calls = [];
+    jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+      calls.push(request);
+      throw new ModelWriteError('Mô hình trả về JSON không hợp lệ.');
+    });
+    await act(routed, await cardFor(routed, 'plan_review'), 'primary').expect(200);
+    await until(() => database.jobAttempt.findFirst({ where: { ideaId: routed.idea.id, kind: 'script_write', outcome: 'error' } }), 'lần gọi theo dòng của quán');
+    // The failed step is retried in the background, so count calls per brand.
+    const callsFor = (sample) => calls.filter((call) => call.brandId === sample.brand.id);
+    expect(callsFor(routed).map((call) => [call.provider, call.model, call.effort])).toContainEqual(['openai', 'gpt-6.1-terra', 'high']);
+    expect(new Set(callsFor(routed).map((call) => call.model))).toEqual(new Set(['gpt-6.1-terra']));
+
+    await act(optedOut, await cardFor(optedOut, 'plan_review'), 'primary').expect(200);
+    await cardFor(optedOut, 'asset_review');
+    expect(callsFor(optedOut)).toHaveLength(0);
+    expect(await database.jobAttempt.findFirstOrThrow({ where: { ideaId: optedOut.idea.id, kind: 'script_write' } })).toMatchObject({ writer: 'template', outcome: 'passed' });
+
+    // With no key for the brand's provider, the brand falls back to the template even though Anthropic is ready.
+    jest.spyOn(fakeModel, 'readyFor').mockImplementation((provider) => provider === 'anthropic');
+    const third = await demo(100, story);
+    await routeTo(third, { provider: 'google', model: 'gemini-3.8-flash' });
+    await act(third, await cardFor(third, 'plan_review'), 'primary').expect(200);
+    await cardFor(third, 'asset_review');
+    expect(callsFor(third)).toHaveLength(0);
+    const admin = await staff('admin');
+    expect((await admin.get('/api/v1/admin/ai-routes').expect(200)).body.providers).toEqual([
+      { provider: 'anthropic', ready: true }, { provider: 'openai', ready: false }, { provider: 'google', ready: false },
+    ]);
+  } finally {
+    await database.aiRoute.deleteMany({ where: { scopeKey: 'all' } });
+  }
 });

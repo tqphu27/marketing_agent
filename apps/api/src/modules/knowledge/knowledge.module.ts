@@ -2,8 +2,8 @@ import { Body, Controller, Get, Injectable, Module, Param, Patch, Post, Query, R
 import {
   brainOverviewSchema, jobCheckSchema, jobRunKindSchema, knowledgeImportSchema, knowledgeInputSchema, knowledgeLevelSchema, knowledgeLevels,
   knowledgeSectionPublishSchema, knowledgeUpdateSchema, knowledgeUsedBy, evalCaseInputSchema, evalFromAttemptSchema, knowledgePublishSchema,
-  knowledgeRollbackSchema, writerSettingInputSchema,
-  type EvalCaseInput, type WriterSettingInput, type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeLevel, type KnowledgeUpdate,
+  knowledgeRollbackSchema, aiRouteInputSchema,
+  type EvalCaseInput, type AiRouteInput, type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeLevel, type KnowledgeUpdate,
 } from '@campaign/shared';
 import { z } from 'zod';
 import { Database } from '../../core/database';
@@ -15,6 +15,7 @@ import { KnowledgeService } from './knowledge.service';
 import { TrialService } from './trial.service';
 import { MODEL_CLIENT } from './model-client';
 import { ModelGateway } from './model-gateway';
+import { AiRouteService } from './ai-routes';
 import { VideoWriter } from './video-writer';
 
 const uuid = new ZodBody(z.uuid());
@@ -88,7 +89,7 @@ export class BrainService {
 export class KnowledgeController {
   constructor(
     private readonly knowledge: KnowledgeService, private readonly brain: BrainService, private readonly trials: TrialService,
-    private readonly writer: VideoWriter,
+    private readonly routes: AiRouteService,
   ) {}
 
   @Roles('ops', 'admin')
@@ -191,15 +192,15 @@ export class KnowledgeController {
   }
 
   @Roles('ops', 'admin')
-  @Get('writers')
-  writers() {
-    return this.writer.settings();
+  @Get('ai-routes')
+  aiRoutes() {
+    return this.routes.list();
   }
 
   @Roles('admin')
-  @Post('writers')
-  setWriter(@Body(new ZodBody(writerSettingInputSchema)) body: WriterSettingInput, @Req() request: AuthenticatedRequest) {
-    return this.writer.set(body, request.session.user.id);
+  @Post('ai-routes')
+  setAiRoute(@Body(new ZodBody(aiRouteInputSchema)) body: AiRouteInput, @Req() request: AuthenticatedRequest) {
+    return this.routes.set(body, request.session.user.id);
   }
 
   @Roles('admin')
@@ -212,7 +213,7 @@ export class KnowledgeController {
 @Module({
   imports: [AuditModule, SettingsModule],
   controllers: [KnowledgeController],
-  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, { provide: MODEL_CLIENT, useClass: ModelGateway }],
-  exports: [KnowledgeService, TrialService, VideoWriter],
+  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, AiRouteService, { provide: MODEL_CLIENT, useClass: ModelGateway }],
+  exports: [KnowledgeService, TrialService, VideoWriter, AiRouteService],
 })
 export class KnowledgeModule {}

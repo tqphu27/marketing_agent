@@ -163,3 +163,11 @@
 - AI SDK chỉ có bản ES module; API vẫn là CommonJS nên nạp bằng `import()` khi dùng lần đầu, không đổi cả API sang ES module.
 - Giá mô hình chuyển vào bảng `ai_model_prices` (giá khởi đầu trong migration), mô hình chưa có giá tính theo giá cao nhất từng cột để không báo thấp hơn thực tế.
 - Mọi lời gọi ghi một dòng `ai_calls` (việc, quán, hãng, mô hình, token, chi phí, thời gian, lỗi), không có khoá ngoại để nhật ký không mất khi dữ liệu gốc bị xoá. Ghi nhật ký lỗi thì chỉ log, không làm mất câu trả lời đã trả tiền.
+
+## 2026-12-16 · Định tuyến mô hình theo việc, bước 9b
+
+- Bảng `ai_routes` thay `writer_settings`: mỗi dòng là hãng, mô hình, effort và bật/tắt cho một việc, cho mọi quán (`all`) hoặc một quán. Dòng của quán thắng; không có dòng thì việc dùng đường lui (khung). Đọc mỗi lần chạy nên đổi tuyến không cần deploy.
+- Dòng `template` cũ chuyển thành tuyến tắt chứ không xoá, để quán đã chọn khung không bị dòng `all` kéo sang mô hình.
+- Chỉ việc đã nối mô hình (`wired`) mới lưu được tuyến, hiện là `script_write`; danh sách 9 việc nằm trong `packages/shared/src/ai-tasks.ts` để giao diện và API dùng chung.
+- Đổi tuyến bắt buộc ghi lý do, lưu vào nhật ký. Phanh Thử trên bộ bài mẫu (quyết định ngày 16/12 ở trên) chưa làm; làm cùng tab Mô hình (9d), vì cần chạy bộ mẫu với tuyến chưa lưu. Đến lúc đó, đổi tuyến chỉ có lý do làm phanh.
+- Tuyến chỉ tới hãng chưa có khoá thì viết theo khung, không đổi sang hãng khác, để chi phí và hành vi không tự thay đổi.

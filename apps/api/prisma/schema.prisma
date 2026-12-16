@@ -1234,18 +1234,22 @@ model PipelinePause {
   @@map("pipeline_pauses")
 }
 
-/// Who writes a step (plan GĐ5). `scopeKey` is `all` or the brand's id; a brand's row overrides the row for all.
-model WriterSetting {
+/// Which provider and model run a task (plan section 9.4). `scopeKey` is `all` or the brand's id; a brand's row wins
+/// over the row for all brands. No row: the task uses its fallback. `enabled: false` keeps one brand on the fallback.
+model AiRoute {
   id          String   @id @default(uuid()) @db.Uuid
-  step        String
+  task        String
   scopeKey    String   @map("scope_key")
   brandId     String?  @map("brand_id") @db.Uuid
-  writer      String
+  provider    String
+  model       String
+  effort      String
+  enabled     Boolean  @default(true)
   updatedById String   @map("updated_by_id") @db.Uuid
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  @@unique([step, scopeKey])
-  @@map("writer_settings")
+  @@unique([task, scopeKey])
+  @@map("ai_routes")
 }
 
 /// One call to a language model, from any task (plan section 9.5). No foreign keys: the log outlives what it points to.

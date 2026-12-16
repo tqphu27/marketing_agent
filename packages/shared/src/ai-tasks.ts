@@ -1,0 +1,98 @@
+import { z } from 'zod';
+
+const iso = z.iso.datetime({ offset: true });
+
+/** Plan section 9.3: the three providers a task can be routed to. */
+export const aiProviderSchema = z.enum(['anthropic', 'openai', 'google']);
+export type AiProvider = z.infer<typeof aiProviderSchema>;
+export const aiEffortSchema = z.enum(['low', 'medium', 'high']);
+export type AiEffort = z.infer<typeof aiEffortSchema>;
+
+/** Every task that will call a model (plan section 9.2). Only the ones marked `wired` call one so far. */
+export const aiTaskKeySchema = z.enum([
+  'plan_draft', 'script_write', 'caption_write', 'edit_spec_write', 'script_judge',
+  'chat_reply', 'chat_compact', 'fact_extract', 'campaign_recap',
+]);
+export type AiTaskKey = z.infer<typeof aiTaskKeySchema>;
+
+/** What the task does without a model: fill the template, answer with a fixed sentence, or skip the step. */
+export const aiFallbackSchema = z.enum(['template', 'fixed_reply', 'skip']);
+export type AiFallback = z.infer<typeof aiFallbackSchema>;
+
+export type AiTask = {
+  key: AiTaskKey;
+  /** Shown on the admin pages. */
+  label: string;
+  /** Context blocks the task reads (plan section 9.6); filled in as `ContextBuilder` lands (9c). */
+  reads: readonly string[];
+  fallback: AiFallback;
+  /** True once the code calls a model for this task; only those can be routed. */
+  wired: boolean;
+  /** Suggested route when an admin turns the task on (plan section 9.4). Not applied by itself: no row means fallback. */
+  suggested: { provider: AiProvider; model: string; effort: AiEffort };
+};
+
+const opus = { provider: 'anthropic', model: 'claude-opus-5-5', effort: 'medium' } as const;
+const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'medium' } as const;
+const cheap = { provider: 'anthropic', model: 'claude-haiku-5-5', effort: 'low' } as const;
+
+export const aiTasks: readonly AiTask[] = [
+  { key: 'plan_draft', label: 'Lên kế hoạch bài', reads: ['rules', 'brand_profile', 'brand_facts'], fallback: 'template', wired: false, suggested: sonnet },
+  {
+    key: 'script_write', label: 'Viết kịch bản',
+    reads: ['rules', 'knowledge:script', 'brand_profile', 'brand_story', 'brand_voice', 'brand_lessons', 'brand_facts'],
+    fallback: 'template', wired: true, suggested: opus,
+  },
+  { key: 'caption_write', label: 'Viết caption', reads: ['rules', 'knowledge:caption', 'brand_profile', 'brand_voice'], fallback: 'template', wired: false, suggested: sonnet },
+  { key: 'edit_spec_write', label: 'Viết hướng dẫn dựng', reads: ['rules', 'knowledge:edit_spec'], fallback: 'template', wired: false, suggested: sonnet },
+  { key: 'script_judge', label: 'Chấm kịch bản', reads: ['rules', 'knowledge:script_qc'], fallback: 'skip', wired: false, suggested: sonnet },
+  { key: 'chat_reply', label: 'Trả lời chủ quán', reads: ['rules', 'brand_profile', 'brand_facts', 'chat_summary', 'subject'], fallback: 'fixed_reply', wired: false, suggested: sonnet },
+  { key: 'chat_compact', label: 'Tóm tắt hội thoại', reads: ['chat_summary'], fallback: 'skip', wired: false, suggested: cheap },
+  { key: 'fact_extract', label: 'Rút ghi nhớ', reads: ['brand_facts'], fallback: 'skip', wired: false, suggested: cheap },
+  { key: 'campaign_recap', label: 'Tổng kết chiến dịch', reads: ['brand_profile', 'brand_lessons'], fallback: 'skip', wired: false, suggested: sonnet },
+];
+
+export const aiTaskOf = (key: AiTaskKey) => aiTasks.find((task) => task.key === key)!;
+/** The tasks a route can be saved for. Grows as tasks are wired. */
+export const routableAiTaskSchema = z.enum(['script_write']);
+export type RoutableAiTask = z.infer<typeof routableAiTaskSchema>;
+
+/** Model ids as providers write them: `claude-opus-5-5`, `gpt-5.2`, `gemini-3.8-flash`. */
+export const aiModelIdSchema = z.string().trim().regex(/^[a-z0-9][a-z0-9.-]{1,79}$/, 'Tên mô hình chỉ gồm chữ thường, số, dấu chấm và gạch ngang.');
+
+export const aiRouteValueSchema = z.object({
+  provider: aiProviderSchema,
+  model: aiModelIdSchema,
+  effort: aiEffortSchema,
+  /** False on a brand's row keeps that brand on the fallback while the row for all brands uses a model. */
+  enabled: z.boolean(),
+}).strict();
+export type AiRouteValue = z.infer<typeof aiRouteValueSchema>;
+
+/** `route: null` removes the row: a brand then follows the row for all brands, and with no row the task uses its fallback. */
+export const aiRouteInputSchema = z.object({
+  task: routableAiTaskSchema,
+  brandId: z.uuid().nullable(),
+  route: aiRouteValueSchema.nullable(),
+  reason: z.string().trim().min(5, 'Ghi lý do đổi, tối thiểu 5 ký tự.').max(500),
+}).strict();
+export type AiRouteInput = z.infer<typeof aiRouteInputSchema>;
+
+export const aiRouteSchema = aiRouteValueSchema.extend({
+  task: aiTaskKeySchema, brandId: z.uuid().nullable(), brandName: z.string().nullable(),
+  /** False when the model has no row in `ai_model_prices`: its calls are costed at the highest price. */
+  priced: z.boolean(),
+  updatedAt: iso, updatedByName: z.string().nullable(),
+});
+export type AiRoute = z.infer<typeof aiRouteSchema>;
+
+export const aiRoutesSchema = z.object({
+  /** `ready` is false when the server has no key for the provider: tasks routed to it use their fallback. */
+  providers: z.array(z.object({ provider: aiProviderSchema, ready: z.boolean() })),
+  tasks: z.array(z.object({
+    key: aiTaskKeySchema, label: z.string(), reads: z.array(z.string()), fallback: aiFallbackSchema, wired: z.boolean(),
+    suggested: z.object({ provider: aiProviderSchema, model: z.string(), effort: aiEffortSchema }),
+  })),
+  data: z.array(aiRouteSchema),
+});
+export type AiRoutes = z.infer<typeof aiRoutesSchema>;
