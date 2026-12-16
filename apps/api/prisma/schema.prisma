@@ -1207,6 +1207,12 @@ model EvalRun {
   id             String   @id @default(uuid()) @db.Uuid
   itemId         String?  @map("item_id") @db.Uuid
   itemVersion    Int?     @map("item_version")
+  /// A trial of a model route instead of a knowledge draft (plan 9d): `{ task, scopeKey, brandId, provider, model, effort, enabled }`.
+  route          Json?
+  routeTask      String?  @map("route_task")
+  routeScopeKey  String?  @map("route_scope_key")
+  /// What the model calls of the trial and its baseline cost.
+  costMicroUsd   Int      @default(0) @map("cost_micro_usd")
   knowledgeRefs  Json     @default("[]") @map("knowledge_refs")
   results        Json
   baseline       Json
@@ -1217,6 +1223,7 @@ model EvalRun {
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([itemId, createdAt])
+  @@index([routeTask, routeScopeKey, createdAt])
   @@map("eval_runs")
 }
 
@@ -1263,6 +1270,10 @@ model AiCall {
   model            String
   status           String
   detail           String?
+  /// The instructions the call used, as `prompt.<task>@v<version>`; `@default` when the code's built-in text stood in.
+  promptVersion    String?  @map("prompt_version")
+  /// Context blocks the prompt was built from, in order (plan section 9.6).
+  contextReads     String[] @default([]) @map("context_reads")
   inputTokens      Int      @default(0) @map("input_tokens")
   outputTokens     Int      @default(0) @map("output_tokens")
   cacheReadTokens  Int      @default(0) @map("cache_read_tokens")
@@ -1270,10 +1281,6 @@ model AiCall {
   costMicroUsd     Int      @default(0) @map("cost_micro_usd")
   latencyMs        Int      @default(0) @map("latency_ms")
 
-  /// The instructions the call used, as `prompt.<task>@v<version>`; `@default` when the code's built-in text stood in.
-  promptVersion    String?  @map("prompt_version")
-  /// Context blocks the prompt was built from, in order (plan section 9.6).
-  contextReads     String[] @default([]) @map("context_reads")
   @@index([createdAt])
   @@index([brandId, createdAt])
   @@index([task, createdAt])

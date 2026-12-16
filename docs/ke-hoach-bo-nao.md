@@ -594,6 +594,16 @@ Test tự động không gọi mô hình thật. Lệnh `npm run eval:live -w ap
 - Mỗi lời gọi ghi `ai_calls.prompt_version` (`prompt.script_write@v1`) và `context_reads`. Lần chạy và lần thử do mô hình viết thêm mục lời dặn vào `knowledge_refs`, nên trang kiến thức đếm được lời dặn đã được bao nhiêu lần chạy dùng. Bài viết theo khung không ghi lời dặn.
 - Test: cùng đầu vào (kể cả khi đọc lại từ jsonb với thứ tự khoá khác) cho prompt giống hệt; phần cache không chứa chi tiết của bài; sửa và đăng lời dặn thì lần gọi sau đọc bản mới, rồi Về bản trước.
 
+**Đã làm 9d (17/12/2026):**
+
+- Tab **Mô hình** trên trang Bộ não (`features/admin/models.tsx`): ba nhà cung cấp với "Có khoá" hoặc "Chưa có khoá"; mỗi việc một dòng gồm đang dùng gì, số quán có cài đặt riêng, chi phí 7 ngày (từ `ai_calls`) và tỉ lệ bài do mô hình viết qua kiểm tra trong 7 ngày (từ `job_attempts`). Việc chưa nối mô hình hiện "Chưa dùng mô hình" và không bấm được.
+- Bấm "Viết kịch bản" mở khung sửa: đang dùng (mọi quán và từng quán riêng); đổi phạm vi, bật/tắt mô hình, nhà cung cấp, mô hình (gợi ý từ bảng giá), mức suy nghĩ; Thử trên bộ bài mẫu; So trước/sau bằng cùng ô kết quả với trang Kiến thức, kèm chi phí lần thử; Lưu kèm lý do. Một nút chính: Thử khi chưa thử, Lưu khi đã thử và không kém hơn.
+- **Phanh khi đổi tuyến** (mục 9.4): bật mô hình cho một phạm vi cần một lần thử đúng hãng, mô hình và mức suy nghĩ đó trên phạm vi đó, trong 7 ngày, sau lần đổi tuyến gần nhất của phạm vi, và không kém hơn cách đang dùng. Thiếu thì `409 NEEDS_TRIAL`, kém hơn thì `409 WORSE_THAN_LIVE`; `force: true` vẫn lưu, nhật ký ghi rõ. Tắt mô hình (về khung) hoặc bỏ cài đặt riêng không cần thử.
+- API: `POST /admin/ai-routes/trial` (ops, admin) chạy mọi bài mẫu với cách đang dùng rồi với tuyến mới, ghi một dòng `eval_runs` có `route`, `route_task`, `route_scope_key`, `cost_micro_usd`; `GET /admin/ai-routes/trial?task=&brandId=` trả lần thử mới nhất của phạm vi. Hãng chưa có khoá thì `409 NO_KEY`. `GET /admin/ai-routes` thêm `stats` và `models`.
+- Thử trên phạm vi một quán dùng kiến thức của quán đó; trên "mọi quán" dùng ngành của từng bài mẫu.
+- Hiện mọi lần thử bật mô hình cho `script_write` đều kém hơn khung, vì chuỗi kiểm tra còn đòi đúng chữ của khung (5b). Muốn bật trước 5b thì phải lưu với lý do.
+- Kiểm tra trên trình duyệt ở 1280px và 375px (DB dev chưa có khoá nên chỉ thử được luồng lưu với lý do, chưa chạy thử thật).
+
 ### 9.9 Người thực thi qua MCP: chạy agent trong app Claude, ChatGPT (thêm 16/12/2026)
 
 Mỗi agent làm việc (lên kế hoạch, viết kịch bản, caption, edit spec…) có ba loại người thực thi, admin chọn trên tab Mô hình:
@@ -740,7 +750,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 3 | Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản, tạm dừng | 2 | **Xong 15/12/2026.** Luật `release_regression` chưa có test riêng |
 | 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành, ghi nhớ (7.4) | 3; ghi nhớ cần 6a | Chưa làm |
 | 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9). 5b–5e chưa làm |
-| 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a, 9b, 9c xong 16/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho). 9d (kèm phanh khi đổi tuyến), 9.9 chưa làm. Làm trước 5b |
+| 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). 9.9 chưa làm. Làm trước 5b |
 | 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | Chưa làm |
 | 7 | Chiến dịch, ghi nhớ theo chiến dịch, tổng kết thành bài học (mục 11) | 6, 4 | Chưa làm |
 

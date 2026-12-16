@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { evalResultSchema } from './knowledge';
 
 const iso = z.iso.datetime({ offset: true });
 
@@ -78,6 +79,11 @@ export const aiRouteInputSchema = z.object({
   brandId: z.uuid().nullable(),
   route: aiRouteValueSchema.nullable(),
   reason: z.string().trim().min(5, 'Ghi lý do đổi, tối thiểu 5 ký tự.').max(500),
+  /**
+   * Turning a model on needs a trial on the sample posts, newer than the routes it compares with and not worse than
+   * them (plan 9.4). `force` saves anyway; the reason says why.
+   */
+  force: z.boolean().default(false),
 }).strict();
 export type AiRouteInput = z.infer<typeof aiRouteInputSchema>;
 
@@ -89,6 +95,31 @@ export const aiRouteSchema = aiRouteValueSchema.extend({
 });
 export type AiRoute = z.infer<typeof aiRouteSchema>;
 
+/** Try a route on every sample post beside what the scope uses now, before saving it. */
+export const aiRouteTrialInputSchema = z.object({
+  task: routableAiTaskSchema, brandId: z.uuid().nullable(), route: aiRouteValueSchema,
+}).strict();
+export type AiRouteTrialInput = z.infer<typeof aiRouteTrialInputSchema>;
+
+export const aiRouteTrialSchema = z.object({
+  id: z.uuid(), at: iso, byName: z.string().nullable(),
+  task: aiTaskKeySchema, brandId: z.uuid().nullable(), route: aiRouteValueSchema,
+  total: z.int(), passed: z.int(), baselinePassed: z.int(),
+  results: z.array(evalResultSchema), baseline: z.array(evalResultSchema),
+  /** What the model calls of both sides cost, in micro-USD. */
+  costMicroUsd: z.int(),
+  /** No route of this scope changed since the trial, so its baseline is still what is in use. */
+  fresh: z.boolean(),
+});
+export type AiRouteTrial = z.infer<typeof aiRouteTrialSchema>;
+export const aiRouteTrialLatestSchema = z.object({ data: aiRouteTrialSchema.nullable() });
+
+/** Seven days of one task: what its model calls cost and how often what the model wrote passed the checks. */
+export const aiTaskStatsSchema = z.object({
+  task: aiTaskKeySchema, calls: z.int(), failedCalls: z.int(), costMicroUsd: z.int(), attempts: z.int(), passed: z.int(),
+});
+export type AiTaskStats = z.infer<typeof aiTaskStatsSchema>;
+
 export const aiRoutesSchema = z.object({
   /** `ready` is false when the server has no key for the provider: tasks routed to it use their fallback. */
   providers: z.array(z.object({ provider: aiProviderSchema, ready: z.boolean() })),
@@ -97,5 +128,8 @@ export const aiRoutesSchema = z.object({
     suggested: z.object({ provider: aiProviderSchema, model: z.string(), effort: aiEffortSchema }),
   })),
   data: z.array(aiRouteSchema),
+  stats: z.array(aiTaskStatsSchema),
+  /** Models with a price, by provider: what the form offers. */
+  models: z.array(z.object({ provider: aiProviderSchema, model: z.string() })),
 });
 export type AiRoutes = z.infer<typeof aiRoutesSchema>;

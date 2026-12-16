@@ -13,6 +13,7 @@ import { Button, ErrorText, Field, Load, Modal, PageHeader, TabStrip } from '@/c
 import { dateTime } from '@/lib/format';
 import { useApi, useApiAction, useMeta, useSession } from '@/lib/use-api';
 import { Sources } from './knowledge';
+import { Models } from './models';
 import { RunDetail, span } from './runs';
 
 const n = new Intl.NumberFormat('vi-VN');
@@ -537,12 +538,14 @@ function PauseForm({ brands, close }: { brands: BrainLive['brands']; close: () =
 
 /* ── The page ─────────────────────────────────────────────────────────────────────────────────── */
 
-type Mode = 'agents' | 'knowledge' | 'ops';
-const modes: { id: Mode; label: string }[] = [{ id: 'agents', label: 'Đội agent' }, { id: 'knowledge', label: 'Kiến thức' }, { id: 'ops', label: 'Vận hành' }];
+type Mode = 'agents' | 'knowledge' | 'ops' | 'models';
+const modes: { id: Mode; label: string }[] = [
+  { id: 'agents', label: 'Đội agent' }, { id: 'knowledge', label: 'Kiến thức' }, { id: 'ops', label: 'Vận hành' }, { id: 'models', label: 'Mô hình' },
+];
 // Links from before the three tabs keep working.
 const oldModes: Record<string, Mode> = { live: 'ops', design: 'agents', overview: 'ops' };
 
-/** Three questions, one tab each: how the brain works, what it knows, and whether anything needs someone now. */
+/** Four questions, one tab each: how the brain works, what it knows, whether anything needs someone now, and which model does what. */
 export function Brain() {
   const [mode, setMode] = useState<Mode>('agents');
   const [brand, setBrand] = useState('');
@@ -594,6 +597,7 @@ export function Brain() {
       </>}
     </Load>}
     {mode === 'knowledge' && <Knowledge brand={brand} />}
+    {mode === 'models' && <Models brands={all.data?.brands ?? []} />}
     {mode === 'ops' && <Load loading={live.isLoading} error={live.error} retry={() => void live.refetch()}>
       {live.data && <Operations live={live.data} trend={trend.data} now={now} goKnowledge={() => setMode('knowledge')} />}
     </Load>}

@@ -178,3 +178,11 @@
 - Lời dặn nằm trong ảnh chụp ngữ cảnh của lần chạy, nên lần thử, lần chạy lại và các bước sau dùng đúng phiên bản đã đọc.
 - Lời dặn chỉ vào `knowledge_refs` khi mô hình viết; bài theo khung không đọc nó, nên không ghi là đã đọc.
 - `buildPrompt` lắp prompt từ khối có tên theo thứ tự khai báo của việc. Khối ít đổi (lời dặn, luật, kiến thức) làm phần cache; khối của quán và bài để sau. Khối trống không vào prompt và không ghi là đã đọc, để "đọc gì" trên sổ gọi phản ánh đúng.
+
+## 2026-12-17 · Tab Mô hình và phanh khi đổi tuyến, bước 9d
+
+- Bật mô hình cho một việc ở một phạm vi cần lần thử đúng hãng, mô hình, mức suy nghĩ và phạm vi đó, trong 7 ngày, sau lần đổi tuyến gần nhất của phạm vi, và không kém hơn cách đang dùng. Không có thì phải lưu với lý do (`force`), nhật ký ghi rõ. Lý do: cùng luật với đăng kiến thức; lần thử cũ hơn lần đổi tuyến thì so với một cách đã không còn dùng.
+- Tắt mô hình hoặc bỏ cài đặt riêng của quán không cần thử: khung là cách đã biết, và đây là đường lùi khi mô hình có vấn đề.
+- Lần thử tuyến lưu chung bảng `eval_runs` với lần thử kiến thức (thêm cột `route`, `route_task`, `route_scope_key`, `cost_micro_usd`), không tạo bảng mới, vì kết quả và cách so trước/sau giống nhau.
+- Ops chạy thử được (tốn tiền gọi mô hình, như thử kiến thức); chỉ admin lưu tuyến.
+- Bỏ một cài đặt riêng của bất kỳ quán nào cũng làm mọi lần thử của việc đó cũ đi. Cách tính này chặt hơn cần thiết nhưng đơn giản và không bao giờ cho lưu với lần thử đã cũ.

@@ -1,10 +1,11 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { promptKeyOf, type AiRouteValue, type VideoScript } from '@campaign/shared';
+import type { GenerationJobKind } from '@prisma/client';
 import { z } from 'zod';
 import type { StepWriter, VideoContext, VideoGenerator, Written } from '../assistant/video-generation';
 import { AiRouteService } from './ai-routes';
-import { MODEL_CLIENT, ModelWriteError, type ModelClient, type ModelProvider } from './model-client';
 import { buildPrompt } from './context-builder';
+import { MODEL_CLIENT, ModelWriteError, type ModelClient, type ModelProvider } from './model-client';
 
 /** The model writes only the three spoken lines; the code puts them into the template's beats with the plan's facts. */
 const linesJsonSchema = {
@@ -65,16 +66,30 @@ export class VideoWriter {
    */
   forBrand(generator: VideoGenerator, brandId: string | null): StepWriter {
     return async (kind, context) => {
-      if (kind === 'script_write' && context.material) {
-        const route = await this.routes.routeOf('script_write', brandId);
-        if (route && this.client.readyFor(route.provider)) return this.writeScript(context, brandId, route);
-        if (route && !this.warnedNoKey.has(route.provider)) {
-          this.logger.warn(`Bước viết kịch bản đang chọn ${route.provider} nhưng máy chủ chưa có khoá; tạm viết theo khung.`);
-          this.warnedNoKey.add(route.provider);
-        }
-      }
-      return { generated: generator.generate(kind, context), writer: 'template' };
+      const route = kind === 'script_write' && context.material ? await this.routes.routeOf('script_write', brandId) : null;
+      return this.write(generator, kind, context, brandId, route);
     };
+  }
+
+  ready(provider: ModelProvider) {
+    return this.client.readyFor(provider);
+  }
+
+  /** The same writer on a route that is not saved yet, for a route trial (plan 9d). `null` is the template. */
+  withRoute(generator: VideoGenerator, brandId: string | null, route: AiRouteValue | null): StepWriter {
+    const used = route?.enabled ? route : null;
+    return (kind, context) => this.write(generator, kind, context, brandId, used);
+  }
+
+  private async write(generator: VideoGenerator, kind: GenerationJobKind, context: VideoContext, brandId: string | null, route: AiRouteValue | null): Promise<Written> {
+    if (kind === 'script_write' && context.material && route) {
+      if (this.client.readyFor(route.provider)) return this.writeScript(context, brandId, route);
+      if (!this.warnedNoKey.has(route.provider)) {
+        this.logger.warn(`Bước viết kịch bản đang chọn ${route.provider} nhưng máy chủ chưa có khoá; tạm viết theo khung.`);
+        this.warnedNoKey.add(route.provider);
+      }
+    }
+    return { generated: generator.generate(kind, context), writer: 'template' };
   }
 
   private async writeScript(context: VideoContext, brandId: string | null, route: AiRouteValue): Promise<Written> {

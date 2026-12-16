@@ -19,7 +19,7 @@ const scopeLabel = (row: { level: KnowledgeLevel; scopeCode: string | null; bran
   `${knowledgeLevelLabels[row.level]}${row.scopeCode ? ` · ${row.scopeCode}` : ''}${row.brandName ? ` · ${row.brandName}` : ''}`;
 
 /** Field errors from the API, with their path, so a long JSON payload can be fixed where it fails. */
-function Issues({ error, issues }: { error?: unknown; issues?: KnowledgeIssue[] }) {
+export function Issues({ error, issues }: { error?: unknown; issues?: KnowledgeIssue[] }) {
   const details = issues ?? (error instanceof ApiFailure && Array.isArray(error.details) ? error.details as KnowledgeIssue[] : []);
   if (!details.length) return <ErrorText error={error} />;
   return <ul className="knowledge-issues" role="alert">{details.map((issue) => <li key={`${issue.path}${issue.message}`}><code>{issue.path}</code> {issue.message}</li>)}</ul>;
@@ -172,11 +172,11 @@ const textOf = (row: EvalResult) => {
   const beats = (row.outputs.script_write as { beats?: { line: string }[] } | undefined)?.beats;
   return caption ?? beats?.map((beat) => beat.line).join(' ') ?? row.detail ?? '';
 };
-const changedFrom = (old: EvalResult | undefined, row: EvalResult) =>
+export const changedFrom = (old: EvalResult | undefined, row: EvalResult) =>
   !old || old.matched !== row.matched || old.outcome !== row.outcome || JSON.stringify(old.outputs) !== JSON.stringify(row.outputs);
 
 /** One square per sample post: filled when it came out as expected, outlined red when not, ringed when it changed. */
-function Cells({ label, rows, total, passed, strong, changed, picked, pick }: {
+export function Cells({ label, rows, total, passed, strong, changed, picked, pick }: {
   label: string; rows: EvalResult[]; total: number; passed: number; strong?: boolean; changed: Set<string>; picked: string | null; pick: (id: string) => void;
 }) {
   return <div className="trial-row" data-strong={strong || undefined}>
@@ -188,7 +188,7 @@ function Cells({ label, rows, total, passed, strong, changed, picked, pick }: {
   </div>;
 }
 
-function Side({ title, row }: { title: string; row?: EvalResult }) {
+export function Side({ title, row }: { title: string; row?: EvalResult }) {
   return <div>
     <span className="text-sm text-muted">{title}</span>
     {row ? <>

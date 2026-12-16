@@ -841,7 +841,9 @@ test('a brand routed to a model gets its script from the model, checked like any
   await post(admin, { task: 'script_write', brandId: sample.brand.id, route: { ...opus, model: 'Claude Opus' }, reason }).expect(400);
   await post(admin, { task: 'script_write', brandId: sample.brand.id, route: { ...opus, provider: 'mistral' }, reason }).expect(400);
   await post(admin, { task: 'script_write', brandId: randomUUID(), route: opus, reason }).expect(404);
-  const routes = (await post(admin, { task: 'script_write', brandId: sample.brand.id, route: opus, reason }).expect(created)).body;
+  // Turning a model on needs a trial first (plan 9d); that path has its own test, this one saves with a reason.
+  expect((await post(admin, { task: 'script_write', brandId: sample.brand.id, route: opus, reason }).expect(409)).body.error.code).toBe('NEEDS_TRIAL');
+  const routes = (await post(admin, { task: 'script_write', brandId: sample.brand.id, route: opus, reason, force: true }).expect(created)).body;
   expect(routes.providers).toEqual([{ provider: 'anthropic', ready: true }, { provider: 'openai', ready: true }, { provider: 'google', ready: true }]);
   expect(routes.tasks.find((task) => task.key === 'script_write')).toMatchObject({ label: 'Viết kịch bản', wired: true, fallback: 'template' });
   expect(routes.tasks.find((task) => task.key === 'chat_reply')).toMatchObject({ wired: false, fallback: 'fixed_reply' });
@@ -898,7 +900,7 @@ test('a brand routed to a model gets its script from the model, checked like any
   const attempts = await database.jobAttempt.findMany({ where: { jobRunId: held.id }, orderBy: { attempt: 'asc' } });
   expect(attempts.map((row) => [row.writer, row.outcome, row.costMicroUsd])).toEqual([['model', 'failed', 12800], ['template', 'passed', 0]]);
   const audit = (text) => database.auditEvent.findFirstOrThrow({ where: { entity: 'ai_route', reason: { contains: text } }, orderBy: { createdAt: 'desc' } });
-  expect(await audit(reason)).toMatchObject({ from: null, to: 'anthropic/claude-opus-5-5/medium' });
+  expect(await audit(reason)).toMatchObject({ from: null, to: 'anthropic/claude-opus-5-5/medium', reason: expect.stringContaining('lưu khi chưa thử') });
   expect(await audit('Quay về khung')).toMatchObject({ from: 'anthropic/claude-opus-5-5/medium', to: 'inherit' });
 });
 
@@ -1017,4 +1019,57 @@ test('editing the instructions goes through draft and publish, and the next mode
   }
   const back = await database.knowledgeItem.findFirstOrThrow({ where: { scope: 'system', key: 'prompt.script_write', status: 'published' } });
   expect(back.payload.text).toBe(live.payload.text);
+});
+
+test('a route is tried on the sample posts before it is saved, and saving holds it to that trial', async () => {
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const path = '/api/v1/admin/ai-routes';
+  const post = (agent, suffix, body) => agent.post(`${path}${suffix}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', enabled: true };
+  const scope = { task: 'script_write', brandId: sample.brand.id };
+  const usage = { model: 'claude-sonnet-5-5', inputTokens: 100, outputTokens: 50, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 1000, latencyMs: 10 };
+  const calls = [];
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    if (request.brandId === sample.brand.id) calls.push(request);
+    return { data: { hook: 'Mở đầu khác khung.', story: 'Chuyện kể khác khung.', visit: 'Mời ghé khác khung.' }, usage };
+  });
+
+  expect((await post(admin, '', { ...scope, route: sonnet, reason: 'Đổi sang Sonnet' }).expect(409)).body.error.code).toBe('NEEDS_TRIAL');
+  await post(sample.agent, '/trial', { ...scope, route: sonnet }).expect(403);
+  jest.spyOn(fakeModel, 'readyFor').mockImplementation((provider) => provider !== 'google');
+  expect((await post(ops, '/trial', { ...scope, route: { ...sonnet, provider: 'google', model: 'gemini-3.8-flash' } }).expect(409)).body.error.code).toBe('NO_KEY');
+
+  // The trial runs every sample as this brand would, now (template) and on the route; the model's lines leave the
+  // template's wording, so until the checks learn that (plan 5b) the route comes out worse.
+  const total = await database.evalCase.count({ where: { archivedAt: null } });
+  const trial = (await post(ops, '/trial', { ...scope, route: sonnet }).expect(created)).body;
+  expect(trial).toMatchObject({ ...scope, route: sonnet, total, fresh: true, byName: 'Vận hành' });
+  expect(trial.passed).toBeLessThan(trial.baselinePassed);
+  expect(calls.length).toBeGreaterThan(0);
+  expect(calls.every((call) => call.model === 'claude-sonnet-5-5' && call.effort === 'low')).toBe(true);
+  expect(trial.costMicroUsd).toBe(calls.length * 1000);
+  expect((await ops.get(`${path}/trial?task=script_write&brandId=${sample.brand.id}`).expect(200)).body.data.id).toBe(trial.id);
+  expect((await ops.get(`${path}/trial?task=script_write`).expect(200)).body.data?.brandId ?? null).toBeNull();
+
+  expect((await post(admin, '', { ...scope, route: sonnet, reason: 'Đổi sang Sonnet' }).expect(409)).body.error.code).toBe('WORSE_THAN_LIVE');
+  // Another effort was not tried.
+  expect((await post(admin, '', { ...scope, route: { ...sonnet, effort: 'high' }, reason: 'Đổi sang Sonnet' }).expect(409)).body.error.code).toBe('NEEDS_TRIAL');
+  // Back to the template needs no trial.
+  await post(admin, '', { ...scope, route: { ...sonnet, enabled: false }, reason: 'Giữ quán này theo khung' }).expect(created);
+  // That change makes the trial stale: its baseline is no longer what the brand uses.
+  expect((await ops.get(`${path}/trial?task=script_write&brandId=${sample.brand.id}`).expect(200)).body.data.fresh).toBe(false);
+  expect((await post(admin, '', { ...scope, route: sonnet, reason: 'Đổi sang Sonnet' }).expect(409)).body.error.code).toBe('NEEDS_TRIAL');
+
+  // A fresh trial that is not worse lets the route be saved without forcing.
+  await delay(5);
+  await database.evalRun.create({ data: {
+    route: { task: 'script_write', scopeKey: sample.brand.id, brandId: sample.brand.id, ...sonnet }, routeTask: 'script_write', routeScopeKey: sample.brand.id,
+    results: [], baseline: [], total, passed: total, baselinePassed: total, createdById: sample.owner.id,
+  } });
+  const saved = (await post(admin, '', { ...scope, route: sonnet, reason: 'Đã thử, không kém hơn' }).expect(created)).body;
+  expect(saved.data.find((row) => row.brandId === sample.brand.id)).toMatchObject(sonnet);
+  expect(saved.stats.map((row) => row.task)).toEqual(saved.tasks.map((row) => row.key));
+  expect(saved.models).toEqual(expect.arrayContaining([{ provider: 'anthropic', model: 'claude-opus-5-5' }, { provider: 'openai', model: 'gpt-6.2-sol' }]));
 });

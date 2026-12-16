@@ -2,8 +2,8 @@ import { Body, Controller, Get, Injectable, Module, Param, Patch, Post, Query, R
 import {
   brainOverviewSchema, jobCheckSchema, jobRunKindSchema, knowledgeImportSchema, knowledgeInputSchema, knowledgeLevelSchema, knowledgeLevels,
   knowledgeSectionPublishSchema, knowledgeUpdateSchema, knowledgeUsedBy, evalCaseInputSchema, evalFromAttemptSchema, knowledgePublishSchema,
-  knowledgeRollbackSchema, aiRouteInputSchema,
-  type EvalCaseInput, type AiRouteInput, type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeLevel, type KnowledgeUpdate,
+  knowledgeRollbackSchema, aiRouteInputSchema, aiRouteTrialInputSchema, routableAiTaskSchema,
+  type EvalCaseInput, type AiRouteInput, type AiRouteTrialInput, type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeLevel, type KnowledgeUpdate,
 } from '@campaign/shared';
 import { z } from 'zod';
 import { Database } from '../../core/database';
@@ -20,6 +20,9 @@ import { PromptDefaults } from './prompt-defaults';
 import { VideoWriter } from './video-writer';
 
 const uuid = new ZodBody(z.uuid());
+const routeTrialQuery = new ZodBody(z.object({
+  task: routableAiTaskSchema, brandId: z.uuid().optional().transform((value) => value ?? null),
+}));
 const listQuery = new ZodBody(z.object({
   level: z.union([knowledgeLevelSchema, z.literal('all')]).default('all'),
   drafts: z.enum(['1', '0']).default('0').transform((value) => value === '1'),
@@ -196,6 +199,19 @@ export class KnowledgeController {
   @Get('ai-routes')
   aiRoutes() {
     return this.routes.list();
+  }
+
+  /** Trying a route calls the model on every sample, so it costs money; ops may do it, as with knowledge trials. */
+  @Roles('ops', 'admin')
+  @Post('ai-routes/trial')
+  tryAiRoute(@Body(new ZodBody(aiRouteTrialInputSchema)) body: AiRouteTrialInput, @Req() request: AuthenticatedRequest) {
+    return this.trials.runRoute(body, request.session.user.id);
+  }
+
+  @Roles('ops', 'admin')
+  @Get('ai-routes/trial')
+  latestAiRouteTrial(@Query(routeTrialQuery) query: { task: string; brandId: string | null }) {
+    return this.trials.latestRoute(query.task, query.brandId);
   }
 
   @Roles('admin')
