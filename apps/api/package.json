@@ -16,12 +16,15 @@
     "eval:seed": "tsc -p tsconfig.build.json && dotenv -e ../../.env -- node dist/cli/eval-seed.js"
   },
   "dependencies": {
+    "@ai-sdk/google": "^4.0.141",
+    "@ai-sdk/openai": "^4.0.136",
     "@anthropic-ai/sdk": "^1.21.0",
     "@campaign/shared": "0.0.0",
     "@nestjs/common": "^11.1.0",
     "@nestjs/core": "^11.1.0",
     "@nestjs/platform-express": "^11.1.0",
     "@prisma/client": "6.19.0",
+    "ai": "^7.1.7",
     "cookie": "^1.0.2",
     "pg-boss": "10.3.3",
     "reflect-metadata": "^0.2.2",

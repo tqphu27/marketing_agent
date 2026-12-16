@@ -93,7 +93,7 @@ export class VideoWriter {
   forBrand(generator: VideoGenerator, brandId: string | null): StepWriter {
     return async (kind, context) => {
       if (kind === 'script_write' && context.material && await this.writerOf(kind, brandId) === 'model') {
-        if (this.client.ready) return this.writeScript(context);
+        if (this.client.readyFor('anthropic')) return this.writeScript(context, brandId);
         if (!this.warnedNoKey) this.logger.warn('Bước viết kịch bản đang chọn mô hình nhưng máy chủ chưa có khoá; tạm viết theo khung.');
         this.warnedNoKey = true;
       }
@@ -101,11 +101,11 @@ export class VideoWriter {
     };
   }
 
-  private async writeScript(context: VideoContext): Promise<Written> {
+  private async writeScript(context: VideoContext, brandId: string | null): Promise<Written> {
     const template = context.knowledge.template;
     if (!template || !context.material) throw new Error('Thiếu khung hoặc câu chuyện để viết kịch bản.');
     const reply = await this.client.complete({
-      model: writerModel, system: scriptSystem(context), prompt: scriptPrompt(context),
+      task: 'script_write', brandId, provider: 'anthropic', model: writerModel, system: scriptSystem(context), prompt: scriptPrompt(context),
       schema: linesJsonSchema, maxTokens: 16_000, effort: 'medium',
     });
     const lines = linesSchema.safeParse(reply.data);
@@ -126,7 +126,7 @@ export class VideoWriter {
       this.database.user.findMany({ where: { id: { in: rows.map((row) => row.updatedById) } }, select: { id: true, name: true } }),
     ]);
     return writerSettingsSchema.parse({
-      modelReady: this.client.ready,
+      modelReady: this.client.readyFor('anthropic'),
       data: rows.map((row) => ({
         step: row.step, brandId: row.brandId, brandName: brands.find((brand) => brand.id === row.brandId)?.name ?? null,
         writer: row.writer, updatedAt: row.updatedAt.toISOString(), updatedByName: users.find((user) => user.id === row.updatedById)?.name ?? null,

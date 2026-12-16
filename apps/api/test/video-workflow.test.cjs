@@ -17,6 +17,7 @@ const { KnowledgeService } = require('../dist/modules/knowledge/knowledge.servic
 const { TrialService } = require('../dist/modules/knowledge/trial.service');
 const { defaultEvalCases } = require('../dist/modules/knowledge/eval-defaults');
 const { MODEL_CLIENT, ModelWriteError, costMicroUsd } = require('../dist/modules/knowledge/model-client');
+const { ModelGateway } = require('../dist/modules/knowledge/model-gateway');
 const { allowedTransitions, blueprintRules, canTransition, pipelineBlueprint, pipelineEventKindSchema, pipelineStepSchema } = require('@campaign/shared');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
@@ -31,7 +32,7 @@ let jobs;
 let workflow;
 /** Stands in for the model: tests set what it answers, and nothing here ever calls the real one. */
 const fakeModel = {
-  ready: true,
+  readyFor: () => true,
   complete: async () => { throw new Error('Test này không được gọi mô hình.'); },
 };
 
@@ -788,6 +789,35 @@ test('model cost is counted in millionths of a dollar from the model that answer
   expect(costMicroUsd('claude-unknown', { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 })).toBe(30);
 });
 
+test('the gateway sends each task to its provider, prices it from the database and logs every call', async () => {
+  const gateway = new ModelGateway({ ...config, ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined, GOOGLE_GENERATIVE_AI_API_KEY: undefined }, database);
+  expect(['anthropic', 'openai', 'google'].map((provider) => gateway.readyFor(provider))).toEqual([false, false, false]);
+  const task = `gateway-test-${randomUUID()}`;
+  const brandId = randomUUID();
+  const base = { task, brandId, system: 'Luật', prompt: 'Bài', schema: { type: 'object' }, maxTokens: 100, effort: 'low' };
+  const tokens = { inputTokens: 1000, outputTokens: 100, cacheReadTokens: 2000, cacheWriteTokens: 0 };
+  gateway.adapters.openai = { ready: true, complete: async () => ({ model: 'gpt-6.2-sol', tokens, data: { ok: true } }) };
+  gateway.adapters.google = { ready: true, complete: async () => ({ model: 'gemini-3.8-flash', tokens, failure: 'Mô hình trả về JSON không hợp lệ.' }) };
+  gateway.adapters.anthropic = { ready: true, complete: async () => { throw new Error('mạng lỗi'); } };
+
+  // gpt-6.2-sol from the seeded price table: 1000 × 2 + 100 × 10 + 2000 × 0.1.
+  const reply = await gateway.complete({ ...base, provider: 'openai', model: 'gpt-6.2-sol' });
+  expect(reply).toMatchObject({ data: { ok: true }, usage: { model: 'gpt-6.2-sol', costMicroUsd: 3200 } });
+  // A failed answer still costs what it used: 1000 × 0.75 + 100 × 3.75 + 2000 × 0.075.
+  await expect(gateway.complete({ ...base, provider: 'google', model: 'gemini-3.8-flash' }))
+    .rejects.toMatchObject({ message: 'Mô hình trả về JSON không hợp lệ.', usage: { costMicroUsd: 1275 } });
+  await expect(gateway.complete({ ...base, provider: 'anthropic', model: 'claude-opus-5-5' }))
+    .rejects.toBeInstanceOf(ModelWriteError);
+
+  const calls = await database.aiCall.findMany({ where: { task }, orderBy: { createdAt: 'asc' } });
+  expect(calls.map((row) => [row.provider, row.model, row.status, row.costMicroUsd, row.brandId])).toEqual([
+    ['openai', 'gpt-6.2-sol', 'ok', 3200, brandId],
+    ['google', 'gemini-3.8-flash', 'error', 1275, brandId],
+    ['anthropic', 'claude-opus-5-5', 'error', 0, brandId],
+  ]);
+  expect(calls[2].detail).toBe('mạng lỗi');
+});
+
 test('a brand set to the model writer gets its script from the model, checked like any draft, with the cost on the attempt', async () => {
   const sample = await demo(100, story);
   const ops = await staff();
@@ -856,7 +886,7 @@ test('an unusable model answer is kept as an error attempt with its cost, and th
 test('without a model key, a step set to the model is written from the template', async () => {
   const sample = await demo(100, story);
   await database.writerSetting.create({ data: { step: 'script_write', scopeKey: sample.brand.id, brandId: sample.brand.id, writer: 'model', updatedById: sample.owner.id } });
-  jest.replaceProperty(fakeModel, 'ready', false);
+  jest.spyOn(fakeModel, 'readyFor').mockReturnValue(false);
   const complete = jest.spyOn(fakeModel, 'complete');
   await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
   await cardFor(sample, 'asset_review');

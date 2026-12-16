@@ -156,3 +156,10 @@
 - Chưa dùng vector: dữ liệu mỗi quán nhỏ, lấy thẳng bằng SQL; tìm lại chuyện cũ bằng tìm kiếm toàn văn. Bật pgvector khi số liệu cho thấy cần.
 - Mọi truy cập hội thoại qua `ChatStore`, bảng chat không JOIN sang bảng khác, để sau này tách chat ra DB riêng hoặc chuyển tin cũ sang kho file mà không viết lại.
 - Chi tiết ở `docs/ke-hoach-bo-nao.md` mục 7.4, 9, 10, 11; cơ sở ở `reports/Quản lý ngữ cảnh chat AI.md`. Luật AI (Q10) để sau theo chủ dự án.
+
+## 2026-12-16 · Lớp gọi mô hình cho ba hãng, bước 9a
+
+- `ModelGateway` thay `AnthropicModelClient` và là chỗ duy nhất gọi mô hình. Anthropic vẫn đi qua SDK của hãng, vì AI SDK chưa chuyển tiếp dự phòng khi bị từ chối và `cache_control`; OpenAI và Gemini đi qua Vercel AI SDK v7. OpenAI gọi Responses API với `store: false`.
+- AI SDK chỉ có bản ES module; API vẫn là CommonJS nên nạp bằng `import()` khi dùng lần đầu, không đổi cả API sang ES module.
+- Giá mô hình chuyển vào bảng `ai_model_prices` (giá khởi đầu trong migration), mô hình chưa có giá tính theo giá cao nhất từng cột để không báo thấp hơn thực tế.
+- Mọi lời gọi ghi một dòng `ai_calls` (việc, quán, hãng, mô hình, token, chi phí, thời gian, lỗi), không có khoá ngoại để nhật ký không mất khi dữ liệu gốc bị xoá. Ghi nhật ký lỗi thì chỉ log, không làm mất câu trả lời đã trả tiền.

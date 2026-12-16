@@ -566,6 +566,15 @@ Tab mới trong trang Bộ não, theo nguyên tắc giao diện mục 2:
 
 Test tự động không gọi mô hình thật. Lệnh `npm run eval:live -w apps/api` (mục 8.8) nhận thêm `--provider` để chạy bộ mẫu với từng hãng.
 
+**Đã làm 9a (16/12/2026):**
+
+- `knowledge/model-gateway.ts` (`ModelGateway`) là chỗ duy nhất gọi mô hình, thay `AnthropicModelClient`. Anthropic vẫn gọi qua SDK của hãng để giữ dự phòng khi bị từ chối (`fallbacks: "default"`) và `cache_control`; OpenAI (Responses API, `store: false`) và Gemini đi qua Vercel AI SDK v7 (`ai`, `@ai-sdk/openai`, `@ai-sdk/google`, Apache-2.0). AI SDK chỉ có bản ES module nên được nạp khi dùng lần đầu (`import()`), vì API đang là CommonJS.
+- Khoá: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, đều tuỳ chọn. `readyFor(provider)` thay cho `ready`.
+- Bảng `ai_model_prices` có giá khởi đầu cho 5 mô hình Anthropic, 4 OpenAI, 3 Gemini. Giá OpenAI và Gemini lấy từ ghi chú nghiên cứu, cần kiểm lại trên trang giá; Gemini 3.8 Flash tăng giá từ 1/1/2027. Gateway đọc bảng, tối đa mỗi phút một lần; mô hình chưa có giá tính theo giá cao nhất từng cột.
+- Bảng `ai_calls` ghi mọi lời gọi, kể cả lỗi (lỗi mạng ghi chi phí 0). Chưa nối với `job_attempts`; `job_attempts` vẫn ghi chi phí như 5a.
+- `script_write` vẫn chỉ gọi Anthropic (`claude-opus-5-5`); chọn hãng theo việc là 9b.
+- Chưa gọi thử thật với khoá OpenAI hay Gemini: tên tuỳ chọn (`reasoningEffort`, `thinkingConfig.thinkingLevel`) lấy từ kiểu của SDK, chưa kiểm trên API thật.
+
 ### 9.9 Người thực thi qua MCP: chạy agent trong app Claude, ChatGPT (thêm 16/12/2026)
 
 Mỗi agent làm việc (lên kế hoạch, viết kịch bản, caption, edit spec…) có ba loại người thực thi, admin chọn trên tab Mô hình:
@@ -712,7 +721,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 3 | Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản, tạm dừng | 2 | **Xong 15/12/2026.** Luật `release_regression` chưa có test riêng |
 | 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành, ghi nhớ (7.4) | 3; ghi nhớ cần 6a | Chưa làm |
 | 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9). 5b–5e chưa làm |
-| 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | Chưa làm. Làm trước 5b |
+| 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a xong 16/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`). 9b–9d, 9.9 chưa làm. Làm trước 5b |
 | 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | Chưa làm |
 | 7 | Chiến dịch, ghi nhớ theo chiến dịch, tổng kết thành bài học (mục 11) | 6, 4 | Chưa làm |
 

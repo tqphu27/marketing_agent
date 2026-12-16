@@ -13,7 +13,8 @@ import { Roles } from '../auth/access.guard';
 import { SettingsModule } from '../settings/settings.module';
 import { KnowledgeService } from './knowledge.service';
 import { TrialService } from './trial.service';
-import { AnthropicModelClient, MODEL_CLIENT } from './model-client';
+import { MODEL_CLIENT } from './model-client';
+import { ModelGateway } from './model-gateway';
 import { VideoWriter } from './video-writer';
 
 const uuid = new ZodBody(z.uuid());
@@ -211,7 +212,7 @@ export class KnowledgeController {
 @Module({
   imports: [AuditModule, SettingsModule],
   controllers: [KnowledgeController],
-  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, { provide: MODEL_CLIENT, useClass: AnthropicModelClient }],
+  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, { provide: MODEL_CLIENT, useClass: ModelGateway }],
   exports: [KnowledgeService, TrialService, VideoWriter],
 })
 export class KnowledgeModule {}

@@ -1247,3 +1247,40 @@ model WriterSetting {
   @@unique([step, scopeKey])
   @@map("writer_settings")
 }
+
+/// One call to a language model, from any task (plan section 9.5). No foreign keys: the log outlives what it points to.
+model AiCall {
+  id               String   @id @default(uuid()) @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  task             String
+  brandId          String?  @map("brand_id") @db.Uuid
+  provider         String
+  model            String
+  status           String
+  detail           String?
+  inputTokens      Int      @default(0) @map("input_tokens")
+  outputTokens     Int      @default(0) @map("output_tokens")
+  cacheReadTokens  Int      @default(0) @map("cache_read_tokens")
+  cacheWriteTokens Int      @default(0) @map("cache_write_tokens")
+  costMicroUsd     Int      @default(0) @map("cost_micro_usd")
+  latencyMs        Int      @default(0) @map("latency_ms")
+
+  @@index([createdAt])
+  @@index([brandId, createdAt])
+  @@index([task, createdAt])
+  @@map("ai_calls")
+}
+
+/// Price of a model in micro-USD per token, which equals USD per million tokens (plan section 9.4). Edited in Settings.
+model AiModelPrice {
+  provider   String
+  model      String
+  input      Decimal  @db.Decimal(10, 4)
+  output     Decimal  @db.Decimal(10, 4)
+  cacheRead  Decimal  @map("cache_read") @db.Decimal(10, 4)
+  cacheWrite Decimal  @map("cache_write") @db.Decimal(10, 4)
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@id([provider, model])
+  @@map("ai_model_prices")
+}

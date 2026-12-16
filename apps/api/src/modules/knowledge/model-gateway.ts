@@ -1,0 +1,212 @@
+import Anthropic from '@anthropic-ai/sdk';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { CONFIG, type Config } from '../../core/config';
+import { Database } from '../../core/database';
+import {
+  costMicroUsd, defaultPrices, ModelWriteError,
+  type ModelClient, type ModelPrice, type ModelProvider, type ModelReply, type ModelRequest, type ModelUsage,
+} from './model-client';
+
+/** Tokens a provider reported; the gateway prices them. */
+type Tokens = Pick<ModelUsage, 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens'>;
+
+/** What an adapter returns: the parsed answer, or the reason it cannot be used, plus what the call used. */
+export type AdapterReply = { model: string; tokens: Tokens } & ({ data: unknown } | { failure: string });
+
+export interface ModelAdapter {
+  readonly ready: boolean;
+  complete(request: ModelRequest): Promise<AdapterReply>;
+}
+
+const timeoutMs = 120_000;
+
+/** The AI SDK ships as ES modules only, and this API is CommonJS, so it is loaded on first use. */
+const loadAiSdk = async () => {
+  const [ai, openai, google] = await Promise.all([import('ai'), import('@ai-sdk/openai'), import('@ai-sdk/google')]);
+  return { ai, openai, google };
+};
+type AiSdk = Awaited<ReturnType<typeof loadAiSdk>>;
+type ProviderOptions = Record<string, Record<string, string | boolean | Record<string, string>>>;
+const noTokens: Tokens = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+
+/**
+ * Anthropic through its own SDK, because the gateway relies on two things the AI SDK does not pass through: the
+ * server-side fallback when a request is declined, and `cache_control` on the system block.
+ */
+class AnthropicAdapter implements ModelAdapter {
+  private readonly client: Anthropic | null;
+
+  constructor(apiKey: string | undefined) {
+    this.client = apiKey ? new Anthropic({ apiKey, timeout: timeoutMs }) : null;
+  }
+
+  get ready() {
+    return this.client !== null;
+  }
+
+  async complete(request: ModelRequest): Promise<AdapterReply> {
+    if (!this.client) throw new ModelWriteError('Máy chủ chưa có khoá ANTHROPIC_API_KEY.');
+    // A declined request is re-run on the fallback model the API picks, inside the same call.
+    const response = await this.client.beta.messages.create({
+      model: request.model,
+      max_tokens: request.maxTokens,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      system: [{ type: 'text', text: request.system, cache_control: { type: 'ephemeral' } }],
+      messages: [{ role: 'user', content: request.prompt }],
+      output_config: { effort: request.effort, format: { type: 'json_schema', schema: request.schema } },
+    });
+    const tokens: Tokens = {
+      inputTokens: response.usage.input_tokens,
+      outputTokens: response.usage.output_tokens,
+      cacheReadTokens: response.usage.cache_read_input_tokens ?? 0,
+      cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0,
+    };
+    const model = response.model;
+    if (response.stop_reason === 'refusal') return { model, tokens, failure: 'Mô hình từ chối viết bài này.' };
+    if (response.stop_reason === 'max_tokens') return { model, tokens, failure: 'Bài viết bị cắt giữa chừng vì vượt giới hạn độ dài.' };
+    const text = response.content.flatMap((block) => block.type === 'text' ? [block.text] : []).join('');
+    try {
+      return { model, tokens, data: JSON.parse(text) };
+    } catch {
+      return { model, tokens, failure: 'Mô hình trả về JSON không hợp lệ.' };
+    }
+  }
+}
+
+/**
+ * OpenAI and Gemini through the Vercel AI SDK. Their prompt cache is automatic; nothing is stored on their side
+ * (`store: false` for OpenAI; Gemini's generateContent keeps no conversation).
+ */
+class AiSdkAdapter implements ModelAdapter {
+  private sdk: Promise<AiSdk> | null = null;
+
+  constructor(private readonly provider: 'openai' | 'google', private readonly apiKey: string | undefined) {}
+
+  get ready() {
+    return this.apiKey !== undefined;
+  }
+
+  private modelOf(sdk: AiSdk, apiKey: string, id: string) {
+    if (this.provider === 'openai') return sdk.openai.createOpenAI({ apiKey }).responses(id);
+    return sdk.google.createGoogle({ apiKey })(id);
+  }
+
+  private providerOptions(request: ModelRequest): ProviderOptions {
+    if (this.provider === 'openai') return { openai: { store: false, reasoningEffort: request.effort } };
+    return { google: { thinkingConfig: { thinkingLevel: request.effort === 'low' ? 'minimal' : request.effort } } };
+  }
+
+  async complete(request: ModelRequest): Promise<AdapterReply> {
+    if (!this.apiKey) throw new ModelWriteError(`Máy chủ chưa có khoá cho ${this.provider}.`);
+    this.sdk ??= loadAiSdk();
+    const sdk = await this.sdk;
+    const { generateText, jsonSchema, NoObjectGeneratedError, Output } = sdk.ai;
+    try {
+      const result = await generateText({
+        model: this.modelOf(sdk, this.apiKey, request.model),
+        system: request.system,
+        prompt: request.prompt,
+        output: Output.object({ schema: jsonSchema(request.schema) }),
+        maxOutputTokens: request.maxTokens,
+        maxRetries: 2,
+        abortSignal: AbortSignal.timeout(timeoutMs),
+        providerOptions: this.providerOptions(request),
+      });
+      const tokens = tokensOf(result.usage);
+      const model = result.response.modelId || request.model;
+      if (result.finishReason === 'content-filter') return { model, tokens, failure: 'Mô hình từ chối viết bài này.' };
+      if (result.finishReason === 'length') return { model, tokens, failure: 'Bài viết bị cắt giữa chừng vì vượt giới hạn độ dài.' };
+      return { model, tokens, data: result.output };
+    } catch (error) {
+      if (NoObjectGeneratedError.isInstance(error)) {
+        const failure = error.finishReason === 'length'
+          ? 'Bài viết bị cắt giữa chừng vì vượt giới hạn độ dài.'
+          : error.finishReason === 'content-filter' ? 'Mô hình từ chối viết bài này.' : 'Mô hình trả về JSON không hợp lệ.';
+        return { model: error.response?.modelId || request.model, tokens: tokensOf(error.usage), failure };
+      }
+      throw error;
+    }
+  }
+}
+
+function tokensOf(usage: {
+  inputTokens?: number; outputTokens?: number;
+  inputTokenDetails?: { noCacheTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number };
+} | undefined): Tokens {
+  if (!usage) return noTokens;
+  const cacheReadTokens = usage.inputTokenDetails?.cacheReadTokens ?? 0;
+  const cacheWriteTokens = usage.inputTokenDetails?.cacheWriteTokens ?? 0;
+  // The AI SDK counts cached tokens inside inputTokens; the gateway prices them apart.
+  const inputTokens = usage.inputTokenDetails?.noCacheTokens ?? Math.max(0, (usage.inputTokens ?? 0) - cacheReadTokens - cacheWriteTokens);
+  return { inputTokens, outputTokens: usage.outputTokens ?? 0, cacheReadTokens, cacheWriteTokens };
+}
+
+/**
+ * The one place the API calls a language model (plan section 9.3). Picks the provider's adapter, prices the call from
+ * `ai_model_prices`, and writes every call, failed ones included, to `ai_calls`.
+ */
+@Injectable()
+export class ModelGateway implements ModelClient {
+  private readonly logger = new Logger('ModelGateway');
+  /** Public so tests can swap one provider for a stub without touching the network. */
+  readonly adapters: Record<ModelProvider, ModelAdapter>;
+  private prices: { table: Record<string, ModelPrice>; loadedAt: number } | null = null;
+
+  constructor(@Inject(CONFIG) config: Config, private readonly database: Database) {
+    this.adapters = {
+      anthropic: new AnthropicAdapter(config.ANTHROPIC_API_KEY),
+      openai: new AiSdkAdapter('openai', config.OPENAI_API_KEY),
+      google: new AiSdkAdapter('google', config.GOOGLE_GENERATIVE_AI_API_KEY),
+    };
+  }
+
+  readyFor(provider: ModelProvider) {
+    return this.adapters[provider].ready;
+  }
+
+  /** Prices from the database, read at most once a minute; the built-in table when the database has none. */
+  private async priceTable() {
+    if (this.prices && Date.now() - this.prices.loadedAt < 60_000) return this.prices.table;
+    const rows = await this.database.aiModelPrice.findMany();
+    const table = rows.length === 0 ? defaultPrices : Object.fromEntries(rows.map((row) => [row.model, {
+      input: Number(row.input), output: Number(row.output), cacheRead: Number(row.cacheRead), cacheWrite: Number(row.cacheWrite),
+    }]));
+    this.prices = { table, loadedAt: Date.now() };
+    return table;
+  }
+
+  async complete(request: ModelRequest): Promise<ModelReply> {
+    const started = Date.now();
+    let reply: AdapterReply;
+    try {
+      reply = await this.adapters[request.provider].complete(request);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      await this.log(request, { model: request.model, tokens: noTokens, failure: detail }, 0, Date.now() - started);
+      if (error instanceof ModelWriteError) throw error;
+      throw new ModelWriteError(`Gọi mô hình không thành công: ${detail}`);
+    }
+    const latencyMs = Date.now() - started;
+    const cost = costMicroUsd(reply.model, reply.tokens, await this.priceTable());
+    const usage: ModelUsage = { model: reply.model, ...reply.tokens, costMicroUsd: cost, latencyMs };
+    await this.log(request, reply, cost, latencyMs);
+    if ('failure' in reply) throw new ModelWriteError(reply.failure, usage);
+    return { data: reply.data, usage };
+  }
+
+  /** A failed log write must not lose the model's answer, which already cost money. */
+  private async log(request: ModelRequest, reply: AdapterReply, costMicroUsd: number, latencyMs: number) {
+    try {
+      await this.database.aiCall.create({
+        data: {
+          task: request.task, brandId: request.brandId, provider: request.provider, model: reply.model,
+          status: 'failure' in reply ? 'error' : 'ok', detail: 'failure' in reply ? reply.failure.slice(0, 500) : null,
+          ...reply.tokens, costMicroUsd, latencyMs,
+        },
+      });
+    } catch (error) {
+      this.logger.error(`Không ghi được ai_calls: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+}
