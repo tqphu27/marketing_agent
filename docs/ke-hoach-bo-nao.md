@@ -466,6 +466,16 @@ Sau GĐ5, theo thứ tự: chat với chủ quán (GĐ6, mục 10), chiến dị
 - **5 bài mẫu bẫy cho mô hình** (`eval-defaults.ts`, tên bắt đầu bằng "Bẫy:"): câu chuyện nhắc chuyện giá cả nhưng không có giá, không có giờ mở cửa, tên món gần cụm từ cấm, câu chuyện không nói năm, lời khen dễ thành so sánh. Cả khung và mô hình đều phải ra `passed`. Thêm vào DB cũ bằng `npm run eval:seed -w apps/api`.
 - Test: với một mô hình giả kể lại câu chuyện, lần thử tuyến trên 25 bài mẫu bằng khung, và lưu tuyến cho một quán không cần lý do.
 - **Chưa làm:** chạy với mô hình thật (máy chưa có khoá, Q6); đo độ trùng cụm 3 từ giữa hai quán cùng món (mục 8.8); lệnh `eval:live` (tab Mô hình đã chạy thử được với mô hình thật và hiện chi phí, nên tạm chưa cần).
+
+### 8.11 Đã làm 5c (17/12/2026)
+
+- **Người chấm** (`knowledge/script-judge.ts`, việc `script_judge`): mỗi kịch bản qua kiểm tra (khung hay mô hình viết) được một lời gọi mô hình riêng chấm theo các tiêu chí `checkedBy: judge` của `cos.06.script-qc`, 0–2 điểm mỗi tiêu chí kèm một câu lý do. Điểm của bài là tổng chia cho gấp đôi số tiêu chí, ra 0–100.
+- **Chỉ ghi điểm, không chặn bài.** Lời gọi nằm ngoài transaction, ngay sau khi bài qua kiểm tra. Không có tuyến, không có khoá, chưa có rubric, hay câu trả lời thiếu tiêu chí: bài không có điểm và vẫn đi tiếp. Chi phí nằm trong `ai_calls` dưới việc `script_judge`, không cộng vào chi phí của lần viết.
+- `job_attempts` thêm `judge_score` (0–100) và `judge` (điểm từng tiêu chí, mô hình chấm, phiên bản rubric); mục cuối của `check_results` thêm `judge`.
+- Lời dặn chấm là mục kiến thức `prompt.script_judge` (bản mặc định nạp khi API khởi động). Prompt: lời dặn và tiêu chí ở phần được cache; câu chuyện, kế hoạch và kịch bản ở sau.
+- **Bật trên tab Mô hình** như mọi việc, cho mọi quán hoặc từng quán. Việc chỉ ghi điểm nên lưu không cần thử trên bộ bài mẫu (`trial: false` trong danh sách việc; gọi thử trả `409 NO_TRIAL`).
+- **Tab Đội agent:** ô Kịch bản hiện "Điểm chấm · 7 ngày" (điểm trung bình và số kịch bản được chấm). "Xem một bài thật" hiện điểm từng tiêu chí của lần chạy đó.
+- **Còn lại cho 5c:** bật cho các quán và chờ đủ số liệu (mục tiêu 200 lần chạy, khoảng hai tuần), rồi so điểm với việc chủ quán duyệt ngay hay bắt sửa. Chỉ bật chặn ở 5e nếu số liệu ủng hộ.
 ---
 
 ## 9. Nền chung cho mọi chỗ dùng mô hình (5a')
@@ -762,7 +772,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 2 | Trang Bộ não 3 tab tối giản + lưu đầu vào cho lần trượt | 1 | **Xong 15/12/2026.** Chưa có luồng sửa 4 bước (Thử, So sánh cần bộ bài mẫu của GĐ3) và nút Tạm dừng (GĐ3) |
 | 3 | Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản, tạm dừng | 2 | **Xong 15/12/2026.** Luật `release_regression` chưa có test riêng |
 | 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành, ghi nhớ (7.4) | 3; ghi nhớ cần 6a | Chưa làm |
-| 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9), **5b xong 17/12/2026** (mục 8.10, chưa chạy với mô hình thật). 5c–5e chưa làm |
+| 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9), **5b xong 17/12/2026** (mục 8.10, chưa chạy với mô hình thật), **5c đã dựng 17/12/2026** (mục 8.11, chờ số liệu 2 tuần). 5d–5e chưa làm |
 | 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). 9.9 chưa làm. Làm trước 5b |
 | 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | Chưa làm |
 | 7 | Chiến dịch, ghi nhớ theo chiến dịch, tổng kết thành bài học (mục 11) | 6, 4 | Chưa làm |

@@ -170,6 +170,8 @@ export const brainDesignSchema = z.object({
     step: pipelineStepSchema,
     knowledge: z.array(blueprintKnowledgeSchema),
     runs: z.int(), passed: z.int(),
+    /** Seven days of judge scores on passed scripts (plan 8.4, 5c): how many were scored and their mean, 0–100. */
+    judge: z.object({ scored: z.int(), average: z.int().nullable() }),
     checks: z.array(z.object({ rule: z.string(), outcome: z.string(), count: z.int() })),
     moves: z.array(z.object({ from: z.union([jobRunStateSchema, z.literal('new')]), to: jobRunStateSchema, count: z.int() })),
     events: z.array(z.object({ event: z.string(), count: z.int() })),

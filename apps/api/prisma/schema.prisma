@@ -975,6 +975,10 @@ model JobAttempt {
   /// Millionths of a US dollar, an integer like every other amount.
   costMicroUsd     Int            @default(0) @map("cost_micro_usd")
   latencyMs        Int?           @map("latency_ms")
+  /// The judge's score of a passed script (plan 8.4, 5c), 0–100: the sum of its 0–2 marks over twice the criteria. Recorded only; it stops nothing yet.
+  judgeScore       Int?           @map("judge_score")
+  /// Each criterion's mark and reason, the model that judged and the rubric version it read.
+  judge            Json?
   brand         Brand             @relation(fields: [brandId], references: [id])
   idea          ContentIdea       @relation(fields: [ideaId], references: [id])
 

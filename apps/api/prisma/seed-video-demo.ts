@@ -10,6 +10,7 @@ import { JobsService } from '../src/modules/jobs/jobs.service';
 import { KnowledgeService } from '../src/modules/knowledge/knowledge.service';
 import { AiRouteService } from '../src/modules/knowledge/ai-routes';
 import { ModelGateway } from '../src/modules/knowledge/model-gateway';
+import { ScriptJudgeService } from '../src/modules/knowledge/script-judge';
 import { VideoWriter } from '../src/modules/knowledge/video-writer';
 import { SettingsRepository } from '../src/modules/settings/settings.repository';
 import { SettingsService } from '../src/modules/settings/settings.service';
@@ -26,8 +27,9 @@ async function main() {
   const audit = new AuditService(new AuditRepository(database));
   const knowledge = new KnowledgeService(database, audit, new SettingsService(new SettingsRepository(database)));
   const model = new ModelGateway(config, database);
-  const writer = new VideoWriter(new AiRouteService(database, audit, model), model);
-  const workflow = new VideoWorkflow(database, jobs, new VideoGenerator(), audit, knowledge, writer, config);
+  const routes = new AiRouteService(database, audit, model);
+  const writer = new VideoWriter(routes, model);
+  const workflow = new VideoWorkflow(database, jobs, new VideoGenerator(), audit, knowledge, writer, new ScriptJudgeService(routes, model), config);
   await jobs.onModuleInit();
   try {
     await database.$transaction(async (tx) => {

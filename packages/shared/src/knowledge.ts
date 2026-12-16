@@ -31,7 +31,7 @@ export const knowledgeMergeLabels: Record<KnowledgeMerge, string> = {
 export const channelTypeLabels: Record<ChannelType, string> = { personal: 'Kênh cá nhân', business: 'Kênh quán' };
 
 /** Keys the video pipeline reads. A key may exist at several levels; the most specific published one wins unless a wider one is locked. */
-export const knowledgeSlots = { storyScript: 'story_video.script', storyQuestion: 'story_video.question' } as const;
+export const knowledgeSlots = { storyScript: 'story_video.script', storyQuestion: 'story_video.question', scriptQc: 'cos.06.script-qc' } as const;
 /** The instructions a model task reads (plan 9.2): kind `prompt`, key `prompt.<task>`. */
 export const promptKeyOf = (task: string) => `prompt.${task}`;
 
@@ -148,6 +148,7 @@ export function knowledgeUsedBy(kind: KnowledgeKind, key: string): string[] {
   if (kind === 'question_set' && key === knowledgeSlots.storyQuestion) return ['Câu hỏi xin câu chuyện'];
   if (kind === 'rule') return ['Kiểm tra kịch bản, caption, brief', 'Kiểm tra câu chuyện chủ quán gửi'];
   if (kind === 'prompt' && key === promptKeyOf('script_write')) return ['Viết kịch bản (khi dùng mô hình)'];
+  if ((kind === 'prompt' && key === promptKeyOf('script_judge')) || (kind === 'rubric' && key === knowledgeSlots.scriptQc)) return ['Chấm kịch bản (chỉ ghi điểm)'];
   return [];
 }
 

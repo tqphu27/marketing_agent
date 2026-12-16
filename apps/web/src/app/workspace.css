@@ -1276,3 +1276,8 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
   .models-row > .mono:last-child { grid-column: 2; }
   .models-form { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ── Bộ não · điểm chấm kịch bản (kế hoạch 5c) ─────────────────────────────────────────────── */
+.judge-marks { display: grid; gap: 0.25rem; margin-top: 0.5rem; }
+.judge-marks li { display: grid; grid-template-columns: 2.5rem 9rem 1fr; gap: 0.5rem; align-items: baseline; border-top: 1px solid var(--border); padding-top: 0.25rem; }
+@media (max-width: 640px) { .judge-marks li { grid-template-columns: 2.5rem 1fr; } .judge-marks li > :last-child { grid-column: 1 / -1; } }

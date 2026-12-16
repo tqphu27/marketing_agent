@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
-  videoCaptionSchema, videoEditSpecSchema, videoPlanSchema, videoScriptSchema, type CardKind, type PipelineStep, type VideoPlan,
+  videoCaptionSchema, videoEditSpecSchema, videoPlanSchema, videoScriptSchema, type CardKind, type PipelineStep, type VideoPlan, type VideoScript,
 } from '@campaign/shared';
 import type { GenerationJobKind, JobRun, Prisma } from '@prisma/client';
 import { createHash } from 'node:crypto';
@@ -16,6 +16,7 @@ import { activePause, recordAttempt, recordCreated, recordEvent, transition, typ
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { bannedPhraseIn } from '../knowledge/text-rules';
 import { ModelWriteError } from '../knowledge/model-client';
+import { ScriptJudgeService } from '../knowledge/script-judge';
 import { VideoWriter } from '../knowledge/video-writer';
 import { checkVideoOutput, hasContactOrPrice, runVideoStep, VideoGenerator, type VideoContext, type VideoKnowledge } from './video-generation';
 import { weekStartOf } from './week';
@@ -33,6 +34,7 @@ export class VideoWorkflow {
     private readonly audit: AuditService,
     private readonly knowledge: KnowledgeService,
     private readonly writer: VideoWriter,
+    private readonly judge: ScriptJudgeService,
     @Inject(CONFIG) private readonly config: Config,
   ) {}
 
@@ -108,6 +110,10 @@ export class VideoWorkflow {
 
     const { context } = prepared;
     const { result, generated, written } = await runVideoStep(this.writer.forBrand(this.generator, brandId), prepared.kind, context);
+    // A passed script is marked by the judge (plan 8.4, 5c), also outside any transaction; it records, it stops nothing.
+    const judged = prepared.kind === 'script_write' && result.status === 'passed'
+      ? await this.judge.score(context, result.output as VideoScript, brandId)
+      : null;
 
     await this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);
@@ -127,10 +133,12 @@ export class VideoWorkflow {
       const previousChecks = Array.isArray(run.checkResults) ? run.checkResults : [];
       const checkResults = [...previousChecks, {
         contextHash, status: result.status, ...(result.status === 'passed' ? {} : { rule: result.rule, detail: result.detail }),
+        ...(judged ? { judge: judged.score } : {}),
       }] as Prisma.InputJsonArray;
       await recordAttempt(tx, run, {
         startedAt, outcome: result.status, contextHash, knowledgeRefs: refs, contextSnapshot: snapshot,
         ...(written ? { writer: written.writer, ...(written.usage ? { usage: written.usage } : {}) } : {}),
+        judge: judged,
         ...(generated === undefined ? {} : { output: generated as Prisma.InputJsonValue }),
         ...(result.status === 'passed' ? {} : { rule: result.rule, detail: result.detail }),
       });

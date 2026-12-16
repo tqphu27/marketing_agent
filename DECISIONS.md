@@ -192,3 +192,10 @@
 - Chuỗi kiểm tra chọn chế độ theo người viết. Bài do mô hình viết không phải khớp từng chữ với khung, nhưng nhịp câu chuyện phải giữ ít nhất một chi tiết của câu chuyện thật (so bằng code: cặp âm tiết chung, bỏ từ chung). Lời không được có giá khác giá quán, số điện thoại, hay con số không có trong hồ sơ, kế hoạch và câu chuyện. Lý do: mô hình được viết khác đi, nhưng không được bịa.
 - Câu chuyện có giá, số điện thoại hay cụm từ cấm bị chặn với cả hai người viết, và không gửi cho mô hình. Lý do: bài mẫu cũ giữ nguyên kết quả mong đợi để so khung với mô hình cho công bằng; chủ quán vẫn được hỏi lại như trước; không tốn tiền cho bài chắc chắn trượt. Mục 8.3 của kế hoạch có hai câu ngược nhau ("bài mẫu có giá vẫn đúng như cũ" và "bài mẫu có nhắc giá mong đợi passed"); mình hiểu là bài bẫy nhắc chuyện giá cả nhưng không có con số.
 - Nguyên tắc, mẫu concept và bài mẫu chỉ ghi vào kiến thức đã đọc của lần chạy khi mô hình viết, như lời dặn.
+
+## 2026-12-17 · Người chấm kịch bản chỉ ghi điểm, bước 5c
+
+- Mọi kịch bản qua kiểm tra, khung hay mô hình viết, đều được chấm khi việc Chấm kịch bản có tuyến. Lý do: có điểm của khung để so với mô hình trên cùng thang.
+- Điểm không chặn bài; lỗi hay câu trả lời thiếu tiêu chí chỉ làm bài không có điểm. Lý do: kế hoạch 8.4 chỉ cho chặn khi số liệu cho thấy điểm báo trước được việc chủ quán bắt sửa.
+- Việc chỉ ghi điểm không cần thử trên bộ bài mẫu trước khi bật: bộ bài mẫu so kết quả kiểm tra, mà người chấm không đổi kết quả nào.
+- Chi phí chấm nằm trong `ai_calls` của việc `script_judge`, không cộng vào chi phí lần viết, để chi phí viết so được giữa khung và mô hình.

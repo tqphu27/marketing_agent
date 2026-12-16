@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Inject, Injectable, Param, Post, Query, Req } from '@nestjs/common';
 import {
-  brainDesignSchema, brainLiveSchema, brainSampleSchema, brainTrendSchema, jobRunKindSchema, jobRunStateLabels, knowledgeRefSchema, pipelinePauseInputSchema,
+  scriptJudgeSchema, brainDesignSchema, brainLiveSchema, brainSampleSchema, brainTrendSchema, jobRunKindSchema, jobRunStateLabels, knowledgeRefSchema, pipelinePauseInputSchema,
   pipelinePauseSchema, pipelineStepLabels, type PipelinePauseInput, pipelineBlueprint, pipelineAlertRules, pipelineAlertSchema, pipelineStepSchema,
   type BrainLiveItem, type PipelineAlertRule, type PipelineAlertSeverity, type PipelineStep, type PipelineWait,
 } from '@campaign/shared';
@@ -115,12 +115,15 @@ export class PipelineMonitorService {
     const since = new Date(Date.now() - 30 * day);
     const brand = brandId ? await db.brand.findUnique({ where: { id: brandId }, select: { name: true } }) : null;
     if (brandId && !brand) throw notFound();
-    const [published, resolved, attempts, moves, events] = await Promise.all([
+    const week = new Date(Date.now() - 7 * day);
+    const [published, resolved, attempts, moves, events, judged] = await Promise.all([
       db.knowledgeItem.findMany({ where: { status: 'published' }, select: { id: true, title: true, level: true, version: true, key: true, kind: true }, orderBy: [{ key: 'asc' }] }),
       brandId ? this.knowledge.resolveFor(db, brandId, videoStream) : null,
       db.jobAttempt.groupBy({ by: ['kind', 'outcome', 'rule'], where: { finishedAt: { gte: since }, ...(brandId ? { brandId } : {}) }, _count: { _all: true } }),
       db.pipelineEvent.groupBy({ by: ['step', 'fromState', 'toState'], where: { event: 'state_changed', occurredAt: { gte: since }, ...(brandId ? { brandId } : {}) }, _count: { _all: true } }),
       db.pipelineEvent.groupBy({ by: ['step', 'event'], where: { event: { not: 'state_changed' }, occurredAt: { gte: since }, ...(brandId ? { brandId } : {}) }, _count: { _all: true } }),
+      // Judge scores are read over seven days (plan 8.4): the rubric and the writer change faster than the 30-day window.
+      db.jobAttempt.groupBy({ by: ['kind'], where: { judgeScore: { not: null }, finishedAt: { gte: week }, ...(brandId ? { brandId } : {}) }, _count: { judgeScore: true }, _avg: { judgeScore: true } }),
     ]);
     const inUse = resolved ? new Set(resolved.refs.map((ref) => ref.id)) : null;
     const items = published.filter((item) => !inUse || inUse.has(item.id));
@@ -138,6 +141,10 @@ export class PipelineMonitorService {
           })),
           runs: own.reduce((sum, row) => sum + row._count._all, 0),
           passed: own.filter((row) => row.outcome === 'passed').reduce((sum, row) => sum + row._count._all, 0),
+          judge: (() => {
+            const row = judged.find((item) => item.kind === blueprint.step);
+            return { scored: row?._count.judgeScore ?? 0, average: row?._avg.judgeScore == null ? null : Math.round(row._avg.judgeScore) };
+          })(),
           checks: own.filter((row) => row.outcome !== 'passed').map((row) => ({ rule: row.rule ?? 'error', outcome: row.outcome, count: row._count._all })),
           moves: moves.filter((row) => row.step === blueprint.step && row.toState).map((row) => ({ from: row.fromState ?? 'new', to: row.toState, count: row._count._all })),
           events: events.filter((row) => row.step === blueprint.step).map((row) => ({ event: row.event, count: row._count._all })),
@@ -170,6 +177,7 @@ export class PipelineMonitorService {
         id: row.id, jobRunId: row.jobRunId, attempt: row.attempt, finishedAt: row.finishedAt.toISOString(), outcome: row.outcome, rule: row.rule,
         detail: row.detail, topic: row.idea.topic, brandName: row.brand.name, input: shown, output,
         refs: z.array(knowledgeRefSchema).catch([]).parse(row.knowledgeRefs),
+        judge: scriptJudgeSchema.nullable().catch(null).parse(row.judge ?? null),
       },
     });
   }

@@ -46,6 +46,8 @@ export type ResolvedKnowledge = {
   prompts: ResolvedPrompts;
   /** Also read only by the model writer (plan 8.2, 5b). */
   writing: { principles: WritingItem[]; concepts: WritingItem[]; exemplars: WritingItem[] };
+  /** The criteria the judge marks (plan 8.4, 5c): those of `script_qc` checked by `judge`. */
+  scriptQc: { criteria: { id: string; text: string }[]; ref: KnowledgeRef } | null;
 };
 
 /** Examples are long; the writer reads at most this many (plan 8.2), the first by key. */
@@ -145,7 +147,11 @@ export class KnowledgeService {
         return payload ? [{ text: [payload.text, ...(payload.note ? [`Vì sao tốt: ${payload.note}`] : [])].join('\n'), ref: refOf(item) }] : [];
       }).slice(0, exemplarLimit),
     };
-    return { template, question, bannedPhrases, refs: used.map(refOf), prompts, writing };
+    const rubricItem = slot('rubric', knowledgeSlots.scriptQc);
+    const rubric = rubricItem ? knowledgePayloadSchemas.rubric.safeParse(rubricItem.payload).data : undefined;
+    const judged = rubric?.criteria.filter((criterion) => criterion.checkedBy === 'judge').map(({ id, text }) => ({ id, text })) ?? [];
+    const scriptQc = rubricItem && judged.length ? { criteria: judged, ref: refOf(rubricItem) } : null;
+    return { template, question, bannedPhrases, refs: used.map(refOf), prompts, writing, scriptQc };
   }
 
   async resolved(brandId: string) {

@@ -22,6 +22,18 @@ export const defaultPrompts: Partial<Record<AiTaskKey, { title: string; text: st
       '- Có thể viết khác khung tham khảo nhưng giữ ý của từng nhịp.',
     ].join('\n'),
   },
+  script_judge: {
+    title: 'Lời dặn chấm kịch bản',
+    text: [
+      'Bạn chấm một kịch bản video TikTok ngắn của một quán ăn ở Việt Nam theo từng tiêu chí được nêu, như một biên tập viên khó tính.',
+      '',
+      'Cách chấm:',
+      '- Mỗi tiêu chí cho 0 (không đạt), 1 (đạt một phần) hoặc 2 (đạt rõ ràng), kèm đúng một câu lý do chỉ vào chỗ cụ thể trong kịch bản.',
+      '- Chấm đủ mọi tiêu chí, dùng đúng mã tiêu chí. Không bỏ tiêu chí nào, không thêm tiêu chí.',
+      '- Chỉ chấm điều có trong kịch bản; đừng cho điểm vì điều kịch bản không nói.',
+      '- Kịch bản ngắn ba nhịp nên không cần đủ mọi phần; chấm theo việc khán giả có hiểu và muốn xem tiếp không.',
+    ].join('\n'),
+  },
 };
 
 /** Loads the default instructions as published system items, once: a key that already has any version is left alone. */

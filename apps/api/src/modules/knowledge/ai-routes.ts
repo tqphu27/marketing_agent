@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  aiTaskOf,
   aiEffortSchema, aiProviderSchema, aiRoutesSchema, aiTasks,
   type AiRouteInput, type AiRouteValue, type AiTaskKey,
 } from '@campaign/shared';
@@ -52,7 +53,7 @@ export class AiRouteService {
    * the scope's routes and within a week, that is not worse than what is in use. `force` saves anyway, with the reason.
    */
   private async gate(tx: Prisma.TransactionClient, input: AiRouteInput) {
-    if (!input.route?.enabled || input.force) return;
+    if (!input.route?.enabled || input.force || !aiTaskOf(input.task).trial) return;
     const { provider, model, effort } = input.route;
     const trials = await tx.evalRun.findMany({
       where: { routeTask: input.task, routeScopeKey: input.brandId ?? 'all', createdAt: { gte: new Date(Date.now() - trialMaxAgeMs) } },
@@ -122,7 +123,7 @@ export class AiRouteService {
       const where = { task_scopeKey: { task: input.task, scopeKey } };
       const before = await tx.aiRoute.findUnique({ where });
       const from = before ? describe({ ...before, provider: aiProviderSchema.parse(before.provider), effort: aiEffortSchema.parse(before.effort) }) : null;
-      const reason = `${input.task} · ${input.brandId ? 'một quán' : 'mọi quán'} · ${input.force ? 'lưu khi chưa thử hoặc thử kém hơn · ' : ''}${input.reason}`;
+      const reason = `${input.task} · ${input.brandId ? 'một quán' : 'mọi quán'} · ${input.force && aiTaskOf(input.task).trial ? 'lưu khi chưa thử hoặc thử kém hơn · ' : ''}${input.reason}`;
       if (input.route === null) {
         if (!before) return;
         await tx.aiRoute.delete({ where });

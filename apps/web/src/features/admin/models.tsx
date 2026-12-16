@@ -12,7 +12,7 @@ import { Cells, changedFrom, Side } from './knowledge';
 
 const providerLabels: Record<AiProvider, string> = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google Gemini' };
 const effortLabels: Record<AiEffort, string> = { low: 'Thấp', medium: 'Vừa', high: 'Cao' };
-const fallbackLabels = { template: 'Theo khung', fixed_reply: 'Câu trả lời cố định', skip: 'Bỏ qua' } as const;
+const fallbackLabels = { template: 'Theo khung', fixed_reply: 'Câu trả lời cố định', skip: 'Tắt' } as const;
 const usd = (micro: number) => (micro === 0 ? '$0' : micro < 10_000 ? `$${(micro / 1_000_000).toFixed(4)}` : `$${(micro / 1_000_000).toFixed(2)}`);
 const percent = (part: number, whole: number) => (whole ? `${Math.round((part / whole) * 100)}%` : '—');
 const routeText = (route: Pick<AiRouteValue, 'provider' | 'model' | 'effort' | 'enabled'>) =>
@@ -51,7 +51,7 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
   const same = trial && trial.route.provider === route.provider && trial.route.model === route.model && trial.route.effort === route.effort && trial.route.enabled === route.enabled;
   const fresh = Boolean(same && trial.fresh);
   const worse = Boolean(fresh && trial && trial.passed < trial.baselinePassed);
-  const needsTrial = route.enabled;
+  const needsTrial = route.enabled && task.trial;
   const ready = data.providers.find((row) => row.provider === route.provider)?.ready ?? false;
   const models = data.models.filter((row) => row.provider === route.provider).map((row) => row.model);
   const go = (force: boolean, value: AiRouteValue | null) => save.mutate({
@@ -122,6 +122,8 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
         <p className="text-sm text-muted">Chi phí lần thử {usd(trial.costMicroUsd)} · thử lúc {dateTime(trial.at)}{trial.byName ? ` bởi ${trial.byName}` : ''}</p>
       </> : <p className="text-sm text-muted">Chưa thử cài đặt này. Mỗi bài mẫu gọi mô hình một lần nên lần thử có tốn phí.</p>}
     </section>}
+
+    {route.enabled && !task.trial && <p className="text-sm text-muted">Việc này chỉ ghi điểm, không chặn bài nào, nên lưu không cần thử trên bộ bài mẫu. Điểm hiện ở bước Kịch bản trên tab Đội agent.</p>}
 
     {isAdmin && <Field label="Lý do đổi" hint="Ghi vào nhật ký.">{(props) => <input {...props} className="control" value={reason} maxLength={500}
       onChange={(event) => setReason(event.currentTarget.value)} />}</Field>}

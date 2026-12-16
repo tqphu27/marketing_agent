@@ -19,6 +19,7 @@ const { defaultEvalCases } = require('../dist/modules/knowledge/eval-defaults');
 const { MODEL_CLIENT, ModelWriteError, costMicroUsd } = require('../dist/modules/knowledge/model-client');
 const { ModelGateway } = require('../dist/modules/knowledge/model-gateway');
 const { scriptPrompt } = require('../dist/modules/knowledge/video-writer');
+const { ScriptJudgeService } = require('../dist/modules/knowledge/script-judge');
 const { allowedTransitions, blueprintRules, canTransition, knowledgePayloadExamples, pipelineBlueprint, pipelineEventKindSchema, pipelineStepSchema } = require('@campaign/shared');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
@@ -1052,8 +1053,12 @@ test('a route is tried on the sample posts before it is saved, and saving holds 
   jest.spyOn(fakeModel, 'readyFor').mockImplementation((provider) => provider !== 'google');
   expect((await post(ops, '/trial', { ...scope, route: { ...sonnet, provider: 'google', model: 'gemini-3.8-flash' } }).expect(409)).body.error.code).toBe('NO_KEY');
 
-  // The trial runs every sample as this brand would, now (template) and on the route; the model's lines leave the
-  // template's wording, so until the checks learn that (plan 5b) the route comes out worse.
+  // The trial runs every sample as this brand would, now (template) and on the route; these model lines keep no detail
+  // of any story (plan 5b), so the route comes out worse.
+  if (!await database.evalCase.count({ where: { archivedAt: null } })) {
+    const actor = await database.user.findFirstOrThrow({ where: { role: 'admin' } });
+    for (const input of defaultEvalCases) await app.get(TrialService).createCase(input, actor.id);
+  }
   const total = await database.evalCase.count({ where: { archivedAt: null } });
   const trial = (await post(ops, '/trial', { ...scope, route: sonnet }).expect(created)).body;
   expect(trial).toMatchObject({ ...scope, route: sonnet, total, fresh: true, byName: 'Vận hành' });
@@ -1177,4 +1182,79 @@ test('the model reads the team\'s script principles, concept patterns and at mos
   for (const text of ['Một ý chính cho mỗi video.', 'lấy một việc lặp lại mỗi ngày', 'Bài mẫu một.']) expect(built.system).toContain(text);
   // A snapshot from before 5b has no writing knowledge; the prompt leaves those blocks out.
   expect(scriptPrompt({ ...context, knowledge: { ...context.knowledge, writing: undefined } }).reads).not.toContain('knowledge:principles');
+});
+
+test('a judge marks each passed script against script_qc and records it, stopping nothing', async () => {
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const routes = '/api/v1/admin/ai-routes';
+  const post = (agent, suffix, body) => agent.post(`${routes}${suffix}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', enabled: true };
+  const scope = { task: 'script_judge', brandId: sample.brand.id };
+  // The judge records only, so it is not tried on the sample posts and saves without forcing.
+  expect((await post(ops, '/trial', { ...scope, route: sonnet }).expect(409)).body.error.code).toBe('NO_TRIAL');
+  await post(admin, '', { ...scope, route: sonnet, reason: 'Bật chấm cho quán này' }).expect(created);
+  const audit = await database.auditEvent.findFirstOrThrow({ where: { entity: 'ai_route', reason: { contains: 'Bật chấm cho quán này' } } });
+  expect(audit.reason).not.toContain('lưu khi chưa thử');
+
+  const criteria = [
+    { id: 'hook-reason', text: 'Hook tạo được lý do xem tiếp.', checkedBy: 'judge' },
+    { id: 'one-key', text: 'Xác định đúng một key chính.', checkedBy: 'judge' },
+    { id: 'duration', text: 'Đúng thời lượng yêu cầu.', checkedBy: 'code' },
+  ];
+  // Whatever script_qc the database holds steps aside for this test's own version.
+  const holding = await database.knowledgeItem.findMany({ where: { scope: 'system', key: 'cos.06.script-qc', status: 'published' } });
+  await database.knowledgeItem.updateMany({ where: { id: { in: holding.map((row) => row.id) } }, data: { status: 'archived' } });
+  const version = ((await database.knowledgeItem.aggregate({ where: { scope: 'system', key: 'cos.06.script-qc' }, _max: { version: true } }))._max.version ?? 0) + 1;
+  const rubric = await database.knowledgeItem.create({ data: {
+    scope: 'system', level: 'system', kind: 'rubric', key: 'cos.06.script-qc', version, title: 'Checklist kịch bản', payload: { criteria },
+    mergePolicy: 'override', status: 'published', publishedAt: new Date(), changeNote: 'Cho test.',
+  } });
+  const calls = [];
+  const usage = { model: 'claude-sonnet-5-5', inputTokens: 300, outputTokens: 80, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 1400, latencyMs: 20 };
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    if (request.brandId === sample.brand.id) calls.push(request);
+    return { data: { marks: [{ id: 'one-key', score: 1, reason: 'Thông điệp rõ nhưng hơi dài.' }, { id: 'hook-reason', score: 2, reason: 'Câu hỏi mở đầu gợi tò mò.' }] }, usage };
+  });
+  try {
+    await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+    await cardFor(sample, 'asset_review');
+    // The script was written from the template; only the judge called a model, once, on criteria it checks.
+    expect(calls.map((call) => call.task)).toEqual(['script_judge']);
+    expect(calls[0]).toMatchObject({ model: 'claude-sonnet-5-5', effort: 'low', contextReads: ['rules', 'knowledge:script_qc', 'brand_story', 'post', 'script'], promptVersion: expect.stringMatching(/^prompt\.script_judge@/) });
+    expect(calls[0].system).toContain('hook-reason: Hook tạo được lý do xem tiếp.');
+    expect(calls[0].system).not.toContain('duration');
+    expect(calls[0].system).not.toContain(story);
+    expect(calls[0].prompt).toContain('Mở đầu (3 giây):');
+    const run = await runOf(sample, 'script_write');
+    const attempt = await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: run.id, outcome: 'passed' } });
+    expect(attempt).toMatchObject({ writer: 'template', costMicroUsd: 0, judgeScore: 75 });
+    expect(attempt.judge).toEqual({
+      score: 75, model: 'claude-sonnet-5-5', rubric: `cos.06.script-qc@v${version}`,
+      marks: [{ id: 'hook-reason', score: 2, reason: 'Câu hỏi mở đầu gợi tò mò.' }, { id: 'one-key', score: 1, reason: 'Thông điệp rõ nhưng hơi dài.' }],
+    });
+    expect(await charges(sample)).toHaveLength(1);
+
+    const design = (await ops.get(`/api/v1/admin/brain/design?brand=${sample.brand.id}`).expect(200)).body;
+    expect(design.steps.find((row) => row.step === 'script_write').judge).toEqual({ scored: 1, average: 75 });
+    expect(design.steps.find((row) => row.step === 'caption_write').judge).toEqual({ scored: 0, average: null });
+    const seen = (await ops.get(`/api/v1/admin/brain/sample?brand=${sample.brand.id}&step=script_write&offset=0`).expect(200)).body;
+    expect(seen.attempt.judge).toMatchObject({ score: 75, rubric: `cos.06.script-qc@v${version}` });
+
+    // An answer that leaves out a criterion is not a score; the script is unaffected.
+    const judge = app.get(ScriptJudgeService);
+    const context = { ...(await database.generationArtifact.findUniqueOrThrow({ where: { jobRunId: run.id } })).contextSnapshot };
+    context.knowledge = { ...context.knowledge, scriptQc: { criteria: criteria.slice(0, 2).map(({ id, text }) => ({ id, text })), ref: { id: rubric.id, key: rubric.key, version, level: 'system', title: rubric.title } } };
+    fakeModel.complete.mockImplementation(async () => ({ data: { marks: [{ id: 'one-key', score: 2, reason: 'Rõ.' }] }, usage }));
+    expect(await judge.score(context, attempt.output, sample.brand.id)).toBeNull();
+    // Without a rubric, nothing is called.
+    const before = calls.length;
+    expect(await judge.score({ ...context, knowledge: { ...context.knowledge, scriptQc: null } }, attempt.output, sample.brand.id)).toBeNull();
+    expect(calls).toHaveLength(before);
+  } finally {
+    await database.knowledgeItem.update({ where: { id: rubric.id }, data: { status: 'archived' } });
+    await database.knowledgeItem.updateMany({ where: { id: { in: holding.map((row) => row.id) } }, data: { status: 'published' } });
+    await post(admin, '', { ...scope, route: null, reason: 'Tắt chấm sau test' }).expect(created);
+  }
 });

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { scriptJudgeSchema } from './ai-tasks';
 import { jobRunKindSchema, jobRunStateSchema, knowledgeRefSchema, type JobRunState } from './job-runs';
 
 /**
@@ -159,6 +160,8 @@ export const brainSampleSchema = z.object({
   attempt: z.object({
     id: z.uuid(), jobRunId: z.uuid(), attempt: z.int(), finishedAt: iso, outcome: jobAttemptOutcomeSchema, rule: z.string().nullable(),
     detail: z.string().nullable(), topic: z.string(), brandName: z.string(), input: z.unknown(), output: z.unknown(), refs: z.array(knowledgeRefSchema),
+    /** The judge's marks of a passed script (plan 8.4, 5c); null when it was not judged. */
+    judge: scriptJudgeSchema.nullable(),
   }).nullable(),
 });
 export type BrainSample = z.infer<typeof brainSampleSchema>;

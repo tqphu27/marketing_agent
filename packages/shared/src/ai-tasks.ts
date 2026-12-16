@@ -32,6 +32,11 @@ export type AiTask = {
   fallback: AiFallback;
   /** True once the code calls a model for this task; only those can be routed. */
   wired: boolean;
+  /**
+   * Turning a model on is tried on the sample posts first (plan 9.4, 9d). A task whose answer stops nothing, like the
+   * judge that only records a score (5c), has nothing a trial could show and saves without one.
+   */
+  trial: boolean;
   /** Suggested route when an admin turns the task on (plan section 9.4). Not applied by itself: no row means fallback. */
   suggested: { provider: AiProvider; model: string; effort: AiEffort };
 };
@@ -41,24 +46,24 @@ const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'med
 const cheap = { provider: 'anthropic', model: 'claude-haiku-5-5', effort: 'low' } as const;
 
 export const aiTasks: readonly AiTask[] = [
-  { key: 'plan_draft', label: 'Lên kế hoạch bài', reads: ['rules', 'brand_profile', 'brand_facts'], fallback: 'template', wired: false, suggested: sonnet },
+  { key: 'plan_draft', label: 'Lên kế hoạch bài', reads: ['rules', 'brand_profile', 'brand_facts'], fallback: 'template', wired: false, trial: true, suggested: sonnet },
   {
     key: 'script_write', label: 'Viết kịch bản',
     reads: ['rules', 'knowledge:script', 'knowledge:principles', 'knowledge:concepts', 'knowledge:exemplars', 'brand_profile', 'brand_story', 'brand_voice', 'brand_lessons', 'brand_facts', 'post'],
-    fallback: 'template', wired: true, suggested: opus,
+    fallback: 'template', wired: true, trial: true, suggested: opus,
   },
-  { key: 'caption_write', label: 'Viết caption', reads: ['rules', 'knowledge:caption', 'brand_profile', 'brand_voice'], fallback: 'template', wired: false, suggested: sonnet },
-  { key: 'edit_spec_write', label: 'Viết hướng dẫn dựng', reads: ['rules', 'knowledge:edit_spec'], fallback: 'template', wired: false, suggested: sonnet },
-  { key: 'script_judge', label: 'Chấm kịch bản', reads: ['rules', 'knowledge:script_qc'], fallback: 'skip', wired: false, suggested: sonnet },
-  { key: 'chat_reply', label: 'Trả lời chủ quán', reads: ['rules', 'brand_profile', 'brand_facts', 'chat_summary', 'subject'], fallback: 'fixed_reply', wired: false, suggested: sonnet },
-  { key: 'chat_compact', label: 'Tóm tắt hội thoại', reads: ['chat_summary'], fallback: 'skip', wired: false, suggested: cheap },
-  { key: 'fact_extract', label: 'Rút ghi nhớ', reads: ['brand_facts'], fallback: 'skip', wired: false, suggested: cheap },
-  { key: 'campaign_recap', label: 'Tổng kết chiến dịch', reads: ['brand_profile', 'brand_lessons'], fallback: 'skip', wired: false, suggested: sonnet },
+  { key: 'caption_write', label: 'Viết caption', reads: ['rules', 'knowledge:caption', 'brand_profile', 'brand_voice'], fallback: 'template', wired: false, trial: true, suggested: sonnet },
+  { key: 'edit_spec_write', label: 'Viết hướng dẫn dựng', reads: ['rules', 'knowledge:edit_spec'], fallback: 'template', wired: false, trial: true, suggested: sonnet },
+  { key: 'script_judge', label: 'Chấm kịch bản', reads: ['rules', 'knowledge:script_qc', 'brand_story', 'post', 'script'], fallback: 'skip', wired: true, trial: false, suggested: sonnet },
+  { key: 'chat_reply', label: 'Trả lời chủ quán', reads: ['rules', 'brand_profile', 'brand_facts', 'chat_summary', 'subject'], fallback: 'fixed_reply', wired: false, trial: true, suggested: sonnet },
+  { key: 'chat_compact', label: 'Tóm tắt hội thoại', reads: ['chat_summary'], fallback: 'skip', wired: false, trial: true, suggested: cheap },
+  { key: 'fact_extract', label: 'Rút ghi nhớ', reads: ['brand_facts'], fallback: 'skip', wired: false, trial: true, suggested: cheap },
+  { key: 'campaign_recap', label: 'Tổng kết chiến dịch', reads: ['brand_profile', 'brand_lessons'], fallback: 'skip', wired: false, trial: true, suggested: sonnet },
 ];
 
 export const aiTaskOf = (key: AiTaskKey) => aiTasks.find((task) => task.key === key)!;
 /** The tasks a route can be saved for. Grows as tasks are wired. */
-export const routableAiTaskSchema = z.enum(['script_write']);
+export const routableAiTaskSchema = z.enum(['script_write', 'script_judge']);
 export type RoutableAiTask = z.infer<typeof routableAiTaskSchema>;
 
 /** Model ids as providers write them: `claude-opus-5-5`, `gpt-5.2`, `gemini-3.8-flash`. */
@@ -124,7 +129,7 @@ export const aiRoutesSchema = z.object({
   /** `ready` is false when the server has no key for the provider: tasks routed to it use their fallback. */
   providers: z.array(z.object({ provider: aiProviderSchema, ready: z.boolean() })),
   tasks: z.array(z.object({
-    key: aiTaskKeySchema, label: z.string(), reads: z.array(z.string()), fallback: aiFallbackSchema, wired: z.boolean(),
+    key: aiTaskKeySchema, label: z.string(), reads: z.array(z.string()), fallback: aiFallbackSchema, wired: z.boolean(), trial: z.boolean(),
     suggested: z.object({ provider: aiProviderSchema, model: z.string(), effort: aiEffortSchema }),
   })),
   data: z.array(aiRouteSchema),
@@ -133,3 +138,15 @@ export const aiRoutesSchema = z.object({
   models: z.array(z.object({ provider: aiProviderSchema, model: z.string() })),
 });
 export type AiRoutes = z.infer<typeof aiRoutesSchema>;
+
+/** The judge's marks for one script (plan 8.4): 0–2 for each rubric criterion it checks, with one sentence of reason. */
+export const judgeMarkSchema = z.object({ id: z.string().min(1).max(80), score: z.int().min(0).max(2), reason: z.string().trim().min(1).max(400) });
+export const scriptJudgeSchema = z.object({
+  /** 0–100: the marks' sum over twice the number of criteria. */
+  score: z.int().min(0).max(100),
+  marks: z.array(judgeMarkSchema),
+  model: z.string(),
+  /** The rubric version the judge read, as `key@vN`. */
+  rubric: z.string(),
+});
+export type ScriptJudge = z.infer<typeof scriptJudgeSchema>;

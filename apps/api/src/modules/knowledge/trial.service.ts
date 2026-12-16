@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
-  aiRouteTrialSchema, aiRouteValueSchema, evalCaseInputSchema, evalCaseListSchema, evalCaseSchema, evalExpectedSchema, evalResultSchema,
+  aiTaskOf, aiRouteTrialSchema, aiRouteValueSchema, evalCaseInputSchema, evalCaseListSchema, evalCaseSchema, evalExpectedSchema, evalResultSchema,
   videoFactsSchema, videoPlanSchema,
   type AiRouteTrialInput, type EvalCaseInput, type EvalExpected, type EvalResult, type KnowledgeSectionPublish, type VideoScript,
 } from '@campaign/shared';
@@ -195,6 +195,7 @@ export class TrialService {
    * call a model, so the trial records what it cost.
    */
   async runRoute(input: AiRouteTrialInput, actorId: string) {
+    if (!aiTaskOf(input.task).trial) throw new ApiError(409, 'NO_TRIAL', 'Việc này chỉ ghi điểm, không chặn bài, nên không cần thử trên bộ bài mẫu.');
     if (input.route.enabled && !this.writer.ready(input.route.provider)) {
       throw new ApiError(409, 'NO_KEY', `Máy chủ chưa có khoá cho ${input.route.provider}, chưa thử được.`);
     }

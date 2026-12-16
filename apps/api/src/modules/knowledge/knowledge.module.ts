@@ -17,6 +17,7 @@ import { MODEL_CLIENT } from './model-client';
 import { ModelGateway } from './model-gateway';
 import { AiRouteService } from './ai-routes';
 import { PromptDefaults } from './prompt-defaults';
+import { ScriptJudgeService } from './script-judge';
 import { VideoWriter } from './video-writer';
 
 const uuid = new ZodBody(z.uuid());
@@ -230,7 +231,7 @@ export class KnowledgeController {
 @Module({
   imports: [AuditModule, SettingsModule],
   controllers: [KnowledgeController],
-  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, AiRouteService, PromptDefaults, { provide: MODEL_CLIENT, useClass: ModelGateway }],
-  exports: [KnowledgeService, TrialService, VideoWriter, AiRouteService],
+  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, AiRouteService, PromptDefaults, ScriptJudgeService, { provide: MODEL_CLIENT, useClass: ModelGateway }],
+  exports: [KnowledgeService, TrialService, VideoWriter, AiRouteService, ScriptJudgeService],
 })
 export class KnowledgeModule {}

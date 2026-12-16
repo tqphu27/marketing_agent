@@ -24,6 +24,8 @@ export type VideoKnowledge = {
    * examples. The template filler ignores them. Missing in snapshots taken before 5b.
    */
   writing?: { principles: WritingItem[]; concepts: WritingItem[]; exemplars: WritingItem[] };
+  /** What the judge marks a passed script against (plan 8.4, 5c). Missing in snapshots taken before 5c. */
+  scriptQc?: { criteria: { id: string; text: string }[]; ref: KnowledgeRef } | null;
 };
 export type WritingItem = { text: string; ref: KnowledgeRef };
 
