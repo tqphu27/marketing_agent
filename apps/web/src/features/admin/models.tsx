@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  aiRouteTrialLatestSchema, aiRoutesSchema,
+  aiRouteTrialLatestSchema, aiRoutesSchema, judgeEvidence,
   type AiEffort, type AiProvider, type AiRoute, type AiRoutes, type AiRouteTrial, type AiRouteValue, type AiTaskStats,
 } from '@campaign/shared';
 import { useEffect, useState } from 'react';
@@ -42,8 +42,9 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
   const [reason, setReason] = useState('');
   const [forcing, setForcing] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
+  const [blockBelow, setBlockBelow] = useState<number | null>(saved?.blockBelow ?? null);
   // Another scope starts from what that scope has, or the suggestion.
-  useEffect(() => { setRoute(start()); setForcing(false); setPicked(null); }, [brandId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setRoute(start()); setBlockBelow(saved?.blockBelow ?? null); setForcing(false); setPicked(null); }, [brandId]); // eslint-disable-line react-hooks/exhaustive-deps
   const latest = useApi(`/admin/ai-routes/trial?task=${task.key}${brandId ? `&brandId=${brandId}` : ''}`, aiRouteTrialLatestSchema);
   const tryIt = useApiAction<AiRouteTrial>();
   const save = useApiAction();
@@ -54,14 +55,20 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
   const needsTrial = route.enabled && task.trial;
   const ready = data.providers.find((row) => row.provider === route.provider)?.ready ?? false;
   const models = data.models.filter((row) => row.provider === route.provider).map((row) => row.model);
+  // Only the judge takes a threshold (plan 5e); raising it needs the shops' numbers to back it, or a reason.
+  const judging = task.key === 'script_judge' && route.enabled;
+  const threshold = judging ? blockBelow : null;
+  const evidence = judgeEvidence(data.quality);
+  const raising = threshold !== null && threshold > (saved?.blockBelow ?? 0);
+  const unbacked = raising && !evidence.ok;
   const go = (force: boolean, value: AiRouteValue | null) => save.mutate({
-    path: '/admin/ai-routes', body: { task: task.key, brandId, route: value, reason: reason.trim(), force },
+    path: '/admin/ai-routes', body: { task: task.key, brandId, route: value, reason: reason.trim(), force, blockBelow: value ? threshold : null },
   }, { onSuccess: () => { setForcing(false); setReason(''); } });
   const before = new Map(trial?.baseline.map((row) => [row.caseId, row]) ?? []);
   const changed = new Set(trial?.results.filter((row) => changedFrom(before.get(row.caseId), row)).map((row) => row.caseId) ?? []);
   const shown = trial?.results.filter((row) => (picked ? row.caseId === picked : changed.has(row.caseId))) ?? [];
   const reasonOk = reason.trim().length >= 5;
-  const clean = !needsTrial || (fresh && !worse);
+  const clean = (!needsTrial || (fresh && !worse)) && !unbacked;
   return <div className="grid gap-5">
     <section className="grid gap-2">
       <h3 className="text-sm font-semibold">Đang dùng</h3>
@@ -123,7 +130,16 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
       </> : <p className="text-sm text-muted">Chưa thử cài đặt này. Mỗi bài mẫu gọi mô hình một lần nên lần thử có tốn phí.</p>}
     </section>}
 
-    {route.enabled && !task.trial && <p className="text-sm text-muted">Việc này chỉ ghi điểm, không chặn bài nào, nên lưu không cần thử trên bộ bài mẫu. Điểm hiện ở bước Kịch bản trên tab Đội agent.</p>}
+    {route.enabled && !task.trial && <p className="text-sm text-muted">Việc này không viết bài nên lưu không cần thử trên bộ bài mẫu. Điểm hiện ở bước Kịch bản trên tab Đội agent.</p>}
+
+    {judging && <section className="grid gap-2">
+      <h3 className="text-sm font-semibold">Chặn bài điểm thấp</h3>
+      <Field label="Ngưỡng chặn" hint="Kịch bản do mô hình viết có điểm dưới ngưỡng sẽ chờ nhân viên kiểm tra, chưa gửi chủ quán. Để trống: chỉ ghi điểm.">
+        {(props) => <input {...props} className="control mono judge-floor" type="number" min={1} max={100} inputMode="numeric" value={blockBelow ?? ''}
+          onChange={(event) => { const value = event.currentTarget.valueAsNumber; setBlockBelow(Number.isInteger(value) ? Math.min(100, Math.max(1, value)) : null); }} />}
+      </Field>
+      <p className="text-sm"><span className="brain-signal" data-tone={evidence.ok ? 'ok' : 'warning'}><span className="status-dot" aria-hidden />{evidence.ok ? 'Số liệu ủng hộ' : 'Chưa đủ số liệu'}</span> <span className="text-muted">· {evidence.reason}</span></p>
+    </section>}
 
     {isAdmin && <Field label="Lý do đổi" hint="Ghi vào nhật ký.">{(props) => <input {...props} className="control" value={reason} maxLength={500}
       onChange={(event) => setReason(event.currentTarget.value)} />}</Field>}
@@ -133,7 +149,7 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
         {same ? 'Thử lại' : 'Thử trên bộ bài mẫu'}</Button>}
       <span className="flex-1" />
       {isAdmin && clean && <Button variant="primary" pending={save.isPending} disabled={!reasonOk} onClick={() => go(false, route)}>Lưu</Button>}
-      {isAdmin && !clean && !forcing && <Button variant="ghost" onClick={() => setForcing(true)}>{worse ? 'Vẫn lưu dù kém hơn…' : 'Lưu mà không thử…'}</Button>}
+      {isAdmin && !clean && !forcing && <Button variant="ghost" onClick={() => setForcing(true)}>{unbacked ? 'Đặt ngưỡng dù chưa đủ số liệu…' : worse ? 'Vẫn lưu dù kém hơn…' : 'Lưu mà không thử…'}</Button>}
       {isAdmin && !clean && forcing && <Button variant="ghost" pending={save.isPending} disabled={!reasonOk} onClick={() => go(true, route)}>Vẫn lưu với lý do trên</Button>}
     </div>
     {isAdmin && brandId && saved && <p className="text-sm">

@@ -83,7 +83,7 @@ export class VideoGenerator {
 type Result =
   | { status: 'passed'; output: VideoPlan | VideoScript | VideoCaption | VideoEditSpec }
   | { status: 'needs_input'; rule: 'story'; detail: string }
-  | { status: 'failed'; rule: 'schema' | 'hard_rule' | 'fact_match' | 'knowledge' | 'story'; detail: string };
+  | { status: 'failed'; rule: 'schema' | 'hard_rule' | 'fact_match' | 'knowledge' | 'story' | 'judge'; detail: string };
 
 const invalid = (rule: Extract<Result, { status: 'failed' }>['rule'], detail: string): Result => ({ status: 'failed', rule, detail });
 const pass = (output: Extract<Result, { status: 'passed' }>['output']): Result => ({ status: 'passed', output });

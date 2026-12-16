@@ -1257,6 +1257,8 @@ model AiRoute {
   model       String
   effort      String
   enabled     Boolean  @default(true)
+  /// Only for `script_judge` (plan 8.4, 5e): a passed script scored below this is written again once, then held for review. Null: record only.
+  blockBelow  Int?     @map("block_below")
   updatedById String   @map("updated_by_id") @db.Uuid
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 

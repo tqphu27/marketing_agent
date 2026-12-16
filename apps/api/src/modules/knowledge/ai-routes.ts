@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
-  aiTaskOf,
+  aiTaskOf, judgeEvidence, scriptQualitySchema,
   aiEffortSchema, aiProviderSchema, aiRoutesSchema, aiTasks,
   type AiRouteInput, type AiRouteValue, type AiTaskKey,
 } from '@campaign/shared';
@@ -17,6 +17,37 @@ const trialMaxAgeMs = 7 * 24 * 60 * 60_000;
 const describe = (route: AiRouteValue | null) => route
   ? route.enabled ? `${route.provider}/${route.model}/${route.effort}` : 'fallback'
   : 'inherit';
+
+type Db = Prisma.TransactionClient | Database;
+
+/**
+ * Whether owners take what the team delivers (plan 5e), over 30 days: delivered posts by who wrote the passed script,
+ * how many were approved with no revision, and the mean judge score of those approved at once and of those sent back.
+ */
+export async function scriptQuality(db: Db, brandId: string | null = null) {
+  const rows = await db.$queryRaw<{ writer: string; judge_score: number | null; revision_count: number }[]>`
+    WITH scripts AS (
+      SELECT DISTINCT ON (r.brand_id, r.idea_id) r.brand_id, r.idea_id, a.writer, a.judge_score FROM job_runs r
+      JOIN job_attempts a ON a.job_run_id = r.id AND a.outcome = 'passed'
+      WHERE r.kind = 'script_write' AND r.state = 'committed' AND (${brandId}::uuid IS NULL OR r.brand_id = ${brandId}::uuid)
+      ORDER BY r.brand_id, r.idea_id, a.finished_at DESC
+    )
+    SELECT s.writer, s.judge_score, c.revision_count FROM contents c
+    JOIN plan_items p ON p.id = c.plan_item_id
+    JOIN scripts s ON s.idea_id = p.idea_id AND s.brand_id = c.brand_id
+    WHERE c.status IN ('approved', 'posted') AND c.created_at > now() - interval '30 days'`;
+  const mean = (list: number[]) => (list.length ? Math.round(list.reduce((sum, value) => sum + value, 0) / list.length) : null);
+  const scored = rows.filter((row) => row.judge_score !== null);
+  const clean = scored.filter((row) => row.revision_count === 0).map((row) => row.judge_score!);
+  const revised = scored.filter((row) => row.revision_count > 0).map((row) => row.judge_score!);
+  return scriptQualitySchema.parse({
+    byWriter: (['template', 'model'] as const).map((writer) => {
+      const own = rows.filter((row) => row.writer === writer);
+      return { writer, delivered: own.length, clean: own.filter((row) => row.revision_count === 0).length };
+    }),
+    judged: { clean: { count: clean.length, average: mean(clean) }, revised: { count: revised.length, average: mean(revised) } },
+  });
+}
 
 /** Which provider and model run each task (plan section 9.4). Changing a route needs no deploy. */
 @Injectable()
@@ -38,6 +69,13 @@ export class AiRouteService {
     return {
       provider: aiProviderSchema.parse(row.provider), model: row.model, effort: aiEffortSchema.parse(row.effort), enabled: true,
     };
+  }
+
+  /** The score below which the judge holds a model-written script for review, or null: it only records (plan 5e). */
+  async blockBelow(brandId: string | null): Promise<number | null> {
+    const rows = await this.database.aiRoute.findMany({ where: { task: 'script_judge', scopeKey: { in: brandId ? ['all', brandId] : ['all'] } } });
+    const row = rows.find((item) => item.scopeKey === brandId) ?? rows.find((item) => item.scopeKey === 'all');
+    return row?.enabled ? row.blockBelow : null;
   }
 
   /** The last change to the routes a scope runs on: its own row and, for a brand, the row for all brands. */
@@ -70,6 +108,16 @@ export class AiRouteService {
     if (trial.passed < trial.baselinePassed) {
       throw new ApiError(409, 'WORSE_THAN_LIVE', `${model} đạt ${trial.passed}/${trial.total} bài mẫu, cách đang dùng đạt ${trial.baselinePassed}/${trial.total}. Ghi lý do nếu vẫn lưu.`);
     }
+  }
+
+  /**
+   * Letting the judge hold scripts (plan 8.4, 5e) needs evidence from every shop that low scores go with owners'
+   * revisions. Lowering or removing the threshold needs none; `force` saves anyway, with the reason.
+   */
+  private async evidenceGate(tx: Prisma.TransactionClient, input: AiRouteInput, before: number | null) {
+    if (input.blockBelow === null || input.force || (before !== null && input.blockBelow <= before)) return;
+    const evidence = judgeEvidence(await scriptQuality(tx));
+    if (!evidence.ok) throw new ApiError(409, 'NEEDS_EVIDENCE', `${evidence.reason} Ghi lý do nếu vẫn đặt ngưỡng.`);
   }
 
   /** Seven days per task: model calls and their cost, and how many model-written attempts passed the checks. */
@@ -108,10 +156,12 @@ export class AiRouteService {
         task: row.task, brandId: row.brandId, brandName: brands.find((brand) => brand.id === row.brandId)?.name ?? null,
         provider: row.provider, model: row.model, effort: row.effort, enabled: row.enabled,
         priced: prices.some((price) => price.provider === row.provider && price.model === row.model),
+        blockBelow: row.blockBelow,
         updatedAt: row.updatedAt.toISOString(), updatedByName: users.find((user) => user.id === row.updatedById)?.name ?? null,
       })),
       stats: await this.stats(),
       models: prices,
+      quality: await scriptQuality(this.database),
     });
   }
 
@@ -122,8 +172,12 @@ export class AiRouteService {
       const scopeKey = input.brandId ?? 'all';
       const where = { task_scopeKey: { task: input.task, scopeKey } };
       const before = await tx.aiRoute.findUnique({ where });
+      await this.evidenceGate(tx, input, before?.blockBelow ?? null);
       const from = before ? describe({ ...before, provider: aiProviderSchema.parse(before.provider), effort: aiEffortSchema.parse(before.effort) }) : null;
-      const reason = `${input.task} · ${input.brandId ? 'một quán' : 'mọi quán'} · ${input.force && aiTaskOf(input.task).trial ? 'lưu khi chưa thử hoặc thử kém hơn · ' : ''}${input.reason}`;
+      const forced = !input.force ? '' : aiTaskOf(input.task).trial ? 'lưu khi chưa thử hoặc thử kém hơn · '
+        : input.blockBelow !== null && input.blockBelow > (before?.blockBelow ?? 0) ? 'đặt ngưỡng chặn khi chưa đủ số liệu · ' : '';
+      const threshold = input.blockBelow === (before?.blockBelow ?? null) ? '' : `ngưỡng chặn ${before?.blockBelow ?? 'không'} → ${input.blockBelow ?? 'không'} · `;
+      const reason = `${input.task} · ${input.brandId ? 'một quán' : 'mọi quán'} · ${forced}${threshold}${input.reason}`;
       if (input.route === null) {
         if (!before) return;
         await tx.aiRoute.delete({ where });
@@ -131,8 +185,8 @@ export class AiRouteService {
         return;
       }
       const row = await tx.aiRoute.upsert({
-        where, update: { ...input.route, updatedById: actorId },
-        create: { task: input.task, scopeKey, brandId: input.brandId, ...input.route, updatedById: actorId },
+        where, update: { ...input.route, blockBelow: input.blockBelow, updatedById: actorId },
+        create: { task: input.task, scopeKey, brandId: input.brandId, ...input.route, blockBelow: input.blockBelow, updatedById: actorId },
       });
       await this.audit.record(tx, { entity: 'ai_route', entityId: row.id, from, to: describe(input.route), actorId, reason });
     });

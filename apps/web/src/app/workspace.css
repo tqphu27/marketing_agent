@@ -1281,3 +1281,7 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .judge-marks { display: grid; gap: 0.25rem; margin-top: 0.5rem; }
 .judge-marks li { display: grid; grid-template-columns: 2.5rem 9rem 1fr; gap: 0.5rem; align-items: baseline; border-top: 1px solid var(--border); padding-top: 0.25rem; }
 @media (max-width: 640px) { .judge-marks li { grid-template-columns: 2.5rem 1fr; } .judge-marks li > :last-child { grid-column: 1 / -1; } }
+
+/* ===== Bộ não · ngưỡng chặn của người chấm và tỉ lệ duyệt ngay (kế hoạch 5e) ===== */
+.judge-floor { max-width: 8rem; }
+.quality-rows { display: grid; gap: 0.125rem; }

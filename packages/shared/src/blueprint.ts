@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { jobRunStateSchema, type JobRunState } from './job-runs';
+import { scriptQualitySchema } from './ai-tasks';
 import { knowledgeLevelSchema } from './knowledge';
 import { pipelineStepSchema, type PipelineStep, type PipelineWait } from './pipeline';
 
@@ -23,6 +24,11 @@ export type BlueprintStep = {
 const structure = (what: string): BlueprintCheck => ({ rule: 'schema', label: 'Cấu trúc', what, built: true });
 const knowledgeReady: BlueprintCheck = { rule: 'knowledge', label: 'Kiến thức', what: 'Quán phải có khung kịch bản video đang dùng; thiếu thì dừng chờ nhân viên.', built: true };
 const banned: BlueprintCheck = { rule: 'hard_rule', label: 'Cụm từ bị cấm', what: 'Không chứa cụm từ trong các luật đang dùng (ví dụ "ngon nhất", "rẻ nhất").', built: true };
+const judge: BlueprintCheck = {
+  rule: 'judge', label: 'Điểm chấm',
+  what: 'Một mô hình thứ hai chấm kịch bản theo tiêu chí script_qc. Mặc định chỉ ghi điểm. Khi có ngưỡng chặn (chỉ đặt được khi số liệu cho thấy điểm thấp đi cùng việc chủ quán bắt sửa), kịch bản do mô hình viết dưới ngưỡng dừng ở "Chờ kiểm tra", chưa trừ credit.',
+  built: true,
+};
 const tone: BlueprintCheck = { rule: 'tone', label: 'Giọng văn', what: 'Một mô hình thứ hai chấm giọng văn và độ tự nhiên theo tiêu chí trong kho.', built: false };
 const rules: BlueprintRead = { label: 'Luật quảng cáo (cụm từ bị cấm)', source: 'knowledge', knowledgeKind: 'rule' };
 const template: BlueprintRead = { label: 'Khung kịch bản video', source: 'knowledge', knowledgeKey: 'story_video.script' };
@@ -82,7 +88,7 @@ const designed: BlueprintStep[] = [
       structure('Đủ 3 cảnh, thời lượng và tham chiếu chất liệu.'),
       { rule: 'hard_rule', label: 'Luật cứng', what: 'Đúng khung (hook, tổng thời lượng); đúng thông điệp, người kể và câu chuyện đã xác nhận. Bài theo khung khớp từng chữ; bài do mô hình viết thì nhịp câu chuyện phải giữ ít nhất một chi tiết của câu chuyện thật, và không nêu giá khác giá quán hay số điện thoại.', built: true },
       { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Tên món, giá, địa chỉ khớp hồ sơ quán; câu chuyện không chứa giá hay số điện thoại. Bài do mô hình viết: không có con số nào ngoài hồ sơ, kế hoạch và câu chuyện.', built: true },
-      banned, tone,
+      banned, judge,
     ],
     branches: [
       { when: 'Chủ quán duyệt kế hoạch', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
@@ -164,6 +170,7 @@ export const blueprintKnowledgeSchema = z.object({
 
 export const brainDesignSchema = z.object({
   since: z.iso.datetime({ offset: true }),
+  quality: scriptQualitySchema,
   deadlines: z.object({ storyHours: z.int(), cardHours: z.int() }),
   brandName: z.string().nullable(),
   steps: z.array(z.object({

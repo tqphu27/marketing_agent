@@ -89,13 +89,21 @@ export const aiRouteInputSchema = z.object({
    * them (plan 9.4). `force` saves anyway; the reason says why.
    */
   force: z.boolean().default(false),
-}).strict();
+  /**
+   * Only for `script_judge` (plan 8.4, 5e): hold a passed script scored below this (1–100). Null records only. Setting it
+   * needs enough scored, delivered scripts to show the score foretells revisions, or `force` with the reason.
+   */
+  blockBelow: z.int().min(1).max(100).nullable().default(null),
+}).strict().refine((value) => value.blockBelow === null || (value.task === 'script_judge' && value.route?.enabled), {
+  path: ['blockBelow'], message: 'Chỉ đặt ngưỡng chặn cho việc Chấm kịch bản đang dùng mô hình.',
+});
 export type AiRouteInput = z.infer<typeof aiRouteInputSchema>;
 
 export const aiRouteSchema = aiRouteValueSchema.extend({
   task: aiTaskKeySchema, brandId: z.uuid().nullable(), brandName: z.string().nullable(),
   /** False when the model has no row in `ai_model_prices`: its calls are costed at the highest price. */
   priced: z.boolean(),
+  blockBelow: z.int().nullable(),
   updatedAt: iso, updatedByName: z.string().nullable(),
 });
 export type AiRoute = z.infer<typeof aiRouteSchema>;
@@ -125,6 +133,20 @@ export const aiTaskStatsSchema = z.object({
 });
 export type AiTaskStats = z.infer<typeof aiTaskStatsSchema>;
 
+/**
+ * Whether the owners take what the team delivers (plan 8.7, 5e): over 30 days, delivered posts by who wrote the script
+ * and how many were approved with no revision; and, for scored scripts, the mean score of those approved at once and
+ * of those sent back. The judge may hold scripts only when the second shows the score foretells revisions.
+ */
+export const scriptQualitySchema = z.object({
+  byWriter: z.array(z.object({ writer: z.enum(['template', 'model']), delivered: z.int(), clean: z.int() })),
+  judged: z.object({
+    clean: z.object({ count: z.int(), average: z.int().nullable() }),
+    revised: z.object({ count: z.int(), average: z.int().nullable() }),
+  }),
+});
+export type ScriptQuality = z.infer<typeof scriptQualitySchema>;
+
 export const aiRoutesSchema = z.object({
   /** `ready` is false when the server has no key for the provider: tasks routed to it use their fallback. */
   providers: z.array(z.object({ provider: aiProviderSchema, ready: z.boolean() })),
@@ -134,6 +156,8 @@ export const aiRoutesSchema = z.object({
   })),
   data: z.array(aiRouteSchema),
   stats: z.array(aiTaskStatsSchema),
+  /** Owners' approvals by writer and judge score, for every shop (plan 5e); the threshold editor reads it. */
+  quality: scriptQualitySchema,
   /** Models with a price, by provider: what the form offers. */
   models: z.array(z.object({ provider: aiProviderSchema, model: z.string() })),
 });
@@ -150,3 +174,21 @@ export const scriptJudgeSchema = z.object({
   rubric: z.string(),
 });
 export type ScriptJudge = z.infer<typeof scriptJudgeSchema>;
+
+
+/** Scored, delivered scripts needed before the judge may hold scripts (plan 8.4: about two weeks, 200 runs). */
+export const judgeEvidenceMin = 200;
+/** Points by which scripts the owner sent back must score below those approved at once. */
+export const judgeEvidenceGap = 5;
+
+/** Whether the scores foretell revisions well enough to let the judge hold scripts; the reason when not. */
+export function judgeEvidence(quality: ScriptQuality): { ok: boolean; reason: string } {
+  const { clean, revised } = quality.judged;
+  const scored = clean.count + revised.count;
+  if (scored < judgeEvidenceMin) return { ok: false, reason: `Mới có ${scored}/${judgeEvidenceMin} kịch bản có điểm đã giao cho chủ quán trong 30 ngày.` };
+  if (!revised.count || clean.average === null || revised.average === null) return { ok: false, reason: 'Chưa có kịch bản có điểm bị chủ quán bắt sửa để so.' };
+  if (clean.average - revised.average < judgeEvidenceGap) {
+    return { ok: false, reason: `Bài bị sửa được ${revised.average}/100, bài duyệt ngay ${clean.average}/100: chênh dưới ${judgeEvidenceGap} điểm, điểm chưa báo trước được việc sửa.` };
+  }
+  return { ok: true, reason: `Bài bị sửa được ${revised.average}/100, bài duyệt ngay ${clean.average}/100, trên ${scored} kịch bản.` };
+}

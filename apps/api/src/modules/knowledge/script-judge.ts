@@ -56,6 +56,11 @@ export class ScriptJudgeService {
     @Inject(MODEL_CLIENT) private readonly client: ModelClient,
   ) {}
 
+  /** The score below which a model-written script is held for review, or null when the judge only records. */
+  blockBelow(brandId: string | null) {
+    return this.routes.blockBelow(brandId);
+  }
+
   async score(context: VideoContext, script: VideoScript, brandId: string | null): Promise<ScriptJudge | null> {
     const rubric = context.knowledge.scriptQc;
     if (!rubric) return null;

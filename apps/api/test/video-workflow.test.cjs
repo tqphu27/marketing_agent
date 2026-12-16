@@ -20,7 +20,7 @@ const { MODEL_CLIENT, ModelWriteError, costMicroUsd } = require('../dist/modules
 const { ModelGateway } = require('../dist/modules/knowledge/model-gateway');
 const { scriptPrompt } = require('../dist/modules/knowledge/video-writer');
 const { ScriptJudgeService } = require('../dist/modules/knowledge/script-judge');
-const { allowedTransitions, blueprintRules, canTransition, knowledgePayloadExamples, pipelineBlueprint, pipelineEventKindSchema, pipelineStepSchema } = require('@campaign/shared');
+const { allowedTransitions, blueprintRules, canTransition, judgeEvidence, judgeEvidenceMin, knowledgePayloadExamples, pipelineBlueprint, pipelineEventKindSchema, pipelineStepSchema } = require('@campaign/shared');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { setup } = require('../dist/setup');
@@ -1336,4 +1336,64 @@ test('a brand routed to a model for caption and brief gets both from it, with th
   expect(attempts.map((row) => [row.writer, row.outcome, row.costMicroUsd])).toEqual([['model', 'passed', 900], ['model', 'passed', 900]]);
   expect(await charges(sample)).toHaveLength(1);
   for (const task of ['caption_write', 'edit_spec_write']) await post(admin, '', { task, brandId: sample.brand.id, route: null, reason: 'Tắt sau test' }).expect(created);
+});
+
+test('the judge holds a model-written script scored below its threshold, which needs the shops\' numbers to be set', async () => {
+  const quality = (clean, revised) => ({ byWriter: [], judged: { clean, revised } });
+  expect(judgeEvidence(quality({ count: 150, average: 80 }, { count: 20, average: 50 }))).toMatchObject({ ok: false });
+  expect(judgeEvidence(quality({ count: judgeEvidenceMin, average: 80 }, { count: 0, average: null }))).toMatchObject({ ok: false });
+  expect(judgeEvidence(quality({ count: 180, average: 80 }, { count: 40, average: 77 }))).toMatchObject({ ok: false });
+  expect(judgeEvidence(quality({ count: 180, average: 80 }, { count: 40, average: 62 }))).toMatchObject({ ok: true });
+
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const routes = '/api/v1/admin/ai-routes';
+  const post = (body) => admin.post(routes).set('Origin', config.WEB_ORIGIN).send({ brandId: sample.brand.id, ...body });
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', enabled: true };
+  await post({ task: 'script_write', route: sonnet, reason: 'Viết bằng mô hình cho test', force: true }).expect(created);
+  // Only the judge takes a threshold; the test database has far fewer than 200 scored posts, so setting one needs a reason.
+  await post({ task: 'script_write', route: sonnet, reason: 'Đặt ngưỡng sai việc', force: true, blockBelow: 60 }).expect(400);
+  expect((await post({ task: 'script_judge', route: sonnet, reason: 'Chặn bài điểm thấp', blockBelow: 60 }).expect(409)).body.error.code).toBe('NEEDS_EVIDENCE');
+  const saved = (await post({ task: 'script_judge', route: sonnet, reason: 'Chặn bài điểm thấp', blockBelow: 60, force: true }).expect(created)).body;
+  expect(saved.data.find((row) => row.task === 'script_judge' && row.brandId === sample.brand.id)).toMatchObject({ blockBelow: 60 });
+  expect(saved.quality.byWriter.map((row) => row.writer)).toEqual(['template', 'model']);
+  const audit = await database.auditEvent.findFirstOrThrow({ where: { entity: 'ai_route', reason: { contains: 'Chặn bài điểm thấp' } } });
+  expect(audit.reason).toContain('đặt ngưỡng chặn khi chưa đủ số liệu · ngưỡng chặn không → 60');
+
+  const criteria = [{ id: 'hook-reason', text: 'Hook tạo được lý do xem tiếp.', checkedBy: 'judge' }, { id: 'one-key', text: 'Xác định đúng một key chính.', checkedBy: 'judge' }];
+  const holding = await database.knowledgeItem.findMany({ where: { scope: 'system', key: 'cos.06.script-qc', status: 'published' } });
+  await database.knowledgeItem.updateMany({ where: { id: { in: holding.map((row) => row.id) } }, data: { status: 'archived' } });
+  const version = ((await database.knowledgeItem.aggregate({ where: { scope: 'system', key: 'cos.06.script-qc' }, _max: { version: true } }))._max.version ?? 0) + 1;
+  const rubric = await database.knowledgeItem.create({ data: {
+    scope: 'system', level: 'system', kind: 'rubric', key: 'cos.06.script-qc', version, title: 'Checklist kịch bản', payload: { criteria },
+    mergePolicy: 'override', status: 'published', publishedAt: new Date(), changeNote: 'Cho test.',
+  } });
+  const usage = { model: 'claude-sonnet-5-5', inputTokens: 300, outputTokens: 80, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 1000, latencyMs: 20 };
+  const script = { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật, bánh 39.000 đồng nhé.' };
+  const low = { marks: [{ id: 'hook-reason', score: 1, reason: 'Mở đầu chưa gợi tò mò.' }, { id: 'one-key', score: 0, reason: 'Không rõ ý chính.' }] };
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => ({ data: request.task === 'script_judge' ? low : script, usage }));
+  try {
+    await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+    const held = await until(async () => {
+      const run = await runOf(sample, 'script_write');
+      return run?.state === 'needs_review' ? run : null;
+    }, 'kịch bản bị giữ vì điểm thấp');
+    const attempt = await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: held.id } });
+    expect(attempt).toMatchObject({ writer: 'model', outcome: 'failed', rule: 'judge', judgeScore: 25, detail: 'Điểm chấm 25/100, dưới ngưỡng 60.' });
+    expect(await charges(sample)).toHaveLength(0);
+
+    // Lowering the threshold needs no numbers; the staff retry writes again and the script goes on, charged once.
+    await post({ task: 'script_judge', route: sonnet, reason: 'Hạ ngưỡng', blockBelow: 20 }).expect(created);
+    await ops.post(`/api/v1/job-runs/${held.id}/retry`).set('Origin', config.WEB_ORIGIN).expect(200);
+    await cardFor(sample, 'asset_review');
+    expect(await charges(sample)).toHaveLength(1);
+    const design = (await ops.get(`/api/v1/admin/brain/design?brand=${sample.brand.id}`).expect(200)).body;
+    expect(design.quality.judged).toEqual({ clean: { count: 0, average: null }, revised: { count: 0, average: null } });
+    expect(design.steps.find((row) => row.step === 'script_write').checks.map((check) => check.rule)).toContain('judge');
+  } finally {
+    await database.knowledgeItem.update({ where: { id: rubric.id }, data: { status: 'archived' } });
+    await database.knowledgeItem.updateMany({ where: { id: { in: holding.map((row) => row.id) } }, data: { status: 'published' } });
+    for (const task of ['script_judge', 'script_write']) await post({ task, route: null, reason: 'Tắt sau test' }).expect(created);
+  }
 });

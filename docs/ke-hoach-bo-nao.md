@@ -485,7 +485,16 @@ Sau GĐ5, theo thứ tự: chat với chủ quán (GĐ6, mục 10), chiến dị
 - **Kiểm tra cho bài do mô hình viết:** caption phải nêu đúng tên món, giữ hashtag của đội, không giá khác giá quán hay số điện thoại, không con số ngoài hồ sơ, kế hoạch, câu chuyện và kịch bản; brief giữ các kiểm cũ (giờ, chữ trên hình, không giá hay liên hệ) và thêm kiểm con số. Bài theo khung kiểm như cũ.
 - Thử một tuyến chỉ đổi đúng việc đó; các bước khác chạy như phạm vi đang dùng.
 - Test với mô hình giả: thử tuyến trên bộ bài mẫu không kém khung, lưu, rồi một bài thật lấy caption và brief từ mô hình, trừ credit một lần.
-- **Chưa làm:** chạy với mô hình thật; đọc ảnh, video của quán cho brief (cần chất liệu dạng ảnh trong context).
+- **Chưa làm:** đọc ảnh, video của quán cho brief (cần chất liệu dạng ảnh trong context).
+
+### 8.13 Đã làm 5e (17/12/2026)
+
+- **Chạy thật lần đầu (OpenAI, gpt-6.1-terra, mức suy nghĩ thấp, quán thử):** viết kịch bản, caption và brief đều đạt 25/25 bài mẫu, bằng khung; 5 bài bẫy qua, 10 bài có giá, số điện thoại hay cụm từ cấm đều bị chặn. Chi phí mỗi lần thử bộ bài mẫu 0,011–0,017 USD. Người chấm chạy thật trên một kịch bản: 16 tiêu chí, khoảng 0,004 USD một lần, lý do bám đúng câu chữ.
+- **Bật cho mọi quán:** không cần code mới. Trên tab Mô hình, chọn "Mọi quán", thử trên bộ bài mẫu, rồi lưu. Quán có cài đặt riêng vẫn theo cài đặt riêng.
+- **Người chấm được chặn bài:** tuyến `script_judge` có thêm `ngưỡng chặn` (1–100, cột `ai_routes.block_below`). Kịch bản do mô hình viết có điểm dưới ngưỡng dừng ở "Chờ kiểm tra" với lỗi `judge`, chưa trừ credit; nhân viên cho chạy lại thì mô hình viết lại và được chấm lại. Kịch bản theo khung không bao giờ bị chặn. Chưa có bước tự viết lại trước khi chờ nhân viên.
+- **Phanh số liệu:** đặt hoặc nâng ngưỡng cần số liệu của mọi quán trong 30 ngày: ít nhất 200 kịch bản có điểm đã giao, có bài bị chủ quán bắt sửa, và điểm trung bình của bài bị sửa thấp hơn bài duyệt ngay ít nhất 5 điểm. Hạ hoặc bỏ ngưỡng không cần. Chưa đủ thì admin vẫn đặt được, ghi lý do vào nhật ký.
+- **Tỉ lệ duyệt ngay:** bước Kịch bản trên tab Đội agent có dòng "Chủ quán duyệt ngay · 30 ngày" theo người viết (khung hay mô hình) và điểm trung bình của bài duyệt ngay so với bài bị sửa. Đây là thước đo của 5e: tỉ lệ duyệt ngay của mô hình không thấp hơn khung sau 1 tuần.
+- **Còn lại:** bật mô hình cho mọi quán khi chủ sản phẩm quyết định (cần khoá ở môi trường thật); chờ đủ số liệu rồi mới đặt ngưỡng.
 ---
 
 ## 9. Nền chung cho mọi chỗ dùng mô hình (5a')
@@ -782,7 +791,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 2 | Trang Bộ não 3 tab tối giản + lưu đầu vào cho lần trượt | 1 | **Xong 15/12/2026.** Chưa có luồng sửa 4 bước (Thử, So sánh cần bộ bài mẫu của GĐ3) và nút Tạm dừng (GĐ3) |
 | 3 | Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản, tạm dừng | 2 | **Xong 15/12/2026.** Luật `release_regression` chưa có test riêng |
 | 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành, ghi nhớ (7.4) | 3; ghi nhớ cần 6a | Chưa làm |
-| 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9), **5b xong 17/12/2026** (mục 8.10, chưa chạy với mô hình thật), **5c đã dựng 17/12/2026** (mục 8.11, chờ số liệu 2 tuần), **5d xong 17/12/2026** (mục 8.12). 5e chưa làm |
+| 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9), **5b xong 17/12/2026** (mục 8.10, chưa chạy với mô hình thật), **5c đã dựng 17/12/2026** (mục 8.11, chờ số liệu 2 tuần), **5d xong 17/12/2026** (mục 8.12), **5e đã dựng 17/12/2026** (mục 8.13, chờ bật mô hình cho mọi quán và đủ số liệu để đặt ngưỡng) |
 | 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). 9.9 chưa làm. Làm trước 5b |
 | 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | Chưa làm |
 | 7 | Chiến dịch, ghi nhớ theo chiến dịch, tổng kết thành bài học (mục 11) | 6, 4 | Chưa làm |

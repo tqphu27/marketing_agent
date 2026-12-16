@@ -109,11 +109,18 @@ export class VideoWorkflow {
     if (!prepared) return;
 
     const { context } = prepared;
-    const { result, generated, written } = await runVideoStep(this.writer.forBrand(this.generator, brandId), prepared.kind, context);
-    // A passed script is marked by the judge (plan 8.4, 5c), also outside any transaction; it records, it stops nothing.
+    const step = await runVideoStep(this.writer.forBrand(this.generator, brandId), prepared.kind, context);
+    const { generated, written } = step;
+    let { result } = step;
+    // A passed script is marked by the judge (plan 8.4, 5c), also outside any transaction. It only records, unless a
+    // threshold is set (5e): then a model-written script scored below it is held for review. The template is never held.
     const judged = prepared.kind === 'script_write' && result.status === 'passed'
       ? await this.judge.score(context, result.output as VideoScript, brandId)
       : null;
+    const floor = judged && written?.writer === 'model' ? await this.judge.blockBelow(brandId) : null;
+    if (judged && floor !== null && judged.score < floor) {
+      result = { status: 'failed', rule: 'judge', detail: `Điểm chấm ${judged.score}/100, dưới ngưỡng ${floor}.` };
+    }
 
     await this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);

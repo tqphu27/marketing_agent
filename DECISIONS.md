@@ -205,3 +205,11 @@
 - Mô hình chỉ viết phần chữ: caption cùng hashtag thêm, và mô tả từng cảnh. Hashtag của đội, số giây và chữ trên hình vẫn do khung và kịch bản đặt. Lý do: những phần này là luật của đội và của kịch bản đã duyệt; để code đặt thì không thể lệch.
 - Caption do mô hình viết phải nêu đúng tên món; không bắt buộc nhắc địa chỉ hay giá, nhưng nếu nhắc thì phải đúng của quán.
 - Thử một tuyến chỉ đổi đúng việc đó; các bước khác chạy như phạm vi đang dùng, để kết quả so được với lần chạy thật.
+
+## 2026-12-17 · Người chấm được chặn bài khi số liệu ủng hộ, bước 5e
+
+- Ngưỡng chặn nằm trên tuyến `script_judge`, chỉnh trên tab Mô hình như các tuyến khác. Lý do: không cần triển khai lại để đổi, và nhật ký ghi lại ai đổi, khi nào.
+- Chỉ chặn kịch bản do mô hình viết; kịch bản theo khung đã khớp từng chữ một khung đội duyệt nên không chặn.
+- Bài dưới ngưỡng dừng ở "Chờ kiểm tra", chưa trừ credit; không tự viết lại. Lý do: chưa biết điểm thấp có thật sự báo trước việc chủ quán bắt sửa hay không; để người xem trước rẻ hơn gọi mô hình thêm.
+- Đặt hoặc nâng ngưỡng cần ít nhất 200 kịch bản có điểm đã giao trong 30 ngày, và bài bị sửa phải thấp điểm hơn bài duyệt ngay ít nhất 5 điểm. Số 200 lấy từ kế hoạch §8.4; mức 5 điểm là chọn tạm, chỉnh khi có số liệu.
+- Đã chạy thật với OpenAI (gpt-6.1-terra) trên bộ bài mẫu: cả ba việc viết đạt 25/25, bằng khung. Chưa bật cho quán thật nào; bật mô hình cho mọi quán là quyết định của chủ sản phẩm.

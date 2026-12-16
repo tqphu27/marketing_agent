@@ -14,6 +14,7 @@ import { AuditService } from '../audit/audit.service';
 import { Roles } from '../auth/access.guard';
 import { JobsService, queues } from '../jobs/jobs.service';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
+import { scriptQuality } from '../knowledge/ai-routes';
 import { activePause } from './pipeline-events';
 
 const minute = 60_000;
@@ -116,7 +117,7 @@ export class PipelineMonitorService {
     const brand = brandId ? await db.brand.findUnique({ where: { id: brandId }, select: { name: true } }) : null;
     if (brandId && !brand) throw notFound();
     const week = new Date(Date.now() - 7 * day);
-    const [published, resolved, attempts, moves, events, judged] = await Promise.all([
+    const [published, resolved, attempts, moves, events, judged, quality] = await Promise.all([
       db.knowledgeItem.findMany({ where: { status: 'published' }, select: { id: true, title: true, level: true, version: true, key: true, kind: true }, orderBy: [{ key: 'asc' }] }),
       brandId ? this.knowledge.resolveFor(db, brandId, videoStream) : null,
       db.jobAttempt.groupBy({ by: ['kind', 'outcome', 'rule'], where: { finishedAt: { gte: since }, ...(brandId ? { brandId } : {}) }, _count: { _all: true } }),
@@ -124,11 +125,12 @@ export class PipelineMonitorService {
       db.pipelineEvent.groupBy({ by: ['step', 'event'], where: { event: { not: 'state_changed' }, occurredAt: { gte: since }, ...(brandId ? { brandId } : {}) }, _count: { _all: true } }),
       // Judge scores are read over seven days (plan 8.4): the rubric and the writer change faster than the 30-day window.
       db.jobAttempt.groupBy({ by: ['kind'], where: { judgeScore: { not: null }, finishedAt: { gte: week }, ...(brandId ? { brandId } : {}) }, _count: { judgeScore: true }, _avg: { judgeScore: true } }),
+      scriptQuality(db, brandId ?? null),
     ]);
     const inUse = resolved ? new Set(resolved.refs.map((ref) => ref.id)) : null;
     const items = published.filter((item) => !inUse || inUse.has(item.id));
     return brainDesignSchema.parse({
-      since: since.toISOString(), brandName: brand?.name ?? null,
+      since: since.toISOString(), brandName: brand?.name ?? null, quality,
       deadlines: { storyHours: this.config.VIDEO_MATERIAL_TTL_HOURS, cardHours: this.config.CARD_TTL_HOURS },
       steps: pipelineBlueprint.map((blueprint) => {
         const own = attempts.filter((row) => row.kind === blueprint.step);

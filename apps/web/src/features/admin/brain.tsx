@@ -130,6 +130,21 @@ function RuleBars({ blueprint, stats }: { blueprint: BlueprintStep; stats?: Stat
 }
 
 /** The chosen box opened under the map: what it reads, how each check fares, what it makes. */
+/** Whether owners take the scripts as delivered, by writer, and whether the judge's score foretells a revision (plan 5e). */
+function Quality({ quality }: { quality: BrainDesign['quality'] }) {
+  const writers = { template: 'Theo khung', model: 'Mô hình' } as const;
+  const { clean, revised } = quality.judged;
+  return <div className="quality-rows mt-3 text-sm">
+    <p className="font-medium">Chủ quán duyệt ngay · 30 ngày</p>
+    {quality.byWriter.map((row) => <p key={row.writer}>
+      {writers[row.writer]}: {row.delivered
+        ? <><span className="mono">{Math.round((row.clean / row.delivered) * 100)}%</span> <span className="text-muted">· {n.format(row.clean)}/{n.format(row.delivered)} bài</span></>
+        : <span className="text-muted">chưa có bài giao</span>}
+    </p>)}
+    <p className="text-muted">Điểm chấm, bài duyệt ngay {clean.average ?? '—'}/100 ({n.format(clean.count)}), bài bị sửa {revised.average ?? '—'}/100 ({n.format(revised.count)})</p>
+  </div>;
+}
+
 function StepDetail({ step, design, live, now, sample, view }: {
   step: PipelineStep; design: BrainDesign; live?: BrainLive; now: number; sample: () => void; view: (runId: string) => void;
 }) {
@@ -160,9 +175,10 @@ function StepDetail({ step, design, live, now, sample, view }: {
           <RuleBars blueprint={blueprint} stats={stats} />
           {step === 'script_write' && <p className="mt-3 text-sm">
             Điểm chấm · 7 ngày: {stats?.judge.average == null
-              ? <span className="text-muted">chưa có. Bật Chấm kịch bản ở tab Mô hình để chấm các kịch bản qua kiểm tra (chỉ ghi điểm, không chặn bài).</span>
+              ? <span className="text-muted">chưa có. Bật Chấm kịch bản ở tab Mô hình để chấm các kịch bản qua kiểm tra (mặc định chỉ ghi điểm).</span>
               : <><span className="mono">{stats.judge.average}/100</span> <span className="text-muted">· {n.format(stats.judge.scored)} kịch bản</span></>}
           </p>}
+          {step === 'script_write' && <Quality quality={design.quality} />}
         </div>
         <div>
           <h3>Ra gì</h3>
