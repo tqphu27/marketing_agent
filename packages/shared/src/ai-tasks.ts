@@ -44,7 +44,7 @@ export const aiTasks: readonly AiTask[] = [
   { key: 'plan_draft', label: 'Lên kế hoạch bài', reads: ['rules', 'brand_profile', 'brand_facts'], fallback: 'template', wired: false, suggested: sonnet },
   {
     key: 'script_write', label: 'Viết kịch bản',
-    reads: ['rules', 'knowledge:script', 'brand_profile', 'brand_story', 'brand_voice', 'brand_lessons', 'brand_facts', 'post'],
+    reads: ['rules', 'knowledge:script', 'knowledge:principles', 'knowledge:concepts', 'knowledge:exemplars', 'brand_profile', 'brand_story', 'brand_voice', 'brand_lessons', 'brand_facts', 'post'],
     fallback: 'template', wired: true, suggested: opus,
   },
   { key: 'caption_write', label: 'Viết caption', reads: ['rules', 'knowledge:caption', 'brand_profile', 'brand_voice'], fallback: 'template', wired: false, suggested: sonnet },

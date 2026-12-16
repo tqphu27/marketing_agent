@@ -34,6 +34,7 @@ export type { BrandScope };
 
 /** Instructions for a model task, by key (`prompt.script_write`), with the version that was read. */
 export type ResolvedPrompts = Record<string, { text: string; ref: KnowledgeRef }>;
+type WritingItem = { text: string; ref: KnowledgeRef };
 
 export type ResolvedKnowledge = {
   template: ScriptTemplatePayload | null;
@@ -43,7 +44,12 @@ export type ResolvedKnowledge = {
   refs: KnowledgeRef[];
   /** Read only when a model writes; their refs join the run's refs then (plan 9c). */
   prompts: ResolvedPrompts;
+  /** Also read only by the model writer (plan 8.2, 5b). */
+  writing: { principles: WritingItem[]; concepts: WritingItem[]; exemplars: WritingItem[] };
 };
+
+/** Examples are long; the writer reads at most this many (plan 8.2), the first by key. */
+const exemplarLimit = 2;
 
 type Placed = { item: KnowledgeItem; effective: boolean; note: string | null };
 
@@ -124,7 +130,22 @@ export class KnowledgeService {
       const payload = knowledgePayloadSchemas.prompt.safeParse(item.payload);
       if (payload.success) prompts[item.key] = { text: payload.data.text, ref: refOf(item) };
     }
-    return { template, question, bannedPhrases, refs: used.map(refOf), prompts };
+    const byKey = (kind: KnowledgeItem['kind']) => effective.filter((item) => item.kind === kind).sort((a, b) => a.key.localeCompare(b.key) || rank[a.level] - rank[b.level]);
+    const writing = {
+      principles: byKey('principle').flatMap((item) => {
+        const payload = knowledgePayloadSchemas.principle.safeParse(item.payload).data;
+        return payload?.group === 'script' ? [{ text: payload.text, ref: refOf(item) }] : [];
+      }),
+      concepts: byKey('concept_pattern').flatMap((item) => {
+        const payload = knowledgePayloadSchemas.concept_pattern.safeParse(item.payload).data;
+        return payload ? [{ text: [`${payload.name}: ${payload.description}`, ...(payload.example ? [`Ví dụ: ${payload.example}`] : [])].join('\n'), ref: refOf(item) }] : [];
+      }),
+      exemplars: byKey('exemplar').flatMap((item) => {
+        const payload = knowledgePayloadSchemas.exemplar.safeParse(item.payload).data;
+        return payload ? [{ text: [payload.text, ...(payload.note ? [`Vì sao tốt: ${payload.note}`] : [])].join('\n'), ref: refOf(item) }] : [];
+      }).slice(0, exemplarLimit),
+    };
+    return { template, question, bannedPhrases, refs: used.map(refOf), prompts, writing };
   }
 
   async resolved(brandId: string) {

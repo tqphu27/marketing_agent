@@ -19,7 +19,13 @@ export type VideoKnowledge = {
   refs: KnowledgeRef[];
   /** Instructions for the model writer (plan 9c). Missing in snapshots taken before 9c; the writer then uses the default. */
   prompts?: Record<string, { text: string; ref: KnowledgeRef }>;
+  /**
+   * What the model writer reads beyond the template (plan 8.2, 5b): script principles, concept patterns and up to two
+   * examples. The template filler ignores them. Missing in snapshots taken before 5b.
+   */
+  writing?: { principles: WritingItem[]; concepts: WritingItem[]; exemplars: WritingItem[] };
 };
+export type WritingItem = { text: string; ref: KnowledgeRef };
 
 export type VideoContext = {
   plan: VideoPlan;
@@ -75,7 +81,7 @@ export class VideoGenerator {
 type Result =
   | { status: 'passed'; output: VideoPlan | VideoScript | VideoCaption | VideoEditSpec }
   | { status: 'needs_input'; rule: 'story'; detail: string }
-  | { status: 'failed'; rule: 'schema' | 'hard_rule' | 'fact_match' | 'knowledge'; detail: string };
+  | { status: 'failed'; rule: 'schema' | 'hard_rule' | 'fact_match' | 'knowledge' | 'story'; detail: string };
 
 const invalid = (rule: Extract<Result, { status: 'failed' }>['rule'], detail: string): Result => ({ status: 'failed', rule, detail });
 const pass = (output: Extract<Result, { status: 'passed' }>['output']): Result => ({ status: 'passed', output });
@@ -111,10 +117,70 @@ export async function runVideoStep(write: StepWriter, kind: GenerationJobKind, c
   }
   if (kind === 'script_write' && !context.material) return { result: { status: 'needs_input', rule: 'story', detail: 'Chưa có câu chuyện được xác nhận.' } };
   const written = await write(kind, context);
-  return { result: checkVideoOutput(kind, written.generated, context), generated: written.generated, written };
+  return { result: checkVideoOutput(kind, written.generated, context, written.writer), generated: written.generated, written };
 }
 
-export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context: VideoContext): Result {
+/**
+ * A story the checks stop whoever writes from it: it carries a price, a phone number or a banned phrase. The model
+ * writer is not called for it; the template answers and fails the same checks at no cost.
+ */
+export const storyStops = (context: VideoContext) => Boolean(context.material &&
+  (hasContactOrPrice(context.material.text) || bannedPhraseIn(context.material.text, context.knowledge.bannedPhrases)));
+
+/** Lowercase syllables without punctuation, for comparing what a line says with what the story says. */
+const syllables = (text: string) => text.normalize('NFC').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/**
+ * Syllables that say nothing particular about one story: function words, pronouns, and words any F&B story uses. A
+ * detail of the story is two syllables in a row from it with at least one syllable not in this list.
+ */
+const plain = new Set(('anh chị em ông bà cô chú bác tôi mình bạn ta họ nó con cháu ba mẹ má cha người khách quán món ăn uống ' +
+  'và với của cho là thì mà nên vì để từ tới đến ở trong ngoài trên dưới khi lúc hồi giờ ngày đêm sáng trưa chiều tối nay ' +
+  'đã đang sẽ vẫn cũng còn mới rồi lại cứ hay đều chỉ rất lắm quá thật có không chưa được bị phải muốn biết nói bảo ' +
+  'này kia đó ấy nào gì sao thế vậy nhé nha ạ à ơi một hai ba bốn năm mười nhiều ít các những mỗi cả ai đây ra vào lên xuống ' +
+  'làm thấy đi về ghé thử').split(' '));
+const pairs = (text: string) => {
+  const words = syllables(text);
+  return new Set(words.slice(1).map((word, index) => [words[index], word]).filter((pair) => pair.some((word) => !plain.has(word))).map((pair) => pair.join(' ')));
+};
+/** True when the line keeps at least one detail of the story: a name, a dish, a thing that happened. */
+export const keepsStoryDetail = (line: string, story: string) => {
+  const told = pairs(line);
+  return [...pairs(story)].some((pair) => told.has(pair));
+};
+const numbersIn = (text: string) => text.normalize('NFC').match(/\d+(?:[.,]\d+)*/g)?.map((value) => value.replace(/[.,]/g, '')) ?? [];
+/**
+ * What the model may say with a number: the price as an amount, and any number in the story, the plan or the shop's
+ * address. A number from nowhere (opening hours, a discount, a year) is a fact the shop never gave.
+ */
+const knownNumbers = (context: VideoContext) => new Set([
+  String(context.facts.priceVnd), String(context.facts.priceVnd / 1000),
+  ...[context.material?.text ?? '', context.plan.keyMessage, context.plan.topic, context.facts.address, context.facts.dish].flatMap(numbersIn),
+]);
+/** Money, a phone number or an address other than the shop's: its price and address may be said, as the template's visit line does. */
+const priceOrContactIn = (line: string, context: VideoContext) => {
+  const amount = String(context.facts.priceVnd).replace(/(\d)(?=(\d{3})+$)/g, '$1.');
+  const thousands = String(context.facts.priceVnd / 1000);
+  const said = new RegExp(`(?:${amount.replace(/\./g, '[.,]?')}|${thousands})\\s*(?:₫|đồng|vnd|k|nghìn|ngàn)(?![\\p{L}\\p{N}])`, 'giu');
+  return hasContactOrPrice(line.normalize('NFC').split(context.facts.address.normalize('NFC')).join('').replace(said, ''));
+};
+
+/**
+ * The checks of a script from the model (plan 8.3). Everything the template writer is held to stays, except matching
+ * the template word for word: the story beat must keep a detail of the story, the lines may not bring money, phone
+ * numbers or numbers the shop never gave, and the story the owner told may not carry a price or a banned phrase.
+ */
+function checkModelScript(script: VideoScript, context: VideoContext): Result | null {
+  const story = context.material?.text ?? '';
+  const lines = script.beats.map((beat) => beat.line);
+  if (lines.some((value) => priceOrContactIn(value, context))) return invalid('hard_rule', 'Kịch bản không được nêu giá khác giá của quán, hay số điện thoại.');
+  const known = knownNumbers(context);
+  const unknown = lines.flatMap(numbersIn).find((value) => !known.has(value));
+  if (unknown) return invalid('fact_match', `Kịch bản có con số ${unknown} không có trong hồ sơ quán hay câu chuyện.`);
+  if (!keepsStoryDetail(script.beats[1].line, story)) return invalid('story', 'Nhịp câu chuyện phải giữ ít nhất một chi tiết của câu chuyện thật của quán.');
+  return null;
+}
+
+export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context: VideoContext, writer: Writer = 'template'): Result {
   if (!context.knowledge.template) return invalid('knowledge', 'Chưa có khung kịch bản video đang dùng cho quán này.');
   switch (kind) {
     case 'plan_draft': {
@@ -142,18 +208,21 @@ export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context:
           duration < template.duration.min || duration > template.duration.max) {
         return invalid('hard_rule', `Kịch bản phải theo khung: hook ${expected[0].seconds} giây, tổng ${template.duration.min}–${template.duration.max} giây.`);
       }
+      const byModel = writer === 'model';
       if (script.keyMessage !== context.plan.keyMessage || script.personaName !== context.plan.personaName ||
-          script.materialRefs[0] !== context.material?.id || script.beats[1].line !== expected[1].line) {
+          script.materialRefs[0] !== context.material?.id || (!byModel && script.beats[1].line !== expected[1].line)) {
         return invalid('hard_rule', 'Thông điệp, người kể và câu chuyện phải khớp với kế hoạch và chất liệu đã xác nhận.');
       }
       if (JSON.stringify(script.facts) !== JSON.stringify(videoFactsSchema.parse(context.facts)) ||
-          script.beats[0].line !== expected[0].line || script.beats[2].line !== expected[2].line ||
+          (!byModel && (script.beats[0].line !== expected[0].line || script.beats[2].line !== expected[2].line)) ||
           hasContactOrPrice(context.material.text)) {
         return invalid('fact_match', 'Tên món, giá và địa chỉ phải khớp hồ sơ quán.');
       }
-      const banned = bannedIn(context, script.beats.map((beat) => beat.line));
+      // The template quotes the story, so a banned phrase in it shows in the lines; the model may write around it, but
+      // the story the owner told is the same either way and a sample expects the same answer from both writers.
+      const banned = bannedIn(context, [...script.beats.map((beat) => beat.line), ...(byModel ? [context.material.text] : [])]);
       if (banned) return banned;
-      return pass(script);
+      return (byModel && checkModelScript(script, context)) || pass(script);
     }
     case 'caption_write': {
       const parsed = videoCaptionSchema.safeParse(raw);

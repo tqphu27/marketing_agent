@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { promptKeyOf, type AiRouteValue, type VideoScript } from '@campaign/shared';
 import type { GenerationJobKind } from '@prisma/client';
 import { z } from 'zod';
-import type { StepWriter, VideoContext, VideoGenerator, Written } from '../assistant/video-generation';
+import { storyStops, type StepWriter, type VideoContext, type VideoGenerator, type WritingItem, type Written } from '../assistant/video-generation';
 import { AiRouteService } from './ai-routes';
 import { buildPrompt } from './context-builder';
 import { MODEL_CLIENT, ModelWriteError, type ModelClient, type ModelProvider } from './model-client';
@@ -24,6 +24,8 @@ const linesSchema = z.object({ hook: line, story: line, visit: line });
 const sectionNames = { hook: 'mở đầu', story: 'câu chuyện', visit: 'mời ghé quán' } as const;
 const price = (value: number) => `${new Intl.NumberFormat('vi-VN').format(value)} đồng`;
 
+const list = (title: string, items?: WritingItem[]) => items?.length ? [title, ...items.map((item) => `- ${item.text.replace(/\n/g, '\n  ')}`)].join('\n') : null;
+
 /**
  * The script prompt, built by `buildPrompt` from named blocks. The instructions come from the knowledge store
  * (`prompt.script_write`); `rules` and `knowledge:script` are the same for every post read with these knowledge
@@ -33,6 +35,7 @@ export function scriptPrompt(context: VideoContext) {
   const template = context.knowledge.template;
   if (!template) throw new Error('Chưa có khung kịch bản đã phát hành.');
   const banned = context.knowledge.bannedPhrases;
+  const writing = context.knowledge.writing;
   return buildPrompt('script_write', context.knowledge.prompts?.[promptKeyOf('script_write')], {
     rules: banned.length ? `Không dùng các cụm từ: ${banned.map((phrase) => `«${phrase}»`).join(', ')}.` : null,
     'knowledge:script': [
@@ -42,6 +45,10 @@ export function scriptPrompt(context: VideoContext) {
       'Khung tham khảo của đội (các ô {…} là dữ kiện của bài):',
       ...template.beats.map((beat) => `${beat.section}: ${beat.line}`),
     ].join('\n'),
+    // Read by the model only (plan 8.2); missing in snapshots from before 5b.
+    'knowledge:principles': list('Nguyên tắc viết kịch bản của đội:', writing?.principles),
+    'knowledge:concepts': list('Các công thức concept đội hay dùng:', writing?.concepts),
+    'knowledge:exemplars': list('Bài mẫu đội thấy tốt (học cách viết, không chép ý hay dữ kiện):', writing?.exemplars),
     brand_profile: [`Món: ${context.facts.dish}`, `Giá: ${price(context.facts.priceVnd)}`, `Địa chỉ: ${context.facts.address}`].join('\n'),
     brand_story: context.material ? `Câu chuyện thật của quán: ${context.material.text}` : null,
     post: [`Chủ đề: ${context.plan.topic}`, `Thông điệp chính: ${context.plan.keyMessage}`, `Người kể: ${context.plan.personaName}`].join('\n'),
@@ -60,8 +67,9 @@ export class VideoWriter {
   ) {}
 
   /**
-   * The writer the pipeline and the trials call for a brand (`null`: the route for all brands). A post with no story
-   * is never sent to the model: the template answers that it needs one, at no cost. A route to a provider the server
+   * The writer the pipeline and the trials call for a brand (`null`: the route for all brands). A post with no story,
+   * or with a story the checks stop (a price, a phone number, a banned phrase), is never sent to the model: the template
+   * answers at no cost. A route to a provider the server
    * has no key for falls back to the template.
    */
   forBrand(generator: VideoGenerator, brandId: string | null): StepWriter {
@@ -82,7 +90,7 @@ export class VideoWriter {
   }
 
   private async write(generator: VideoGenerator, kind: GenerationJobKind, context: VideoContext, brandId: string | null, route: AiRouteValue | null): Promise<Written> {
-    if (kind === 'script_write' && context.material && route) {
+    if (kind === 'script_write' && context.material && route && !storyStops(context)) {
       if (this.client.readyFor(route.provider)) return this.writeScript(context, brandId, route);
       if (!this.warnedNoKey.has(route.provider)) {
         this.logger.warn(`Bước viết kịch bản đang chọn ${route.provider} nhưng máy chủ chưa có khoá; tạm viết theo khung.`);
@@ -107,6 +115,15 @@ export class VideoWriter {
       keyMessage: context.plan.keyMessage, personaName: context.plan.personaName,
       materialRefs: [context.material.id], facts: context.facts, beats: [hook, story, visit],
     } satisfies VideoScript;
-    return { generated, writer: 'model', usage: reply.usage, refs: built.promptRef ? [built.promptRef] : [] };
+    // What the model read beyond every run's knowledge: its instructions and the writing knowledge that made it into the prompt.
+    const writing = context.knowledge.writing;
+    const read = new Set(built.reads);
+    const refs = [
+      ...(built.promptRef ? [built.promptRef] : []),
+      ...(read.has('knowledge:principles') ? writing?.principles ?? [] : []),
+      ...(read.has('knowledge:concepts') ? writing?.concepts ?? [] : []),
+      ...(read.has('knowledge:exemplars') ? writing?.exemplars ?? [] : []),
+    ].map((item) => 'ref' in item ? item.ref : item);
+    return { generated, writer: 'model', usage: reply.usage, refs };
   }
 }

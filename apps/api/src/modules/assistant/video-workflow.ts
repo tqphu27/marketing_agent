@@ -360,7 +360,9 @@ export class VideoWorkflow {
     // Re-check against current facts but the knowledge the script was written with: publishing a new
     // template meanwhile must not reject a bundle that followed the old one.
     const context = await this.context(tx, run, (scriptArtifact.contextSnapshot as Partial<VideoContext>).knowledge);
-    const current = checkVideoOutput('script_write', script, context);
+    // A script the model wrote is held to the model's checks again (plan 8.3); its passed attempt says who wrote it.
+    const wrote = await tx.jobAttempt.findFirst({ where: { jobRunId: scriptArtifact.jobRunId, outcome: 'passed' }, orderBy: { attempt: 'desc' }, select: { writer: true } });
+    const current = checkVideoOutput('script_write', script, context, wrote?.writer === 'model' ? 'model' : 'template');
     if (current.status !== 'passed') {
       await transition(tx, run, 'needs_review', { step: 'bundle', reason: 'Kiểm tra lại lúc gom bộ không đạt', detail: { rule: current.rule } });
       await this.message(tx, run.brandId, 'Thông tin của quán đã thay đổi trong lúc làm bài. Mình cần kiểm tra lại trước khi gửi. Chưa trừ credit.');

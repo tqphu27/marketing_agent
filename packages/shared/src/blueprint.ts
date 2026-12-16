@@ -80,8 +80,8 @@ const designed: BlueprintStep[] = [
       knowledgeReady,
       { rule: 'story', label: 'Câu chuyện thật', what: 'Phải có câu chuyện chủ quán đã xác nhận; chưa có thì hỏi, không tự bịa.', built: true },
       structure('Đủ 3 cảnh, thời lượng và tham chiếu chất liệu.'),
-      { rule: 'hard_rule', label: 'Luật cứng', what: 'Đúng khung (hook, tổng thời lượng); đúng thông điệp, người kể và câu chuyện đã xác nhận.', built: true },
-      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Tên món, giá, địa chỉ khớp từng chữ với hồ sơ quán; câu chuyện không chứa giá hay số điện thoại.', built: true },
+      { rule: 'hard_rule', label: 'Luật cứng', what: 'Đúng khung (hook, tổng thời lượng); đúng thông điệp, người kể và câu chuyện đã xác nhận. Bài theo khung khớp từng chữ; bài do mô hình viết thì nhịp câu chuyện phải giữ ít nhất một chi tiết của câu chuyện thật, và không nêu giá khác giá quán hay số điện thoại.', built: true },
+      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Tên món, giá, địa chỉ khớp hồ sơ quán; câu chuyện không chứa giá hay số điện thoại. Bài do mô hình viết: không có con số nào ngoài hồ sơ, kế hoạch và câu chuyện.', built: true },
       banned, tone,
     ],
     branches: [

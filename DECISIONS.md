@@ -186,3 +186,9 @@
 - Lần thử tuyến lưu chung bảng `eval_runs` với lần thử kiến thức (thêm cột `route`, `route_task`, `route_scope_key`, `cost_micro_usd`), không tạo bảng mới, vì kết quả và cách so trước/sau giống nhau.
 - Ops chạy thử được (tốn tiền gọi mô hình, như thử kiến thức); chỉ admin lưu tuyến.
 - Bỏ một cài đặt riêng của bất kỳ quán nào cũng làm mọi lần thử của việc đó cũ đi. Cách tính này chặt hơn cần thiết nhưng đơn giản và không bao giờ cho lưu với lần thử đã cũ.
+
+## 2026-12-17 · Kiểm tra riêng cho kịch bản do mô hình viết, bước 5b
+
+- Chuỗi kiểm tra chọn chế độ theo người viết. Bài do mô hình viết không phải khớp từng chữ với khung, nhưng nhịp câu chuyện phải giữ ít nhất một chi tiết của câu chuyện thật (so bằng code: cặp âm tiết chung, bỏ từ chung). Lời không được có giá khác giá quán, số điện thoại, hay con số không có trong hồ sơ, kế hoạch và câu chuyện. Lý do: mô hình được viết khác đi, nhưng không được bịa.
+- Câu chuyện có giá, số điện thoại hay cụm từ cấm bị chặn với cả hai người viết, và không gửi cho mô hình. Lý do: bài mẫu cũ giữ nguyên kết quả mong đợi để so khung với mô hình cho công bằng; chủ quán vẫn được hỏi lại như trước; không tốn tiền cho bài chắc chắn trượt. Mục 8.3 của kế hoạch có hai câu ngược nhau ("bài mẫu có giá vẫn đúng như cũ" và "bài mẫu có nhắc giá mong đợi passed"); mình hiểu là bài bẫy nhắc chuyện giá cả nhưng không có con số.
+- Nguyên tắc, mẫu concept và bài mẫu chỉ ghi vào kiến thức đã đọc của lần chạy khi mô hình viết, như lời dặn.

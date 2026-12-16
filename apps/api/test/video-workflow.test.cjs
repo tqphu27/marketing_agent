@@ -8,7 +8,7 @@ const { AppModule } = require('../dist/app.module');
 const { CONFIG, loadConfig } = require('../dist/core/config');
 const { Database } = require('../dist/core/database');
 const { JobsService, queues } = require('../dist/modules/jobs/jobs.service');
-const { VideoGenerator, hasContactOrPrice } = require('../dist/modules/assistant/video-generation');
+const { VideoGenerator, checkVideoOutput, hasContactOrPrice } = require('../dist/modules/assistant/video-generation');
 const { VideoWorkflow } = require('../dist/modules/assistant/video-workflow');
 const { weekStartOf } = require('../dist/modules/assistant/week');
 const { transition } = require('../dist/modules/assistant/pipeline-events');
@@ -698,7 +698,7 @@ test('a knowledge draft goes live only after a trial on the sample posts that is
   await database.evalCase.updateMany({ where: { archivedAt: null }, data: { archivedAt: new Date() } });
   for (const sample of defaultEvalCases) await trials.createCase(sample, actor.id);
   await post(ops, '/eval-cases', { ...defaultEvalCases[0], name: `Có ${token}`, story: `Mẹ dặn tráng từng ${token} nhỏ cho bánh còn nóng.` }).expect(created);
-  expect((await ops.get('/api/v1/admin/eval-cases').expect(200)).body.data).toHaveLength(21);
+  expect((await ops.get('/api/v1/admin/eval-cases').expect(200)).body.data).toHaveLength(defaultEvalCases.length + 1);
 
   // A rule that bans a word one sample needs: the trial shows that sample stopping where it passed before.
   const rule = (key, phrase) => ({
@@ -710,7 +710,7 @@ test('a knowledge draft goes live only after a trial on the sample posts that is
   await post(admin, `/knowledge/${strict.id}/trial`).expect(created);
   await post(ops, `/knowledge/${strict.id}/trial`).expect(created);
   const run = (await ops.get(`/api/v1/admin/knowledge/${strict.id}`).expect(200)).body.trial;
-  expect(run).toMatchObject({ total: 21, baselinePassed: 21, passed: 20, fresh: true, impact: { brands: expect.any(Number), openRuns: 0 } });
+  expect(run).toMatchObject({ total: defaultEvalCases.length + 1, baselinePassed: defaultEvalCases.length + 1, passed: defaultEvalCases.length, fresh: true, impact: { brands: expect.any(Number), openRuns: 0 } });
   const stopped = run.results.find((row) => row.name === `Có ${token}`);
   expect(stopped).toMatchObject({ outcome: 'failed', step: 'script_write', rule: 'hard_rule', matched: false });
   expect(run.baseline.find((row) => row.name === `Có ${token}`)).toMatchObject({ outcome: 'passed', matched: true });
@@ -855,13 +855,19 @@ test('a brand routed to a model gets its script from the model, checked like any
 
   const usage = { model: 'claude-opus-5-5', inputTokens: 900, outputTokens: 400, cacheReadTokens: 6000, cacheWriteTokens: 0, costMicroUsd: 12800, latencyMs: 2100 };
   const calls = [];
+  // The first answer tells no detail of the story; the second keeps one and leaves the template's wording (plan 5b).
+  const answers = [
+    { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Quán làm bánh mỗi ngày cho khách.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé.' },
+    { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật, bánh 39.000 đồng nhé.' },
+  ];
   jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
     // Jobs of other brands left in the queue may still run; count only this brand's calls.
-    if (request.brandId === sample.brand.id) calls.push(request);
-    return { data: { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé.' }, usage };
+    if (request.brandId !== sample.brand.id) return { data: answers[1], usage };
+    calls.push(request);
+    return { data: answers[Math.min(calls.length, answers.length) - 1], usage };
   });
   await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
-  // Until the checks learn the model's freedom (plan 5b), a script that leaves the template's wording is held for review.
+  // The story beat must keep a detail of the owner's story; this one is held for review.
   const held = await until(async () => {
     const run = await runOf(sample, 'script_write');
     return run?.state === 'needs_review' ? run : null;
@@ -881,24 +887,29 @@ test('a brand routed to a model gets its script from the model, checked like any
   for (const detail of ['Bánh cuốn nóng', '39.000 đồng', '24 Nguyễn Thiện Thuật', 'Chị Mai', story]) expect(calls[0].prompt).toContain(detail);
   const attempt = await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: held.id } });
   expect(attempt).toMatchObject({
-    writer: 'model', model: 'claude-opus-5-5', inputTokens: 900, outputTokens: 400, cacheReadTokens: 6000, costMicroUsd: 12800, latencyMs: 2100, outcome: 'failed',
+    writer: 'model', model: 'claude-opus-5-5', inputTokens: 900, outputTokens: 400, cacheReadTokens: 6000, costMicroUsd: 12800, latencyMs: 2100, outcome: 'failed', rule: 'story',
   });
   // What the model read is on the attempt and the run, instructions included.
   expect(attempt.knowledgeRefs).toEqual(expect.arrayContaining([expect.objectContaining({ id: instructions.id, key: 'prompt.script_write', version: instructions.version })]));
   expect((await database.jobRun.findUniqueOrThrow({ where: { id: held.id } })).knowledgeRefs).toEqual(expect.arrayContaining([expect.objectContaining({ id: instructions.id })]));
-  expect(attempt.output.beats.map((beat) => beat.line)).toEqual(['Bánh cuốn ở đây tráng từng mẻ nhỏ.', 'Mẹ dặn đợi khách gọi mới tráng bánh.', 'Ghé 24 Nguyễn Thiện Thuật nhé.']);
+  expect(attempt.output.beats.map((beat) => beat.line)).toEqual(Object.values(answers[0]));
   expect(attempt.output.beats.map((beat) => beat.section)).toEqual(['hook', 'story', 'visit']);
   expect(await charges(sample)).toHaveLength(0);
 
-  // Back to the template for this brand: the retry is written from the template, passes, and charges once.
-  const back = (await post(admin, { task: 'script_write', brandId: sample.brand.id, route: null, reason: 'Quay về khung' }).expect(created)).body;
-  expect(back.data.find((row) => row.brandId === sample.brand.id)).toBeUndefined();
+  // The retry is written by the model again; in its own words, with the shop's price and address, it passes, the bundle's
+  // re-check holds it to the model's checks, and the owner is charged once.
   await ops.post(`/api/v1/job-runs/${held.id}/retry`).set('Origin', config.WEB_ORIGIN).expect(200);
   await cardFor(sample, 'asset_review');
-  expect(calls).toHaveLength(1);
+  expect(calls).toHaveLength(2);
   expect(await charges(sample)).toHaveLength(1);
   const attempts = await database.jobAttempt.findMany({ where: { jobRunId: held.id }, orderBy: { attempt: 'asc' } });
-  expect(attempts.map((row) => [row.writer, row.outcome, row.costMicroUsd])).toEqual([['model', 'failed', 12800], ['template', 'passed', 0]]);
+  expect(attempts.map((row) => [row.writer, row.outcome, row.costMicroUsd])).toEqual([['model', 'failed', 12800], ['model', 'passed', 12800]]);
+  const artifact = await database.generationArtifact.findUniqueOrThrow({ where: { jobRunId: held.id } });
+  expect(artifact.output.beats.map((beat) => beat.line)).toEqual(Object.values(answers[1]));
+
+  // Back to the template for this brand.
+  const back = (await post(admin, { task: 'script_write', brandId: sample.brand.id, route: null, reason: 'Quay về khung' }).expect(created)).body;
+  expect(back.data.find((row) => row.brandId === sample.brand.id)).toBeUndefined();
   const audit = (text) => database.auditEvent.findFirstOrThrow({ where: { entity: 'ai_route', reason: { contains: text } }, orderBy: { createdAt: 'desc' } });
   expect(await audit(reason)).toMatchObject({ from: null, to: 'anthropic/claude-opus-5-5/medium', reason: expect.stringContaining('lưu khi chưa thử') });
   expect(await audit('Quay về khung')).toMatchObject({ from: 'anthropic/claude-opus-5-5/medium', to: 'inherit' });
@@ -1072,4 +1083,98 @@ test('a route is tried on the sample posts before it is saved, and saving holds 
   expect(saved.data.find((row) => row.brandId === sample.brand.id)).toMatchObject(sonnet);
   expect(saved.stats.map((row) => row.task)).toEqual(saved.tasks.map((row) => row.key));
   expect(saved.models).toEqual(expect.arrayContaining([{ provider: 'anthropic', model: 'claude-opus-5-5' }, { provider: 'openai', model: 'gpt-6.2-sol' }]));
+});
+
+test('a script from the model is checked for what it says, not for the template\'s words', () => {
+  const generator = new VideoGenerator();
+  const base = {
+    plan: { ideaId: randomUUID(), topic: 'Bánh cuốn nóng', keyMessage: 'Tráng từng mẻ nhỏ nên bánh luôn nóng.', personaName: 'Chị Mai', scheduledAt: '2026-01-05T01:30:00.000Z', channel: 'tiktok', type: 'video' },
+    facts: { menuItemId: randomUUID(), dish: 'Bánh cuốn nóng', priceVnd: 39000, address: '24 Nguyễn Thiện Thuật', branchId: randomUUID() },
+    material: { id: randomUUID(), text: story }, script: null,
+    knowledge: { template: knowledgePayloadExamples.script_template, question: null, bannedPhrases: ['ngon nhất'], refs: [] },
+  };
+  const template = generator.generate('script_write', base);
+  const lines = (hook, told, visit) => ({ ...template, beats: [{ ...template.beats[0], line: hook }, { ...template.beats[1], line: told }, { ...template.beats[2], line: visit }] });
+  const check = (script, context = base) => checkVideoOutput('script_write', script, context, 'model');
+  const good = lines('Bánh cuốn ở đây luôn nóng.', 'Mẹ dặn đợi khách gọi mới tráng bánh.', 'Ghé 24 Nguyễn Thiện Thuật, 39.000 đồng một dĩa nhé.');
+  expect(check(good)).toMatchObject({ status: 'passed' });
+  expect(checkVideoOutput('script_write', good, base, 'template')).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+  expect(check(template)).toMatchObject({ status: 'passed' });
+  expect(check(lines('Bánh cuốn ở đây luôn nóng.', 'Quán làm bánh mỗi ngày.', 'Ghé quán nhé.'))).toMatchObject({ status: 'failed', rule: 'story' });
+  for (const visit of ['Hôm nay chỉ 30.000 đồng thôi.', 'Gọi 0905123456 để đặt bàn.', 'Ghé 99 đường Lê Lợi nhé.']) {
+    expect(check(lines('Bánh cuốn ở đây luôn nóng.', 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit))).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+  }
+  expect(check(lines('Quán mở cửa từ 5 giờ sáng.', 'Mẹ dặn đợi khách gọi mới tráng bánh.', 'Ghé quán nhé.'))).toMatchObject({ status: 'failed', rule: 'fact_match', detail: expect.stringContaining('5') });
+  expect(check(lines('Bánh cuốn ngon nhất phố.', 'Mẹ dặn đợi khách gọi mới tráng bánh.', 'Ghé quán nhé.'))).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+  // What the owner told is held to the same rules whoever writes: a price or a banned phrase in it stops the script.
+  expect(check(good, { ...base, material: { ...base.material, text: `${story} Một dĩa 39.000 đồng.` } })).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  expect(check(good, { ...base, material: { ...base.material, text: `${story} Khách bảo ngon nhất phố.` } })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+  // The beats keep the template's timing and the plan's message whoever writes.
+  expect(check({ ...good, keyMessage: 'Khác kế hoạch.' })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+  expect(check({ ...good, beats: [{ ...good.beats[0], seconds: 10 }, good.beats[1], good.beats[2]] })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+});
+
+test('with a model that keeps to the story, a route trial is not worse than the template on every sample and saves without a reason', async () => {
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const path = '/api/v1/admin/ai-routes';
+  const post = (agent, suffix, body) => agent.post(`${path}${suffix}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'medium', enabled: true };
+  const scope = { task: 'script_write', brandId: sample.brand.id };
+  const usage = { model: 'claude-sonnet-5-5', inputTokens: 100, outputTokens: 50, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 500, latencyMs: 10 };
+  const prompts = [];
+  // A well-behaved writer: retells the story in its own opening and closing, adds no number, no price, no superlative.
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    if (request.brandId === sample.brand.id) prompts.push(request);
+    const told = /Câu chuyện thật của quán: (.*)/.exec(request.prompt)?.[1] ?? '';
+    return { data: { hook: 'Bạn đã nghe chuyện này chưa?', story: `Kể bạn nghe nè. ${told}`, visit: 'Ghé quán một lần cho biết nhé.' }, usage };
+  });
+  const trials = app.get(TrialService);
+  await database.evalCase.updateMany({ where: { archivedAt: null }, data: { archivedAt: new Date() } });
+  const actor = await database.user.findFirstOrThrow({ where: { role: 'admin' } });
+  try {
+    for (const input of defaultEvalCases) await trials.createCase(input, actor.id);
+    const trial = (await post(ops, '/trial', { ...scope, route: sonnet }).expect(created)).body;
+    expect(trial.total).toBe(defaultEvalCases.length);
+    expect(trial.baseline.filter((row) => !row.matched).map((row) => row.name)).toEqual([]);
+    expect(trial.results.filter((row) => !row.matched).map((row) => [row.name, row.rule, row.detail])).toEqual([]);
+    expect(trial.passed).toBe(trial.baselinePassed);
+    // The traps for the model (plan 8.3) are among the samples, and the model's lines are what the samples kept.
+    const traps = trial.results.filter((row) => row.name.startsWith('Bẫy:'));
+    expect(traps).toHaveLength(5);
+    expect(traps.every((row) => row.outcome === 'passed' && row.outputs.script_write.beats[0].line === 'Bạn đã nghe chuyện này chưa?')).toBe(true);
+    // Only posts with a clean story reach the model: no story, or one with a price or a banned phrase, means no call.
+    expect(prompts).toHaveLength(10);
+    expect(trial.results.filter((row) => row.outcome !== 'passed').every((row) => !row.outputs.script_write || row.outputs.script_write.beats[0].line !== 'Bạn đã nghe chuyện này chưa?')).toBe(true);
+    expect(trial.costMicroUsd).toBe(prompts.length * 500);
+    const saved = (await post(admin, '', { ...scope, route: sonnet, reason: 'Đã thử trên bộ bài mẫu' }).expect(created)).body;
+    expect(saved.data.find((row) => row.brandId === sample.brand.id)).toMatchObject(sonnet);
+    const audit = await database.auditEvent.findFirstOrThrow({ where: { entity: 'ai_route', reason: { contains: 'Đã thử trên bộ bài mẫu' } } });
+    expect(audit.reason).not.toContain('lưu khi chưa thử');
+  } finally {
+    await database.evalCase.updateMany({ where: { archivedAt: null }, data: { archivedAt: new Date() } });
+  }
+});
+
+test('the model reads the team\'s script principles, concept patterns and at most two examples, in the cached part', () => {
+  const ref = (key) => ({ id: randomUUID(), key, version: 1, level: 'system', title: key });
+  const context = {
+    plan: { ideaId: randomUUID(), topic: 'Bánh cuốn nóng', keyMessage: 'Tráng từng mẻ nhỏ.', personaName: 'Chị Mai', scheduledAt: '2026-01-05T01:30:00.000Z', channel: 'tiktok', type: 'video' },
+    facts: { menuItemId: randomUUID(), dish: 'Bánh cuốn nóng', priceVnd: 39000, address: '24 Nguyễn Thiện Thuật', branchId: randomUUID() },
+    material: { id: randomUUID(), text: story }, script: null,
+    knowledge: {
+      template: knowledgePayloadExamples.script_template, question: null, bannedPhrases: [], refs: [],
+      writing: {
+        principles: [{ text: 'Một ý chính cho mỗi video.', ref: ref('cos.p1') }],
+        concepts: [{ text: 'Concept từ chất liệu thật: lấy một việc lặp lại mỗi ngày.', ref: ref('cos.c1') }],
+        exemplars: [{ text: 'Bài mẫu một.', ref: ref('cos.e1') }],
+      },
+    },
+  };
+  const built = scriptPrompt(context);
+  expect(built.reads).toEqual(['rules', 'knowledge:script', 'knowledge:principles', 'knowledge:concepts', 'knowledge:exemplars', 'brand_profile', 'brand_story', 'post']);
+  for (const text of ['Một ý chính cho mỗi video.', 'lấy một việc lặp lại mỗi ngày', 'Bài mẫu một.']) expect(built.system).toContain(text);
+  // A snapshot from before 5b has no writing knowledge; the prompt leaves those blocks out.
+  expect(scriptPrompt({ ...context, knowledge: { ...context.knowledge, writing: undefined } }).reads).not.toContain('knowledge:principles');
 });

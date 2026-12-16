@@ -453,6 +453,19 @@ Sau GĐ5, theo thứ tự: chat với chủ quán (GĐ6, mục 10), chiến dị
 - API: `GET /admin/writers` (ops, admin), `POST /admin/writers` (chỉ admin; `writer: null` trên một quán là bỏ cài đặt riêng). Chưa có màn bật hoặc tắt; 5b thêm vào ô `script_write` trên sơ đồ.
 - Test dùng client giả, không gọi mô hình thật: bài mô hình viết đi qua cùng chuỗi kiểm tra và ghi chi phí; lỗi mô hình được ghi kèm chi phí và job vẫn chờ chạy lại; thiếu khoá thì viết theo khung.
 - Còn lại cho 5b: chế độ kiểm tra cho mô hình (mục 8.3). Hiện bài do mô hình viết luôn bị giữ ở `needs_review` vì chưa khớp đúng chữ của khung. Prompt mới đọc khung, luật và cụm từ cấm; chưa đọc nguyên tắc, mẫu concept hay ví dụ.
+
+### 8.10 Đã làm 5b (17/12/2026)
+
+- **Chuỗi kiểm tra có hai chế độ**, chọn theo người viết của lần chạy (`checkVideoOutput(..., writer)`). Bài do mô hình viết vẫn giữ: cấu trúc, đúng nhịp và số giây của khung, đúng thông điệp, người kể, chất liệu, facts, cụm từ cấm. Bỏ khớp từng chữ với khung. Thêm:
+  - nhịp story phải giữ ít nhất một chi tiết của câu chuyện thật: hai âm tiết liền nhau có trong câu chuyện, ít nhất một âm tiết không phải từ chung (đại từ, hư từ, "quán", "món"…). Trượt thì `rule = 'story'`;
+  - không nêu giá khác giá của quán, số điện thoại hay địa chỉ khác (`hard_rule`); giá và địa chỉ của quán thì được nói, như câu mời của khung;
+  - không có con số nào ngoài hồ sơ, kế hoạch và câu chuyện, ví dụ giờ mở cửa hay năm mà quán chưa cho (`fact_match`).
+- **Câu chuyện có giá, số điện thoại hay cụm từ cấm bị chặn như nhau với cả hai người viết**, và không gửi cho mô hình (không tốn lượt gọi). Nhờ vậy 20 bài mẫu cũ giữ nguyên kết quả mong đợi với cả khung lẫn mô hình.
+- Lần kiểm lại lúc gom bộ dùng đúng chế độ của người đã viết kịch bản (lấy từ lần chạy đạt của bước đó).
+- **Prompt đọc thêm** nguyên tắc nhóm `script`, các mẫu concept và tối đa 2 bài mẫu (`exemplar`), trong phần được cache (khối `knowledge:principles`, `knowledge:concepts`, `knowledge:exemplars`). Các mục này chỉ vào `knowledge_refs` của lần chạy khi mô hình viết, như lời dặn.
+- **5 bài mẫu bẫy cho mô hình** (`eval-defaults.ts`, tên bắt đầu bằng "Bẫy:"): câu chuyện nhắc chuyện giá cả nhưng không có giá, không có giờ mở cửa, tên món gần cụm từ cấm, câu chuyện không nói năm, lời khen dễ thành so sánh. Cả khung và mô hình đều phải ra `passed`. Thêm vào DB cũ bằng `npm run eval:seed -w apps/api`.
+- Test: với một mô hình giả kể lại câu chuyện, lần thử tuyến trên 25 bài mẫu bằng khung, và lưu tuyến cho một quán không cần lý do.
+- **Chưa làm:** chạy với mô hình thật (máy chưa có khoá, Q6); đo độ trùng cụm 3 từ giữa hai quán cùng món (mục 8.8); lệnh `eval:live` (tab Mô hình đã chạy thử được với mô hình thật và hiện chi phí, nên tạm chưa cần).
 ---
 
 ## 9. Nền chung cho mọi chỗ dùng mô hình (5a')
@@ -601,7 +614,7 @@ Test tự động không gọi mô hình thật. Lệnh `npm run eval:live -w ap
 - **Phanh khi đổi tuyến** (mục 9.4): bật mô hình cho một phạm vi cần một lần thử đúng hãng, mô hình và mức suy nghĩ đó trên phạm vi đó, trong 7 ngày, sau lần đổi tuyến gần nhất của phạm vi, và không kém hơn cách đang dùng. Thiếu thì `409 NEEDS_TRIAL`, kém hơn thì `409 WORSE_THAN_LIVE`; `force: true` vẫn lưu, nhật ký ghi rõ. Tắt mô hình (về khung) hoặc bỏ cài đặt riêng không cần thử.
 - API: `POST /admin/ai-routes/trial` (ops, admin) chạy mọi bài mẫu với cách đang dùng rồi với tuyến mới, ghi một dòng `eval_runs` có `route`, `route_task`, `route_scope_key`, `cost_micro_usd`; `GET /admin/ai-routes/trial?task=&brandId=` trả lần thử mới nhất của phạm vi. Hãng chưa có khoá thì `409 NO_KEY`. `GET /admin/ai-routes` thêm `stats` và `models`.
 - Thử trên phạm vi một quán dùng kiến thức của quán đó; trên "mọi quán" dùng ngành của từng bài mẫu.
-- Hiện mọi lần thử bật mô hình cho `script_write` đều kém hơn khung, vì chuỗi kiểm tra còn đòi đúng chữ của khung (5b). Muốn bật trước 5b thì phải lưu với lý do.
+- Lúc làm 9d, mọi lần thử bật mô hình cho `script_write` đều kém hơn khung vì chuỗi kiểm tra còn đòi đúng chữ của khung. 5b đã sửa (mục 8.10).
 - Kiểm tra trên trình duyệt ở 1280px và 375px (DB dev chưa có khoá nên chỉ thử được luồng lưu với lý do, chưa chạy thử thật).
 
 ### 9.9 Người thực thi qua MCP: chạy agent trong app Claude, ChatGPT (thêm 16/12/2026)
@@ -749,7 +762,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 2 | Trang Bộ não 3 tab tối giản + lưu đầu vào cho lần trượt | 1 | **Xong 15/12/2026.** Chưa có luồng sửa 4 bước (Thử, So sánh cần bộ bài mẫu của GĐ3) và nút Tạm dừng (GĐ3) |
 | 3 | Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản, tạm dừng | 2 | **Xong 15/12/2026.** Luật `release_regression` chưa có test riêng |
 | 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành, ghi nhớ (7.4) | 3; ghi nhớ cần 6a | Chưa làm |
-| 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9). 5b–5e chưa làm |
+| 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9), **5b xong 17/12/2026** (mục 8.10, chưa chạy với mô hình thật). 5c–5e chưa làm |
 | 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). 9.9 chưa làm. Làm trước 5b |
 | 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | Chưa làm |
 | 7 | Chiến dịch, ghi nhớ theo chiến dịch, tổng kết thành bài học (mục 11) | 6, 4 | Chưa làm |

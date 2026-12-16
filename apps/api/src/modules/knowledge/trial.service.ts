@@ -159,7 +159,8 @@ export class TrialService {
       if (!knowledge) {
         knowledge = await this.knowledge.resolveWith(this.database, scope, videoStream, swap);
         byScope.set(key, knowledge);
-        for (const ref of [...knowledge.refs, ...Object.values(knowledge.prompts ?? {}).map((prompt) => prompt.ref)]) refs.set(ref.id, ref);
+        const modelReads = [...Object.values(knowledge.prompts ?? {}), ...Object.values(knowledge.writing ?? {}).flat()];
+        for (const ref of [...knowledge.refs, ...modelReads.map((item) => item.ref)]) refs.set(ref.id, ref);
       }
       jobs.push({ sample, knowledge });
     }
