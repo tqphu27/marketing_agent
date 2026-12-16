@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import {
-  missingVideoMaterialSchema, renderTemplate, videoCaptionSchema, videoEditSpecSchema, videoFactsSchema, videoPlanSchema, videoScriptSchema,
+  defaultVoice, missingVideoMaterialSchema, renderTemplate, videoCaptionSchema, videoEditSpecSchema, videoFactsSchema, videoPlanSchema, videoScriptSchema,
   type KnowledgeRef, type QuestionSetPayload, type ScriptTemplatePayload, type TemplatePlaceholder,
-  type VideoCaption, type VideoEditSpec, type VideoFacts, type VideoPlan, type VideoScript,
+  type VideoCaption, type VideoEditSpec, type VideoFacts, type VideoPlan, type VideoScript, type VoicePayload,
 } from '@campaign/shared';
 import type { GenerationJobKind } from '@prisma/client';
 import type { Writer } from '@campaign/shared';
@@ -26,6 +26,8 @@ export type VideoKnowledge = {
   writing?: { principles: WritingItem[]; concepts: WritingItem[]; exemplars: WritingItem[] };
   /** What the judge marks a passed script against (plan 8.4, 5c). Missing in snapshots taken before 5c. */
   scriptQc?: { criteria: { id: string; text: string }[]; ref: KnowledgeRef } | null;
+  /** The shop's voice (plan 7.1, 4a); its ref is among `refs`. Missing in snapshots taken before 4a. */
+  voice?: { payload: VoicePayload; ref: KnowledgeRef } | null;
 };
 export type WritingItem = { text: string; ref: KnowledgeRef };
 
@@ -41,7 +43,12 @@ const price = (value: number) => `${new Intl.NumberFormat('vi-VN').format(value)
 const values = (context: VideoContext): Record<TemplatePlaceholder, string> => ({
   dish: context.facts.dish, dish_lower: context.facts.dish.toLowerCase(), price: price(context.facts.priceVnd),
   address: context.facts.address, persona: context.plan.personaName, story: context.material?.text ?? '', key_message: context.plan.keyMessage,
+  greeting: context.knowledge.voice?.payload.greeting ?? defaultVoice.greeting,
+  pronoun: capitalize(context.knowledge.voice?.payload.selfPronoun ?? defaultVoice.selfPronoun),
 });
+function capitalize(value: string) {
+  return value.charAt(0).toLocaleUpperCase('vi-VN') + value.slice(1);
+}
 const templateOf = (context: VideoContext) => {
   if (!context.knowledge.template) throw new Error('Chưa có khung kịch bản đã phát hành.');
   return context.knowledge.template;
@@ -159,6 +166,8 @@ const knownNumbers = (context: VideoContext) => new Set([
   ...[context.material?.text ?? '', context.plan.keyMessage, context.plan.topic, context.facts.address, context.facts.dish].flatMap(numbersIn),
   // A caption or a brief may repeat what the passed script says.
   ...(context.script?.beats ?? []).flatMap((beat) => numbersIn(beat.line)),
+  // The shop's voice is staff-entered and may say how long it has been open.
+  ...Object.values(context.knowledge.voice?.payload ?? {}).flatMap((value) => numbersIn(String(value))),
 ]);
 /** The first number in the texts that the shop, the plan, the story or the script never gave. */
 const unknownNumber = (texts: string[], context: VideoContext) => {

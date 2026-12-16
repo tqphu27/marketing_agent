@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { VideoContext } from '../assistant/video-generation';
 import { AiRouteService } from './ai-routes';
 import { buildPrompt } from './context-builder';
+import { voiceBlock } from './video-writer';
 import { MODEL_CLIENT, type ModelClient } from './model-client';
 
 const marksJsonSchema = {
@@ -37,6 +38,7 @@ export function judgePrompt(context: VideoContext, script: VideoScript) {
   return buildPrompt('script_judge', context.knowledge.prompts?.[promptKeyOf('script_judge')], {
     'knowledge:script_qc': ['Tiêu chí (mã: nội dung):', ...rubric.criteria.map((criterion) => `- ${criterion.id}: ${criterion.text}`)].join('\n'),
     brand_story: context.material ? `Câu chuyện thật của quán: ${context.material.text}` : null,
+    brand_voice: voiceBlock(context),
     post: [`Chủ đề: ${context.plan.topic}`, `Thông điệp chính: ${context.plan.keyMessage}`, `Người kể: ${context.plan.personaName}`].join('\n'),
     script: script.beats.map((beat) => `${sectionNames[beat.section]} (${beat.seconds} giây): ${beat.line}`).join('\n'),
   }, 'Chấm kịch bản trên theo từng tiêu chí.');

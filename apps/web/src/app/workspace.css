@@ -1285,3 +1285,8 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 /* ===== Bộ não · ngưỡng chặn của người chấm và tỉ lệ duyệt ngay (kế hoạch 5e) ===== */
 .judge-floor { max-width: 8rem; }
 .quality-rows { display: grid; gap: 0.125rem; }
+
+/* ===== Bộ não · giọng quán (kế hoạch 4a) ===== */
+.knowledge-voice { display: grid; gap: 0.5rem; }
+.knowledge-voice > div { display: grid; grid-template-columns: minmax(8rem, 12rem) 1fr; gap: 0.75rem; }
+@media (max-width: 640px) { .knowledge-voice > div { grid-template-columns: 1fr; gap: 0.125rem; } }

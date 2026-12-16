@@ -341,6 +341,16 @@ Làm sau giai đoạn 1 để tab Kiến thức có dữ liệu thật để hi�
 - Không xoá ghi nhớ cũ, chỉ đánh dấu hết hiệu lực. Job định kỳ gom ghi nhớ trùng hoặc lâu chưa xác nhận để chủ quán rà lại.
 - Tab Kiến thức của một quán hiện ghi nhớ cạnh giọng và bài học.
 
+### 7.5 Đã làm 4a (17/12/2026)
+
+- Loại kiến thức mới `voice` ("Giọng quán"), mã `brand.voice`, thường ở tầng Thương hiệu. Trường theo bảng brand voice của module 07: quán tự xưng, gọi khách là, lời chào (bắt buộc); cách giới thiệu, ngôn ngữ, cảm xúc, khi góp ý, cách kết, độ dài câu (tuỳ chọn). Đi qua luồng Sửa → Thử → Đăng như mọi mục.
+- **Bộ điền khung:** thêm ô `{greeting}` và `{pronoun}`. Quán chưa có giọng thì điền "Chào bạn!" và "Mình", tức giọng của đội hiện nay; khung đang dùng chưa có hai ô này nên bài theo khung chưa đổi cho tới khi đội sửa khung.
+- **Mô hình:** viết kịch bản và caption đọc khối `brand_voice`; người chấm cũng đọc để chấm tiêu chí giọng. Khối này nằm sau phần cache. Lần chạy ghi phiên bản giọng trong `knowledge_refs`.
+- Con số trong giọng quán (ví dụ "20 năm") được coi là đã biết khi kiểm con số lạ.
+- **Chạy thật (gpt-6.1-terra, cùng một bài):** không có giọng thì ra "Sao thịt ở quán cô lại thấm và mềm?". Có giọng cô Lan thì ra "Mấy đứa biết cô ướp thịt từ bao giờ không?… Chào mấy đứa! Cô là Lan, bán bún chả ở phố cổ hơn hai mươi năm…". Cả hai qua kiểm tra, khoảng 0,001 USD một lần.
+- **Q4 chốt tạm:** admin nhập giọng trước, vì chưa có chat để chủ quán trả lời bộ câu hỏi 02 (GĐ6).
+- **Chưa làm:** chủ quán tự sửa giọng; thêm `{greeting}`, `{pronoun}` vào khung đang dùng (việc của đội nội dung, sửa trên kho).
+
 **Xong khi:** tab Kiến thức của một quán hiện giọng, bài học và ghi nhớ quán đó đang dùng; hai quán có giọng khác nhau ra kịch bản khác nhau ở phần mở đầu và xưng hô; một ghi nhớ đã xác nhận xuất hiện trong mục đã đọc của lần viết tiếp theo.
 
 ---
@@ -790,7 +800,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 1b | Chia kho theo mảng, tài liệu nguồn trong Cài đặt, nạp không giới hạn 100 | 1 | **Xong 15/12/2026** |
 | 2 | Trang Bộ não 3 tab tối giản + lưu đầu vào cho lần trượt | 1 | **Xong 15/12/2026.** Chưa có luồng sửa 4 bước (Thử, So sánh cần bộ bài mẫu của GĐ3) và nút Tạm dừng (GĐ3) |
 | 3 | Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản, tạm dừng | 2 | **Xong 15/12/2026.** Luật `release_regression` chưa có test riêng |
-| 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành, ghi nhớ (7.4) | 3; ghi nhớ cần 6a | Chưa làm |
+| 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành, ghi nhớ (7.4) | 3; ghi nhớ cần 6a | **4a (giọng quán) xong 17/12/2026** (mục 7.5). 4b–4d chưa làm |
 | 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9), **5b xong 17/12/2026** (mục 8.10, chưa chạy với mô hình thật), **5c đã dựng 17/12/2026** (mục 8.11, chờ số liệu 2 tuần), **5d xong 17/12/2026** (mục 8.12), **5e đã dựng 17/12/2026** (mục 8.13, chờ bật mô hình cho mọi quán và đủ số liệu để đặt ngưỡng) |
 | 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). 9.9 chưa làm. Làm trước 5b |
 | 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | Chưa làm |

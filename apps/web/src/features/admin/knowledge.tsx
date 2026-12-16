@@ -6,6 +6,7 @@ import {
   knowledgePayloadSchemas, knowledgeResolvedSchema, knowledgeStatusLabels, questionSetPayloadSchema, rulePayloadSchema,
   scriptTemplatePayloadSchema, templatePlaceholders, evalOutcomeLabels, jobCheckRuleLabels, jobRunKindLabels,
   type ChannelType, type EvalResult, type EvalRun, type KnowledgeRelease, type KnowledgeCatalog, type KnowledgeDetail, type KnowledgeEntry, type KnowledgeIssue, type KnowledgeKind, type KnowledgeLevel, type KnowledgeMerge,
+  knowledgeSlots, voiceFieldLabels, voicePayloadSchema,
 } from '@campaign/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Button, Empty, ErrorText, Field, Load, Modal, PageHeader, TabStrip, Table } from '@/components/ui';
@@ -63,6 +64,11 @@ function PayloadView({ kind, payload }: { kind: KnowledgeKind; payload: unknown 
   if (kind === 'prompt') {
     const prompt = knowledgePayloadSchemas.prompt.safeParse(payload).data;
     if (prompt) return <div className="knowledge-payload"><p className="run-caption">{prompt.text}</p>{prompt.note && <p className="text-sm text-muted">{prompt.note}</p>}</div>;
+  }
+  if (kind === 'voice') {
+    const voice = voicePayloadSchema.safeParse(payload).data;
+    if (voice) return <dl className="knowledge-voice">{(Object.keys(voiceFieldLabels) as (keyof typeof voiceFieldLabels)[]).flatMap((field) => voice[field]
+      ? [<div key={field}><dt className="text-muted">{voiceFieldLabels[field]}</dt><dd>{voice[field]}</dd></div>] : [])}</dl>;
   }
   if (kind === 'concept_pattern') {
     const concept = knowledgePayloadSchemas.concept_pattern.safeParse(payload).data;
@@ -372,8 +378,10 @@ function Create({ open, setOpen, onCreated }: { open: boolean; setOpen: (open: b
         setKind(next);
         setPayload(pretty(knowledgePayloadExamples[next]));
         setMerge(next === 'rule' ? 'additive' : 'override');
+        // A voice belongs to one shop and is read under one key (plan 7.1).
+        if (next === 'voice') { setLevel('brand'); setKey(knowledgeSlots.brandVoice); if (!title) setTitle('Giọng quán'); }
       }}>{knowledgeKindSchema.options.map((item) => <option key={item} value={item}>{knowledgeKindLabels[item]}</option>)}</select>}</Field>
-      <Field label="Mã" hint="Cùng mã ở tầng hẹp hơn sẽ thay mục ở tầng rộng hơn. Bước Kịch bản đọc story_video.script và story_video.question.">
+      <Field label="Mã" hint="Cùng mã ở tầng hẹp hơn sẽ thay mục ở tầng rộng hơn. Bước Kịch bản đọc story_video.script và story_video.question; giọng quán là brand.voice.">
         {(props) => <input {...props} className="control mono" value={key} maxLength={80} required onChange={(event) => setKey(event.currentTarget.value.trim())} />}</Field>
       <Field label="Tên">{(props) => <input {...props} className="control" value={title} maxLength={160} required onChange={(event) => setTitle(event.currentTarget.value)} />}</Field>
       <MergeSelect value={merge} onChange={setMerge} />

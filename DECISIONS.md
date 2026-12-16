@@ -218,3 +218,10 @@
 
 - `VIDEO_IDEA_CREDITS` (mặc định 10) chuyển từ hằng số trong code sang Cấu hình của admin. Giá được chốt vào ý tưởng lúc tạo, nên đổi giá không làm đổi bài đang làm dở.
 - Thẻ duyệt kế hoạch chỉ ghi "video đầu tiên" với bài đầu của quán; các bài sau tạo từ "Làm bài mới" ghi tên chủ đề.
+
+## 2026-12-17 · Giọng quán là một loại kiến thức, admin nhập trước (bước 4a)
+
+- Giọng quán là loại kiến thức `voice` với mã cố định `brand.voice`, nên có phiên bản, đi qua Sửa → Thử → Đăng và được ghi vào lần chạy như mọi mục khác. Lý do: không cần bảng mới, và nhân viên sửa giọng ở cùng chỗ sửa khung.
+- Q4 chốt tạm: admin nhập giọng trước. Chủ quán trả lời trong chat sẽ làm sau, khi có GĐ6.
+- Quán chưa có giọng thì `{greeting}` là "Chào bạn!" và `{pronoun}` là "Mình", đúng giọng đội đang dùng, để khung thêm hai ô này cũng không làm đổi bài của quán chưa có giọng.
+- Con số trong giọng quán được coi là dữ kiện đã biết: giọng do nhân viên nhập nên đáng tin như hồ sơ quán.

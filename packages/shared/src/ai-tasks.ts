@@ -54,7 +54,7 @@ export const aiTasks: readonly AiTask[] = [
   },
   { key: 'caption_write', label: 'Viết caption', reads: ['rules', 'knowledge:caption', 'brand_profile', 'brand_story', 'brand_voice', 'post', 'script'], fallback: 'template', wired: true, trial: true, suggested: sonnet },
   { key: 'edit_spec_write', label: 'Viết hướng dẫn dựng', reads: ['rules', 'knowledge:edit_spec', 'brand_profile', 'brand_story', 'post', 'script'], fallback: 'template', wired: true, trial: true, suggested: sonnet },
-  { key: 'script_judge', label: 'Chấm kịch bản', reads: ['rules', 'knowledge:script_qc', 'brand_story', 'post', 'script'], fallback: 'skip', wired: true, trial: false, suggested: sonnet },
+  { key: 'script_judge', label: 'Chấm kịch bản', reads: ['rules', 'knowledge:script_qc', 'brand_story', 'brand_voice', 'post', 'script'], fallback: 'skip', wired: true, trial: false, suggested: sonnet },
   { key: 'chat_reply', label: 'Trả lời chủ quán', reads: ['rules', 'brand_profile', 'brand_facts', 'chat_summary', 'subject'], fallback: 'fixed_reply', wired: false, trial: true, suggested: sonnet },
   { key: 'chat_compact', label: 'Tóm tắt hội thoại', reads: ['chat_summary'], fallback: 'skip', wired: false, trial: true, suggested: cheap },
   { key: 'fact_extract', label: 'Rút ghi nhớ', reads: ['brand_facts'], fallback: 'skip', wired: false, trial: true, suggested: cheap },

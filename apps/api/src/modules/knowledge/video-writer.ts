@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { promptKeyOf, type AiRouteValue, type RoutableAiTask, type VideoCaption, type VideoEditSpec, type VideoScript } from '@campaign/shared';
+import { promptKeyOf, voiceFieldLabels, type AiRouteValue, type RoutableAiTask, type VideoCaption, type VideoEditSpec, type VideoScript } from '@campaign/shared';
 import type { GenerationJobKind } from '@prisma/client';
 import { z } from 'zod';
 import { storyStops, type StepWriter, type VideoContext, type VideoGenerator, type WritingItem, type Written } from '../assistant/video-generation';
@@ -74,8 +74,19 @@ export function scriptPrompt(context: VideoContext) {
     'knowledge:exemplars': list('Bài mẫu đội thấy tốt (học cách viết, không chép ý hay dữ kiện):', writing?.exemplars),
     brand_profile: [`Món: ${context.facts.dish}`, `Giá: ${price(context.facts.priceVnd)}`, `Địa chỉ: ${context.facts.address}`].join('\n'),
     brand_story: context.material ? `Câu chuyện thật của quán: ${context.material.text}` : null,
+    brand_voice: voiceBlock(context),
     post: [`Chủ đề: ${context.plan.topic}`, `Thông điệp chính: ${context.plan.keyMessage}`, `Người kể: ${context.plan.personaName}`].join('\n'),
   }, 'Viết lời cho 3 nhịp hook, story, visit.');
+}
+
+/** The shop's voice (plan 7.1, 4a), or null before the shop has one: then the writer keeps the team's own voice. */
+export function voiceBlock(context: VideoContext) {
+  const voice = context.knowledge.voice?.payload;
+  if (!voice) return null;
+  return [
+    'Giọng của quán (viết theo giọng này; {greeting} trong khung là lời chào, {pronoun} là cách quán tự xưng):',
+    ...(Object.keys(voiceFieldLabels) as (keyof typeof voiceFieldLabels)[]).flatMap((field) => voice[field] ? [`- ${voiceFieldLabels[field]}: ${voice[field]}`] : []),
+  ].join('\n');
 }
 
 const profile = (context: VideoContext) => [`Món: ${context.facts.dish}`, `Giá: ${price(context.facts.priceVnd)}`, `Địa chỉ: ${context.facts.address}`].join('\n');
@@ -97,6 +108,7 @@ export function captionPrompt(context: VideoContext) {
     ].join('\n'),
     brand_profile: profile(context),
     brand_story: context.material ? `Câu chuyện thật của quán: ${context.material.text}` : null,
+    brand_voice: voiceBlock(context),
     post: postBlock(context),
     script: scriptBlock(context.script),
   }, 'Viết caption và hashtag thêm cho video này.');

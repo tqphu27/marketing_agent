@@ -1140,6 +1140,8 @@ enum KnowledgeKind {
   principle
   concept_pattern
   prompt
+  /// A shop's voice (plan 7.1, 4a): how it speaks, read by every writer.
+  voice
 }
 
 enum KnowledgeStatus {

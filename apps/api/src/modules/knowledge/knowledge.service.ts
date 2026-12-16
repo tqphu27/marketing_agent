@@ -2,9 +2,9 @@ import { Injectable } from '@nestjs/common';
 import {
   evalRunSchema, knowledgeDetailSchema, knowledgeItemSchema, knowledgeReleaseSchema, knowledgeLevels, knowledgeListSchema, knowledgePayloadSchemas, knowledgeResolvedSchema,
   knowledgeSlots, knowledgeSourceSchema, knowledgeUsedBy, knowledgeLevelLabels, placeholdersIn, questionSetPayloadSchema, rulePayloadSchema,
-  storyTemplatePayloadSchema,
+  storyTemplatePayloadSchema, voicePayloadSchema,
   type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeIssue, type KnowledgeLevel, type KnowledgeRef, type KnowledgeUpdate,
-  type QuestionSetPayload, type ScriptTemplatePayload,
+  type QuestionSetPayload, type ScriptTemplatePayload, type VoicePayload,
 } from '@campaign/shared';
 import type { EvalRun, KnowledgeItem, Prisma } from '@prisma/client';
 import { Database } from '../../core/database';
@@ -48,6 +48,8 @@ export type ResolvedKnowledge = {
   writing: { principles: WritingItem[]; concepts: WritingItem[]; exemplars: WritingItem[] };
   /** The criteria the judge marks (plan 8.4, 5c): those of `script_qc` checked by `judge`. */
   scriptQc: { criteria: { id: string; text: string }[]; ref: KnowledgeRef } | null;
+  /** The shop's voice (plan 7.1, 4a): the template fills `{greeting}` and `{pronoun}` from it, a model reads it all. */
+  voice: { payload: VoicePayload; ref: KnowledgeRef } | null;
 };
 
 /** Examples are long; the writer reads at most this many (plan 8.2), the first by key. */
@@ -126,7 +128,10 @@ export class KnowledgeService {
     const template = templateItem ? storyTemplatePayloadSchema.safeParse(templateItem.payload).data ?? null : null;
     const question = questionItem ? questionSetPayloadSchema.safeParse(questionItem.payload).data ?? null : null;
     const bannedPhrases = [...new Set(rules.flatMap((item) => rulePayloadSchema.safeParse(item.payload).data?.bannedPhrases ?? []))];
-    const used = [template && templateItem, question && questionItem, ...rules].filter((item): item is KnowledgeItem => Boolean(item));
+    const voiceItem = slot('voice', knowledgeSlots.brandVoice);
+    const voicePayload = voiceItem ? voicePayloadSchema.safeParse(voiceItem.payload).data : undefined;
+    const voice = voiceItem && voicePayload ? { payload: voicePayload, ref: refOf(voiceItem) } : null;
+    const used = [template && templateItem, question && questionItem, ...rules, voice && voiceItem].filter((item): item is KnowledgeItem => Boolean(item));
     const prompts: ResolvedPrompts = {};
     for (const item of effective.filter((row) => row.kind === 'prompt')) {
       const payload = knowledgePayloadSchemas.prompt.safeParse(item.payload);
@@ -151,7 +156,7 @@ export class KnowledgeService {
     const rubric = rubricItem ? knowledgePayloadSchemas.rubric.safeParse(rubricItem.payload).data : undefined;
     const judged = rubric?.criteria.filter((criterion) => criterion.checkedBy === 'judge').map(({ id, text }) => ({ id, text })) ?? [];
     const scriptQc = rubricItem && judged.length ? { criteria: judged, ref: refOf(rubricItem) } : null;
-    return { template, question, bannedPhrases, refs: used.map(refOf), prompts, writing, scriptQc };
+    return { template, question, bannedPhrases, refs: used.map(refOf), prompts, writing, scriptQc, voice };
   }
 
   async resolved(brandId: string) {

@@ -1397,3 +1397,74 @@ test('the judge holds a model-written script scored below its threshold, which n
     for (const task of ['script_judge', 'script_write']) await post({ task, route: null, reason: 'Tắt sau test' }).expect(created);
   }
 });
+
+test('a shop\'s voice fills the template\'s greeting and pronoun, so two shops open differently', () => {
+  const generator = new VideoGenerator();
+  const template = structuredClone(knowledgePayloadExamples.script_template);
+  template.beats[0].line = '{greeting} {pronoun} kể bạn nghe vì sao {dish_lower} luôn nóng.';
+  const context = (voice) => ({
+    plan: { ideaId: randomUUID(), topic: 'Bánh cuốn nóng', keyMessage: 'Tráng từng mẻ nhỏ nên bánh luôn nóng.', personaName: 'Chị Mai', scheduledAt: '2026-01-05T01:30:00.000Z', channel: 'tiktok', type: 'video' },
+    facts: { menuItemId: randomUUID(), dish: 'Bánh cuốn nóng', priceVnd: 39000, address: '24 Nguyễn Thiện Thuật', branchId: randomUUID() },
+    material: { id: randomUUID(), text: story }, script: null,
+    knowledge: { template, question: null, bannedPhrases: [], refs: [], voice },
+  });
+  const ref = { id: randomUUID(), key: 'brand.voice', version: 1, level: 'brand', title: 'Giọng quán' };
+  const team = context(null);
+  const lan = context({ payload: knowledgePayloadExamples.voice, ref });
+  const hooks = [team, lan].map((row) => generator.generate('script_write', row).beats[0].line);
+  expect(hooks).toEqual(['Chào bạn! Mình kể bạn nghe vì sao bánh cuốn nóng luôn nóng.', 'Chào mấy đứa! Cô kể bạn nghe vì sao bánh cuốn nóng luôn nóng.']);
+  // A snapshot from before 4a has no voice at all; it reads as the team's own voice.
+  const { voice, ...older } = team.knowledge;
+  expect(generator.generate('script_write', { ...team, knowledge: older }).beats[0].line).toBe(hooks[0]);
+  for (const row of [team, lan]) expect(checkVideoOutput('script_write', generator.generate('script_write', row), row)).toMatchObject({ status: 'passed' });
+  const prompt = scriptPrompt({ ...lan, material: lan.material });
+  expect(prompt.reads).toContain('brand_voice');
+  expect(prompt.prompt).toContain('- Gọi khách là: mấy đứa');
+  expect(scriptPrompt(team).reads).not.toContain('brand_voice');
+  // A number the voice gives may be said; the same number without the voice is unknown.
+  const said = generator.generate('script_write', lan);
+  said.beats[1].line = `${said.beats[1].line} Cô bán ở phố cổ đã 20 năm.`;
+  const withYears = { ...lan, knowledge: { ...lan.knowledge, voice: { ref, payload: { ...knowledgePayloadExamples.voice, intro: 'Cô Lan, bán bún chả ở phố cổ 20 năm.' } } } };
+  expect(checkVideoOutput('script_write', said, withYears, 'model')).toMatchObject({ status: 'passed' });
+  expect(checkVideoOutput('script_write', said, lan, 'model')).toMatchObject({ status: 'failed', rule: 'fact_match' });
+});
+
+test('staff give a shop its voice through draft, trial and publish; the model reads it and the run records it', async () => {
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const post = (agent, path, body) => agent.post(`/api/v1/admin/knowledge${path}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const route = (body) => admin.post('/api/v1/admin/ai-routes').set('Origin', config.WEB_ORIGIN).send({ brandId: sample.brand.id, ...body });
+  const input = { level: 'brand', brandId: sample.brand.id, kind: 'voice', key: 'brand.voice', title: 'Giọng cô Lan', payload: knowledgePayloadExamples.voice };
+  await post(ops, '', { ...input, payload: { ...input.payload, greeting: '' } }).expect(400);
+  const { id } = (await post(ops, '', input).expect(created)).body;
+  await post(ops, `/${id}/trial`).expect(created);
+  await post(admin, `/${id}/publish`).expect(created);
+  const list = (await ops.get('/api/v1/admin/knowledge?level=brand').expect(200)).body;
+  expect(list.data.find((row) => row.key === 'brand.voice' && row.published?.id === id)?.usedBy).toContain('Kịch bản (lời chào, cách xưng)');
+
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', enabled: true };
+  await route({ task: 'script_write', route: sonnet, reason: 'Viết bằng mô hình cho test', force: true }).expect(created);
+  const calls = [];
+  const usage = { model: 'claude-sonnet-5-5', inputTokens: 300, outputTokens: 80, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 1000, latencyMs: 20 };
+  const script = { hook: 'Chào mấy đứa! Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn cô đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé mấy đứa.' };
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    if (request.brandId === sample.brand.id) calls.push(request);
+    return { data: script, usage };
+  });
+  try {
+    await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+    await cardFor(sample, 'asset_review');
+    const write = calls.find((call) => call.task === 'script_write');
+    expect(write.contextReads).toContain('brand_voice');
+    expect(write.prompt).toContain('- Quán tự xưng: cô');
+    // The voice is the shop's, so it sits after the cached part.
+    expect(write.system).not.toContain('mấy đứa');
+    const run = await runOf(sample, 'script_write');
+    expect(run.knowledgeRefs.map((ref) => ref.key)).toContain('brand.voice');
+    expect(run.knowledgeRefs.find((ref) => ref.key === 'brand.voice')).toMatchObject({ id, level: 'brand', version: 1 });
+  } finally {
+    await route({ task: 'script_write', route: null, reason: 'Tắt sau test' }).expect(created);
+    await database.knowledgeItem.update({ where: { id }, data: { status: 'archived' } });
+  }
+});
