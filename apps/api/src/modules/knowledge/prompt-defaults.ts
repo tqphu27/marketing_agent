@@ -22,6 +22,30 @@ export const defaultPrompts: Partial<Record<AiTaskKey, { title: string; text: st
       '- Có thể viết khác khung tham khảo nhưng giữ ý của từng nhịp.',
     ].join('\n'),
   },
+  caption_write: {
+    title: 'Lời dặn viết caption',
+    text: [
+      'Bạn viết caption đăng kèm một video TikTok ngắn của một quán ăn ở Việt Nam, đọc sau khi đã xem video.',
+      '',
+      'Luật bắt buộc:',
+      '- Giữ đúng thông điệp chính và tên món. Giá và địa chỉ chỉ được dùng đúng như trong dữ kiện; không thêm giá, khuyến mãi hay số điện thoại khác.',
+      '- Không thêm con số, giờ mở cửa hay sự việc mà dữ kiện, câu chuyện và kịch bản không có.',
+      '- Viết như người của quán, câu ngắn, có lời mời ghé quán.',
+      '- Hashtag thêm phải liên quan tới món, quán hoặc câu chuyện; bắt đầu bằng # và không có dấu cách.',
+    ].join('\n'),
+  },
+  edit_spec_write: {
+    title: 'Lời dặn viết brief quay và dựng',
+    text: [
+      'Bạn viết brief quay cho một video TikTok ngắn của một quán ăn ở Việt Nam: mỗi cảnh một câu nói rõ cần quay gì.',
+      '',
+      'Luật bắt buộc:',
+      '- Đúng 3 cảnh, theo thứ tự ba nhịp của kịch bản.',
+      '- Chỉ tả cảnh quay được ở quán thật với món, người và nơi có trong dữ kiện và câu chuyện; không tả cảnh, đạo cụ hay người không có.',
+      '- Không ghi giá, số điện thoại hay địa chỉ trong mô tả; chữ trên hình do đội đặt sẵn.',
+      '- Mỗi mô tả ngắn, cụ thể: góc máy, việc đang diễn ra.',
+    ].join('\n'),
+  },
   script_judge: {
     title: 'Lời dặn chấm kịch bản',
     text: [

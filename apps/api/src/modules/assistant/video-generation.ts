@@ -157,7 +157,14 @@ const numbersIn = (text: string) => text.normalize('NFC').match(/\d+(?:[.,]\d+)*
 const knownNumbers = (context: VideoContext) => new Set([
   String(context.facts.priceVnd), String(context.facts.priceVnd / 1000),
   ...[context.material?.text ?? '', context.plan.keyMessage, context.plan.topic, context.facts.address, context.facts.dish].flatMap(numbersIn),
+  // A caption or a brief may repeat what the passed script says.
+  ...(context.script?.beats ?? []).flatMap((beat) => numbersIn(beat.line)),
 ]);
+/** The first number in the texts that the shop, the plan, the story or the script never gave. */
+const unknownNumber = (texts: string[], context: VideoContext) => {
+  const known = knownNumbers(context);
+  return texts.flatMap(numbersIn).find((value) => !known.has(value));
+};
 /** Money, a phone number or an address other than the shop's: its price and address may be said, as the template's visit line does. */
 const priceOrContactIn = (line: string, context: VideoContext) => {
   const amount = String(context.facts.priceVnd).replace(/(\d)(?=(\d{3})+$)/g, '$1.');
@@ -175,8 +182,7 @@ function checkModelScript(script: VideoScript, context: VideoContext): Result | 
   const story = context.material?.text ?? '';
   const lines = script.beats.map((beat) => beat.line);
   if (lines.some((value) => priceOrContactIn(value, context))) return invalid('hard_rule', 'Kịch bản không được nêu giá khác giá của quán, hay số điện thoại.');
-  const known = knownNumbers(context);
-  const unknown = lines.flatMap(numbersIn).find((value) => !known.has(value));
+  const unknown = unknownNumber(lines, context);
   if (unknown) return invalid('fact_match', `Kịch bản có con số ${unknown} không có trong hồ sơ quán hay câu chuyện.`);
   if (!keepsStoryDetail(script.beats[1].line, story)) return invalid('story', 'Nhịp câu chuyện phải giữ ít nhất một chi tiết của câu chuyện thật của quán.');
   return null;
@@ -229,7 +235,17 @@ export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context:
     case 'caption_write': {
       const parsed = videoCaptionSchema.safeParse(raw);
       if (!parsed.success) return invalid('schema', 'Caption hoặc hashtag vượt giới hạn.');
-      if (parsed.data.caption !== caption(context)) return invalid('fact_match', 'Caption phải giữ thông điệp và dữ kiện trong kịch bản.');
+      if (writer === 'model') {
+        // The model writes its own caption (plan 8.5): it keeps the team's hashtags and the dish, and brings no other
+        // price, phone number or number the shop never gave.
+        const text = parsed.data.caption;
+        const tags = new Set(parsed.data.hashtags.map((tag) => tag.toLowerCase()));
+        if (templateOf(context).hashtags.some((tag) => !tags.has(tag.toLowerCase()))) return invalid('hard_rule', 'Caption phải giữ hashtag của đội.');
+        if (!text.normalize('NFC').toLowerCase().includes(context.facts.dish.normalize('NFC').toLowerCase())) return invalid('fact_match', 'Caption phải nêu đúng tên món.');
+        if (priceOrContactIn(text, context)) return invalid('hard_rule', 'Caption không được nêu giá khác giá của quán, hay số điện thoại.');
+        const unknown = unknownNumber([text], context);
+        if (unknown) return invalid('fact_match', `Caption có con số ${unknown} không có trong hồ sơ quán, câu chuyện hay kịch bản.`);
+      } else if (parsed.data.caption !== caption(context)) return invalid('fact_match', 'Caption phải giữ thông điệp và dữ kiện trong kịch bản.');
       return bannedIn(context, [parsed.data.caption, ...parsed.data.hashtags]) ?? pass(parsed.data);
     }
     case 'edit_spec_write': {
@@ -243,6 +259,9 @@ export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context:
       if (shots.some((shot, index) => shot.onScreen !== onScreen(context, template.shots[index].onScreen) || hasContactOrPrice(shot.description))) {
         return invalid('fact_match', 'Thông tin trên brief quay và dựng phải khớp kịch bản.');
       }
+      // The model writes only what to film (plan 8.5); timing and on-screen words are checked above as for the template.
+      const unknown = writer === 'model' ? unknownNumber(shots.map((shot) => shot.description), context) : undefined;
+      if (unknown) return invalid('fact_match', `Brief quay và dựng có con số ${unknown} không có trong hồ sơ quán, câu chuyện hay kịch bản.`);
       return bannedIn(context, shots.map((shot) => shot.description)) ?? pass(parsed.data);
     }
   }

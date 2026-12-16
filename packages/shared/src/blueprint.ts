@@ -100,7 +100,7 @@ const designed: BlueprintStep[] = [
     reads: [{ label: 'Kịch bản và đúng phiên bản kiến thức kịch bản đã dùng', source: 'previous' }, template, rules],
     makes: 'Caption có thông điệp và lời mời ghé quán, tối đa 5 hashtag.',
     checks: [knowledgeReady, structure('Caption và hashtag trong giới hạn.'),
-      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Giữ đúng thông điệp, món, giá, địa chỉ như kịch bản.', built: true }, banned, tone],
+      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Theo khung: giữ đúng thông điệp, món, giá, địa chỉ như kịch bản. Do mô hình viết: nêu đúng tên món, giữ hashtag của đội, không giá khác giá quán, không số điện thoại hay con số ngoài hồ sơ, câu chuyện và kịch bản.', built: true }, banned, tone],
     branches: [
       { when: 'Kịch bản qua kiểm tra', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
       { when: 'Qua mọi kiểm tra', then: 'Sang gom bộ khi brief cũng xong', by: 'system', outcome: 'next', moves: [['queued', 'committed']] },
@@ -115,7 +115,7 @@ const designed: BlueprintStep[] = [
     makes: 'Danh sách cảnh quay khớp thời lượng từng cảnh của kịch bản.',
     checks: [knowledgeReady, structure('Đủ cảnh quay.'),
       { rule: 'hard_rule', label: 'Luật cứng', what: 'Thời lượng từng cảnh quay khớp kịch bản.', built: true },
-      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Chữ trên màn hình khớp kịch bản; mô tả cảnh không chứa giá hay liên hệ.', built: true }, banned],
+      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Chữ trên màn hình khớp kịch bản; mô tả cảnh không chứa giá hay liên hệ. Do mô hình viết: không con số ngoài hồ sơ, câu chuyện và kịch bản.', built: true }, banned],
     branches: [
       { when: 'Kịch bản qua kiểm tra', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
       { when: 'Qua mọi kiểm tra', then: 'Sang gom bộ khi caption cũng xong', by: 'system', outcome: 'next', moves: [['queued', 'committed']] },

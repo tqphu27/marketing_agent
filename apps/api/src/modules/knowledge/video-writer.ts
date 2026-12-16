@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { promptKeyOf, type AiRouteValue, type VideoScript } from '@campaign/shared';
+import { promptKeyOf, type AiRouteValue, type RoutableAiTask, type VideoCaption, type VideoEditSpec, type VideoScript } from '@campaign/shared';
 import type { GenerationJobKind } from '@prisma/client';
 import { z } from 'zod';
 import { storyStops, type StepWriter, type VideoContext, type VideoGenerator, type WritingItem, type Written } from '../assistant/video-generation';
@@ -23,6 +23,29 @@ const linesSchema = z.object({ hook: line, story: line, visit: line });
 
 const sectionNames = { hook: 'mở đầu', story: 'câu chuyện', visit: 'mời ghé quán' } as const;
 const price = (value: number) => `${new Intl.NumberFormat('vi-VN').format(value)} đồng`;
+
+/** The caption: its text and any hashtags beyond the team's own, which the code always keeps. */
+const captionJsonSchema = {
+  type: 'object',
+  properties: {
+    caption: { type: 'string', description: 'Caption đăng kèm video.' },
+    hashtags: { type: 'array', items: { type: 'string' }, description: 'Hashtag thêm, mỗi cái bắt đầu bằng # và không có dấu cách.' },
+  },
+  required: ['caption', 'hashtags'],
+  additionalProperties: false,
+} as const;
+const captionSchema = z.object({ caption: z.string().trim().min(1).max(2000), hashtags: z.array(z.string().trim().regex(/^#[\p{L}\p{N}_]+$/u)).max(5) });
+
+/** The brief: what to film in each of the three shots; the code keeps their timing and the words on screen. */
+const shotsJsonSchema = {
+  type: 'object',
+  properties: { shots: { type: 'array', items: { type: 'string' }, description: 'Đúng 3 mô tả cảnh quay, theo thứ tự.' } },
+  required: ['shots'],
+  additionalProperties: false,
+} as const;
+const shotsSchema = z.object({ shots: z.tuple([line, line, line]) });
+
+const onScreenNames = { dish: 'tên món', persona: 'người kể', address: 'địa chỉ' } as const;
 
 const list = (title: string, items?: WritingItem[]) => items?.length ? [title, ...items.map((item) => `- ${item.text.replace(/\n/g, '\n  ')}`)].join('\n') : null;
 
@@ -55,6 +78,57 @@ export function scriptPrompt(context: VideoContext) {
   }, 'Viết lời cho 3 nhịp hook, story, visit.');
 }
 
+const profile = (context: VideoContext) => [`Món: ${context.facts.dish}`, `Giá: ${price(context.facts.priceVnd)}`, `Địa chỉ: ${context.facts.address}`].join('\n');
+const postBlock = (context: VideoContext) => [`Chủ đề: ${context.plan.topic}`, `Thông điệp chính: ${context.plan.keyMessage}`, `Người kể: ${context.plan.personaName}`].join('\n');
+const scriptBlock = (script: VideoScript) => script.beats.map((beat) => `${beat.section} (${beat.seconds} giây): ${beat.line}`).join('\n');
+const bannedBlock = (context: VideoContext) => context.knowledge.bannedPhrases.length
+  ? `Không dùng các cụm từ: ${context.knowledge.bannedPhrases.map((phrase) => `«${phrase}»`).join(', ')}.` : null;
+
+/** The caption prompt (plan 8.5): the script that passed, the team's hashtags and sample caption, the shop's facts. */
+export function captionPrompt(context: VideoContext) {
+  const template = context.knowledge.template;
+  if (!template || !context.script) throw new Error('Thiếu khung hoặc kịch bản để viết caption.');
+  return buildPrompt('caption_write', context.knowledge.prompts?.[promptKeyOf('caption_write')], {
+    rules: bannedBlock(context),
+    'knowledge:caption': [
+      `Hashtag của đội, luôn được giữ: ${template.hashtags.join(' ') || '(không có)'}. Thêm tối đa ${Math.max(0, 5 - template.hashtags.length)} hashtag.`,
+      'Caption tham khảo của đội (các ô {…} là dữ kiện của bài):',
+      template.caption,
+    ].join('\n'),
+    brand_profile: profile(context),
+    brand_story: context.material ? `Câu chuyện thật của quán: ${context.material.text}` : null,
+    post: postBlock(context),
+    script: scriptBlock(context.script),
+  }, 'Viết caption và hashtag thêm cho video này.');
+}
+
+/** The brief prompt (plan 8.5): one description per shot, from the script and the story; timing and on-screen words are fixed. */
+export function editSpecPrompt(context: VideoContext) {
+  const template = context.knowledge.template;
+  if (!template || !context.script) throw new Error('Thiếu khung hoặc kịch bản để lên brief quay và dựng.');
+  const script = context.script;
+  return buildPrompt('edit_spec_write', context.knowledge.prompts?.[promptKeyOf('edit_spec_write')], {
+    rules: bannedBlock(context),
+    'knowledge:edit_spec': [
+      'Ba cảnh quay, theo đúng ba nhịp của kịch bản. Chữ trên hình mỗi cảnh do đội đặt sẵn:',
+      ...template.shots.map((shot, index) => `- Cảnh ${index + 1}: chữ trên hình là ${onScreenNames[shot.onScreen]}; gợi ý của đội: ${shot.description}`),
+    ].join('\n'),
+    brand_profile: profile(context),
+    brand_story: context.material ? `Câu chuyện thật của quán: ${context.material.text}` : null,
+    post: postBlock(context),
+    script: script.beats.map((beat, index) => `Cảnh ${index + 1} (${beat.seconds} giây): ${beat.line}`).join('\n'),
+  }, 'Viết mô tả cho từng cảnh quay.');
+}
+
+/** Steps a route can send to a model; the rest are always the template's. */
+const modelSteps = new Set<GenerationJobKind>(['script_write', 'caption_write', 'edit_spec_write']);
+/**
+ * Whether a step may go to the model at all: a script needs a story the checks would not stop; a caption and a brief
+ * need the script that passed.
+ */
+const wanted = (kind: GenerationJobKind, context: VideoContext) => modelSteps.has(kind) &&
+  (kind === 'script_write' ? Boolean(context.material) && !storyStops(context) : Boolean(context.script));
+
 /** The model writer (plan GĐ5a). Which model writes, if any, comes from `ai_routes` (plan 9b). */
 @Injectable()
 export class VideoWriter {
@@ -74,7 +148,7 @@ export class VideoWriter {
    */
   forBrand(generator: VideoGenerator, brandId: string | null): StepWriter {
     return async (kind, context) => {
-      const route = kind === 'script_write' && context.material ? await this.routes.routeOf('script_write', brandId) : null;
+      const route = wanted(kind, context) ? await this.routes.routeOf(kind as RoutableAiTask, brandId) : null;
       return this.write(generator, kind, context, brandId, route);
     };
   }
@@ -83,17 +157,25 @@ export class VideoWriter {
     return this.client.readyFor(provider);
   }
 
-  /** The same writer on a route that is not saved yet, for a route trial (plan 9d). `null` is the template. */
-  withRoute(generator: VideoGenerator, brandId: string | null, route: AiRouteValue | null): StepWriter {
+  /**
+   * The same writer with one task on a route that is not saved yet, for a route trial (plan 9d); the other steps keep
+   * what the scope uses. `null` or a disabled route is the template.
+   */
+  withRoute(generator: VideoGenerator, brandId: string | null, task: RoutableAiTask, route: AiRouteValue | null): StepWriter {
+    const saved = this.forBrand(generator, brandId);
     const used = route?.enabled ? route : null;
-    return (kind, context) => this.write(generator, kind, context, brandId, used);
+    return (kind, context) => (kind === task ? this.write(generator, kind, context, brandId, wanted(kind, context) ? used : null) : saved(kind, context));
   }
 
   private async write(generator: VideoGenerator, kind: GenerationJobKind, context: VideoContext, brandId: string | null, route: AiRouteValue | null): Promise<Written> {
-    if (kind === 'script_write' && context.material && route && !storyStops(context)) {
-      if (this.client.readyFor(route.provider)) return this.writeScript(context, brandId, route);
+    if (route && wanted(kind, context)) {
+      if (this.client.readyFor(route.provider)) {
+        if (kind === 'script_write') return this.writeScript(context, brandId, route);
+        if (kind === 'caption_write') return this.writeCaption(generator, context, brandId, route);
+        if (kind === 'edit_spec_write') return this.writeEditSpec(generator, context, brandId, route);
+      }
       if (!this.warnedNoKey.has(route.provider)) {
-        this.logger.warn(`Bước viết kịch bản đang chọn ${route.provider} nhưng máy chủ chưa có khoá; tạm viết theo khung.`);
+        this.logger.warn(`Bước ${kind} đang chọn ${route.provider} nhưng máy chủ chưa có khoá; tạm viết theo khung.`);
         this.warnedNoKey.add(route.provider);
       }
     }
@@ -125,5 +207,36 @@ export class VideoWriter {
       ...(read.has('knowledge:exemplars') ? writing?.exemplars ?? [] : []),
     ].map((item) => 'ref' in item ? item.ref : item);
     return { generated, writer: 'model', usage: reply.usage, refs };
+  }
+
+  /** The caption from the model; the team's hashtags always lead, the model's follow up to five in all. */
+  private async writeCaption(generator: VideoGenerator, context: VideoContext, brandId: string | null, route: AiRouteValue): Promise<Written> {
+    const built = captionPrompt(context);
+    const reply = await this.client.complete({
+      task: 'caption_write', brandId, provider: route.provider, model: route.model, system: built.system, prompt: built.prompt,
+      schema: captionJsonSchema, maxTokens: 8_000, effort: route.effort, promptVersion: built.promptVersion, contextReads: built.reads,
+    });
+    const parsed = captionSchema.safeParse(reply.data);
+    if (!parsed.success) throw new ModelWriteError('Mô hình trả về caption hoặc hashtag không hợp lệ.', reply.usage);
+    const team = (generator.generate('caption_write', context) as VideoCaption).hashtags;
+    const seen = new Set<string>();
+    const hashtags = [...team, ...parsed.data.hashtags].filter((tag) => !seen.has(tag.toLowerCase()) && seen.add(tag.toLowerCase())).slice(0, 5);
+    const generated = { caption: parsed.data.caption, hashtags } satisfies VideoCaption;
+    return { generated, writer: 'model', usage: reply.usage, refs: built.promptRef ? [built.promptRef] : [] };
+  }
+
+  /** The brief from the model: only what to film; each shot keeps the template's on-screen words and the script's timing. */
+  private async writeEditSpec(generator: VideoGenerator, context: VideoContext, brandId: string | null, route: AiRouteValue): Promise<Written> {
+    const built = editSpecPrompt(context);
+    const reply = await this.client.complete({
+      task: 'edit_spec_write', brandId, provider: route.provider, model: route.model, system: built.system, prompt: built.prompt,
+      schema: shotsJsonSchema, maxTokens: 8_000, effort: route.effort, promptVersion: built.promptVersion, contextReads: built.reads,
+    });
+    const parsed = shotsSchema.safeParse(reply.data);
+    if (!parsed.success) throw new ModelWriteError('Mô hình trả về thiếu mô tả cho một cảnh.', reply.usage);
+    const frame = generator.generate('edit_spec_write', context) as VideoEditSpec;
+    const [first, second, third] = frame.shots.map((shot, index) => ({ ...shot, description: parsed.data.shots[index] }));
+    const generated = { shots: [first, second, third] } satisfies VideoEditSpec;
+    return { generated, writer: 'model', usage: reply.usage, refs: built.promptRef ? [built.promptRef] : [] };
   }
 }

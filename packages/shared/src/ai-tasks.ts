@@ -52,8 +52,8 @@ export const aiTasks: readonly AiTask[] = [
     reads: ['rules', 'knowledge:script', 'knowledge:principles', 'knowledge:concepts', 'knowledge:exemplars', 'brand_profile', 'brand_story', 'brand_voice', 'brand_lessons', 'brand_facts', 'post'],
     fallback: 'template', wired: true, trial: true, suggested: opus,
   },
-  { key: 'caption_write', label: 'Viết caption', reads: ['rules', 'knowledge:caption', 'brand_profile', 'brand_voice'], fallback: 'template', wired: false, trial: true, suggested: sonnet },
-  { key: 'edit_spec_write', label: 'Viết hướng dẫn dựng', reads: ['rules', 'knowledge:edit_spec'], fallback: 'template', wired: false, trial: true, suggested: sonnet },
+  { key: 'caption_write', label: 'Viết caption', reads: ['rules', 'knowledge:caption', 'brand_profile', 'brand_story', 'brand_voice', 'post', 'script'], fallback: 'template', wired: true, trial: true, suggested: sonnet },
+  { key: 'edit_spec_write', label: 'Viết hướng dẫn dựng', reads: ['rules', 'knowledge:edit_spec', 'brand_profile', 'brand_story', 'post', 'script'], fallback: 'template', wired: true, trial: true, suggested: sonnet },
   { key: 'script_judge', label: 'Chấm kịch bản', reads: ['rules', 'knowledge:script_qc', 'brand_story', 'post', 'script'], fallback: 'skip', wired: true, trial: false, suggested: sonnet },
   { key: 'chat_reply', label: 'Trả lời chủ quán', reads: ['rules', 'brand_profile', 'brand_facts', 'chat_summary', 'subject'], fallback: 'fixed_reply', wired: false, trial: true, suggested: sonnet },
   { key: 'chat_compact', label: 'Tóm tắt hội thoại', reads: ['chat_summary'], fallback: 'skip', wired: false, trial: true, suggested: cheap },
@@ -63,7 +63,7 @@ export const aiTasks: readonly AiTask[] = [
 
 export const aiTaskOf = (key: AiTaskKey) => aiTasks.find((task) => task.key === key)!;
 /** The tasks a route can be saved for. Grows as tasks are wired. */
-export const routableAiTaskSchema = z.enum(['script_write', 'script_judge']);
+export const routableAiTaskSchema = z.enum(['script_write', 'caption_write', 'edit_spec_write', 'script_judge']);
 export type RoutableAiTask = z.infer<typeof routableAiTaskSchema>;
 
 /** Model ids as providers write them: `claude-opus-5-5`, `gpt-5.2`, `gemini-3.8-flash`. */

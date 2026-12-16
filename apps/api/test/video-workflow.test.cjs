@@ -837,7 +837,7 @@ test('a brand routed to a model gets its script from the model, checked like any
   await post(sample.agent, { task: 'script_write', brandId: sample.brand.id, route: opus, reason }).expect(403);
   await post(ops, { task: 'script_write', brandId: sample.brand.id, route: opus, reason }).expect(403);
   // Only wired tasks can be routed; a change needs a reason; model ids are checked.
-  await post(admin, { task: 'caption_write', brandId: sample.brand.id, route: opus, reason }).expect(400);
+  await post(admin, { task: 'plan_draft', brandId: sample.brand.id, route: opus, reason }).expect(400);
   await post(admin, { task: 'script_write', brandId: sample.brand.id, route: opus }).expect(400);
   await post(admin, { task: 'script_write', brandId: sample.brand.id, route: { ...opus, model: 'Claude Opus' }, reason }).expect(400);
   await post(admin, { task: 'script_write', brandId: sample.brand.id, route: { ...opus, provider: 'mistral' }, reason }).expect(400);
@@ -1257,4 +1257,83 @@ test('a judge marks each passed script against script_qc and records it, stoppin
     await database.knowledgeItem.updateMany({ where: { id: { in: holding.map((row) => row.id) } }, data: { status: 'published' } });
     await post(admin, '', { ...scope, route: null, reason: 'Tắt chấm sau test' }).expect(created);
   }
+});
+
+test('a caption and a brief from the model are checked for what they say, keeping the team\'s hashtags and the shot frame', () => {
+  const generator = new VideoGenerator();
+  const context = {
+    plan: { ideaId: randomUUID(), topic: 'Bánh cuốn nóng', keyMessage: 'Tráng từng mẻ nhỏ nên bánh luôn nóng.', personaName: 'Chị Mai', scheduledAt: '2026-01-05T01:30:00.000Z', channel: 'tiktok', type: 'video' },
+    facts: { menuItemId: randomUUID(), dish: 'Bánh cuốn nóng', priceVnd: 39000, address: '24 Nguyễn Thiện Thuật', branchId: randomUUID() },
+    material: { id: randomUUID(), text: story }, script: null,
+    knowledge: { template: knowledgePayloadExamples.script_template, question: null, bannedPhrases: ['ngon nhất'], refs: [] },
+  };
+  context.script = generator.generate('script_write', context);
+  const model = (kind, output) => checkVideoOutput(kind, output, context, 'model');
+  const good = { caption: 'Bánh cuốn nóng tráng từng mẻ nhỏ, 39.000 đồng một dĩa. Ghé 24 Nguyễn Thiện Thuật nhé!', hashtags: ['#BepViet', '#banhcuon'] };
+  expect(model('caption_write', good)).toMatchObject({ status: 'passed' });
+  expect(checkVideoOutput('caption_write', good, context, 'template')).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  expect(model('caption_write', { ...good, hashtags: ['#banhcuon'] })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+  expect(model('caption_write', { ...good, caption: 'Món nóng của quán mình nè.' })).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  expect(model('caption_write', { ...good, caption: 'Bánh cuốn nóng chỉ 25k hôm nay.' })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+  expect(model('caption_write', { ...good, caption: 'Bánh cuốn nóng mở cửa từ 6 giờ.' })).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  expect(model('caption_write', { ...good, caption: 'Bánh cuốn nóng ngon nhất phố.' })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+
+  const frame = generator.generate('edit_spec_write', context);
+  const shots = (texts) => ({ shots: frame.shots.map((shot, index) => ({ ...shot, description: texts[index] })) });
+  expect(model('edit_spec_write', shots(['Cận cảnh tay tráng bánh trên nồi hơi.', 'Chị Mai kể chuyện bên bếp.', 'Đặt dĩa bánh lên bàn trước bảng hiệu.']))).toMatchObject({ status: 'passed' });
+  expect(model('edit_spec_write', shots(['Quay 5 người khách xếp hàng.', 'Chị Mai kể chuyện.', 'Dĩa bánh.']))).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  expect(model('edit_spec_write', shots(['Bảng giá 39.000 đồng.', 'Chị Mai kể chuyện.', 'Dĩa bánh.']))).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  expect(model('edit_spec_write', { shots: [{ ...frame.shots[0], onScreen: 'Bánh rẻ' }, frame.shots[1], frame.shots[2]] })).toMatchObject({ status: 'failed', rule: 'fact_match' });
+});
+
+test('a brand routed to a model for caption and brief gets both from it, with the team\'s frame, and can try the route first', async () => {
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const path = '/api/v1/admin/ai-routes';
+  const post = (agent, suffix, body) => agent.post(`${path}${suffix}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'medium', enabled: true };
+  const usage = { model: 'claude-sonnet-5-5', inputTokens: 200, outputTokens: 60, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 900, latencyMs: 15 };
+  const calls = [];
+  // A well-behaved writer: names the dish from the shop's facts, films only what the story has.
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    if (request.brandId === sample.brand.id) calls.push(request);
+    const dish = /Món: (.*)/.exec(request.prompt)?.[1] ?? '';
+    if (request.task === 'caption_write') return { data: { caption: `${dish} của quán, làm mỗi ngày. Ghé quán nhé!`, hashtags: ['#quanquen'] }, usage };
+    return { data: { shots: ['Cận cảnh món vừa ra bếp.', 'Người kể chuyện bên bếp.', 'Đặt món lên bàn.'] }, usage };
+  });
+  if (!await database.evalCase.count({ where: { archivedAt: null } })) {
+    const actor = await database.user.findFirstOrThrow({ where: { role: 'admin' } });
+    for (const input of defaultEvalCases) await app.get(TrialService).createCase(input, actor.id);
+  }
+  for (const task of ['caption_write', 'edit_spec_write']) {
+    const scope = { task, brandId: sample.brand.id };
+    expect((await post(admin, '', { ...scope, route: sonnet, reason: 'Bật mô hình' }).expect(409)).body.error.code).toBe('NEEDS_TRIAL');
+    const trial = (await post(ops, '/trial', { ...scope, route: sonnet }).expect(created)).body;
+    expect(trial.results.filter((row) => !row.matched).map((row) => [row.name, row.rule, row.detail])).toEqual([]);
+    expect(trial.passed).toBe(trial.baselinePassed);
+    await post(admin, '', { ...scope, route: sonnet, reason: 'Đã thử trên bộ bài mẫu' }).expect(created);
+  }
+  // Only those tasks went to the model during the trials; the scripts stayed with the template.
+  expect(new Set(calls.map((call) => call.task))).toEqual(new Set(['caption_write', 'edit_spec_write']));
+  calls.length = 0;
+
+  await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+  await cardFor(sample, 'asset_review');
+  expect(calls.map((call) => call.task).sort()).toEqual(['caption_write', 'edit_spec_write']);
+  const caption = calls.find((call) => call.task === 'caption_write');
+  expect(caption).toMatchObject({ contextReads: ['rules', 'knowledge:caption', 'brand_profile', 'brand_story', 'post', 'script'], promptVersion: expect.stringMatching(/^prompt\.caption_write@/) });
+  expect(caption.system).not.toContain('Bánh cuốn nóng');
+  expect(calls.find((call) => call.task === 'edit_spec_write').contextReads).toEqual(['rules', 'knowledge:edit_spec', 'brand_profile', 'brand_story', 'post', 'script']);
+  const runs = await database.jobRun.findMany({ where: { brandId: sample.brand.id, kind: { in: ['caption_write', 'edit_spec_write'] } }, include: { artifact: true } });
+  const captionRun = runs.find((row) => row.kind === 'caption_write');
+  const briefRun = runs.find((row) => row.kind === 'edit_spec_write');
+  const template = captionRun.artifact.contextSnapshot.knowledge.template;
+  expect(captionRun.artifact.output).toEqual({ caption: 'Bánh cuốn nóng của quán, làm mỗi ngày. Ghé quán nhé!', hashtags: [...template.hashtags, '#quanquen'].slice(0, 5) });
+  expect(briefRun.artifact.output.shots.map((shot) => shot.description)).toEqual(['Cận cảnh món vừa ra bếp.', 'Người kể chuyện bên bếp.', 'Đặt món lên bàn.']);
+  expect(briefRun.artifact.output.shots.map((shot) => shot.onScreen)).toEqual(['Bánh cuốn nóng', 'Chị Mai', '24 Nguyễn Thiện Thuật']);
+  const attempts = await database.jobAttempt.findMany({ where: { jobRunId: { in: runs.map((row) => row.id) } } });
+  expect(attempts.map((row) => [row.writer, row.outcome, row.costMicroUsd])).toEqual([['model', 'passed', 900], ['model', 'passed', 900]]);
+  expect(await charges(sample)).toHaveLength(1);
+  for (const task of ['caption_write', 'edit_spec_write']) await post(admin, '', { task, brandId: sample.brand.id, route: null, reason: 'Tắt sau test' }).expect(created);
 });

@@ -199,3 +199,9 @@
 - Điểm không chặn bài; lỗi hay câu trả lời thiếu tiêu chí chỉ làm bài không có điểm. Lý do: kế hoạch 8.4 chỉ cho chặn khi số liệu cho thấy điểm báo trước được việc chủ quán bắt sửa.
 - Việc chỉ ghi điểm không cần thử trên bộ bài mẫu trước khi bật: bộ bài mẫu so kết quả kiểm tra, mà người chấm không đổi kết quả nào.
 - Chi phí chấm nằm trong `ai_calls` của việc `script_judge`, không cộng vào chi phí lần viết, để chi phí viết so được giữa khung và mô hình.
+
+## 2026-12-17 · Caption và brief quay/dựng bằng mô hình, bước 5d
+
+- Mô hình chỉ viết phần chữ: caption cùng hashtag thêm, và mô tả từng cảnh. Hashtag của đội, số giây và chữ trên hình vẫn do khung và kịch bản đặt. Lý do: những phần này là luật của đội và của kịch bản đã duyệt; để code đặt thì không thể lệch.
+- Caption do mô hình viết phải nêu đúng tên món; không bắt buộc nhắc địa chỉ hay giá, nhưng nếu nhắc thì phải đúng của quán.
+- Thử một tuyến chỉ đổi đúng việc đó; các bước khác chạy như phạm vi đang dùng, để kết quả so được với lần chạy thật.

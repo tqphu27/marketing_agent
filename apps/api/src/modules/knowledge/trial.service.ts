@@ -203,7 +203,7 @@ export class TrialService {
     const cases = await this.database.evalCase.findMany({ where: { archivedAt: null }, orderBy: [{ createdAt: 'asc' }, { name: 'asc' }] });
     if (!cases.length) throw new ApiError(409, 'NO_SAMPLES', 'Chưa có bài mẫu để thử.');
     const now = metered(this.writer.forBrand(this.generator, input.brandId));
-    const next = metered(this.writer.withRoute(this.generator, input.brandId, input.route));
+    const next = metered(this.writer.withRoute(this.generator, input.brandId, input.task, input.route));
     const baseline = await this.runAll(cases, undefined, { brandId: input.brandId, write: now.write });
     const trial = await this.runAll(cases, undefined, { brandId: input.brandId, write: next.write });
     const scopeKey = input.brandId ?? 'all';

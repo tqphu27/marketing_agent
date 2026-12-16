@@ -476,6 +476,16 @@ Sau GĐ5, theo thứ tự: chat với chủ quán (GĐ6, mục 10), chiến dị
 - **Bật trên tab Mô hình** như mọi việc, cho mọi quán hoặc từng quán. Việc chỉ ghi điểm nên lưu không cần thử trên bộ bài mẫu (`trial: false` trong danh sách việc; gọi thử trả `409 NO_TRIAL`).
 - **Tab Đội agent:** ô Kịch bản hiện "Điểm chấm · 7 ngày" (điểm trung bình và số kịch bản được chấm). "Xem một bài thật" hiện điểm từng tiêu chí của lần chạy đó.
 - **Còn lại cho 5c:** bật cho các quán và chờ đủ số liệu (mục tiêu 200 lần chạy, khoảng hai tuần), rồi so điểm với việc chủ quán duyệt ngay hay bắt sửa. Chỉ bật chặn ở 5e nếu số liệu ủng hộ.
+
+### 8.12 Đã làm 5d (17/12/2026)
+
+- `caption_write` và `edit_spec_write` định tuyến được (tab Mô hình, cùng phanh Thử như viết kịch bản). Mỗi việc có lời dặn riêng trong kho (`prompt.caption_write`, `prompt.edit_spec_write`, bản mặc định nạp khi API khởi động).
+- **Caption:** mô hình viết caption và tối đa vài hashtag thêm; hashtag của đội trong khung luôn đứng đầu, tổng tối đa 5. Prompt đọc kịch bản đã qua kiểm tra, câu chuyện, kế hoạch, dữ kiện quán, hashtag và caption tham khảo của đội. Giọng quán chưa có (GĐ4).
+- **Brief quay/dựng:** mô hình chỉ viết mô tả 3 cảnh; số giây lấy từ kịch bản và chữ trên hình (`dish | persona | address`) lấy từ khung, nên không thể lệch. Chưa đọc ảnh, video chủ quán tải lên: context chưa có chất liệu dạng ảnh; mô tả dựa trên câu chuyện và kịch bản.
+- **Kiểm tra cho bài do mô hình viết:** caption phải nêu đúng tên món, giữ hashtag của đội, không giá khác giá quán hay số điện thoại, không con số ngoài hồ sơ, kế hoạch, câu chuyện và kịch bản; brief giữ các kiểm cũ (giờ, chữ trên hình, không giá hay liên hệ) và thêm kiểm con số. Bài theo khung kiểm như cũ.
+- Thử một tuyến chỉ đổi đúng việc đó; các bước khác chạy như phạm vi đang dùng.
+- Test với mô hình giả: thử tuyến trên bộ bài mẫu không kém khung, lưu, rồi một bài thật lấy caption và brief từ mô hình, trừ credit một lần.
+- **Chưa làm:** chạy với mô hình thật; đọc ảnh, video của quán cho brief (cần chất liệu dạng ảnh trong context).
 ---
 
 ## 9. Nền chung cho mọi chỗ dùng mô hình (5a')
@@ -772,7 +782,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 2 | Trang Bộ não 3 tab tối giản + lưu đầu vào cho lần trượt | 1 | **Xong 15/12/2026.** Chưa có luồng sửa 4 bước (Thử, So sánh cần bộ bài mẫu của GĐ3) và nút Tạm dừng (GĐ3) |
 | 3 | Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản, tạm dừng | 2 | **Xong 15/12/2026.** Luật `release_regression` chưa có test riêng |
 | 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành, ghi nhớ (7.4) | 3; ghi nhớ cần 6a | Chưa làm |
-| 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9), **5b xong 17/12/2026** (mục 8.10, chưa chạy với mô hình thật), **5c đã dựng 17/12/2026** (mục 8.11, chờ số liệu 2 tuần). 5d–5e chưa làm |
+| 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9), **5b xong 17/12/2026** (mục 8.10, chưa chạy với mô hình thật), **5c đã dựng 17/12/2026** (mục 8.11, chờ số liệu 2 tuần), **5d xong 17/12/2026** (mục 8.12). 5e chưa làm |
 | 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). 9.9 chưa làm. Làm trước 5b |
 | 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | Chưa làm |
 | 7 | Chiến dịch, ghi nhớ theo chiến dịch, tổng kết thành bài học (mục 11) | 6, 4 | Chưa làm |
