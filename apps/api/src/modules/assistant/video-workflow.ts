@@ -224,13 +224,16 @@ export class VideoWorkflow {
       data: { brandId: run.brandId, planId: plan.id, ideaId: draft.ideaId, scheduledAt, type: draft.type, channel: draft.channel, topic: draft.topic, estimateCredits: idea.credits, status: 'review' },
     });
     const { balance } = await nextCreditEntry(tx, run.brandId);
+    // The first video of a brand is introduced as such; later ones, made from "Làm bài mới", by their topic.
+    const first = await tx.planItem.count({ where: { brandId: run.brandId, ideaId: { not: null } } }) === 1;
     await createAssistantCard(tx, run.brandId, 'plan_review', {
       title: 'Duyệt kế hoạch video', workflowRunId: run.id,
       body: {
         days: [{ day: vnDay.format(scheduledAt), items: [{ type: 'Video', channel: 'TikTok', time: vnTime.format(scheduledAt), topic: draft.topic }] }],
         estimateCredits: idea.credits, balance,
       },
-    }, 'Kế hoạch cho video đầu tiên đã sẵn sàng. Bạn duyệt để mình bắt đầu viết nhé.', new Date(Date.now() + this.config.CARD_TTL_HOURS * hour));
+    }, first ? 'Kế hoạch cho video đầu tiên đã sẵn sàng. Bạn duyệt để mình bắt đầu viết nhé.'
+      : `Kế hoạch cho video «${draft.topic}» đã sẵn sàng. Bạn duyệt để mình bắt đầu viết nhé.`, new Date(Date.now() + this.config.CARD_TTL_HOURS * hour));
   }
 
   private async askForStory(tx: Prisma.TransactionClient, run: JobRun, checkResults: Prisma.InputJsonArray, knowledge: VideoKnowledge) {

@@ -213,3 +213,8 @@
 - Bài dưới ngưỡng dừng ở "Chờ kiểm tra", chưa trừ credit; không tự viết lại. Lý do: chưa biết điểm thấp có thật sự báo trước việc chủ quán bắt sửa hay không; để người xem trước rẻ hơn gọi mô hình thêm.
 - Đặt hoặc nâng ngưỡng cần ít nhất 200 kịch bản có điểm đã giao trong 30 ngày, và bài bị sửa phải thấp điểm hơn bài duyệt ngay ít nhất 5 điểm. Số 200 lấy từ kế hoạch §8.4; mức 5 điểm là chọn tạm, chỉnh khi có số liệu.
 - Đã chạy thật với OpenAI (gpt-6.1-terra) trên bộ bài mẫu: cả ba việc viết đạt 25/25, bằng khung. Chưa bật cho quán thật nào; bật mô hình cho mọi quán là quyết định của chủ sản phẩm.
+
+## 2026-12-17 · Giá credit của video kể chuyện vào Cấu hình; thẻ duyệt kế hoạch theo bài
+
+- `VIDEO_IDEA_CREDITS` (mặc định 10) chuyển từ hằng số trong code sang Cấu hình của admin. Giá được chốt vào ý tưởng lúc tạo, nên đổi giá không làm đổi bài đang làm dở.
+- Thẻ duyệt kế hoạch chỉ ghi "video đầu tiên" với bài đầu của quán; các bài sau tạo từ "Làm bài mới" ghi tên chủ đề.
