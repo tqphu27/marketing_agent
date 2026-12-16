@@ -129,3 +129,12 @@
 - Ngưỡng màu: tỉ lệ đạt dưới 80% là đỏ, dưới 95% là vàng; cảnh báo đang mở của bước được ưu tiên hơn tỉ lệ.
 - Tab Vận hành mở đầu bằng 5 ô số liệu: đang làm, chờ chủ quán, trượt kiểm tra 7 ngày, bộ đã giao 7 ngày, chủ quán duyệt ngay. Đường xu hướng 14 ngày lấy từ API mới `GET /admin/brain/trend`, tính theo ngày giờ Việt Nam. "Duyệt ngay" là bộ được duyệt mà `revision_count = 0`. Mỗi việc cần xử lý có nút làm ngay ("Xem", "Đã nhận").
 - Kết quả thử bản nháp kiến thức hiện thành hai hàng ô (bản đang dùng và bản nháp), mỗi bài mẫu một ô. Ô viền đỏ là sai mong đợi, ô có viền vàng là đổi kết quả. Bấm một ô để so sánh Trước/Sau của bài đó.
+
+## 2026-12-16 · Người viết dùng mô hình, bước 5a (lớp gọi mô hình và cờ người viết)
+
+- Mô hình: Claude Opus 5.5 viết, Claude Sonnet 5.5 chấm (Q5, chủ dự án chốt). Khoá `ANTHROPIC_API_KEY` để ngoài repo và không bắt buộc. Thiếu khoá thì bước đang chọn mô hình vẫn viết theo khung và ghi cảnh báo vào log, để máy dev hay test không cần khoá.
+- Người viết chọn theo từng bước, cho mọi quán hoặc riêng một quán (bảng `writer_settings`, chỉ admin đổi, có nhật ký). Mới có `script_write` dùng được mô hình. Lý do: thử trên quán của admin trước khi bật cho mọi quán, và tắt được ngay không cần deploy.
+- Mô hình chỉ viết 3 câu nói. Nhịp, số giây, thông điệp, người kể, chất liệu và facts vẫn do code lấy từ kế hoạch, nên mô hình không đổi được dữ kiện.
+- Lời gọi mô hình nằm ngoài transaction: đọc, viết, rồi lưu khi job vẫn `queued` và số lần chạy chưa đổi; nếu đã đổi thì bỏ kết quả. Lý do: không giữ khoá quán và kết nối DB trong vài giây chờ mô hình.
+- Mỗi lần chạy ghi người viết, mô hình, token và chi phí (micro-USD, số nguyên), kể cả lần lỗi, để đo chi phí mỗi bộ trước khi chốt giá credit (Q7).
+- Bật dự phòng phía máy chủ khi mô hình từ chối (`fallbacks: "default"`). Chi phí tính theo mô hình thực sự trả lời.

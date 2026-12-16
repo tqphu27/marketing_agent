@@ -16,6 +16,7 @@
     "eval:seed": "tsc -p tsconfig.build.json && dotenv -e ../../.env -- node dist/cli/eval-seed.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
     "@campaign/shared": "0.0.0",
     "@nestjs/common": "^11.1.0",
     "@nestjs/core": "^11.1.0",

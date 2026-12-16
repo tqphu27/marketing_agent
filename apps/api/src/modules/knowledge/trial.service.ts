@@ -8,12 +8,15 @@ import { z } from 'zod';
 import { Database } from '../../core/database';
 import { notFound } from '../../core/domain-error';
 import { ApiError } from '../../core/http';
-import { runVideoStep, VideoGenerator, type VideoContext, type VideoKnowledge } from '../assistant/video-generation';
+import { runVideoStep, VideoGenerator, type StepWriter, type VideoContext, type VideoKnowledge } from '../assistant/video-generation';
 import { KnowledgeService, videoStream, type BrandScope } from './knowledge.service';
+import { VideoWriter } from './video-writer';
 
 const steps: GenerationJobKind[] = ['plan_draft', 'script_write', 'caption_write', 'edit_spec_write'];
 /** A sample post has no date of its own; any fixed time keeps trials comparable. */
 const sampleTime = '2026-01-05T01:30:00.000Z';
+/** Samples written at once; with the model writing each is a call of a few seconds. */
+const trialConcurrency = 4;
 const factsShape = evalCaseInputSchema.shape.facts;
 const ideaShape = evalCaseInputSchema.shape.idea;
 
@@ -22,14 +25,14 @@ const matches = (expected: EvalExpected, actual: Pick<EvalResult, 'outcome' | 's
 
 /**
  * Trials (plan GĐ3, brakes): sample posts, and the run of a knowledge draft on all of them beside the knowledge in use.
- * The writer today fills a template, so a trial is instant and costs nothing; it calls the same step function as the
- * pipeline, so a sample stops exactly where a real post would.
+ * It calls the same step function and the same writer as the pipeline, so a sample stops exactly where a real post
+ * would. With the model writing, a trial costs a model call per sample, so samples run a few at a time.
  */
 @Injectable()
 export class TrialService {
   private readonly generator = new VideoGenerator();
 
-  constructor(private readonly database: Database, private readonly knowledge: KnowledgeService) {}
+  constructor(private readonly database: Database, private readonly knowledge: KnowledgeService, private readonly writer: VideoWriter) {}
 
   private present(row: EvalCase) {
     return evalCaseSchema.parse({
@@ -85,7 +88,7 @@ export class TrialService {
   }
 
   /** One sample through every step, stopping where the pipeline would stop. */
-  private runCase(sample: EvalCase, knowledge: VideoKnowledge): EvalResult {
+  private async runCase(sample: EvalCase, knowledge: VideoKnowledge, write: StepWriter): Promise<EvalResult> {
     const idea = ideaShape.parse(sample.idea);
     const facts = factsShape.parse(sample.facts);
     const context: VideoContext = {
@@ -96,9 +99,9 @@ export class TrialService {
     const outputs: Record<string, unknown> = {};
     let end: Pick<EvalResult, 'outcome' | 'step' | 'rule' | 'detail'> = { outcome: 'passed', step: null, rule: null, detail: null };
     for (const kind of steps) {
-      let step: ReturnType<typeof runVideoStep>;
+      let step: Awaited<ReturnType<typeof runVideoStep>>;
       try {
-        step = runVideoStep(this.generator, kind, context);
+        step = await runVideoStep(write, kind, context);
       } catch (error) {
         end = { outcome: 'failed', step: kind, rule: 'error', detail: error instanceof Error ? error.message : String(error) };
         break;
@@ -116,13 +119,15 @@ export class TrialService {
 
   private async runAll(cases: EvalCase[], swap?: KnowledgeItem) {
     const byScope = new Map<string, VideoKnowledge>();
-    const results: EvalResult[] = [];
     const refs = new Map<string, unknown>();
+    // A brand-tier draft is tried as that brand would read it, with that brand's writer; anything wider on the sample's
+    // own industry, with the writer set for all brands.
+    const brand = swap?.level === 'brand' && swap.brandId
+      ? await this.database.brand.findUniqueOrThrow({ where: { id: swap.brandId }, select: { id: true, industry: true, subIndustry: true, channelType: true } })
+      : null;
+    const write = this.writer.forBrand(this.generator, brand?.id ?? null);
+    const jobs: { sample: EvalCase; knowledge: VideoKnowledge }[] = [];
     for (const sample of cases) {
-      // A brand-tier draft is tried as that brand would read it; anything wider on the sample's own industry.
-      const brand = swap?.level === 'brand' && swap.brandId
-        ? await this.database.brand.findUniqueOrThrow({ where: { id: swap.brandId }, select: { id: true, industry: true, subIndustry: true, channelType: true } })
-        : null;
       const scope: BrandScope = brand ?? { id: null, industry: sample.industry, subIndustry: sample.subIndustry, channelType: sample.channelType };
       const key = JSON.stringify(scope);
       let knowledge = byScope.get(key);
@@ -131,7 +136,11 @@ export class TrialService {
         byScope.set(key, knowledge);
         for (const ref of knowledge.refs) refs.set(ref.id, ref);
       }
-      results.push(this.runCase(sample, knowledge));
+      jobs.push({ sample, knowledge });
+    }
+    const results: EvalResult[] = [];
+    for (let index = 0; index < jobs.length; index += trialConcurrency) {
+      results.push(...await Promise.all(jobs.slice(index, index + trialConcurrency).map((job) => this.runCase(job.sample, job.knowledge, write))));
     }
     return { results, refs: [...refs.values()] };
   }

@@ -5,6 +5,8 @@ import {
   type VideoCaption, type VideoEditSpec, type VideoFacts, type VideoPlan, type VideoScript,
 } from '@campaign/shared';
 import type { GenerationJobKind } from '@prisma/client';
+import type { Writer } from '@campaign/shared';
+import type { ModelUsage } from '../knowledge/model-client';
 import { bannedPhraseIn, hasContactOrPrice } from '../knowledge/text-rules';
 
 export { hasContactOrPrice };
@@ -84,18 +86,27 @@ const bannedIn = (context: VideoContext, texts: string[]) => {
   return null;
 };
 
+/** What a writer produced for a step: the raw output before any check, who wrote it, and for the model what it cost. */
+export type Written = { generated: unknown; writer: Writer; usage?: ModelUsage };
+/** Writes one step. The template writer answers at once; the model writer calls out, so this is async. */
+export type StepWriter = (kind: GenerationJobKind, context: VideoContext) => Promise<Written>;
+
+/** The template filler as a step writer, for callers that never use the model. */
+export const templateWriter = (generator: VideoGenerator): StepWriter => async (kind, context) => ({ generated: generator.generate(kind, context), writer: 'template' });
+
 /**
  * One step as the pipeline runs it: the knowledge and story it needs first, then the writer, then the checks. The
- * workflow and the trials on sample posts both call this, so a trial tells what a real post would get.
+ * workflow and the trials on sample posts both call this, so a trial tells what a real post would get. The workflow
+ * calls it outside any transaction: a model call takes seconds.
  */
-export function runVideoStep(generator: VideoGenerator, kind: GenerationJobKind, context: VideoContext): { result: Result; generated?: unknown } {
+export async function runVideoStep(write: StepWriter, kind: GenerationJobKind, context: VideoContext): Promise<{ result: Result; generated?: unknown; written?: Written }> {
   if (!context.knowledge.template) return { result: invalid('knowledge', 'Chưa có khung kịch bản video đang dùng cho quán này.') };
   if (kind === 'script_write' && !context.material && !context.knowledge.question) {
     return { result: invalid('knowledge', 'Chưa có câu hỏi xin câu chuyện đang dùng cho quán này.') };
   }
   if (kind === 'script_write' && !context.material) return { result: { status: 'needs_input', rule: 'story', detail: 'Chưa có câu chuyện được xác nhận.' } };
-  const generated = generator.generate(kind, context);
-  return { result: checkVideoOutput(kind, generated, context), generated };
+  const written = await write(kind, context);
+  return { result: checkVideoOutput(kind, written.generated, context), generated: written.generated, written };
 }
 
 export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context: VideoContext): Result {

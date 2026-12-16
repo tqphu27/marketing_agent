@@ -15,6 +15,8 @@ import { lockBrand, nextCreditEntry } from './credit-balance';
 import { activePause, recordAttempt, recordCreated, recordEvent, transition, type Actor } from './pipeline-events';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { bannedPhraseIn } from '../knowledge/text-rules';
+import { ModelWriteError } from '../knowledge/model-client';
+import { VideoWriter } from '../knowledge/video-writer';
 import { checkVideoOutput, hasContactOrPrice, runVideoStep, VideoGenerator, type VideoContext, type VideoKnowledge } from './video-generation';
 import { weekStartOf } from './week';
 
@@ -30,6 +32,7 @@ export class VideoWorkflow {
     private readonly generator: VideoGenerator,
     private readonly audit: AuditService,
     private readonly knowledge: KnowledgeService,
+    private readonly writer: VideoWriter,
     @Inject(CONFIG) private readonly config: Config,
   ) {}
 
@@ -61,7 +64,9 @@ export class VideoWorkflow {
       // The work rolled back; the attempt is still part of the history, and pg-boss will try again.
       await this.database.$transaction(async (tx) => {
         const run = await tx.jobRun.findUnique({ where: { id: jobRunId } });
-        if (run?.state === 'queued') await recordAttempt(tx, run, { startedAt, outcome: 'error', detail: error instanceof Error ? error.message : String(error) });
+        if (run?.state !== 'queued') return;
+        const usage = error instanceof ModelWriteError ? error.usage : undefined;
+        await recordAttempt(tx, run, { startedAt, outcome: 'error', detail: error instanceof Error ? error.message : String(error), ...(usage ? { usage } : {}) });
       }).catch(() => undefined);
       throw error;
     }
@@ -84,17 +89,31 @@ export class VideoWorkflow {
     });
   }
 
+  /**
+   * Runs one queued step in three parts, so no transaction stays open while the writer works: read the job and its
+   * context, write (a model call takes seconds), then save, but only if nobody else ran or retried the job meanwhile.
+   */
   private async execute(jobRunId: string, brandId: string, startedAt: Date) {
-    await this.database.$transaction(async (tx) => {
+    const prepared = await this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);
       const run = await tx.jobRun.findUniqueOrThrow({ where: { id: jobRunId }, include: { artifact: true } });
-      if (run.state !== 'queued') return;
+      if (run.state !== 'queued') return null;
       if (run.kind === 'script_write' && run.artifact) {
         await this.publishBundle(tx, run);
-        return;
+        return null;
       }
+      return { kind: run.kind, attemptCount: run.attemptCount, context: await this.context(tx, run) };
+    });
+    if (!prepared) return;
 
-      const context = await this.context(tx, run);
+    const { context } = prepared;
+    const { result, generated, written } = await runVideoStep(this.writer.forBrand(this.generator, brandId), prepared.kind, context);
+
+    await this.database.$transaction(async (tx) => {
+      await lockBrand(tx, brandId);
+      const run = await tx.jobRun.findUniqueOrThrow({ where: { id: jobRunId } });
+      // Another worker saved or retried this step while the writer worked; that result stands and this one is dropped.
+      if (run.state !== 'queued' || run.attemptCount !== prepared.attemptCount) return;
       const snapshot = context satisfies Prisma.InputJsonObject;
       const contextHash = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
       const { template, refs } = context.knowledge;
@@ -103,13 +122,13 @@ export class VideoWorkflow {
         where: { id: run.id },
         data: { knowledgeRefs: refs as Prisma.InputJsonArray, ...(templateRef ? { playbookVersion: `${templateRef.key}@v${templateRef.version}` } : {}) },
       });
-      const { result, generated } = runVideoStep(this.generator, run.kind, context);
       const previousChecks = Array.isArray(run.checkResults) ? run.checkResults : [];
       const checkResults = [...previousChecks, {
         contextHash, status: result.status, ...(result.status === 'passed' ? {} : { rule: result.rule, detail: result.detail }),
       }] as Prisma.InputJsonArray;
       await recordAttempt(tx, run, {
         startedAt, outcome: result.status, contextHash, knowledgeRefs: refs, contextSnapshot: snapshot,
+        ...(written ? { writer: written.writer, ...(written.usage ? { usage: written.usage } : {}) } : {}),
         ...(generated === undefined ? {} : { output: generated as Prisma.InputJsonValue }),
         ...(result.status === 'passed' ? {} : { rule: result.rule, detail: result.detail }),
       });

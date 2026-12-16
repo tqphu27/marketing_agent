@@ -16,6 +16,7 @@ const { PipelineMonitorService } = require('../dist/modules/assistant/pipeline-m
 const { KnowledgeService } = require('../dist/modules/knowledge/knowledge.service');
 const { TrialService } = require('../dist/modules/knowledge/trial.service');
 const { defaultEvalCases } = require('../dist/modules/knowledge/eval-defaults');
+const { MODEL_CLIENT, ModelWriteError, costMicroUsd } = require('../dist/modules/knowledge/model-client');
 const { allowedTransitions, blueprintRules, canTransition, pipelineBlueprint, pipelineEventKindSchema, pipelineStepSchema } = require('@campaign/shared');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
@@ -28,6 +29,11 @@ let config;
 let database;
 let jobs;
 let workflow;
+/** Stands in for the model: tests set what it answers, and nothing here ever calls the real one. */
+const fakeModel = {
+  ready: true,
+  complete: async () => { throw new Error('Test này không được gọi mô hình.'); },
+};
 
 const story = 'Mẹ chỉ mình đợi khách gọi mới tráng bánh. Hôm ấy, một khách ngồi gần bếp khen chiếc bánh còn nghi ngút khói.';
 
@@ -36,6 +42,7 @@ beforeAll(async () => {
   if (!config.TEST_DATABASE_URL || config.TEST_DATABASE_URL === config.DATABASE_URL) throw new Error('Cần database kiểm thử riêng.');
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(CONFIG).useValue({ ...config, DATABASE_URL: config.TEST_DATABASE_URL, WORKERS_ENABLED: true, FEATURE_CREATOR_MARKET: false })
+    .overrideProvider(MODEL_CLIENT).useValue(fakeModel)
     .compile();
   app = moduleRef.createNestApplication();
   setup(app);
@@ -771,4 +778,89 @@ test('a paused brand keeps its step queued without charging; resuming lets it fi
   expect(trend.days.at(-1)).toMatchObject({ started: 1, delivered: 1, runs: 4, passed: 4 });
   expect(trend.approvals).toEqual({ approved: 0, clean: 0 });
   await sample.agent.get(`/api/v1/admin/brain/trend`).expect(403);
+});
+
+test('model cost is counted in millionths of a dollar from the model that answered', () => {
+  const tokens = { inputTokens: 1000, outputTokens: 500, cacheReadTokens: 8000, cacheWriteTokens: 0 };
+  expect(costMicroUsd('claude-opus-5-5', tokens)).toBe(4000 + 10000 + 1600);
+  expect(costMicroUsd('claude-sonnet-5-5', { ...tokens, cacheReadTokens: 0, cacheWriteTokens: 1000 })).toBe(2000 + 5000 + 2500);
+  // A fallback model the price list does not know is costed at the highest listed price.
+  expect(costMicroUsd('claude-unknown', { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 })).toBe(30);
+});
+
+test('a brand set to the model writer gets its script from the model, checked like any draft, with the cost on the attempt', async () => {
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const post = (agent, body) => agent.post('/api/v1/admin/writers').set('Origin', config.WEB_ORIGIN).send(body);
+  await post(sample.agent, { step: 'script_write', brandId: sample.brand.id, writer: 'model' }).expect(403);
+  await post(ops, { step: 'script_write', brandId: sample.brand.id, writer: 'model' }).expect(403);
+  await post(admin, { step: 'caption_write', brandId: sample.brand.id, writer: 'model' }).expect(400);
+  await post(admin, { step: 'script_write', brandId: null, writer: null }).expect(400);
+  await post(admin, { step: 'script_write', brandId: randomUUID(), writer: 'model' }).expect(404);
+  const settings = (await post(admin, { step: 'script_write', brandId: sample.brand.id, writer: 'model' }).expect(created)).body;
+  expect(settings.modelReady).toBe(true);
+  expect(settings.data).toEqual(expect.arrayContaining([expect.objectContaining({ step: 'script_write', brandId: sample.brand.id, brandName: sample.brand.name, writer: 'model', updatedByName: 'Vận hành' })]));
+  expect((await ops.get('/api/v1/admin/writers').expect(200)).body.data).toEqual(settings.data);
+  await sample.agent.get('/api/v1/admin/writers').expect(403);
+
+  const usage = { model: 'claude-opus-5-5', inputTokens: 900, outputTokens: 400, cacheReadTokens: 6000, cacheWriteTokens: 0, costMicroUsd: 12800, latencyMs: 2100 };
+  const calls = [];
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    calls.push(request);
+    return { data: { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé.' }, usage };
+  });
+  await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+  // Until the checks learn the model's freedom (plan 5b), a script that leaves the template's wording is held for review.
+  const held = await until(async () => {
+    const run = await runOf(sample, 'script_write');
+    return run?.state === 'needs_review' ? run : null;
+  }, 'kịch bản do mô hình viết');
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatchObject({ model: 'claude-opus-5-5', effort: 'medium', schema: { additionalProperties: false, required: ['hook', 'story', 'visit'] } });
+  // The cached part carries no detail of the post, or every call would miss the cache.
+  for (const detail of ['Bánh cuốn nóng', '39.000', 'Nguyễn Thiện Thuật', 'Chị Mai', story]) expect(calls[0].system).not.toContain(detail);
+  for (const detail of ['Bánh cuốn nóng', '39.000 đồng', '24 Nguyễn Thiện Thuật', 'Chị Mai', story]) expect(calls[0].prompt).toContain(detail);
+  const attempt = await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: held.id } });
+  expect(attempt).toMatchObject({
+    writer: 'model', model: 'claude-opus-5-5', inputTokens: 900, outputTokens: 400, cacheReadTokens: 6000, costMicroUsd: 12800, latencyMs: 2100, outcome: 'failed',
+  });
+  expect(attempt.output.beats.map((beat) => beat.line)).toEqual(['Bánh cuốn ở đây tráng từng mẻ nhỏ.', 'Mẹ dặn đợi khách gọi mới tráng bánh.', 'Ghé 24 Nguyễn Thiện Thuật nhé.']);
+  expect(attempt.output.beats.map((beat) => beat.section)).toEqual(['hook', 'story', 'visit']);
+  expect(await charges(sample)).toHaveLength(0);
+
+  // Back to the template for this brand: the retry is written from the template, passes, and charges once.
+  const back = (await post(admin, { step: 'script_write', brandId: sample.brand.id, writer: null }).expect(created)).body;
+  expect(back.data.find((row) => row.brandId === sample.brand.id)).toBeUndefined();
+  await ops.post(`/api/v1/job-runs/${held.id}/retry`).set('Origin', config.WEB_ORIGIN).expect(200);
+  await cardFor(sample, 'asset_review');
+  expect(calls).toHaveLength(1);
+  expect(await charges(sample)).toHaveLength(1);
+  const attempts = await database.jobAttempt.findMany({ where: { jobRunId: held.id }, orderBy: { attempt: 'asc' } });
+  expect(attempts.map((row) => [row.writer, row.outcome, row.costMicroUsd])).toEqual([['model', 'failed', 12800], ['template', 'passed', 0]]);
+  expect(await database.auditEvent.count({ where: { entity: 'writer_setting', to: { in: ['model', 'inherit'] } } })).toBeGreaterThanOrEqual(2);
+});
+
+test('an unusable model answer is kept as an error attempt with its cost, and the step stays queued for a retry', async () => {
+  const sample = await demo(100, story);
+  await database.writerSetting.create({ data: { step: 'script_write', scopeKey: sample.brand.id, brandId: sample.brand.id, writer: 'model', updatedById: sample.owner.id } });
+  const usage = { model: 'claude-opus-5-5', inputTokens: 900, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 6000, costMicroUsd: 33600, latencyMs: 800 };
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async () => { throw new ModelWriteError('Mô hình từ chối viết bài này.', usage); });
+  await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+  const attempt = await until(() => database.jobAttempt.findFirst({ where: { ideaId: sample.idea.id, kind: 'script_write', outcome: 'error' } }), 'lần gọi mô hình lỗi');
+  expect(attempt).toMatchObject({ writer: 'model', model: 'claude-opus-5-5', cacheWriteTokens: 6000, costMicroUsd: 33600, detail: 'Mô hình từ chối viết bài này.' });
+  expect((await runOf(sample, 'script_write')).state).toBe('queued');
+  expect(await charges(sample)).toHaveLength(0);
+});
+
+test('without a model key, a step set to the model is written from the template', async () => {
+  const sample = await demo(100, story);
+  await database.writerSetting.create({ data: { step: 'script_write', scopeKey: sample.brand.id, brandId: sample.brand.id, writer: 'model', updatedById: sample.owner.id } });
+  jest.replaceProperty(fakeModel, 'ready', false);
+  const complete = jest.spyOn(fakeModel, 'complete');
+  await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+  await cardFor(sample, 'asset_review');
+  expect(complete).not.toHaveBeenCalled();
+  const attempt = await database.jobAttempt.findFirstOrThrow({ where: { ideaId: sample.idea.id, kind: 'script_write' } });
+  expect(attempt).toMatchObject({ writer: 'template', model: null, costMicroUsd: 0, outcome: 'passed' });
 });

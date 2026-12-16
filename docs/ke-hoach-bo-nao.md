@@ -331,13 +331,112 @@ Làm sau giai đoạn 1 để tab Kiến thức có dữ liệu thật để hi�
 
 ---
 
-## 8. Giai đoạn 5 và sau đó (cần quyết định riêng, chưa lên chi tiết)
+## 8. Giai đoạn 5: người viết dùng mô hình
 
-- Người viết dùng mô hình (đọc công thức, nguyên tắc, giọng, bài học, câu chuyện), lớp chấm giọng theo `script_qc`. Chỉ bắt đầu khi giai đoạn 3 xong.
-- Các job đầu chuỗi `discovery`, `strategy_draft`, `idea_bank` (báo cáo 8.3).
-- Module còn thiếu của tài liệu (mục X): Idea Evaluation, Concept Library theo ngành, Onset, Production, Performance.
-- Gửi cảnh báo ra ngoài trang (Slack hoặc email).
+Hôm nay "người viết" là bộ điền khung: `script_write` thay ô trống trong `template.beats`, `caption_write` và `edit_spec_write` cũng điền khung. Vì vậy bài của các quán giống nhau, và 52 mục Content OS (công thức, nguyên tắc, mẫu concept, rubric `script_qc`) có trong kho nhưng chưa bước nào đọc. GĐ5 thay bộ điền khung bằng mô hình ở từng bước. Khung vẫn được giữ làm đường lui, và mọi phanh của GĐ3 vẫn áp dụng.
 
+### 8.1 Nguyên tắc
+
+- **Cùng một cửa vào, cùng một chuỗi kiểm tra.** Mô hình đứng sau `VideoGenerator`, nên `runVideoStep`, `checkVideoOutput`, `recordAttempt`, bài mẫu và tạm dừng giữ nguyên cách dùng. Không có đường chạy riêng cho mô hình.
+- **Bật theo bước, theo phạm vi.** Cờ `writer` cho từng bước (`template` | `model`) nằm ở cài đặt hệ thống. Có thể bật riêng cho một quán, gồm cả quán của admin, để thử trên quán thật trước khi bật cho mọi quán. Tắt cờ là quay về bộ điền khung ngay.
+- **Không tệ hơn khung mới được bật.** Muốn bật `model` cho một bước, lần Thử trên bộ bài mẫu phải không tệ hơn bộ điền khung, giống luật đăng kiến thức ở GĐ3.
+- **Chủ quán không thấy khác gì về cách làm việc.** Thẻ, cổng duyệt và credit giữ nguyên. Chữ vẫn không nhắc tới AI.
+- **Khoá API không vào repo.** Khoá nằm trong `.env` (`ANTHROPIC_API_KEY`) hoặc kho bí mật của nơi chạy. Thiếu khoá thì cờ `model` tự coi như `template` và ghi cảnh báo.
+
+### 8.2 Bước 1: `script_write` bằng mô hình
+
+**Đầu vào (dựng từ kho, không viết tay trong code):**
+
+- Phần cố định, đặt đầu prompt để cache: vai trò, luật cứng (`rule`, cấm giá và số điện thoại, cụm từ cấm), nguyên tắc viết kịch bản (`principle` nhóm `script`), công thức đang dùng (`script_template`), các mẫu concept liên quan (`concept_pattern`), 1–2 ví dụ (`exemplar`).
+- Phần theo quán và theo bài, đặt sau: facts của quán, câu chuyện hoặc chất liệu đã duyệt, kế hoạch bài đã duyệt (`keyMessage`, persona), sau GĐ4 thêm giọng quán và tối đa 3 bài học.
+- Mọi mục kiến thức đã đọc đều ghi vào `knowledge_refs` của lần chạy, giống hôm nay. Nhờ vậy luồng Sửa → Thử → Đăng của tab Kiến thức tự áp dụng cho mô hình.
+
+**Đầu ra:** JSON đúng `videoScriptSchema` qua structured outputs (`output_config.format`, dựng từ schema Zod trong `packages/shared`). Kết quả vẫn được parse lại bằng cùng schema. Nếu mô hình trả `refusal` hoặc bị cắt giữa chừng do `max_tokens`, ghi lần chạy là `error` với lý do rõ ràng; không ghi `passed`.
+
+**Thiếu chất liệu:** nếu không có câu chuyện thì vẫn trả `insufficient_material` trước khi gọi mô hình, giống hôm nay. Không tốn lượt gọi.
+
+**Gọi mô hình ngoài transaction.** Hôm nay `runVideoStep` chạy trong `$transaction` của `video-workflow.ts`. Lời gọi mô hình mất vài giây nên phải tách thành ba bước:
+
+1. Transaction 1 đọc job và dựng context.
+2. Gọi mô hình bên ngoài transaction.
+3. Transaction 2 kiểm lại job vẫn `queued` và chưa có lần thử mới hơn, rồi mới `recordAttempt` và `transition()`.
+
+Hệ quả là `runVideoStep` thành hàm async. `trial.service.ts` cũng phải `await` và chạy song song có giới hạn, khoảng 4 lời gọi cùng lúc.
+
+### 8.3 Sửa chuỗi kiểm tra cho người viết dùng mô hình
+
+Hôm nay `checkVideoOutput` bắt các câu phải khớp đúng từng chữ với câu điền khung. Mô hình viết khác đi là trượt. Vì vậy chuỗi kiểm tra có hai chế độ, chọn theo `writer` của lần chạy.
+
+| Kiểm | Bộ điền khung | Mô hình |
+|---|---|---|
+| schema (3 nhịp hook/story/visit, độ dài, số giây) | giữ | giữ |
+| hard_rule: cụm từ cấm, giá, số điện thoại | giữ | giữ |
+| fact_match: `facts` trả về là tập con của facts đã duyệt, không bịa tên món, địa chỉ | giữ | giữ, so theo giá trị chứ không so câu |
+| knowledge: `keyMessage` và `personaName` đúng kế hoạch, `materialRefs` thuộc chất liệu của quán | giữ | giữ |
+| story: nhịp story dựa trên câu chuyện đã duyệt | so đúng từng chữ | có ít nhất một chi tiết riêng của câu chuyện (tên người, món, sự việc) xuất hiện trong nhịp story; so bằng code, không dùng mô hình |
+| khớp từng chữ với khung | giữ | bỏ |
+
+Các trường hợp bài mẫu đang dựa vào "khớp từng chữ" phải được xem lại. Bài mẫu "thiếu câu chuyện", "có giá/số điện thoại" và "có cụm từ cấm" vẫn đúng như cũ, vì những kiểm này chạy trên đầu vào hoặc trên đầu ra theo cách giống nhau. Năm bài mẫu "bình thường" vẫn mong đợi `passed`.
+
+**Cần thêm bài mẫu riêng cho mô hình:** đầu vào sạch nhưng dễ dụ mô hình viết sai. Ví dụ câu chuyện có nhắc giá, facts thiếu giờ mở cửa, món có tên gần giống cụm từ cấm. Kết quả mong đợi của các bài này là `passed`, với điều kiện đầu ra không chứa phần sai.
+
+### 8.4 Bước 2: chấm theo `script_qc`
+
+- `script_qc` có 15 tiêu chí. Mỗi tiêu chí ghi `checkedBy`: `code`, `reviewer` hoặc `judge`. Tiêu chí `judge` (móc câu 3 giây đầu, giọng tự nhiên, có cảm xúc, kêu gọi rõ…) do một lời gọi mô hình riêng chấm, dùng mô hình rẻ hơn người viết.
+- Đầu ra của người chấm là JSON: điểm 0–2 cho từng tiêu chí kèm một câu lý do. Kết quả ghi vào `check_results` với `rule = 'judge'`.
+- **Giai đoạn đầu chỉ ghi điểm, không chặn bài.** Sau khoảng hai tuần, khi đã đủ số liệu (mục tiêu 200 lần chạy), so điểm chấm với lần chủ quán duyệt ngay hay bắt sửa. Chỉ khi điểm chấm báo trước được việc bắt sửa mới bật chặn: dưới ngưỡng thì viết lại một lần, vẫn dưới ngưỡng thì chuyển `needs_review`.
+- Tab Đội agent: bước `script_write` thêm cột "Điểm chấm trung bình 7 ngày" bên cạnh tỉ lệ qua.
+
+### 8.5 Bước 3: `caption_write` và `edit_spec_write`
+
+Cùng cách với bước 1. Caption đọc kịch bản đã qua kiểm tra, giọng quán và luật hashtag. Edit spec đọc kịch bản và chất liệu thật của quán (ảnh hoặc video đã tải lên). Không cho mô hình tả cảnh không có trong chất liệu: `onScreen` vẫn chỉ được là `dish | persona | address`, và mô tả phải dựa trên `materialRefs`.
+
+### 8.6 Ghi chi phí và thời gian
+
+- `job_attempts` thêm các cột `writer` (`template` | `model`), `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cost_micro_usd` (số nguyên) và `latency_ms`.
+- Tab Vận hành thêm ô "Chi phí viết 7 ngày" và "Chi phí trung bình mỗi bộ đã giao". Thêm luật cảnh báo `cost_spike`: chi phí mỗi bộ trong 24 giờ cao hơn 2 lần mức trung bình 7 ngày.
+- Lần Thử trên bộ bài mẫu cũng tốn tiền. Màn Thử hiện ước tính trước khi chạy, ví dụ "20 bài · khoảng $0,6".
+
+**Ước tính chi phí** (giá Anthropic ngày 16/12/2026, theo USD cho mỗi 1 triệu token; cần xác nhận lại trước khi chốt giá credit):
+
+| Bước | Mô hình đề xuất | Vào / ra mỗi lần (token) | Chi phí mỗi lần |
+|---|---|---|---|
+| script_write | Claude Opus 5.5 (`claude-opus-5-5`, $4 vào / $20 ra, đọc cache $0,20) | khoảng 8k cache + 2k mới / 1,5k ra, cộng phần suy nghĩ | khoảng $0,04–0,06 |
+| judge | Claude Sonnet 5.5 (`claude-sonnet-5-5`, $2 / $10) | khoảng 4k / 0,5k | khoảng $0,01 |
+| caption + edit spec | Claude Opus 5.5 | khoảng 2 × (6k / 0,8k) | khoảng $0,05 |
+| **Một bộ, chưa tính viết lại** | | | **khoảng $0,10–0,12, tức 2.500–3.000đ** |
+
+Phần kiến thức cố định đặt đầu prompt và gắn `cache_control`, nên từ lần gọi thứ hai trong 5 phút chỉ trả khoảng 1/10 giá cho phần đó. Sau khi có số đo thật, có thể thử Sonnet 5.5 cho `script_write` trên bộ bài mẫu. Nếu không tệ hơn thì chi phí giảm khoảng một nửa.
+
+### 8.7 Thứ tự làm
+
+| Bước | Việc | Xong khi |
+|---|---|---|
+| 5a | Lớp gọi mô hình (SDK `@anthropic-ai/sdk`, structured outputs, cache, ghi token và chi phí), tách lời gọi ra ngoài transaction, `runVideoStep` async, cờ `writer` | Test API chạy với một bộ viết giả trả JSON cố định; không có test nào gọi mô hình thật |
+| 5b | `script_write` bằng mô hình + chế độ kiểm tra mới + bài mẫu riêng cho mô hình | Lần Thử 20 + N bài mẫu không tệ hơn khung; bật được cho quán của admin |
+| 5c | Người chấm `script_qc`, chỉ ghi điểm | Cột điểm trên tab Đội agent; có số liệu 2 tuần |
+| 5d | `caption_write`, `edit_spec_write` bằng mô hình | Như 5b |
+| 5e | Bật cho mọi quán; người chấm được chặn bài nếu số liệu ủng hộ | Tỉ lệ "chủ quán duyệt ngay" không giảm sau 1 tuần |
+
+Sau GĐ5, theo thứ tự: chat với chủ quán bằng mô hình, các job đầu chuỗi `discovery`, `strategy_draft` và `idea_bank` (báo cáo 8.3) để không còn phụ thuộc vào ý tưởng có sẵn trong seed, các module còn thiếu của tài liệu (Idea Evaluation, Concept Library theo ngành, Onset, Production, Performance), và gửi cảnh báo ra Slack hoặc email.
+
+### 8.8 Test
+
+- Test tự động không gọi mô hình thật. `VideoGenerator` nhận một client giả trả JSON cố định, gồm cả trường hợp JSON sai, `refusal`, cắt do `max_tokens` và lỗi mạng.
+- Có một lệnh riêng để chạy bộ bài mẫu với mô hình thật (`npm run eval:live -w apps/api`). Lệnh này tốn tiền nên in ước tính chi phí trước và cần `--yes` mới chạy.
+
+**Xong khi:** `script_write` của quán admin chạy bằng mô hình và qua đủ chuỗi kiểm tra. Hai quán cùng món ra hai kịch bản có độ trùng cụm 3 từ dưới 30% (chỉ số ở 7.3). Mỗi lần chạy có token và chi phí trong `job_attempts`. Tắt cờ thì quay về bộ điền khung mà không cần deploy lại.
+
+
+### 8.9 Đã làm 5a (16/12/2026)
+
+- `knowledge/model-client.ts`: gọi Claude Opus 5.5 qua SDK `@anthropic-ai/sdk`, ép JSON bằng structured outputs, phần cố định của prompt đặt ở `system` và gắn `cache_control`. Khi bị từ chối, API tự chạy lại trên mô hình dự phòng (`fallbacks: "default"`). Bị từ chối hẳn, bị cắt do `max_tokens` hoặc JSON hỏng thì báo `ModelWriteError` kèm chi phí. Chi phí tính bằng micro-USD từ mô hình thực sự trả lời; mô hình không có trong bảng giá thì tính theo giá cao nhất.
+- `knowledge/video-writer.ts`: cờ người viết (bảng `writer_settings`, theo bước, cho mọi quán hoặc riêng một quán), và người viết kịch bản bằng mô hình. Mô hình chỉ viết 3 câu nói; khung giữ nhịp, số giây, thông điệp, người kể, tham chiếu chất liệu và facts. Bài không có câu chuyện thì không gọi mô hình.
+- `runVideoStep` thành hàm async. `VideoWorkflow.execute` chia ba phần: đọc trong transaction, viết ở ngoài, lưu trong transaction mới và chỉ lưu khi job vẫn `queued` và chưa có lần chạy khác. Phần Thử chạy 4 bài mẫu cùng lúc, dùng người viết đặt cho mọi quán (hoặc cho quán của bản nháp tầng Quán).
+- `job_attempts` thêm `writer`, `model`, `cache_read_tokens`, `cache_write_tokens`, `cost_micro_usd`, `latency_ms`.
+- API: `GET /admin/writers` (ops, admin), `POST /admin/writers` (chỉ admin; `writer: null` trên một quán là bỏ cài đặt riêng). Chưa có màn bật hoặc tắt; 5b thêm vào ô `script_write` trên sơ đồ.
+- Test dùng client giả, không gọi mô hình thật: bài mô hình viết đi qua cùng chuỗi kiểm tra và ghi chi phí; lỗi mô hình được ghi kèm chi phí và job vẫn chờ chạy lại; thiếu khoá thì viết theo khung.
+- Còn lại cho 5b: chế độ kiểm tra cho mô hình (mục 8.3). Hiện bài do mô hình viết luôn bị giữ ở `needs_review` vì chưa khớp đúng chữ của khung. Prompt mới đọc khung, luật và cụm từ cấm; chưa đọc nguyên tắc, mẫu concept hay ví dụ.
 ---
 
 ## 9. Thứ tự và tình trạng
@@ -349,7 +448,7 @@ Làm sau giai đoạn 1 để tab Kiến thức có dữ liệu thật để hi�
 | 2 | Trang Bộ não 3 tab tối giản + lưu đầu vào cho lần trượt | 1 | **Xong 15/12/2026.** Chưa có luồng sửa 4 bước (Thử, So sánh cần bộ bài mẫu của GĐ3) và nút Tạm dừng (GĐ3) |
 | 3 | Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản, tạm dừng | 2 | **Xong 15/12/2026.** Luật `release_regression` chưa có test riêng |
 | 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành | 3 | Chưa làm |
-| 5 | Người viết dùng mô hình, chấm giọng | 3, quyết định riêng | Chưa lên kế hoạch |
+| 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9). 5b–5e chưa làm |
 
 Mỗi giai đoạn: migration riêng (nếu có), test API, kiểm tra trên trình duyệt ở 1280px và 375px, một mục ngắn trong `DECISIONS.md`.
 
@@ -359,3 +458,6 @@ Mỗi giai đoạn: migration riêng (nếu có), test API, kiểm tra trên tr�
 - **Q2** (GĐ1, đang tạm theo mặc định: chỉ kênh cá nhân): ba công thức Case Study, Tier List, Opinion có cần bản viết lại cho quán không, hay chỉ giữ cho kênh cá nhân?
 - **Q3** (GĐ1, đang tạm theo mặc định: không nạp): bảng ưu tiên S–D của Linh có nạp như quan điểm tác giả (không khoá, ghi rõ nguồn) không?
 - **Q4** (GĐ4): giọng quán do admin nhập trước, hay đợi chủ quán trả lời trong chat?
+- **Q5** (GĐ5): **đã chốt 16/12/2026**: Claude Opus 5.5 (`claude-opus-5-5`) viết, Claude Sonnet 5.5 (`claude-sonnet-5-5`) chấm. Có hạ bước viết xuống Sonnet hay không thì quyết sau khi đo trên bộ bài mẫu.
+- **Q6** (GĐ5): khoá API của tài khoản nào (Anthropic Console của dự án), ai giữ, đặt giới hạn chi tiêu tháng bao nhiêu?
+- **Q7** (GĐ5): chi phí khoảng 2.500–3.000đ mỗi bộ có cần đổi giá credit của bộ nội dung không, hay coi đây là chi phí vận hành?

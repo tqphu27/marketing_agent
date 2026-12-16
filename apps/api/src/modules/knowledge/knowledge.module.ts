@@ -2,8 +2,8 @@ import { Body, Controller, Get, Injectable, Module, Param, Patch, Post, Query, R
 import {
   brainOverviewSchema, jobCheckSchema, jobRunKindSchema, knowledgeImportSchema, knowledgeInputSchema, knowledgeLevelSchema, knowledgeLevels,
   knowledgeSectionPublishSchema, knowledgeUpdateSchema, knowledgeUsedBy, evalCaseInputSchema, evalFromAttemptSchema, knowledgePublishSchema,
-  knowledgeRollbackSchema,
-  type EvalCaseInput, type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeLevel, type KnowledgeUpdate,
+  knowledgeRollbackSchema, writerSettingInputSchema,
+  type EvalCaseInput, type WriterSettingInput, type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeLevel, type KnowledgeUpdate,
 } from '@campaign/shared';
 import { z } from 'zod';
 import { Database } from '../../core/database';
@@ -13,6 +13,8 @@ import { Roles } from '../auth/access.guard';
 import { SettingsModule } from '../settings/settings.module';
 import { KnowledgeService } from './knowledge.service';
 import { TrialService } from './trial.service';
+import { AnthropicModelClient, MODEL_CLIENT } from './model-client';
+import { VideoWriter } from './video-writer';
 
 const uuid = new ZodBody(z.uuid());
 const listQuery = new ZodBody(z.object({
@@ -83,7 +85,10 @@ export class BrainService {
 
 @Controller('admin')
 export class KnowledgeController {
-  constructor(private readonly knowledge: KnowledgeService, private readonly brain: BrainService, private readonly trials: TrialService) {}
+  constructor(
+    private readonly knowledge: KnowledgeService, private readonly brain: BrainService, private readonly trials: TrialService,
+    private readonly writer: VideoWriter,
+  ) {}
 
   @Roles('ops', 'admin')
   @Get('brain')
@@ -184,6 +189,18 @@ export class KnowledgeController {
     return this.trials.archiveCase(id);
   }
 
+  @Roles('ops', 'admin')
+  @Get('writers')
+  writers() {
+    return this.writer.settings();
+  }
+
+  @Roles('admin')
+  @Post('writers')
+  setWriter(@Body(new ZodBody(writerSettingInputSchema)) body: WriterSettingInput, @Req() request: AuthenticatedRequest) {
+    return this.writer.set(body, request.session.user.id);
+  }
+
   @Roles('admin')
   @Post('knowledge/:id/archive')
   archive(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
@@ -194,7 +211,7 @@ export class KnowledgeController {
 @Module({
   imports: [AuditModule, SettingsModule],
   controllers: [KnowledgeController],
-  providers: [KnowledgeService, BrainService, TrialService],
-  exports: [KnowledgeService, TrialService],
+  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, { provide: MODEL_CLIENT, useClass: AnthropicModelClient }],
+  exports: [KnowledgeService, TrialService, VideoWriter],
 })
 export class KnowledgeModule {}

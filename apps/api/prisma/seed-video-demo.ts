@@ -8,6 +8,8 @@ import { VideoWorkflow } from '../src/modules/assistant/video-workflow';
 import { addDays, vnDate } from '../src/modules/assistant/week';
 import { JobsService } from '../src/modules/jobs/jobs.service';
 import { KnowledgeService } from '../src/modules/knowledge/knowledge.service';
+import { AnthropicModelClient } from '../src/modules/knowledge/model-client';
+import { VideoWriter } from '../src/modules/knowledge/video-writer';
 import { SettingsRepository } from '../src/modules/settings/settings.repository';
 import { SettingsService } from '../src/modules/settings/settings.service';
 
@@ -22,7 +24,8 @@ async function main() {
   const jobs = new JobsService(config);
   const audit = new AuditService(new AuditRepository(database));
   const knowledge = new KnowledgeService(database, audit, new SettingsService(new SettingsRepository(database)));
-  const workflow = new VideoWorkflow(database, jobs, new VideoGenerator(), audit, knowledge, config);
+  const writer = new VideoWriter(database, audit, new AnthropicModelClient(config));
+  const workflow = new VideoWorkflow(database, jobs, new VideoGenerator(), audit, knowledge, writer, config);
   await jobs.onModuleInit();
   try {
     await database.$transaction(async (tx) => {

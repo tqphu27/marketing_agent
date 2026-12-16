@@ -967,6 +967,14 @@ model JobAttempt {
   output        Json?
   inputTokens   Int               @default(0) @map("input_tokens")
   outputTokens  Int               @default(0) @map("output_tokens")
+  /// Who wrote this attempt (plan GĐ5): `template` or `model`; for the model, which one, and what it cost.
+  writer           String         @default("template")
+  model            String?
+  cacheReadTokens  Int            @default(0) @map("cache_read_tokens")
+  cacheWriteTokens Int            @default(0) @map("cache_write_tokens")
+  /// Millionths of a US dollar, an integer like every other amount.
+  costMicroUsd     Int            @default(0) @map("cost_micro_usd")
+  latencyMs        Int?           @map("latency_ms")
   brand         Brand             @relation(fields: [brandId], references: [id])
   idea          ContentIdea       @relation(fields: [ideaId], references: [id])
 
@@ -1224,4 +1232,18 @@ model PipelinePause {
 
   @@index([resumedAt])
   @@map("pipeline_pauses")
+}
+
+/// Who writes a step (plan GĐ5). `scopeKey` is `all` or the brand's id; a brand's row overrides the row for all.
+model WriterSetting {
+  id          String   @id @default(uuid()) @db.Uuid
+  step        String
+  scopeKey    String   @map("scope_key")
+  brandId     String?  @map("brand_id") @db.Uuid
+  writer      String
+  updatedById String   @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([step, scopeKey])
+  @@map("writer_settings")
 }

@@ -38,6 +38,8 @@ const envSchema = z.object({
   FEATURE_MCP: flag,
   FEATURE_AUTO_PUBLISH: flag,
   FEATURE_VIDEO_GEN: flag,
+  /** Key for the model writer (plan GĐ5). Optional: without it, steps set to the model are written from the template. */
+  ANTHROPIC_API_KEY: z.string().optional().transform((value) => value?.trim() || undefined),
 });
 
 export const CONFIG = Symbol('campaign.config');

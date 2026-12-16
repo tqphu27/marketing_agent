@@ -70,7 +70,8 @@ Luồng làm nội dung và trang quan sát do một session riêng phụ trách
 2. ~~Làm lại `/admin/brain` thành 3 tab tối giản~~ **Xong 15/12.**
 3. ~~Phanh~~ **Xong 15/12 (giai đoạn 3):** 20 bài mẫu (`npm run eval:seed -w apps/api`), mỗi bản nháp kiến thức phải Thử trên bộ bài mẫu và không kém bản đang dùng mới đăng được (hoặc ghi lý do), "Về bản trước", tỉ lệ trượt 7 ngày sau khi đăng kèm cảnh báo `release_regression`, Tạm dừng cả hệ thống / một bước / một quán. Xem `docs/ke-hoach-bo-nao.md` mục 6.4.
 4. ~~Giao diện Bộ não dạng sơ đồ~~ **Xong 16/12:** tab Đội agent là sơ đồ các ô có chi tiết bên dưới, tab Vận hành có 5 ô số liệu kèm xu hướng 14 ngày (`GET /admin/brain/trend`), kết quả thử kiến thức là lưới ô bài mẫu.
-4. Cá nhân hoá: giọng quán, cho bộ viết đọc bài học, nâng bài học lên tầng ngành.
+5. Cá nhân hoá: giọng quán, cho bộ viết đọc bài học, nâng bài học lên tầng ngành.
+6. Người viết dùng mô hình (giai đoạn 5, kế hoạch mục 8). **5a xong 16/12:** lớp gọi mô hình (`knowledge/model-client.ts`, Claude Opus 5.5, structured outputs, cache phần cố định), cờ người viết cho từng bước và từng quán (`GET/POST /admin/writers`, chưa có màn), lời gọi mô hình nằm ngoài transaction, mỗi lần chạy ghi người viết, token và chi phí (`job_attempts.writer`, `cost_micro_usd`…). Thiếu `ANTHROPIC_API_KEY` thì bước chọn mô hình vẫn viết theo khung. Chuỗi kiểm tra vẫn đòi đúng chữ của khung, nên bài mô hình viết hiện bị giữ lại để xem (sửa ở 5b). Còn chờ Q6 (khoá API) và Q7 (giá credit).
 
 Kho kiến thức đang dùng vẫn chỉ có 3 mục do seed tạo (1 luật, 1 khung video, 1 bộ câu hỏi); 52 mục Content OS đang ở bản nháp. Chưa có mục nào ở tầng ngành con hay tầng quán. DB khác (test, máy khác) không có các mục này cho tới khi chạy lệnh nạp. `brand_lessons` có dữ liệu nhưng bộ viết chưa đọc.
 
@@ -79,6 +80,6 @@ Kho kiến thức đang dùng vẫn chỉ có 3 mục do seed tạo (1 luật, 1
 - Khâu đầu vào: màn nhập và sửa món, chi nhánh, tạo ý tưởng bài, nút bắt đầu làm bài.
 - Màn sửa hồ sơ quán: ngành phụ (`brands.sub_industry`) và loại kênh (`brands.channel_type`) đã có trong DB, chưa có màn.
 - Vòng lặp chat có mô hình thật, tool, trần token.
-- Gắn mô hình cho các bước viết; chấm giọng điệu (giai đoạn 5 của `docs/ke-hoach-bo-nao.md`, cần quyết định riêng).
+- Gắn mô hình cho các bước viết, chấm theo `script_qc`: vùng bộ não đang làm (giai đoạn 5, mục 6 ở trên).
 - Hồ sơ từ link (`brand_extract`), tải và dựng video, ảnh và slide.
 - Yêu cầu sửa tạo phiên bản mới và tính lượt sửa.

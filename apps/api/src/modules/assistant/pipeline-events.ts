@@ -1,7 +1,8 @@
 import {
-  canTransition, type JobAttemptOutcome, type JobRunState, type KnowledgeRef, type PipelineActor, type PipelineEventKind, type PipelineStep,
+  canTransition, type JobAttemptOutcome, type JobRunState, type KnowledgeRef, type PipelineActor, type PipelineEventKind, type PipelineStep, type Writer,
 } from '@campaign/shared';
 import type { GenerationJobKind, JobRun, Prisma } from '@prisma/client';
+import type { ModelUsage } from '../knowledge/model-client';
 
 type RunRef = Pick<JobRun, 'id' | 'brandId' | 'ideaId' | 'kind'>;
 export type Actor = { actor: PipelineActor; actorId?: string };
@@ -54,6 +55,8 @@ export async function transition(tx: Prisma.TransactionClient, run: RunRef & Pic
 export async function recordAttempt(tx: Prisma.TransactionClient, run: RunRef & Pick<JobRun, 'promptVersion'>, input: {
   startedAt: Date; outcome: JobAttemptOutcome; rule?: string; detail?: string; contextHash?: string; knowledgeRefs?: KnowledgeRef[];
   contextSnapshot?: Prisma.InputJsonValue; output?: Prisma.InputJsonValue;
+  /** Who wrote it, and for the model what the call cost (also when its answer could not be used). */
+  writer?: Writer; usage?: ModelUsage;
 }) {
   const { attemptCount } = await tx.jobRun.update({ where: { id: run.id }, data: { attemptCount: { increment: 1 } }, select: { attemptCount: true } });
   return tx.jobAttempt.create({
@@ -63,6 +66,12 @@ export async function recordAttempt(tx: Prisma.TransactionClient, run: RunRef & 
       contextHash: input.contextHash ?? null, promptVersion: run.promptVersion,
       knowledgeRefs: (input.knowledgeRefs ?? []) as Prisma.InputJsonArray,
       contextSnapshot: input.contextSnapshot, output: input.output,
+      writer: input.writer ?? (input.usage ? 'model' : 'template'),
+      ...(input.usage ? {
+        model: input.usage.model, inputTokens: input.usage.inputTokens, outputTokens: input.usage.outputTokens,
+        cacheReadTokens: input.usage.cacheReadTokens, cacheWriteTokens: input.usage.cacheWriteTokens,
+        costMicroUsd: input.usage.costMicroUsd, latencyMs: input.usage.latencyMs,
+      } : {}),
     },
   });
 }
