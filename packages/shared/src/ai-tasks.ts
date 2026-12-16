@@ -23,7 +23,10 @@ export type AiTask = {
   key: AiTaskKey;
   /** Shown on the admin pages. */
   label: string;
-  /** Context blocks the task reads (plan section 9.6); filled in as `ContextBuilder` lands (9c). */
+  /**
+   * Context blocks the task may read, in the order `ContextBuilder` lays them out (plan section 9.6). A block with no data
+   * yet (voice, lessons, facts before GĐ4) is left out of the prompt and of what the call records as read.
+   */
   reads: readonly string[];
   fallback: AiFallback;
   /** True once the code calls a model for this task; only those can be routed. */
@@ -40,7 +43,7 @@ export const aiTasks: readonly AiTask[] = [
   { key: 'plan_draft', label: 'Lên kế hoạch bài', reads: ['rules', 'brand_profile', 'brand_facts'], fallback: 'template', wired: false, suggested: sonnet },
   {
     key: 'script_write', label: 'Viết kịch bản',
-    reads: ['rules', 'knowledge:script', 'brand_profile', 'brand_story', 'brand_voice', 'brand_lessons', 'brand_facts'],
+    reads: ['rules', 'knowledge:script', 'brand_profile', 'brand_story', 'brand_voice', 'brand_lessons', 'brand_facts', 'post'],
     fallback: 'template', wired: true, suggested: opus,
   },
   { key: 'caption_write', label: 'Viết caption', reads: ['rules', 'knowledge:caption', 'brand_profile', 'brand_voice'], fallback: 'template', wired: false, suggested: sonnet },

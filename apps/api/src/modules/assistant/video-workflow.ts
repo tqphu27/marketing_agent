@@ -116,7 +116,9 @@ export class VideoWorkflow {
       if (run.state !== 'queued' || run.attemptCount !== prepared.attemptCount) return;
       const snapshot = context satisfies Prisma.InputJsonObject;
       const contextHash = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
-      const { template, refs } = context.knowledge;
+      const { template } = context.knowledge;
+      // A model writer also read its instructions (plan 9c); the run records them with the rest.
+      const refs = [...context.knowledge.refs, ...(written?.refs ?? [])];
       const templateRef = refs.find((ref) => template && ref.key === 'story_video.script');
       await tx.jobRun.update({
         where: { id: run.id },

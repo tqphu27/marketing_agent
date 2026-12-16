@@ -32,11 +32,17 @@ const refOf = (item: KnowledgeItem): KnowledgeRef => ({ id: item.id, key: item.k
 /** What a job reads, resolved once and stored in its context snapshot. */
 export type { BrandScope };
 
+/** Instructions for a model task, by key (`prompt.script_write`), with the version that was read. */
+export type ResolvedPrompts = Record<string, { text: string; ref: KnowledgeRef }>;
+
 export type ResolvedKnowledge = {
   template: ScriptTemplatePayload | null;
   question: QuestionSetPayload | null;
   bannedPhrases: string[];
+  /** Every run reads these. */
   refs: KnowledgeRef[];
+  /** Read only when a model writes; their refs join the run's refs then (plan 9c). */
+  prompts: ResolvedPrompts;
 };
 
 type Placed = { item: KnowledgeItem; effective: boolean; note: string | null };
@@ -113,7 +119,12 @@ export class KnowledgeService {
     const question = questionItem ? questionSetPayloadSchema.safeParse(questionItem.payload).data ?? null : null;
     const bannedPhrases = [...new Set(rules.flatMap((item) => rulePayloadSchema.safeParse(item.payload).data?.bannedPhrases ?? []))];
     const used = [template && templateItem, question && questionItem, ...rules].filter((item): item is KnowledgeItem => Boolean(item));
-    return { template, question, bannedPhrases, refs: used.map(refOf) };
+    const prompts: ResolvedPrompts = {};
+    for (const item of effective.filter((row) => row.kind === 'prompt')) {
+      const payload = knowledgePayloadSchemas.prompt.safeParse(item.payload);
+      if (payload.success) prompts[item.key] = { text: payload.data.text, ref: refOf(item) };
+    }
+    return { template, question, bannedPhrases, refs: used.map(refOf), prompts };
   }
 
   async resolved(brandId: string) {

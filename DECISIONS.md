@@ -171,3 +171,10 @@
 - Chỉ việc đã nối mô hình (`wired`) mới lưu được tuyến, hiện là `script_write`; danh sách 9 việc nằm trong `packages/shared/src/ai-tasks.ts` để giao diện và API dùng chung.
 - Đổi tuyến bắt buộc ghi lý do, lưu vào nhật ký. Phanh Thử trên bộ bài mẫu (quyết định ngày 16/12 ở trên) chưa làm; làm cùng tab Mô hình (9d), vì cần chạy bộ mẫu với tuyến chưa lưu. Đến lúc đó, đổi tuyến chỉ có lý do làm phanh.
 - Tuyến chỉ tới hãng chưa có khoá thì viết theo khung, không đổi sang hãng khác, để chi phí và hành vi không tự thay đổi.
+
+## 2026-12-16 · Lời dặn trong kho kiến thức và bộ lắp ngữ cảnh, bước 9c
+
+- Lời dặn của từng việc là loại kiến thức `prompt` (khoá `prompt.<việc>`), sửa qua cùng luồng nháp, thử, đăng, về bản trước. Bản mặc định do API nạp một lần khi khởi động thay vì để trong migration, để chữ chỉ nằm một chỗ trong code. Admin đã có bất kỳ phiên bản nào thì code không ghi đè.
+- Lời dặn nằm trong ảnh chụp ngữ cảnh của lần chạy, nên lần thử, lần chạy lại và các bước sau dùng đúng phiên bản đã đọc.
+- Lời dặn chỉ vào `knowledge_refs` khi mô hình viết; bài theo khung không đọc nó, nên không ghi là đã đọc.
+- `buildPrompt` lắp prompt từ khối có tên theo thứ tự khai báo của việc. Khối ít đổi (lời dặn, luật, kiến thức) làm phần cache; khối của quán và bài để sau. Khối trống không vào prompt và không ghi là đã đọc, để "đọc gì" trên sổ gọi phản ánh đúng.

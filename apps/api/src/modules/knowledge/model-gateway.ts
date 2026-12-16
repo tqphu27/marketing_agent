@@ -202,6 +202,7 @@ export class ModelGateway implements ModelClient {
         data: {
           task: request.task, brandId: request.brandId, provider: request.provider, model: reply.model,
           status: 'failure' in reply ? 'error' : 'ok', detail: 'failure' in reply ? reply.failure.slice(0, 500) : null,
+          promptVersion: request.promptVersion ?? null, contextReads: request.contextReads ?? [],
           ...reply.tokens, costMicroUsd, latencyMs,
         },
       });

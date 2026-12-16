@@ -20,6 +20,9 @@ export type ModelRequest = {
   schema: Record<string, unknown>;
   maxTokens: number;
   effort: 'low' | 'medium' | 'high';
+  /** From `buildPrompt`: which instructions and context blocks made this prompt; written to `ai_calls`. */
+  promptVersion?: string;
+  contextReads?: string[];
 };
 
 export type ModelUsage = {

@@ -1135,6 +1135,7 @@ enum KnowledgeKind {
   exemplar
   principle
   concept_pattern
+  prompt
 }
 
 enum KnowledgeStatus {
@@ -1269,6 +1270,10 @@ model AiCall {
   costMicroUsd     Int      @default(0) @map("cost_micro_usd")
   latencyMs        Int      @default(0) @map("latency_ms")
 
+  /// The instructions the call used, as `prompt.<task>@v<version>`; `@default` when the code's built-in text stood in.
+  promptVersion    String?  @map("prompt_version")
+  /// Context blocks the prompt was built from, in order (plan section 9.6).
+  contextReads     String[] @default([]) @map("context_reads")
   @@index([createdAt])
   @@index([brandId, createdAt])
   @@index([task, createdAt])

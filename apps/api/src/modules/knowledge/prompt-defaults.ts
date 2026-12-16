@@ -1,0 +1,53 @@
+import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { promptKeyOf, type AiTaskKey } from '@campaign/shared';
+import { Prisma } from '@prisma/client';
+import { Database } from '../../core/database';
+
+/**
+ * The first version of each model task's instructions (plan 9.2). They live in the knowledge store, where staff edit them
+ * through draft, trial, publish and roll back like any item; the code keeps only this text to load the first time, and to
+ * stand in if no version is in use.
+ */
+export const defaultPrompts: Partial<Record<AiTaskKey, { title: string; text: string }>> = {
+  script_write: {
+    title: 'Lời dặn viết kịch bản',
+    text: [
+      'Bạn viết kịch bản video TikTok ngắn cho một quán ăn ở Việt Nam. Người xem là khách quanh quán.',
+      '',
+      'Luật bắt buộc:',
+      '- Tên món, giá và địa chỉ chỉ được dùng đúng như trong dữ kiện. Không thêm món, khuyến mãi, giá hay số điện thoại khác.',
+      '- Nhịp story kể lại câu chuyện thật được cung cấp, giữ tên người và chi tiết của câu chuyện, không bịa thêm sự việc.',
+      '- Lời của người kể được nêu trong dữ kiện, xưng hô tự nhiên như người của quán.',
+      '- Mỗi nhịp là lời nói thành tiếng, câu ngắn, vừa thời lượng của nhịp.',
+      '- Có thể viết khác khung tham khảo nhưng giữ ý của từng nhịp.',
+    ].join('\n'),
+  },
+};
+
+/** Loads the default instructions as published system items, once: a key that already has any version is left alone. */
+@Injectable()
+export class PromptDefaults implements OnModuleInit {
+  private readonly logger = new Logger('PromptDefaults');
+
+  constructor(private readonly database: Database) {}
+
+  async onModuleInit() {
+    for (const [task, prompt] of Object.entries(defaultPrompts)) {
+      if (!prompt) continue;
+      const key = promptKeyOf(task);
+      if (await this.database.knowledgeItem.findFirst({ where: { scope: 'system', key }, select: { id: true } })) continue;
+      try {
+        await this.database.knowledgeItem.create({
+          data: {
+            scope: 'system', level: 'system', kind: 'prompt', key, version: 1, title: prompt.title, payload: { text: prompt.text },
+            mergePolicy: 'override', status: 'published', publishedAt: new Date(), changeNote: 'Bản mặc định nạp lần đầu.',
+          },
+        });
+      } catch (error) {
+        // Another instance loaded it first.
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') continue;
+        this.logger.error(`Không nạp được lời dặn mặc định ${key}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+}

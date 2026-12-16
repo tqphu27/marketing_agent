@@ -18,7 +18,8 @@ const { TrialService } = require('../dist/modules/knowledge/trial.service');
 const { defaultEvalCases } = require('../dist/modules/knowledge/eval-defaults');
 const { MODEL_CLIENT, ModelWriteError, costMicroUsd } = require('../dist/modules/knowledge/model-client');
 const { ModelGateway } = require('../dist/modules/knowledge/model-gateway');
-const { allowedTransitions, blueprintRules, canTransition, pipelineBlueprint, pipelineEventKindSchema, pipelineStepSchema } = require('@campaign/shared');
+const { scriptPrompt } = require('../dist/modules/knowledge/video-writer');
+const { allowedTransitions, blueprintRules, canTransition, knowledgePayloadExamples, pipelineBlueprint, pipelineEventKindSchema, pipelineStepSchema } = require('@campaign/shared');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { setup } = require('../dist/setup');
@@ -801,7 +802,7 @@ test('the gateway sends each task to its provider, prices it from the database a
   gateway.adapters.anthropic = { ready: true, complete: async () => { throw new Error('mạng lỗi'); } };
 
   // gpt-6.2-sol from the seeded price table: 1000 × 2 + 100 × 10 + 2000 × 0.1.
-  const reply = await gateway.complete({ ...base, provider: 'openai', model: 'gpt-6.2-sol' });
+  const reply = await gateway.complete({ ...base, provider: 'openai', model: 'gpt-6.2-sol', promptVersion: 'prompt.script_write@v3', contextReads: ['rules', 'post'] });
   expect(reply).toMatchObject({ data: { ok: true }, usage: { model: 'gpt-6.2-sol', costMicroUsd: 3200 } });
   // A failed answer still costs what it used: 1000 × 0.75 + 100 × 3.75 + 2000 × 0.075.
   await expect(gateway.complete({ ...base, provider: 'google', model: 'gemini-3.8-flash' }))
@@ -816,6 +817,7 @@ test('the gateway sends each task to its provider, prices it from the database a
     ['anthropic', 'claude-opus-5-5', 'error', 0, brandId],
   ]);
   expect(calls[2].detail).toBe('mạng lỗi');
+  expect([calls[0].promptVersion, calls[0].contextReads, calls[1].promptVersion, calls[1].contextReads]).toEqual(['prompt.script_write@v3', ['rules', 'post'], null, []]);
 });
 
 /** Saves a route straight in the database, as the admin API would. */
@@ -864,6 +866,14 @@ test('a brand routed to a model gets its script from the model, checked like any
   }, 'kịch bản do mô hình viết');
   expect(calls).toHaveLength(1);
   expect(calls[0]).toMatchObject({ model: 'claude-opus-5-5', effort: 'medium', schema: { additionalProperties: false, required: ['hook', 'story', 'visit'] } });
+  // The prompt is built from named blocks (plan 9c); the instructions come from the knowledge store.
+  const instructions = await database.knowledgeItem.findFirstOrThrow({ where: { scope: 'system', key: 'prompt.script_write', status: 'published' } });
+  expect(calls[0]).toMatchObject({
+    promptVersion: `prompt.script_write@v${instructions.version}`,
+    contextReads: ['rules', 'knowledge:script', 'brand_profile', 'brand_story', 'post'],
+  });
+  expect(calls[0].system.startsWith(`<rules>\n${instructions.payload.text}`)).toBe(true);
+  expect(calls[0].system).toContain('<knowledge:script>');
   // The cached part carries no detail of the post, or every call would miss the cache.
   for (const detail of ['Bánh cuốn nóng', '39.000', 'Nguyễn Thiện Thuật', 'Chị Mai', story]) expect(calls[0].system).not.toContain(detail);
   for (const detail of ['Bánh cuốn nóng', '39.000 đồng', '24 Nguyễn Thiện Thuật', 'Chị Mai', story]) expect(calls[0].prompt).toContain(detail);
@@ -871,6 +881,9 @@ test('a brand routed to a model gets its script from the model, checked like any
   expect(attempt).toMatchObject({
     writer: 'model', model: 'claude-opus-5-5', inputTokens: 900, outputTokens: 400, cacheReadTokens: 6000, costMicroUsd: 12800, latencyMs: 2100, outcome: 'failed',
   });
+  // What the model read is on the attempt and the run, instructions included.
+  expect(attempt.knowledgeRefs).toEqual(expect.arrayContaining([expect.objectContaining({ id: instructions.id, key: 'prompt.script_write', version: instructions.version })]));
+  expect((await database.jobRun.findUniqueOrThrow({ where: { id: held.id } })).knowledgeRefs).toEqual(expect.arrayContaining([expect.objectContaining({ id: instructions.id })]));
   expect(attempt.output.beats.map((beat) => beat.line)).toEqual(['Bánh cuốn ở đây tráng từng mẻ nhỏ.', 'Mẹ dặn đợi khách gọi mới tráng bánh.', 'Ghé 24 Nguyễn Thiện Thuật nhé.']);
   expect(attempt.output.beats.map((beat) => beat.section)).toEqual(['hook', 'story', 'visit']);
   expect(await charges(sample)).toHaveLength(0);
@@ -951,4 +964,57 @@ test('the route picks provider, model and effort; a brand row wins over the row 
   } finally {
     await database.aiRoute.deleteMany({ where: { scopeKey: 'all' } });
   }
+});
+
+test('the same input gives the same prompt byte for byte, and the post stays out of the cached part', () => {
+  const knowledge = {
+    template: knowledgePayloadExamples.script_template, question: null, bannedPhrases: ['ngon nhất'], refs: [],
+    prompts: { 'prompt.script_write': { text: 'Lời dặn thử.', ref: { id: randomUUID(), key: 'prompt.script_write', version: 7, level: 'system', title: 'Lời dặn' } } },
+  };
+  const context = {
+    plan: { topic: 'Bánh tráng mẻ nhỏ', keyMessage: 'Tráng từng mẻ nên bánh mỏng.', personaName: 'Chị Mai' },
+    facts: { menuItemId: randomUUID(), dish: 'Bánh cuốn', priceVnd: 39000, branchId: randomUUID(), address: '24 Nguyễn Thiện Thuật' },
+    material: { id: randomUUID(), text: story }, script: null, knowledge,
+  };
+  // A snapshot read back from jsonb comes with its keys in another order.
+  const reorder = (value) => Array.isArray(value) ? value.map(reorder)
+    : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).reverse().map(([key, inner]) => [key, reorder(inner)])) : value;
+  const first = scriptPrompt(context);
+  expect(scriptPrompt(reorder(JSON.parse(JSON.stringify(context))))).toEqual(first);
+  expect(first).toMatchObject({ promptVersion: 'prompt.script_write@v7', reads: ['rules', 'knowledge:script', 'brand_profile', 'brand_story', 'post'] });
+  expect(first.system).toBe(scriptPrompt({ ...context, plan: { ...context.plan, topic: 'Chủ đề khác' }, material: { id: randomUUID(), text: 'Chuyện khác.' } }).system);
+  expect(first.system).toContain('«ngon nhất»');
+  for (const detail of ['Bánh cuốn', '39.000', 'Nguyễn Thiện Thuật', 'Chị Mai', story]) expect(first.system).not.toContain(detail);
+  // Without a version in use, the built-in text stands in and the call says so.
+  expect(scriptPrompt({ ...context, knowledge: { ...knowledge, prompts: undefined } })).toMatchObject({ promptVersion: 'prompt.script_write@default', promptRef: null });
+});
+
+test('editing the instructions goes through draft and publish, and the next model call reads the new version', async () => {
+  const admin = await staff('admin');
+  const ops = await staff();
+  const post = (agent, path, body) => agent.post(`/api/v1/admin/knowledge${path}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const live = await database.knowledgeItem.findFirstOrThrow({ where: { scope: 'system', key: 'prompt.script_write', status: 'published' } });
+  expect(live).toMatchObject({ kind: 'prompt', level: 'system' });
+  const draft = (await post(ops, `/${live.id}/draft`).expect(created)).body;
+  const text = `Lời dặn mới ${randomUUID()}: viết như người bán hàng lâu năm.`;
+  await ops.patch(`/api/v1/admin/knowledge/${draft.id}`).set('Origin', config.WEB_ORIGIN).send({ title: live.title, payload: { text } }).expect(200);
+  await post(admin, `/${draft.id}/publish`, { reason: 'Thử lời dặn mới trong test' }).expect(created);
+  const sample = await demo(100, story);
+  await routeTo(sample, { provider: 'anthropic', model: 'claude-opus-5-5' });
+  const calls = [];
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    if (request.brandId === sample.brand.id) calls.push(request);
+    throw new ModelWriteError('Mô hình trả về JSON không hợp lệ.');
+  });
+  try {
+    await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+    await until(() => database.jobAttempt.findFirst({ where: { ideaId: sample.idea.id, kind: 'script_write', outcome: 'error' } }), 'lần gọi với lời dặn mới');
+    expect(calls[0].promptVersion).toBe(`prompt.script_write@v${live.version + 1}`);
+    expect(calls[0].system.startsWith(`<rules>\n${text}`)).toBe(true);
+  } finally {
+    const current = await database.knowledgeItem.findFirstOrThrow({ where: { scope: 'system', key: 'prompt.script_write', status: 'published' } });
+    await post(admin, `/${current.id}/rollback`, { reason: 'Trả lại lời dặn sau test' }).expect(created);
+  }
+  const back = await database.knowledgeItem.findFirstOrThrow({ where: { scope: 'system', key: 'prompt.script_write', status: 'published' } });
+  expect(back.payload.text).toBe(live.payload.text);
 });

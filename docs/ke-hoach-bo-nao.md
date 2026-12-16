@@ -584,6 +584,16 @@ Test tự động không gọi mô hình thật. Lệnh `npm run eval:live -w ap
 - **Chưa có phanh khi đổi tuyến** (mục 9.4: Thử trên bộ bài mẫu, không tệ hơn mới lưu). Hiện chỉ bắt ghi lý do. Phanh làm cùng tab Mô hình ở 9d, vì nút Thử cần chạy bộ bài mẫu với tuyến chưa lưu.
 - Chưa có màn; tab Mô hình là 9d.
 
+**Đã làm 9c (16/12/2026):**
+
+- Loại kiến thức mới `prompt` ("Lời dặn"), khoá `prompt.<việc>`, nội dung `{ text, note? }`. Sửa lời dặn đi qua cùng luồng Sửa → Thử → Đăng → Về bản trước như mọi mục khác; trang Kho kiến thức hiện nội dung, trang Bộ não xếp nó vào "Viết kịch bản".
+- Bản mặc định của `prompt.script_write` nằm trong `knowledge/prompt-defaults.ts`. API nạp nó một lần khi khởi động, thành mục tầng Hệ thống đã đăng (v1); khoá đã có bất kỳ phiên bản nào thì không đụng tới. Không có bản đang dùng thì bước viết dùng chữ trong code và ghi `@default`.
+- Lời dặn được phân giải cùng kiến thức khác và nằm trong ảnh chụp ngữ cảnh của lần chạy (`knowledge.prompts`), nên Thử một bản nháp lời dặn dùng đúng bản nháp đó, và caption, edit spec đọc cùng phiên bản với kịch bản.
+- `knowledge/context-builder.ts` (`buildPrompt`) là chỗ duy nhất lắp prompt: các khối có tên, theo thứ tự việc khai báo trong `ai-tasks.ts`; khối `rules`, `tools`, `knowledge:*` vào phần `system` được cache, khối của quán và của bài vào phần sau. Khối trống bị bỏ và không ghi là đã đọc. Khối không khai báo thì báo lỗi.
+- `script_write` đọc: `rules` (lời dặn và cụm từ cấm), `knowledge:script` (nhịp, thời lượng, khung), `brand_profile` (món, giá, địa chỉ), `brand_story`, `post` (chủ đề, thông điệp, người kể). `brand_voice`, `brand_lessons`, `brand_facts` đã khai báo nhưng chưa có dữ liệu (GĐ4). Nguyên tắc, mẫu concept, ví dụ vẫn chưa đọc (5b).
+- Mỗi lời gọi ghi `ai_calls.prompt_version` (`prompt.script_write@v1`) và `context_reads`. Lần chạy và lần thử do mô hình viết thêm mục lời dặn vào `knowledge_refs`, nên trang kiến thức đếm được lời dặn đã được bao nhiêu lần chạy dùng. Bài viết theo khung không ghi lời dặn.
+- Test: cùng đầu vào (kể cả khi đọc lại từ jsonb với thứ tự khoá khác) cho prompt giống hệt; phần cache không chứa chi tiết của bài; sửa và đăng lời dặn thì lần gọi sau đọc bản mới, rồi Về bản trước.
+
 ### 9.9 Người thực thi qua MCP: chạy agent trong app Claude, ChatGPT (thêm 16/12/2026)
 
 Mỗi agent làm việc (lên kế hoạch, viết kịch bản, caption, edit spec…) có ba loại người thực thi, admin chọn trên tab Mô hình:
@@ -730,7 +740,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 3 | Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản, tạm dừng | 2 | **Xong 15/12/2026.** Luật `release_regression` chưa có test riêng |
 | 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành, ghi nhớ (7.4) | 3; ghi nhớ cần 6a | Chưa làm |
 | 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9). 5b–5e chưa làm |
-| 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a, 9b xong 16/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`). 9c, 9d (kèm phanh khi đổi tuyến), 9.9 chưa làm. Làm trước 5b |
+| 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a, 9b, 9c xong 16/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho). 9d (kèm phanh khi đổi tuyến), 9.9 chưa làm. Làm trước 5b |
 | 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | Chưa làm |
 | 7 | Chiến dịch, ghi nhớ theo chiến dịch, tổng kết thành bài học (mục 11) | 6, 4 | Chưa làm |
 

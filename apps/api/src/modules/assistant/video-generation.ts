@@ -17,6 +17,8 @@ export type VideoKnowledge = {
   question: QuestionSetPayload | null;
   bannedPhrases: string[];
   refs: KnowledgeRef[];
+  /** Instructions for the model writer (plan 9c). Missing in snapshots taken before 9c; the writer then uses the default. */
+  prompts?: Record<string, { text: string; ref: KnowledgeRef }>;
 };
 
 export type VideoContext = {
@@ -86,8 +88,11 @@ const bannedIn = (context: VideoContext, texts: string[]) => {
   return null;
 };
 
-/** What a writer produced for a step: the raw output before any check, who wrote it, and for the model what it cost. */
-export type Written = { generated: unknown; writer: Writer; usage?: ModelUsage };
+/**
+ * What a writer produced for a step: the raw output before any check, who wrote it, and for the model what it cost and
+ * the knowledge it read beyond what every run reads (its instructions), so the run records it.
+ */
+export type Written = { generated: unknown; writer: Writer; usage?: ModelUsage; refs?: KnowledgeRef[] };
 /** Writes one step. The template writer answers at once; the model writer calls out, so this is async. */
 export type StepWriter = (kind: GenerationJobKind, context: VideoContext) => Promise<Written>;
 

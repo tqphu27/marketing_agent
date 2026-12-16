@@ -6,7 +6,7 @@ import { jobRunKindSchema, jobRunStateSchema, knowledgeRefSchema } from './job-r
  * draft and publish it, and every job records the versions it read.
  */
 export const knowledgeLevelSchema = z.enum(['system', 'industry', 'sub_industry', 'brand']);
-export const knowledgeKindSchema = z.enum(['rule', 'question_set', 'script_template', 'rubric', 'exemplar', 'principle', 'concept_pattern']);
+export const knowledgeKindSchema = z.enum(['rule', 'question_set', 'script_template', 'rubric', 'exemplar', 'principle', 'concept_pattern', 'prompt']);
 export const knowledgeStatusSchema = z.enum(['draft', 'published', 'archived']);
 export const knowledgeMergeSchema = z.enum(['override', 'additive', 'locked']);
 export const channelTypeSchema = z.enum(['personal', 'business']);
@@ -22,7 +22,7 @@ export const knowledgeLevelLabels: Record<KnowledgeLevel, string> = {
 };
 export const knowledgeKindLabels: Record<KnowledgeKind, string> = {
   rule: 'Luật', question_set: 'Bộ câu hỏi', script_template: 'Khung kịch bản', rubric: 'Tiêu chí chấm',
-  exemplar: 'Bài mẫu', principle: 'Nguyên tắc', concept_pattern: 'Công thức concept',
+  exemplar: 'Bài mẫu', principle: 'Nguyên tắc', concept_pattern: 'Công thức concept', prompt: 'Lời dặn',
 };
 export const knowledgeStatusLabels: Record<KnowledgeStatus, string> = { draft: 'Bản nháp', published: 'Đang dùng', archived: 'Đã lưu trữ' };
 export const knowledgeMergeLabels: Record<KnowledgeMerge, string> = {
@@ -32,6 +32,8 @@ export const channelTypeLabels: Record<ChannelType, string> = { personal: 'Kênh
 
 /** Keys the video pipeline reads. A key may exist at several levels; the most specific published one wins unless a wider one is locked. */
 export const knowledgeSlots = { storyScript: 'story_video.script', storyQuestion: 'story_video.question' } as const;
+/** The instructions a model task reads (plan 9.2): kind `prompt`, key `prompt.<task>`. */
+export const promptKeyOf = (task: string) => `prompt.${task}`;
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const id = z.string().trim().regex(/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/, 'Chỉ dùng chữ thường không dấu, số, dấu chấm, gạch ngang.').max(80);
@@ -110,6 +112,7 @@ export const knowledgePayloadSchemas = {
   exemplar: z.object({ text: text(4000), note: text(500).optional() }).strict(),
   principle: z.object({ text: text(1000), note: text(500).optional(), group: z.enum(['mindset', 'strategy', 'script', 'feedback']).optional() }).strict(),
   concept_pattern: z.object({ name: text(160), description: text(1000), example: text(1000).optional() }).strict(),
+  prompt: z.object({ text: text(8000), note: text(500).optional() }).strict(),
 } satisfies Record<KnowledgeKind, z.ZodType>;
 
 /** A fresh draft of each kind starts from this, so staff see the expected shape. */
@@ -136,6 +139,7 @@ export const knowledgePayloadExamples: Record<KnowledgeKind, unknown> = {
   exemplar: { text: 'Nội dung bài mẫu.', note: 'Vì sao bài này tốt.' },
   principle: { text: 'Một ý chính cho mỗi video.' },
   concept_pattern: { name: 'Tên công thức', description: 'Mô tả cách dựng concept.' },
+  prompt: { text: 'Bạn viết kịch bản video ngắn cho một quán ăn ở Việt Nam.', note: 'Đổi gì so với bản trước.' },
 };
 
 /** Where each piece is read today. Kinds not listed are kept for later steps and read by no job yet. */
@@ -143,6 +147,7 @@ export function knowledgeUsedBy(kind: KnowledgeKind, key: string): string[] {
   if (kind === 'script_template' && key === knowledgeSlots.storyScript) return ['Kế hoạch', 'Kịch bản', 'Caption', 'Brief quay/dựng'];
   if (kind === 'question_set' && key === knowledgeSlots.storyQuestion) return ['Câu hỏi xin câu chuyện'];
   if (kind === 'rule') return ['Kiểm tra kịch bản, caption, brief', 'Kiểm tra câu chuyện chủ quán gửi'];
+  if (kind === 'prompt' && key === promptKeyOf('script_write')) return ['Viết kịch bản (khi dùng mô hình)'];
   return [];
 }
 

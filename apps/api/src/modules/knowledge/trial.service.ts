@@ -134,7 +134,7 @@ export class TrialService {
       if (!knowledge) {
         knowledge = await this.knowledge.resolveWith(this.database, scope, videoStream, swap);
         byScope.set(key, knowledge);
-        for (const ref of knowledge.refs) refs.set(ref.id, ref);
+        for (const ref of [...knowledge.refs, ...Object.values(knowledge.prompts ?? {}).map((prompt) => prompt.ref)]) refs.set(ref.id, ref);
       }
       jobs.push({ sample, knowledge });
     }

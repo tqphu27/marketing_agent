@@ -60,6 +60,10 @@ function PayloadView({ kind, payload }: { kind: KnowledgeKind; payload: unknown 
     const rubric = knowledgePayloadSchemas.rubric.safeParse(payload).data;
     if (rubric) return <ol className="run-list">{rubric.criteria.map((item) => <li key={item.id}>{item.text} <span className="text-sm text-muted">· {checkers[item.checkedBy]}</span></li>)}</ol>;
   }
+  if (kind === 'prompt') {
+    const prompt = knowledgePayloadSchemas.prompt.safeParse(payload).data;
+    if (prompt) return <div className="knowledge-payload"><p className="run-caption">{prompt.text}</p>{prompt.note && <p className="text-sm text-muted">{prompt.note}</p>}</div>;
+  }
   if (kind === 'concept_pattern') {
     const concept = knowledgePayloadSchemas.concept_pattern.safeParse(payload).data;
     if (concept) return <div className="knowledge-payload"><p>{concept.description}</p>{concept.example && <p className="text-sm text-muted">Ví dụ: {concept.example}</p>}</div>;

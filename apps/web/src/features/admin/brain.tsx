@@ -295,7 +295,7 @@ function treeOf(rows: KnowledgeEntry[], industries: { id: string; label: string 
 
 const jobs: { label: string; kinds: KnowledgeKind[] }[] = [
   { label: 'Hỏi chủ quán', kinds: ['question_set'] }, { label: 'Lên ý tưởng', kinds: ['concept_pattern'] },
-  { label: 'Viết kịch bản', kinds: ['script_template'] }, { label: 'Nguyên tắc', kinds: ['principle'] },
+  { label: 'Viết kịch bản', kinds: ['script_template', 'prompt'] }, { label: 'Nguyên tắc', kinds: ['principle'] },
   { label: 'Kiểm tra', kinds: ['rule', 'rubric'] }, { label: 'Giọng quán', kinds: ['exemplar'] },
 ];
 
