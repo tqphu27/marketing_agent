@@ -122,3 +122,10 @@
 - Bài mẫu là dữ liệu hệ thống, không gắn quán và không phải dữ liệu demo. 20 bài mặc định nằm trong code (`eval-defaults.ts`), nạp bằng `npm run eval:seed -w apps/api`.
 - Tạm dừng không đổi trạng thái job: bước vẫn `queued`, không trừ credit, pg-boss thử lại mỗi 5 phút; mỗi lần dừng ghi một sự kiện `paused` vào dòng thời gian của bài. Chạy lại thì xếp ngay các bước không còn bị lần dừng nào khác giữ. Chỉ dừng được các bước hệ thống chạy, không dừng cổng chủ quán.
 - Cảnh báo mới: `release_regression` (sau khi đăng, tỉ lệ trượt của các bước đọc mục đó cao hơn bản trước ít nhất 10 điểm, từ 10 lần chạy) và `pause_long` (dừng quá 24 giờ), cả hai mức cảnh báo thường.
+
+## 2026-12-16 · Trang Bộ não dạng sơ đồ và ô số liệu (theo mockup đã duyệt)
+
+- Tab Đội agent là sơ đồ các ô nối nhau: khung liền là bước đội tự làm, khung nét đứt là bước chờ chủ quán. Mỗi ô có chấm trạng thái, tỉ lệ đạt kiểm tra 30 ngày và số bài đang ở đó. Bấm một ô mở khung chi tiết ngay dưới sơ đồ (Đọc gì, Kiểm gì với một thanh tỉ lệ cho mỗi luật, Ra gì), không mở bảng bên.
+- Ngưỡng màu: tỉ lệ đạt dưới 80% là đỏ, dưới 95% là vàng; cảnh báo đang mở của bước được ưu tiên hơn tỉ lệ.
+- Tab Vận hành mở đầu bằng 5 ô số liệu: đang làm, chờ chủ quán, trượt kiểm tra 7 ngày, bộ đã giao 7 ngày, chủ quán duyệt ngay. Đường xu hướng 14 ngày lấy từ API mới `GET /admin/brain/trend`, tính theo ngày giờ Việt Nam. "Duyệt ngay" là bộ được duyệt mà `revision_count = 0`. Mỗi việc cần xử lý có nút làm ngay ("Xem", "Đã nhận").
+- Kết quả thử bản nháp kiến thức hiện thành hai hàng ô (bản đang dùng và bản nháp), mỗi bài mẫu một ô. Ô viền đỏ là sai mong đợi, ô có viền vàng là đổi kết quả. Bấm một ô để so sánh Trước/Sau của bài đó.

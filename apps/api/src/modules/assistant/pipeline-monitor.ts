@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Inject, Injectable, Param, Post, Query, Req } from '@nestjs/common';
 import {
-  brainDesignSchema, brainLiveSchema, brainSampleSchema, jobRunKindSchema, jobRunStateLabels, knowledgeRefSchema, pipelinePauseInputSchema,
+  brainDesignSchema, brainLiveSchema, brainSampleSchema, brainTrendSchema, jobRunKindSchema, jobRunStateLabels, knowledgeRefSchema, pipelinePauseInputSchema,
   pipelinePauseSchema, pipelineStepLabels, type PipelinePauseInput, pipelineBlueprint, pipelineAlertRules, pipelineAlertSchema, pipelineStepSchema,
   type BrainLiveItem, type PipelineAlertRule, type PipelineAlertSeverity, type PipelineStep, type PipelineWait,
 } from '@campaign/shared';
@@ -358,6 +358,41 @@ export class PipelineMonitorService {
   }
 
   /** The map in "running" mode: open work per step, who it waits on, the oldest item, and the alerts on it. */
+  /** Two weeks day by day for the trend lines, and the share of bundles approved without changes in 7 days. */
+  async trend(brandId?: string) {
+    const db = this.database;
+    if (brandId && !await db.brand.findUnique({ where: { id: brandId }, select: { id: true } })) throw notFound();
+    const brand = brandId ?? null;
+    const rows = await db.$queryRaw<{ day: string; started: number; runs: number; passed: number; delivered: number }[]>`
+      WITH days AS (
+        SELECT to_char(d, 'YYYY-MM-DD') AS day FROM generate_series(
+          (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - 13, (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, interval '1 day') d
+      ),
+      started AS (
+        SELECT to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD') AS day, count(*)::int AS n FROM job_runs
+        WHERE kind = 'plan_draft' AND created_at > now() - interval '15 days' AND (${brand}::uuid IS NULL OR brand_id = ${brand}::uuid) GROUP BY 1
+      ),
+      attempts AS (
+        SELECT to_char(finished_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD') AS day, count(*)::int AS runs,
+          count(*) FILTER (WHERE outcome = 'passed')::int AS passed FROM job_attempts
+        WHERE finished_at > now() - interval '15 days' AND (${brand}::uuid IS NULL OR brand_id = ${brand}::uuid) GROUP BY 1
+      ),
+      delivered AS (
+        SELECT to_char(c.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD') AS day, count(*)::int AS n FROM contents c
+        JOIN plan_items p ON p.id = c.plan_item_id
+        WHERE p.idea_id IS NOT NULL AND c.created_at > now() - interval '15 days' AND (${brand}::uuid IS NULL OR c.brand_id = ${brand}::uuid) GROUP BY 1
+      )
+      SELECT days.day, coalesce(started.n, 0) AS started, coalesce(attempts.runs, 0) AS runs, coalesce(attempts.passed, 0) AS passed,
+        coalesce(delivered.n, 0) AS delivered
+      FROM days LEFT JOIN started USING (day) LEFT JOIN attempts USING (day) LEFT JOIN delivered USING (day) ORDER BY days.day`;
+    const recent = { createdAt: { gte: new Date(Date.now() - 7 * day) }, status: { in: ['approved', 'posted'] }, planItem: { ideaId: { not: null } }, ...(brandId ? { brandId } : {}) };
+    const [approved, clean] = await Promise.all([
+      db.content.count({ where: recent }),
+      db.content.count({ where: { ...recent, revisionCount: 0 } }),
+    ]);
+    return brainTrendSchema.parse({ days: rows, approvals: { approved, clean } });
+  }
+
   async live(brandId?: string) {
     const db = this.database;
     const now = new Date();
@@ -459,6 +494,12 @@ export class PipelineMonitorController {
   @Get('brain/live')
   live(@Query(liveQuery) query: { brand?: string }) {
     return this.monitor.live(query.brand);
+  }
+
+  @Roles('ops', 'admin')
+  @Get('brain/trend')
+  trend(@Query(liveQuery) query: { brand?: string }) {
+    return this.monitor.trend(query.brand);
   }
 
   @Roles('ops', 'admin')

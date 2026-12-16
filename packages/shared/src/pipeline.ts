@@ -182,3 +182,21 @@ export const pipelinePauseSchema = z.object({
   pausedAt: iso, pausedByName: z.string().nullable(),
 });
 export type PipelinePause = z.infer<typeof pipelinePauseSchema>;
+
+/**
+ * Two weeks day by day (Vietnam time, oldest first) for the small trend lines on the Operations tab, plus how many
+ * bundles the owner approved without asking for changes in the last 7 days.
+ */
+export const brainTrendSchema = z.object({
+  days: z.array(z.object({
+    day: z.string(),
+    /** Ideas that started (plan drafted). */
+    started: z.int(),
+    /** Attempts of the writing steps, and how many passed every check. */
+    runs: z.int(), passed: z.int(),
+    /** Bundles handed to the owner. */
+    delivered: z.int(),
+  })),
+  approvals: z.object({ approved: z.int(), clean: z.int() }),
+});
+export type BrainTrend = z.infer<typeof brainTrendSchema>;

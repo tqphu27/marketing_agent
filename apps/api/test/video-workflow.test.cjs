@@ -765,4 +765,10 @@ test('a paused brand keeps its step queued without charging; resuming lets it fi
   await cardFor(sample, 'asset_review');
   expect(await charges(sample)).toHaveLength(1);
   expect(await database.pipelineEvent.count({ where: { jobRunId: held.id, event: 'paused' } })).toBe(1);
+
+  const trend = (await ops.get(`/api/v1/admin/brain/trend?brand=${sample.brand.id}`).expect(200)).body;
+  expect(trend.days).toHaveLength(14);
+  expect(trend.days.at(-1)).toMatchObject({ started: 1, delivered: 1, runs: 4, passed: 4 });
+  expect(trend.approvals).toEqual({ approved: 0, clean: 0 });
+  await sample.agent.get(`/api/v1/admin/brain/trend`).expect(403);
 });

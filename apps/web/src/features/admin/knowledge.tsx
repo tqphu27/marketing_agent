@@ -151,10 +151,13 @@ function DraftEditor({ detail, isAdmin }: { detail: KnowledgeDetail; isAdmin: bo
 const trialStep = (dirty: boolean, run: EvalRun | null) => (dirty ? 1 : !run?.fresh ? 2 : 3);
 
 function Steps({ current }: { current: number }) {
-  return <ol className="knowledge-steps" aria-label="Các bước sửa">
-    {['Sửa', 'Thử', 'So sánh', 'Đăng'].map((label, index) => <li key={label} data-state={index + 1 < current ? 'done' : index + 1 === current ? 'now' : undefined}>
-      <span aria-hidden>{index + 1}</span>{label}
-    </li>)}
+  return <ol className="kstep" aria-label="Các bước sửa">
+    {['Sửa', 'Thử', 'So sánh', 'Đăng'].map((label, index) => {
+      const state = index + 1 < current ? 'done' : index + 1 === current ? 'now' : undefined;
+      return <li key={label} data-state={state} aria-current={state === 'now' ? 'step' : undefined}>
+        <span className="kstep-mark" aria-hidden>{state === 'done' ? '✓' : index + 1}</span>{label}
+      </li>;
+    })}
   </ol>;
 }
 
@@ -165,23 +168,31 @@ const textOf = (row: EvalResult) => {
   const beats = (row.outputs.script_write as { beats?: { line: string }[] } | undefined)?.beats;
   return caption ?? beats?.map((beat) => beat.line).join(' ') ?? row.detail ?? '';
 };
+const changedFrom = (old: EvalResult | undefined, row: EvalResult) =>
+  !old || old.matched !== row.matched || old.outcome !== row.outcome || JSON.stringify(old.outputs) !== JSON.stringify(row.outputs);
 
-/** Samples whose result changed with the draft, before and after side by side. */
-function Compare({ run }: { run: EvalRun }) {
-  const before = new Map(run.baseline.map((row) => [row.caseId, row]));
-  const changed = run.results.filter((row) => {
-    const old = before.get(row.caseId);
-    return !old || old.matched !== row.matched || old.outcome !== row.outcome || JSON.stringify(old.outputs) !== JSON.stringify(row.outputs);
-  });
-  if (!changed.length) return <p className="text-sm text-muted">Không bài mẫu nào đổi kết quả.</p>;
-  return <ol className="knowledge-compare">{changed.map((row) => {
-    const old = before.get(row.caseId);
-    return <li key={row.caseId}>
-      <p className="font-medium">{row.name}</p>
-      <div><span className="text-sm text-muted">Trước</span><p data-matched={old?.matched}>{old ? endOf(old) : '—'}</p><p className="text-sm text-muted">{old ? textOf(old) : ''}</p></div>
-      <div><span className="text-sm text-muted">Sau</span><p data-matched={row.matched}>{endOf(row)}</p><p className="text-sm text-muted">{textOf(row)}</p></div>
-    </li>;
-  })}</ol>;
+/** One square per sample post: filled when it came out as expected, outlined red when not, ringed when it changed. */
+function Cells({ label, rows, total, passed, strong, changed, picked, pick }: {
+  label: string; rows: EvalResult[]; total: number; passed: number; strong?: boolean; changed: Set<string>; picked: string | null; pick: (id: string) => void;
+}) {
+  return <div className="trial-row" data-strong={strong || undefined}>
+    <span>{label}</span>
+    <span className="trial-cells">{rows.map((row) => <button key={row.caseId} type="button" className="trial-cell" title={`${row.name} · ${endOf(row)}`}
+      aria-label={`${row.name}: ${row.matched ? 'đúng mong đợi' : 'sai mong đợi'}`} data-matched={row.matched} data-changed={changed.has(row.caseId) || undefined}
+      aria-pressed={picked === row.caseId} onClick={() => pick(row.caseId)} />)}</span>
+    <span className="mono">{passed}/{total}</span>
+  </div>;
+}
+
+function Side({ title, row }: { title: string; row?: EvalResult }) {
+  return <div>
+    <span className="text-sm text-muted">{title}</span>
+    {row ? <>
+      <p className="trial-end" data-matched={row.matched}><span aria-hidden>{row.matched ? '✓' : '✗'}</span> {endOf(row)}</p>
+      {row.detail && row.outcome !== 'passed' && <p className="text-sm">{row.detail}</p>}
+      <p className="text-sm text-muted">{textOf(row)}</p>
+    </> : <p className="text-sm text-muted">Bài mẫu này chưa có khi thử bản đang dùng.</p>}
+  </div>;
 }
 
 /** Thử, So sánh, Đăng: the draft runs on every sample post beside the version in use before it can go live. */
@@ -190,29 +201,53 @@ function Trial({ detail, isAdmin }: { detail: KnowledgeDetail; isAdmin: boolean 
   const trial = useApiAction();
   const publish = useApiAction();
   const [reason, setReason] = useState('');
+  const [forcing, setForcing] = useState(false);
+  const [picked, setPicked] = useState<string | null>(null);
   const fresh = Boolean(run?.fresh);
   const worse = Boolean(run && run.passed < run.baselinePassed);
   const blocked = detail.issues.length > 0;
   const go = (withReason: boolean) => publish.mutate({ path: `/admin/knowledge/${item.id}/publish`, body: withReason ? { reason: reason.trim() } : {} });
-  return <div className="grid gap-3">
+  const before = new Map(run?.baseline.map((row) => [row.caseId, row]) ?? []);
+  const changed = new Set(run?.results.filter((row) => changedFrom(before.get(row.caseId), row)).map((row) => row.caseId) ?? []);
+  const shown = run?.results.filter((row) => (picked ? row.caseId === picked : changed.has(row.caseId))) ?? [];
+  const runButton = <Button variant={fresh ? 'secondary' : 'primary'} pending={trial.isPending} disabled={blocked}
+    onClick={() => { setPicked(null); trial.mutate({ path: `/admin/knowledge/${item.id}/trial` }); }}>{run ? 'Chạy thử lại' : 'Chạy thử trên bài mẫu'}</Button>;
+  return <div className="grid gap-4">
+    {!run && <p className="text-sm text-muted">Bản nháp chạy trên mọi bài mẫu cùng với bản đang dùng, để thấy nó làm tốt hơn hay kém đi trước khi đăng.</p>}
     {run && <>
-      <p><strong>{run.passed}/{run.total}</strong> bài mẫu đạt · bản đang dùng {run.baselinePassed}/{run.total}{!fresh && <span className="text-warning"> · đã sửa sau lần thử này</span>}</p>
-      <p className="text-sm text-muted">Áp cho {run.impact.brands} quán · {run.impact.openRuns} bài đang làm dở vẫn dùng bản cũ · thử lúc {dateTime(run.at)}{run.byName ? ` bởi ${run.byName}` : ''}</p>
-      {run.total > 0 && <Compare run={run} />}
-    </>}
-    {!run && <p className="text-sm text-muted">Chưa thử bản này trên bộ bài mẫu.</p>}
-    <div className="flex flex-wrap items-center gap-2">
-      <Button variant={fresh ? 'secondary' : 'primary'} pending={trial.isPending} disabled={blocked} onClick={() => trial.mutate({ path: `/admin/knowledge/${item.id}/trial` })}>
-        {run ? 'Chạy thử lại' : 'Chạy thử'}</Button>
-      {isAdmin && fresh && !worse && <Button variant="primary" pending={publish.isPending} disabled={blocked} onClick={() => go(false)}>Đăng v{item.version}</Button>}
-    </div>
-    {isAdmin && (worse || !fresh) && <details className="run-details" open={worse}>
-      <summary>{worse ? 'Bản nháp kém hơn bản đang dùng. Vẫn đăng?' : 'Đăng mà không thử'}</summary>
-      <div className="grid gap-2">
-        <Field label="Lý do">{(props) => <input {...props} className="control" value={reason} maxLength={300} onChange={(event) => setReason(event.currentTarget.value)} />}</Field>
-        <div><Button pending={publish.isPending} disabled={!reason.trim() || blocked} onClick={() => go(true)}>Vẫn đăng v{item.version}</Button></div>
+      {!fresh && <p className="text-sm text-warning">Bản nháp đã sửa sau lần thử này; chạy thử lại để đăng.</p>}
+      <div className="trial-grid">
+        <Cells label="Bản đang dùng" rows={run.baseline} total={run.total} passed={run.baselinePassed} changed={changed} picked={picked} pick={setPicked} />
+        <Cells label={`Bản nháp v${item.version}`} rows={run.results} total={run.total} passed={run.passed} strong changed={changed} picked={picked} pick={setPicked} />
       </div>
-    </details>}
+      <p className="trial-legend"><span className="trial-cell" data-matched /> ra đúng mong đợi <span className="trial-cell" data-matched={false} /> sai mong đợi
+        <span className="trial-cell" data-matched data-changed /> đổi kết quả · bấm một ô để xem bài đó</p>
+      <div className="grid gap-2">
+        <p className="text-sm font-medium">{picked ? 'Bài mẫu đang xem' : changed.size ? `${changed.size} bài mẫu đổi kết quả` : 'Không bài mẫu nào đổi kết quả'}
+          {picked && <> · <button type="button" className="inline-link" onClick={() => setPicked(null)}>xem các bài đổi kết quả</button></>}</p>
+        {shown.map((row) => <div key={row.caseId} className="trial-compare">
+          <p className="font-medium">{row.name}</p>
+          <Side title="Trước · bản đang dùng" row={before.get(row.caseId)} />
+          <Side title={`Sau · bản nháp v${item.version}`} row={row} />
+        </div>)}
+      </div>
+      <p className="text-sm text-muted">Áp cho {run.impact.brands} quán · {run.impact.openRuns} bài đang làm dở vẫn dùng bản cũ · thử lúc {dateTime(run.at)}{run.byName ? ` bởi ${run.byName}` : ''}</p>
+    </>}
+    <div className="trial-actions">
+      {runButton}
+      <span className="flex-1" />
+      {isAdmin && fresh && !worse && <Button variant="primary" pending={publish.isPending} disabled={blocked} onClick={() => go(false)}>Đăng v{item.version}</Button>}
+      {isAdmin && worse && fresh && <span className="text-sm text-danger">Kém hơn bản đang dùng</span>}
+      {isAdmin && (worse || !fresh) && !forcing && <Button variant={worse && fresh ? 'primary' : 'ghost'} onClick={() => setForcing(true)}>
+        {worse && fresh ? 'Vẫn đăng, ghi lý do…' : 'Đăng mà không thử…'}</Button>}
+    </div>
+    {isAdmin && forcing && <div className="trial-force">
+      <Field label="Vì sao vẫn đăng">{(props) => <input {...props} className="control" value={reason} maxLength={300} autoFocus onChange={(event) => setReason(event.currentTarget.value)} />}</Field>
+      <div className="flex gap-2">
+        <Button variant="primary" pending={publish.isPending} disabled={!reason.trim() || blocked} onClick={() => go(true)}>Vẫn đăng v{item.version}</Button>
+        <Button variant="ghost" onClick={() => setForcing(false)}>Thôi</Button>
+      </div>
+    </div>}
     {!isAdmin && <p className="text-sm text-muted">Quản trị viên sẽ đăng bản nháp này.</p>}
     <Issues error={trial.error ?? publish.error} />
   </div>;

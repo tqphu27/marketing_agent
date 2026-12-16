@@ -1,10 +1,10 @@
 'use client';
 
 import {
-  brainDesignSchema, brainLiveSchema, brainSampleSchema, evalCaseListSchema, evalOutcomeLabels, jobAttemptOutcomeLabels, jobRunKindLabels,
+  brainDesignSchema, brainLiveSchema, brainSampleSchema, brainTrendSchema, evalCaseListSchema, evalOutcomeLabels, jobAttemptOutcomeLabels, jobRunKindLabels,
   pausableStepSchema, jobCheckRuleLabels, knowledgeKindLabels, knowledgeLevelLabels,
   knowledgeListSchema, knowledgeResolvedSchema, pipelineActorLabels, pipelineBlueprint, pipelineStepLabels, pipelineWaitLabels,
-  type BlueprintBranch, type BlueprintStep, type BrainDesign, type BrainLive, type BrainLiveItem, type BrainSample, type KnowledgeEntry,
+  type BlueprintBranch, type BlueprintStep, type BrainDesign, type BrainLive, type BrainLiveItem, type BrainSample, type BrainTrend, type KnowledgeEntry,
   type KnowledgeKind, type PipelineAlert, type PipelinePause, type PipelineStep,
 } from '@campaign/shared';
 import Link from 'next/link';
@@ -55,36 +55,43 @@ const worst = (todos: Todo[], paused: boolean): Tone => (todos.some((todo) => to
 
 /* ── Tab 1: Đội agent ─────────────────────────────────────────────────────────────────────────── */
 
-const agentSteps = pipelineBlueprint.filter((step) => step.type === 'job');
 const writes = new Set<PipelineStep>(['plan_draft', 'script_write', 'caption_write', 'edit_spec_write']);
+const gates = new Set<PipelineStep>(['plan_approval', 'bundle_approval']);
+const flow: (PipelineStep | PipelineStep[])[] = ['plan_draft', 'plan_approval', 'script_write', ['caption_write', 'edit_spec_write'], 'bundle', 'bundle_approval'];
 type Stats = BrainDesign['steps'][number];
 
-function toneOfStep(step: PipelineStep, live?: BrainLive): Tone {
+/** Below 80% passing is red, below 95% yellow; an open alert on the step wins. */
+const rateTone = (passed: number, runs: number): Tone => (!runs ? 'ok' : passed / runs < 0.8 ? 'critical' : passed / runs < 0.95 ? 'warning' : 'ok');
+function toneOf(step: PipelineStep, stats?: Stats, live?: BrainLive): Tone {
   const node = live?.nodes.find((row) => row.step === step);
-  return node?.alerts.critical ? 'critical' : node?.alerts.warning ? 'warning' : 'ok';
+  if (node?.alerts.critical) return 'critical';
+  if (node?.alerts.warning) return 'warning';
+  return gates.has(step) ? 'ok' : rateTone(stats?.passed ?? 0, stats?.runs ?? 0);
 }
 
-function AgentNode({ blueprint, stats, tone, choose }: { blueprint: BlueprintStep; stats?: Stats; tone: Tone; choose: (step: PipelineStep) => void }) {
-  return <li className="brain-node" data-tone={tone}>
-    <button type="button" onClick={() => choose(blueprint.step)}>
-      <span className="brain-node-title">{pipelineStepLabels[blueprint.step]}</span>
-      <span className="brain-agent-rate"><Dot tone={tone} />{stats?.runs ? percent(stats.passed, stats.runs) : '—'}</span>
-    </button>
-  </li>;
+function FlowNode({ step, design, live, selected, choose }: { step: PipelineStep; design: BrainDesign; live?: BrainLive; selected: boolean; choose: (step: PipelineStep) => void }) {
+  const stats = design.steps.find((row) => row.step === step);
+  const open = live?.nodes.find((row) => row.step === step)?.open ?? 0;
+  const tone = toneOf(step, stats, live);
+  const sub = gates.has(step) ? `${n.format(open)} bài chờ`
+    : `${stats?.runs ? `đạt ${percent(stats.passed, stats.runs)}` : 'chưa chạy'}${open ? ` · ${n.format(open)} bài` : ''}`;
+  return <button type="button" className="flow-node" data-gate={gates.has(step) || undefined} data-tone={tone} aria-pressed={selected} onClick={() => choose(step)}>
+    <span className="flow-node-title"><Dot tone={tone} />{pipelineStepLabels[step]}</span>
+    <span className="flow-node-sub">{sub}</span>
+  </button>;
 }
 
-function Agents({ design, live, open }: { design: BrainDesign; live?: BrainLive; open: (step: PipelineStep) => void }) {
-  const node = (step: PipelineStep) => {
-    const blueprint = agentSteps.find((row) => row.step === step);
-    return blueprint ? <AgentNode key={step} blueprint={blueprint} stats={design.steps.find((row) => row.step === step)} tone={toneOfStep(step, live)} choose={open} /> : null;
-  };
+function Agents({ design, live, selected, choose }: { design: BrainDesign; live?: BrainLive; selected: PipelineStep | null; choose: (step: PipelineStep) => void }) {
+  const node = (step: PipelineStep) => <FlowNode key={step} step={step} design={design} live={live} selected={selected === step} choose={choose} />;
   return <section className="brain-section">
-    <ol className="brain-map brain-agents" aria-label="Các bước làm bài">
-      {node('plan_draft')}{node('script_write')}
-      <li className="brain-lanes"><ol>{node('caption_write')}{node('edit_spec_write')}</ol></li>
-      {node('bundle')}
-    </ol>
-    <p className="mt-3 text-sm text-muted">Tỉ lệ đạt kiểm tra trong 30 ngày. Bấm một bước để xem nó đọc gì, kiểm gì, ra gì.</p>
+    <ol className="flow" aria-label="Các bước làm bài">{flow.map((item) => <li key={Array.isArray(item) ? item.join() : item}>
+      {Array.isArray(item) ? <div className="flow-lanes">{item.map(node)}</div> : node(item)}
+    </li>)}</ol>
+    <p className="flow-legend">
+      <span><span className="flow-key" /> Đội tự làm</span>
+      <span><span className="flow-key" data-gate /> Chờ chủ quán</span>
+      <span>Tỉ lệ đạt kiểm tra 30 ngày · bấm một ô để xem chi tiết</span>
+    </p>
   </section>;
 }
 
@@ -102,27 +109,62 @@ function Lines({ children, wide }: { children: ReactNode; wide?: boolean }) {
 }
 const Line = ({ label, children }: { label: string; children: ReactNode }) => <div><dt>{label}</dt><dd>{children}</dd></div>;
 
-/** One step opened: Vào, Đọc, Kiểm, Ra, then 30 days in one line; the branches fold away. */
-function AgentPanel({ blueprint, stats, sample }: { blueprint: BlueprintStep; stats?: Stats; sample: () => void }) {
+/** One bar per check: the share of 30 days of runs it let through. Planned checks show as not built yet. */
+function RuleBars({ blueprint, stats }: { blueprint: BlueprintStep; stats?: Stats }) {
+  const seen = new Set<string>();
+  const checks = blueprint.checks.filter((check) => !seen.has(check.label) && seen.add(check.label));
+  if (!checks.length) return <p className="text-sm text-muted">Không có kiểm tra tự động.</p>;
+  const runs = stats?.runs ?? 0;
+  return <ul className="flow-bars">{checks.map((check) => {
+    const failed = stats?.checks.filter((row) => row.rule === check.rule).reduce((sum, row) => sum + row.count, 0) ?? 0;
+    const tone = rateTone(runs - failed, runs);
+    return <li key={check.label} data-built={check.built || undefined}>
+      <span>{check.label}</span>
+      {check.built
+        ? <><span className="flow-bar" data-tone={tone}><span style={{ width: runs ? `${Math.round(((runs - failed) / runs) * 100)}%` : '0%' }} /></span>
+          <span className="mono text-sm">{runs ? percent(runs - failed, runs) : '—'}</span></>
+        : <span className="text-sm text-muted">chưa có</span>}
+    </li>;
+  })}</ul>;
+}
+
+/** The chosen box opened under the map: what it reads, how each check fares, what it makes. */
+function StepDetail({ step, design, live, now, sample, view }: {
+  step: PipelineStep; design: BrainDesign; live?: BrainLive; now: number; sample: () => void; view: (runId: string) => void;
+}) {
+  const blueprint = pipelineBlueprint.find((row) => row.step === step);
+  const stats = design.steps.find((row) => row.step === step);
+  const node = live?.nodes.find((row) => row.step === step);
+  if (!blueprint) return null;
   const knowledge = stats?.knowledge.flatMap((row) => row.items) ?? [];
-  const blocked = stats ? stats.runs - stats.passed : 0;
-  const top = stats?.checks.slice().sort((a, b) => b.count - a.count)[0];
-  const counted = new Set<string>();
-  return <div className="grid gap-4">
-    <p className="text-sm text-muted">{blueprint.purpose}</p>
-    <Lines>
-      <Line label="Vào">{blueprint.reads.filter((read) => read.source !== 'knowledge').map((read) => read.label).join(' · ') || '—'}</Line>
-      <Line label="Đọc">{knowledge.length
-        ? <span className="brain-chips">{knowledge.map((item) => <a key={item.id} className="brain-chip" href={`/admin/knowledge?open=${item.id}`}>{item.title} v{item.version}</a>)}</span>
-        : blueprint.reads.some((read) => read.source === 'knowledge') ? <span className="text-danger">Chưa có mục đang dùng</span> : '—'}</Line>
-      <Line label="Kiểm">{blueprint.checks.length
-        ? <span className="brain-chips">{blueprint.checks.filter((check) => !counted.has(check.label) && counted.add(check.label)).map((check) => <span key={check.label} className="brain-check" data-built={check.built || undefined}>{check.built ? '✓' : '○'} {check.label}</span>)}</span>
-        : 'Không có kiểm tra tự động'}</Line>
-      <Line label="Ra">{blueprint.makes}</Line>
-    </Lines>
-    <p className="text-sm">30 ngày: {n.format(stats?.runs ?? 0)} lần · {n.format(stats?.passed ?? 0)} đạt
-      {blocked > 0 && top ? ` · ${n.format(blocked)} chặn, nhiều nhất ở «${jobCheckRuleLabels[top.rule] ?? top.rule}»` : ''}</p>
-    {writes.has(blueprint.step) && <div><Button variant="primary" onClick={sample}>Xem một bài thật</Button></div>}
+  const inputs = blueprint.reads.filter((read) => read.source !== 'knowledge');
+  return <section className="flow-detail" aria-label={pipelineStepLabels[step]}>
+    <header>
+      <h2>{pipelineStepLabels[step]}</h2>
+      <p className="text-sm text-muted">{blueprint.purpose}</p>
+    </header>
+    {gates.has(step)
+      ? <Items items={node?.items ?? []} now={now} view={view} />
+      : <div className="flow-columns">
+        <div>
+          <h3>Đọc gì</h3>
+          <ul className="flow-reads">
+            {knowledge.map((item) => <li key={item.id}><a className="flow-link" href={`/admin/knowledge?open=${item.id}`}>{item.title} v{item.version} <span aria-hidden>›</span></a></li>)}
+            {!knowledge.length && blueprint.reads.some((read) => read.source === 'knowledge') && <li className="text-danger">Chưa có kiến thức đang dùng</li>}
+            {inputs.map((read) => <li key={read.label} className="text-sm text-muted">{read.label} · {sourceLabels[read.source]}</li>)}
+          </ul>
+        </div>
+        <div>
+          <h3>Kiểm gì <span className="text-sm text-muted">· {n.format(stats?.runs ?? 0)} lần, 30 ngày</span></h3>
+          <RuleBars blueprint={blueprint} stats={stats} />
+        </div>
+        <div>
+          <h3>Ra gì</h3>
+          <p className="text-sm">{blueprint.makes}</p>
+          {writes.has(step) && <Button className="mt-3" onClick={sample}>Xem một bài thật <span aria-hidden>›</span></Button>}
+          {node && node.open > 0 && <p className="mt-2 text-sm text-muted">{n.format(node.open)} bài đang ở bước này</p>}
+        </div>
+      </div>}
     <details className="run-details">
       <summary>Khi nào bài dừng ở đây</summary>
       <table className="brain-spec-branches">
@@ -136,7 +178,7 @@ function AgentPanel({ blueprint, stats, sample }: { blueprint: BlueprintStep; st
       </table>
       {blueprint.gaps.length > 0 && <ul className="brain-missing mt-2" aria-label="Chưa có">{blueprint.gaps.map((gap) => <li key={gap}>{gap}</li>)}</ul>}
     </details>
-  </div>;
+  </section>;
 }
 
 /* ── A real attempt, the same four lines with real values ─────────────────────────────────────── */
@@ -355,41 +397,90 @@ function Items({ items, now, view }: { items: BrainLiveItem[]; now: number; view
 
 type OpsPanel = { todo: Todo } | { step: PipelineStep } | { runId: string };
 
-function Operations({ live, design, now, goKnowledge }: { live: BrainLive; design?: BrainDesign; now: number; goKnowledge: () => void }) {
+/** A small trend line drawn from the values as given, oldest first; nothing is invented when a day had no data. */
+function Spark({ values, tone }: { values: number[]; tone?: Tone }) {
+  const top = Math.max(...values, 1);
+  const points = values.map((value, index) => `${(index / Math.max(values.length - 1, 1)) * 100},${22 - (value / top) * 20}`).join(' ');
+  return <svg className="ops-spark" data-tone={tone} viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden><polyline points={points} /></svg>;
+}
+
+function Tile({ label, value, sub, tone, spark }: { label: string; value: string; sub?: string; tone?: Tone; spark?: number[] }) {
+  return <div className="ops-tile" data-tone={tone}>
+    <span className="ops-tile-label">{label}</span>
+    <span className="ops-tile-value">{value}</span>
+    {spark ? <Spark values={spark} tone={tone} /> : <span className="ops-tile-sub">{sub ?? ''}</span>}
+    {spark && sub && <span className="ops-tile-sub">{sub}</span>}
+  </div>;
+}
+
+const severityLabels: Record<Tone, string> = { critical: 'Nghiêm trọng', warning: 'Cần xem', ok: 'Ổn' };
+
+function TodoRow({ todo, now, open, goKnowledge }: { todo: Todo; now: number; open: () => void; goKnowledge: () => void }) {
+  const acknowledge = useApiAction();
+  return <li data-state={todo.alert?.state}>
+    <span className="ops-chip" data-tone={todo.tone}>{severityLabels[todo.tone]}</span>
+    <span className="min-w-0">
+      <span className="block font-medium">{todo.title}</span>
+      <span className="block text-sm text-muted">{[todo.where, todo.since ? ageOf(todo.since, now) : null].filter(Boolean).join(' · ')}</span>
+      <ErrorText error={acknowledge.error} />
+    </span>
+    <span className="ops-row-actions">
+      <Button onClick={todo.open ? goKnowledge : open}>{todo.open ? 'Mở kiến thức' : 'Xem'} <span aria-hidden>›</span></Button>
+      {todo.alert?.state === 'open' && <Button variant="ghost" pending={acknowledge.isPending}
+        onClick={() => acknowledge.mutate({ path: `/admin/alerts/${todo.alert?.id}/acknowledge` })}>Đã nhận</Button>}
+    </span>
+  </li>;
+}
+
+const systemSteps: PipelineStep[] = ['plan_draft', 'script_write', 'caption_write', 'edit_spec_write', 'bundle'];
+
+function Operations({ live, trend, now, goKnowledge }: { live: BrainLive; trend?: BrainTrend; now: number; goKnowledge: () => void }) {
   const [panel, setPanel] = useState<OpsPanel | null>(null);
   const [pausing, setPausing] = useState(false);
   const todos = todosOf(live, now);
-  const runs = design?.steps.reduce((sum, step) => sum + step.runs, 0) ?? 0;
-  const failed = design?.steps.reduce((sum, step) => sum + step.checks.filter((row) => row.outcome === 'failed').reduce((total, row) => total + row.count, 0), 0) ?? 0;
   const view = (runId: string) => setPanel({ runId });
   const node = panel && 'step' in panel ? live.nodes.find((row) => row.step === panel.step) : undefined;
+  const openAt = (steps: PipelineStep[]) => live.nodes.filter((row) => steps.includes(row.step));
+  const doing = openAt(systemSteps).reduce((sum, row) => sum + row.open, 0);
+  const owner = openAt([...gates]);
+  const oldestOwner = owner.map((row) => row.oldestAt).filter((at): at is string => Boolean(at)).sort()[0];
+  const week = trend?.days.slice(-7) ?? [];
+  const runs = week.reduce((sum, row) => sum + row.runs, 0);
+  const passed = week.reduce((sum, row) => sum + row.passed, 0);
+  const approvals = trend?.approvals;
   return <>
     <section className="brain-section">
-      <h2>Cần xử lý <span className="mono text-muted">{n.format(todos.length)}</span></h2>
+      <div className="ops-tiles">
+        <Tile label="Đang làm" value={n.format(doing)} spark={trend?.days.map((row) => row.started)} sub="bài mới mỗi ngày, 14 ngày" />
+        <Tile label="Chờ chủ quán" value={n.format(owner.reduce((sum, row) => sum + row.open, 0))} sub={oldestOwner ? `lâu nhất ${ageOf(oldestOwner, now)}` : 'không ai phải chờ'} />
+        <Tile label="Trượt kiểm tra · 7 ngày" value={runs ? percent(runs - passed, runs) : '—'} tone={rateTone(passed, runs)}
+          spark={trend?.days.map((row) => (row.runs ? (row.runs - row.passed) / row.runs : 0))} sub={runs ? `${n.format(runs - passed)} trượt / ${n.format(runs)} lần chạy` : 'chưa có lần chạy'} />
+        <Tile label="Bộ đã giao · 7 ngày" value={n.format(week.reduce((sum, row) => sum + row.delivered, 0))} spark={trend?.days.map((row) => row.delivered)} sub="mỗi ngày, 14 ngày" />
+        <Tile label="Chủ quán duyệt ngay · 7 ngày" value={approvals?.approved ? percent(approvals.clean, approvals.approved) : '—'}
+          sub={approvals?.approved ? `${n.format(approvals.clean)}/${n.format(approvals.approved)} bộ không cần sửa` : 'chưa có bộ nào được duyệt'} />
+      </div>
+    </section>
+    <section className="brain-section">
+      <div className="ops-head">
+        <h2>Cần xử lý <span className="mono text-muted">{n.format(todos.length)}</span></h2>
+        <Button onClick={() => setPausing(true)}>Tạm dừng…</Button>
+      </div>
       {todos.length
-        ? <ol className="brain-todos">{todos.map((todo) => <li key={todo.id} data-state={todo.alert?.state}>
-          <Dot tone={todo.tone} />
-          <span><span className="font-medium">{todo.title}</span>{todo.where ? <span className="text-sm text-muted"> · {todo.where}</span> : null}</span>
-          <span className="text-sm text-muted">{todo.since ? ageOf(todo.since, now) : ''}</span>
-          <button type="button" className="inline-link" onClick={() => (todo.open ? goKnowledge() : setPanel({ todo }))}>Xem</button>
-        </li>)}</ol>
-        : <p className="text-muted">Không có gì cần xử lý.</p>}
+        ? <ol className="ops-todos">{todos.map((todo) => <TodoRow key={todo.id} todo={todo} now={now} open={() => setPanel({ todo })} goKnowledge={goKnowledge} />)}</ol>
+        : <p className="ops-empty">Không có gì cần xử lý.</p>}
       {live.alerts.some((alert) => alert.state === 'acknowledged') && <p className="mt-2 text-sm text-muted">
         {n.format(live.alerts.filter((alert) => alert.state === 'acknowledged').length)} cảnh báo đã nhận, chờ hết lỗi.</p>}
     </section>
     <section className="brain-section">
       <h2>Ngay lúc này</h2>
-      <p className="brain-now">{nowSteps.map((step) => {
+      <p className="ops-now">{nowSteps.map((step) => {
         const row = live.nodes.find((item) => item.step === step);
         const tone = row?.alerts.critical ? 'critical' : row?.alerts.warning ? 'warning' : 'ok';
-        return <button key={step} type="button" data-tone={tone} onClick={() => setPanel({ step })}>{pipelineStepLabels[step]} <strong>{n.format(row?.open ?? 0)}</strong></button>;
+        return <button key={step} type="button" data-tone={tone} data-gate={gates.has(step) || undefined} onClick={() => setPanel({ step })}>
+          {pipelineStepLabels[step]} <strong>{n.format(row?.open ?? 0)}</strong>
+        </button>;
       })}</p>
     </section>
-    <section className="brain-section">
-      <h2>30 ngày</h2>
-      <p>Giao {n.format(live.done.delivered)} bộ · Chủ quán duyệt {n.format(live.done.approved)} · Dừng {n.format(live.done.cancelled)} · Trượt kiểm tra {percent(failed, runs)}</p>
-    </section>
-    <div className="mb-4"><Button onClick={() => setPausing(true)}>Tạm dừng…</Button></div>
     <p className="text-sm text-muted">Cập nhật lúc {clock.format(new Date(live.at))}, tự làm mới mỗi 30 giây.</p>
     <Modal side open={pausing} setOpen={setPausing} title="Tạm dừng">
       <PauseForm brands={live.brands} close={() => setPausing(false)} />
@@ -408,8 +499,8 @@ function PauseBand({ pause }: { pause: PipelinePause }) {
   return <div className="brain-pause" role="status">
     <Dot tone="warning">Đang tạm dừng {pause.label}</Dot>
     <span className="text-sm">· từ {clock.format(new Date(pause.pausedAt))} · {pause.reason}</span>
-    <button type="button" className="inline-link" disabled={resume.isPending} onClick={() => resume.mutate({ path: `/admin/pauses/${pause.id}/resume` })}>Chạy lại</button>
     <ErrorText error={resume.error} />
+    <Button pending={resume.isPending} onClick={() => resume.mutate({ path: `/admin/pauses/${pause.id}/resume` })}>Chạy lại</Button>
   </div>;
 }
 
@@ -455,11 +546,13 @@ const oldModes: Record<string, Mode> = { live: 'ops', design: 'agents', overview
 export function Brain() {
   const [mode, setMode] = useState<Mode>('agents');
   const [brand, setBrand] = useState('');
-  const [agent, setAgent] = useState<{ step: PipelineStep; sample: boolean } | null>(null);
+  const [selected, setSelected] = useState<PipelineStep | null>(null);
+  const [panel, setPanel] = useState<{ sample: PipelineStep } | { runId: string } | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const live = useApi(`/admin/brain/live${brand ? `?brand=${brand}` : ''}`, brainLiveSchema);
   const all = useApi('/admin/brain/live', brainLiveSchema);
   const design = useApi(`/admin/brain/design${brand ? `?brand=${brand}` : ''}`, brainDesignSchema);
+  const trend = useApi(`/admin/brain/trend${brand ? `?brand=${brand}` : ''}`, brainTrendSchema, mode === 'ops');
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const asked = params.get('mode') ?? '';
@@ -480,7 +573,6 @@ export function Brain() {
     return () => clearInterval(timer);
   }, [live]);
   const status = live.data ? worst(todosOf(live.data, now), live.data.pauses.length > 0) : null;
-  const blueprint = agent ? pipelineBlueprint.find((row) => row.step === agent.step) : undefined;
   return <>
     <PageHeader title="Bộ não" action={<div className="brain-head">
       {status && <button type="button" className="brain-status" onClick={() => setMode('ops')}><Dot tone={status}>{statusLabels[status]}</Dot></button>}
@@ -495,20 +587,20 @@ export function Brain() {
     {live.data?.pauses.map((pause) => <PauseBand key={pause.id} pause={pause} />)}
     <TabStrip label="Bộ não" value={mode} onChange={setMode} items={modes} />
     {mode === 'agents' && <Load loading={design.isLoading} error={design.error} retry={() => void design.refetch()}>
-      {design.data && <Agents design={design.data} live={live.data} open={(step) => setAgent({ step, sample: false })} />}
+      {design.data && <>
+        <Agents design={design.data} live={live.data} selected={selected} choose={(step) => setSelected(selected === step ? null : step)} />
+        {selected && <StepDetail step={selected} design={design.data} live={live.data} now={now}
+          sample={() => setPanel({ sample: selected })} view={(runId) => setPanel({ runId })} />}
+      </>}
     </Load>}
     {mode === 'knowledge' && <Knowledge brand={brand} />}
     {mode === 'ops' && <Load loading={live.isLoading} error={live.error} retry={() => void live.refetch()}>
-      {live.data && <Operations live={live.data} design={design.data} now={now} goKnowledge={() => setMode('knowledge')} />}
+      {live.data && <Operations live={live.data} trend={trend.data} now={now} goKnowledge={() => setMode('knowledge')} />}
     </Load>}
-    <Modal side open={agent !== null} setOpen={(value) => { if (!value) setAgent(null); }}
-      title={agent ? `${pipelineStepLabels[agent.step]}${agent.sample ? ' · một bài thật' : ''}` : ''}>
-      {agent && blueprint && (agent.sample
-        ? <>
-          <button type="button" className="inline-link mb-3 block self-start text-left" onClick={() => setAgent({ ...agent, sample: false })}>← Quay lại</button>
-          <Sample step={agent.step} brand={brand} />
-        </>
-        : <AgentPanel blueprint={blueprint} stats={design.data?.steps.find((row) => row.step === agent.step)} sample={() => setAgent({ ...agent, sample: true })} />)}
+    <Modal side open={panel !== null} setOpen={(value) => { if (!value) setPanel(null); }}
+      title={panel && 'sample' in panel ? `${pipelineStepLabels[panel.sample]} · một bài thật` : 'Chi tiết bài'}>
+      {panel && 'sample' in panel && <Sample step={panel.sample} brand={brand} />}
+      {panel && 'runId' in panel && <RunDetail key={panel.runId} runId={panel.runId} />}
     </Modal>
   </>;
 }
