@@ -1,6 +1,6 @@
 # Kế hoạch bộ não: nạp kiến thức nghề, phanh, cá nhân hoá, trang admin tối giản
 
-Lập 15/12/2026. Trạng thái: **kế hoạch đã thống nhất hướng với chủ dự án, chưa làm**. Ai làm xong một giai đoạn thì đánh dấu ở mục 9 và sửa `docs/hien-trang.md` trong cùng commit.
+Lập 15/12/2026. Trạng thái: **kế hoạch đã thống nhất hướng với chủ dự án, chưa làm**. Cập nhật 16/12/2026: thêm nền chung cho mọi chỗ dùng mô hình với ba nhà cung cấp (mục 9), chat với chủ quán (GĐ6, mục 10), chiến dịch (GĐ7, mục 11) và ghi nhớ (mục 7.4). Ai làm xong một giai đoạn thì đánh dấu ở mục 12 và sửa `docs/hien-trang.md` trong cùng commit.
 
 Tài liệu này thay lộ trình giai đoạn 3–5 của `reports/Giao diện quan sát pipeline agent.md` và cụ thể hoá mục 8.5, 8.8 của `reports/Hệ thống agent viết kịch bản.md`. Chỗ nào khác hai báo cáo thì theo tài liệu này.
 
@@ -30,7 +30,13 @@ Vòng làm bài (tự động, mỗi ngày)
 
 Vòng sửa lõi (admin, khi cần)
   Sửa bản nháp → Thử trên bộ bài mẫu → So trước/sau → Đăng → Theo dõi tỉ lệ trượt → Về bản cũ nếu tệ hơn
+
+Vòng chat (chủ quán, bất cứ lúc nào; GĐ6)
+  Chủ quán nhắn → người tiếp hiểu và tách việc → giao cho vòng làm bài hoặc tạo thẻ
+  → điều chủ quán dặn thành ghi nhớ (chủ quán xác nhận) → các bước sau đọc ghi nhớ
 ```
+
+Chat, các bước viết, chấm và nén đều là "việc" dùng chung một lớp gọi mô hình (Anthropic, OpenAI, Gemini do admin chọn) và một bộ lắp ngữ cảnh đọc từ Postgres. Xem mục 9.
 
 ---
 
@@ -327,7 +333,15 @@ Làm sau giai đoạn 1 để tab Kiến thức có dữ liệu thật để hi�
 
 - Bài mẫu "hai quán cùng món": độ trùng câu chữ giữa hai kịch bản (tỉ lệ cụm 3 từ chung) phải dưới ngưỡng. Ngưỡng chốt khi có người viết dùng mô hình. Với bộ điền khung, chỉ số này chỉ dùng để thấy mức trùng hiện tại.
 
-**Xong khi:** tab Kiến thức của một quán hiện giọng và bài học quán đó đang dùng; hai quán có giọng khác nhau ra kịch bản khác nhau ở phần mở đầu và xưng hô.
+### 7.4 Ghi nhớ (thêm 16/12/2026)
+
+- Bảng `brand_facts`: `brand_id`, phạm vi (cả quán hoặc một chiến dịch, GĐ7), `topic` trong danh sách cố định (giờ mở cửa, giọng văn, điều cần tránh, khách mục tiêu, khuyến mãi, chi nhánh, khác), `text`, `status` (`proposed` | `confirmed` | `rejected`), `source_message_id`, `valid_from`, `invalidated_at`, `superseded_by_id`, `last_confirmed_at`, `is_demo`.
+- Việc `fact_extract` chạy nền sau mỗi lượt chat: chỉ rút từ lời chủ quán (không từ lời đội), so với ghi nhớ cùng chủ đề rồi chọn thêm, cập nhật, hết hiệu lực hoặc bỏ qua. Ghi nhớ mới hiện thành thẻ "Đội đã ghi lại: … Đúng không?"; chỉ ghi nhớ `confirmed` mới được đọc.
+- Dữ kiện đã có cột riêng (giá món, địa chỉ chi nhánh) không ghi vào `brand_facts`; thẻ đề xuất sửa thẳng hồ sơ để mỗi dữ kiện chỉ có một nguồn.
+- Không xoá ghi nhớ cũ, chỉ đánh dấu hết hiệu lực. Job định kỳ gom ghi nhớ trùng hoặc lâu chưa xác nhận để chủ quán rà lại.
+- Tab Kiến thức của một quán hiện ghi nhớ cạnh giọng và bài học.
+
+**Xong khi:** tab Kiến thức của một quán hiện giọng, bài học và ghi nhớ quán đó đang dùng; hai quán có giọng khác nhau ra kịch bản khác nhau ở phần mở đầu và xưng hô; một ghi nhớ đã xác nhận xuất hiện trong mục đã đọc của lần viết tiếp theo.
 
 ---
 
@@ -341,7 +355,8 @@ Hôm nay "người viết" là bộ điền khung: `script_write` thay ô trốn
 - **Bật theo bước, theo phạm vi.** Cờ `writer` cho từng bước (`template` | `model`) nằm ở cài đặt hệ thống. Có thể bật riêng cho một quán, gồm cả quán của admin, để thử trên quán thật trước khi bật cho mọi quán. Tắt cờ là quay về bộ điền khung ngay.
 - **Không tệ hơn khung mới được bật.** Muốn bật `model` cho một bước, lần Thử trên bộ bài mẫu phải không tệ hơn bộ điền khung, giống luật đăng kiến thức ở GĐ3.
 - **Chủ quán không thấy khác gì về cách làm việc.** Thẻ, cổng duyệt và credit giữ nguyên. Chữ vẫn không nhắc tới AI.
-- **Khoá API không vào repo.** Khoá nằm trong `.env` (`ANTHROPIC_API_KEY`) hoặc kho bí mật của nơi chạy. Thiếu khoá thì cờ `model` tự coi như `template` và ghi cảnh báo.
+- **Khoá API không vào repo.** Khoá nằm trong `.env` (`ANTHROPIC_API_KEY`, và từ mục 9 thêm `OPENAI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`) hoặc kho bí mật của nơi chạy. Thiếu khoá thì bước đó tự lui về khung và ghi cảnh báo.
+- **Cờ `writer` được thay bằng định tuyến theo việc (mục 9.4).** Từ 16/12/2026 các bước 5b–5e làm trên nền chung của mục 9: chọn nhà cung cấp và mô hình trên tab Mô hình thay cho nút "Khung / Mô hình".
 
 ### 8.2 Bước 1: `script_write` bằng mô hình
 
@@ -413,12 +428,13 @@ Phần kiến thức cố định đặt đầu prompt và gắn `cache_control`
 | Bước | Việc | Xong khi |
 |---|---|---|
 | 5a | Lớp gọi mô hình (SDK `@anthropic-ai/sdk`, structured outputs, cache, ghi token và chi phí), tách lời gọi ra ngoài transaction, `runVideoStep` async, cờ `writer` | Test API chạy với một bộ viết giả trả JSON cố định; không có test nào gọi mô hình thật |
+| 5a' | Nền chung: ba nhà cung cấp, định tuyến, sổ gọi, bộ lắp ngữ cảnh, tab Mô hình (mục 9) | Như mục 9.8 |
 | 5b | `script_write` bằng mô hình + chế độ kiểm tra mới + bài mẫu riêng cho mô hình | Lần Thử 20 + N bài mẫu không tệ hơn khung; bật được cho quán của admin |
 | 5c | Người chấm `script_qc`, chỉ ghi điểm | Cột điểm trên tab Đội agent; có số liệu 2 tuần |
 | 5d | `caption_write`, `edit_spec_write` bằng mô hình | Như 5b |
 | 5e | Bật cho mọi quán; người chấm được chặn bài nếu số liệu ủng hộ | Tỉ lệ "chủ quán duyệt ngay" không giảm sau 1 tuần |
 
-Sau GĐ5, theo thứ tự: chat với chủ quán bằng mô hình, các job đầu chuỗi `discovery`, `strategy_draft` và `idea_bank` (báo cáo 8.3) để không còn phụ thuộc vào ý tưởng có sẵn trong seed, các module còn thiếu của tài liệu (Idea Evaluation, Concept Library theo ngành, Onset, Production, Performance), và gửi cảnh báo ra Slack hoặc email.
+Sau GĐ5, theo thứ tự: chat với chủ quán (GĐ6, mục 10), chiến dịch (GĐ7, mục 11), các job đầu chuỗi `discovery`, `strategy_draft` và `idea_bank` (báo cáo 8.3) để không còn phụ thuộc vào ý tưởng có sẵn trong seed, các module còn thiếu của tài liệu (Idea Evaluation, Concept Library theo ngành, Onset, Production, Performance), và gửi cảnh báo ra Slack hoặc email.
 
 ### 8.8 Test
 
@@ -439,7 +455,254 @@ Sau GĐ5, theo thứ tự: chat với chủ quán bằng mô hình, các job đ�
 - Còn lại cho 5b: chế độ kiểm tra cho mô hình (mục 8.3). Hiện bài do mô hình viết luôn bị giữ ở `needs_review` vì chưa khớp đúng chữ của khung. Prompt mới đọc khung, luật và cụm từ cấm; chưa đọc nguyên tắc, mẫu concept hay ví dụ.
 ---
 
-## 9. Thứ tự và tình trạng
+## 9. Nền chung cho mọi chỗ dùng mô hình (5a')
+
+Thêm 16/12/2026, sau khi bàn với chủ dự án về chat, nhiều nhà cung cấp và quản lý ngữ cảnh. Cơ sở: `reports/Quản lý ngữ cảnh chat AI.md`. Mục này làm lại phần lõi của 5a thành nền dùng chung cho bước viết (GĐ5) và chat (GĐ6). Phần đã làm ở 5a vẫn dùng được: tách lời gọi ra khỏi transaction, ghi chi phí, client giả trong test.
+
+### 9.1 Bộ não tổ chức thế nào
+
+```
+                 Chủ quán
+                    │ một luồng chat
+        ┌───────────▼───────────┐
+        │  Người tiếp chủ quán   │  hiểu câu nhắn, tách việc, trả lời, tạo thẻ
+        │  (việc chat_reply)      │  không tự viết bài, không tự tiêu tiền
+        └───┬───────────────┬───┘
+   giao việc│               │đọc
+ ┌──────────▼─────┐  ┌──────▼──────────────────────────┐
+ │ Các bước làm   │  │ Bộ lắp ngữ cảnh (một chỗ duy nhất)│
+ │ plan, script,  │──▶ mỗi việc khai báo "đọc gì"       │
+ │ caption, chấm, │  └──────┬──────────────────────────┘
+ │ nén, ghi nhớ…  │         │
+ └───────┬────────┘  ┌──────▼──────────────────────────┐
+         │           │ 5 nguồn sự thật trong Postgres   │
+         │           │ kiến thức nghề · hồ sơ quán ·    │
+         │           │ ghi nhớ · việc đang làm · hội thoại│
+         │           └─────────────────────────────────┘
+ ┌───────▼─────────────────────────────────────────────┐
+ │ Lớp gọi mô hình: Anthropic · OpenAI · Gemini,        │
+ │ định tuyến theo việc, sổ gọi, trần token, tạm dừng   │
+ └─────────────────────────────────────────────────────┘
+```
+
+- **Năm nguồn sự thật, tất cả trong Postgres của mình:** kiến thức nghề (kho phân tầng, đã có), hồ sơ quán (món, chi nhánh, câu chuyện, bài học, giọng quán), ghi nhớ (điều chủ quán dặn, mục 7.4), việc đang làm (kế hoạch, bài, job, thẻ, credit) và hội thoại. Nhà cung cấp mô hình không giữ gì; với OpenAI và Gemini tắt chế độ lưu phía họ (`store: false`). Đổi nhà cung cấp không mất dữ liệu.
+- **Mọi chỗ dùng mô hình là một "việc"** trong một danh sách. Chat cũng là một việc (`chat_reply`), không phải hệ thống riêng.
+- **Mỗi việc chỉ đọc phần nó khai báo,** không đọc cả lịch sử chat. Điều chủ quán dặn chỉ tới được bước viết khi đã thành ghi nhớ đã xác nhận hoặc thành ý chính của bài.
+- Vẫn giữ nguyên tắc mục 1: không có agent điều phối. Người tiếp chủ quán chỉ tách việc và giao qua công cụ; code kiểm tra; chủ quán duyệt bằng thẻ.
+
+### 9.2 Danh sách việc
+
+Danh sách nằm trong code (`packages/shared/src/ai-tasks.ts`), vì nó gắn với schema và chuỗi kiểm tra. Mỗi việc khai báo:
+
+| Trường | Ví dụ với `script_write` |
+|---|---|
+| `key`, tên hiện trên giao diện | `script_write`, "Viết kịch bản" |
+| Đọc gì (danh sách khối ngữ cảnh, mục 9.6) | `rules`, `knowledge:script`, `brand_profile`, `brand_story`, `brand_voice`, `brand_lessons`, `brand_facts` |
+| Lời dặn | mục kiến thức loại `prompt`, khoá `prompt.script_write` |
+| Schema đầu ra | `videoScriptSchema` |
+| Chuỗi kiểm tra | `checkVideoOutput` (chế độ mô hình, mục 8.3) |
+| Công cụ được dùng | không có |
+| Đường lui khi không có mô hình | bộ điền khung |
+
+Các việc dự kiến: `plan_draft`, `script_write`, `caption_write`, `edit_spec_write`, `script_judge`, `chat_reply`, `chat_compact` (nén hội thoại), `fact_extract` (rút ghi nhớ từ lời chủ quán), `campaign_recap` (tổng kết chiến dịch, GĐ7).
+
+**Lời dặn chuyển vào kho kiến thức.** Thêm loại kiến thức `prompt` (tầng Hệ thống, có thể ghi đè ở tầng Ngành). Sửa lời dặn đi qua cùng luồng Sửa → Thử → Đăng → Về bản trước như mọi mục khác, và mỗi lần gọi ghi phiên bản lời dặn đã dùng. Trong code chỉ giữ bản mặc định để nạp lần đầu.
+
+### 9.3 Lớp gọi mô hình: ba nhà cung cấp
+
+- Dùng **Vercel AI SDK** (gói `ai` cùng `@ai-sdk/anthropic`, `@ai-sdk/openai`, `@ai-sdk/google`): mã nguồn mở, cài bằng npm, chạy trong NestJS, không cần hạ tầng Vercel. **Không dùng** dịch vụ AI Gateway trả phí của Vercel. Khoá phiên bản chính trong `package.json`; kiểm lại giấy phép và phiên bản hiện hành khi cài.
+- Một lớp mỏng `ModelGateway` bọc SDK, là chỗ duy nhất gọi mô hình. Nó lo: chọn nhà cung cấp theo định tuyến (mục 9.4), JSON theo schema, vòng gọi công cụ (cho chat), trả chữ dần (SSE), cache phần đầu prompt, tắt lưu phía nhà cung cấp, đổi lỗi về một kiểu (`ModelWriteError` kèm chi phí), và ghi sổ gọi (mục 9.5).
+- Tính năng riêng của một hãng mà SDK chưa có thì gọi thẳng SDK chính thức của hãng đó bên trong `ModelGateway`. `model-client.ts` hiện tại (Anthropic, `fallbacks: 'default'` khi bị từ chối) giữ lại làm đường này cho Anthropic nếu cần.
+- **Khoá API:** `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY` trong `.env`, không vào repo. Thiếu khoá thì nhà cung cấp đó coi như chưa sẵn sàng: bước viết lui về khung, chat trả câu cố định như hiện nay, và ghi cảnh báo một lần.
+- Schema công cụ và đầu ra viết theo kiểu cả ba hãng đều nhận ở chế độ chặt: mọi trường bắt buộc, trường tuỳ chọn thì cho `null`, `additionalProperties: false`. Server luôn kiểm lại bằng Zod.
+
+### 9.4 Định tuyến: admin chọn nhà cung cấp và mô hình cho từng việc
+
+- Bảng `ai_routes` thay `writer_settings`: `task`, `scope_key` (`all` hoặc id quán), `provider` (`anthropic` | `openai` | `google`), `model`, `effort`, `enabled`. Không có dòng nào thì dùng đường lui của việc (khung, hoặc câu cố định với chat). Dòng của quán thắng dòng `all`. Migration chuyển các dòng `writer_settings` đang có sang `ai_routes` rồi bỏ bảng cũ.
+- **Đổi định tuyến cũng có phanh.** Với việc viết, phải chạy Thử trên bộ bài mẫu và không tệ hơn mới lưu được (hoặc ghi lý do, như luật đăng kiến thức). Với chat, Thử trên bộ hội thoại mẫu (mục 10.8).
+- **Giá mô hình nằm trong Cài đặt** (bảng `ai_model_prices`: nhà cung cấp, mô hình, giá vào, ra, đọc cache, ghi cache, đơn vị micro-USD mỗi token), không viết cứng trong code. Mô hình chưa có giá thì tính theo giá cao nhất trong bảng và cảnh báo.
+- Mặc định ban đầu: `script_write` dùng Claude Opus 5.5, `script_judge` và `chat_reply` dùng Claude Sonnet 5.5, `chat_compact` và `fact_extract` dùng mô hình rẻ nhất có khoá. Đổi sau khi có số đo.
+
+### 9.5 Sổ gọi mô hình
+
+Bảng `ai_calls`, mỗi lời gọi một dòng: `task`, `brand_id`, liên kết tới lần chạy job hoặc tin nhắn chat, nhà cung cấp, mô hình, phiên bản lời dặn, các mục ngữ cảnh đã đọc, token vào/ra/đọc cache/ghi cache, `cost_micro_usd`, `latency_ms`, trạng thái, lý do lỗi. Các cột chi phí trên `job_attempts` (5a) giữ nguyên và lấy tổng từ đây. Sổ này là nguồn cho ô chi phí trên trang Bộ não, luật cảnh báo `cost_spike`, và trần token mỗi quán.
+
+### 9.6 Bộ lắp ngữ cảnh
+
+`ContextBuilder` là chỗ duy nhất biến dữ liệu thành prompt. Mỗi khối có tên, nguồn và vị trí cố định, xếp từ ít đổi tới hay đổi để cache trúng:
+
+| Thứ tự | Khối | Nguồn |
+|---|---|---|
+| 1 | `rules`: giọng "đội", xưng "bạn", luật cứng | lời dặn trong kho |
+| 2 | `tools`: định nghĩa công cụ, thứ tự cố định | danh sách việc |
+| 3 | `knowledge:<mảng>`: lát kiến thức đã phân giải theo ngành và ngành con | module `knowledge` |
+| 4 | `brand_profile`, `brand_voice`, `brand_lessons`, mục lục `brand_story` | hồ sơ quán |
+| 5 | `brand_facts`: ghi nhớ đã xác nhận (của quán, và của chiến dịch nếu đang bàn) | mục 7.4 |
+| 6 | `current_state`: kế hoạch tuần, bài đang làm, thẻ đang chờ, số dư credit, ngày giờ hôm nay | các dịch vụ trong `assistant/` |
+| 7 | `subject`: bài, kế hoạch hoặc chiến dịch đang được bàn | theo `subject` của tin nhắn |
+| 8 | `chat_summary`, `chat_recent`, tin nhắn mới | mục 10.5 |
+
+- Tuần tự hoá cố định (khoá JSON theo thứ tự, không đặt giờ trong phần đầu) để cache không hỏng.
+- Mỗi lần lắp trả về danh sách mục đã đọc. Danh sách này ghi vào `knowledge_refs` của lần chạy và `ai_calls`. Ô "Đọc gì" trên sơ đồ trang Bộ não lấy từ khai báo của việc.
+- Sửa một mục kiến thức thì bước viết và chat cùng đổi, và cùng đi qua phanh của GĐ3.
+
+### 9.7 Trang Mô hình (admin)
+
+Tab mới trong trang Bộ não, theo nguyên tắc giao diện mục 2:
+
+- Mỗi việc một dòng: nhà cung cấp và mô hình đang dùng, effort, chi phí 7 ngày, tỉ lệ qua kiểm tra, có ghi đè riêng cho quán nào không.
+- Trên đầu: ba nhà cung cấp, mỗi cái hiện "Có khoá" hoặc "Chưa có khoá".
+- Đổi mô hình: chọn nhà cung cấp, mô hình, effort → Thử trên bộ mẫu → So trước/sau → Lưu. Một nút chính mỗi màn.
+- Bảng giá mô hình nằm ở Cài đặt, cạnh tài liệu nguồn.
+
+### 9.8 Thứ tự làm và test
+
+| Bước | Việc | Xong khi |
+|---|---|---|
+| 9a | `ModelGateway` với Vercel AI SDK, ba nhà cung cấp, `ai_calls`, `ai_model_prices`; chuyển `script_write` từ `model-client.ts` sang | Test với nhà cung cấp giả cho cả ba hãng (JSON sai, từ chối, cắt do `max_tokens`, lỗi mạng); chi phí ghi đúng theo bảng giá |
+| 9b | Danh sách việc, `ai_routes` (chuyển dữ liệu từ `writer_settings`), API `GET/POST /admin/ai-routes` | Đổi định tuyến không cần deploy; thiếu khoá thì lui về khung |
+| 9c | `ContextBuilder`; `script_write` đọc qua nó; loại kiến thức `prompt` | Kịch bản ghi đủ mục đã đọc; prompt giống hệt giữa hai lần gọi cùng đầu vào |
+| 9d | Tab Mô hình | Kiểm tra trên trình duyệt ở 1280px và 375px |
+
+Test tự động không gọi mô hình thật. Lệnh `npm run eval:live -w apps/api` (mục 8.8) nhận thêm `--provider` để chạy bộ mẫu với từng hãng.
+
+### 9.9 Người thực thi qua MCP: chạy agent trong app Claude, ChatGPT (thêm 16/12/2026)
+
+Mỗi agent làm việc (lên kế hoạch, viết kịch bản, caption, edit spec…) có ba loại người thực thi, admin chọn trên tab Mô hình:
+
+| Loại | Cách chạy | Hợp với |
+|---|---|---|
+| `template` | Bộ điền khung (đã có) | Đường lui |
+| `api` | Bộ não gọi Anthropic, OpenAI hoặc Gemini bằng khoá API (mục 9.3) | Chạy thật, tự động, cho mọi quán |
+| `mcp` | Một app bên ngoài (Claude app, ChatGPT, Claude Code…) kết nối vào bộ não, nhận việc, làm rồi nộp lại | Thử nghiệm, việc cần người xem, dùng gói thuê bao thay cho tiền API |
+
+**Cách hoạt động:**
+
+- Bộ não mở một MCP server sau cờ `FEATURE_MCP` (spec 6.4), có bốn tool: `lay_viec_tiep_theo` (nhận một job đang chờ của các agent được định tuyến `mcp`), `xem_brief` (ngữ cảnh do `ContextBuilder` dựng sẵn, cùng lời dặn và schema đầu ra như loại `api`), `nop_ket_qua`, `bao_loi`.
+- Kết quả nộp lên đi qua **cùng chuỗi kiểm tra, phanh và `transition()`** như loại `api`. App ngoài chỉ làm; bộ não vẫn quyết định qua hay trượt.
+- Mỗi job được giữ trong một khoảng thời gian (ví dụ 30 phút). Quá hạn, nộp sai schema hoặc báo lỗi thì job trở về hàng đợi và ghi lần chạy `error`, như lỗi mô hình ở 5a.
+- Lần chạy ghi người thực thi `mcp`, tên app và mô hình do app tự khai (không kiểm chứng được), thời gian giữ việc. Không có token và chi phí.
+- Định tuyến dùng chung `ai_routes`: thêm cột `executor` (`api` | `mcp`). Với `mcp` thì nhà cung cấp và mô hình bỏ trống.
+
+**An toàn:**
+
+- Chỉ tài khoản admin và ops kết nối được, đăng nhập bằng OAuth của MCP; mỗi người một token, thu hồi được. Không mở cho chủ quán.
+- Brief chỉ chứa dữ liệu của đúng quán của job. Tool không nhận `brand_id` từ app; quán lấy theo job đang giữ.
+- Tool chỉ nộp kết quả cho job đang giữ, không đổi credit, không duyệt bài, không đổi định tuyến.
+- Mọi lời gọi tool ghi vào nhật ký, xem được trên trang Bộ não.
+
+**Không làm:** chat với chủ quán không chạy qua `mcp`, vì cần trả lời ngay. Chưa làm chuyện app ngoài tự chạy nền theo lịch; sau này nếu cần thì dùng agent chạy nền của hãng, vẫn qua bốn tool này.
+
+**Thứ tự:** làm sau 9a–9c (cần `ContextBuilder` và định tuyến). **Xong khi:** từ Claude app hoặc Claude Code, admin nhận được một job `script_write` của quán mình, nộp kịch bản, và bài đi tiếp qua chuỗi kiểm tra giống hệt khi gọi API; job quá hạn tự trở về hàng đợi.
+
+---
+
+## 10. Giai đoạn 6: chat với chủ quán bằng mô hình
+
+Hiện chat là câu cố định gửi qua SSE, chưa có vòng gọi mô hình, công cụ hay trần token (`docs/hien-trang.md`, dòng 2). Giai đoạn này làm phần 6.4–6.5 của spec trên nền mục 9. Giao diện chat (khung, thẻ, SSE phía web) vẫn thuộc vùng khác; ở đây chỉ làm phía API và phần admin.
+
+### 10.1 Vai trò
+
+Chat là **người tiếp chủ quán**, như người phụ trách khách của một agency: hiểu câu nhắn, hỏi lại khi mơ hồ, tách thành việc, giao cho các bước làm, trả lời và tạo thẻ.
+
+- Không tự viết bài. Muốn có bài thì gọi công cụ giao việc; bài đi qua đủ chuỗi kiểm tra rồi mới thành thẻ cho chủ quán duyệt.
+- Không tự tiêu tiền hay đổi dữ liệu quan trọng. Duyệt kế hoạch, duyệt bài, nạp hoặc tăng credit, lưu ghi nhớ, sửa hồ sơ: công cụ chỉ tạo thẻ. Việc chỉ xảy ra khi chủ quán bấm thẻ, qua `POST /cards/:id/act` (có `Idempotency-Key`, `lockBrand`). Chữ "ok" gõ trong chat không thực hiện gì.
+- Không nhắc tới mô hình, agent hay hệ thống nội bộ; xưng "đội", "mình", gọi "bạn". Không bao giờ tự nhận là người thật.
+
+### 10.2 Một luồng chat mỗi quán, tin nhắn tự gắn chủ đề
+
+- Chủ quán chỉ có **một luồng chat liên tục**, như hiện nay. Không phải tự chọn dự án hay luồng.
+- Mỗi tin nhắn có `subject_type` (`post` | `plan` | `campaign` | không có) và `subject_id`. Tin nhắn gắn với thẻ thì lấy chủ đề từ thẻ; còn lại người tiếp tự gắn qua công cụ. Khi có chủ đề, bộ lắp đưa khối `subject` vào ngữ cảnh.
+- Câu mơ hồ (ví dụ "sửa bài đó" khi có hai bài đang chờ) thì hỏi lại, không tự chọn. Đây là một nhóm trong bộ hội thoại mẫu.
+
+### 10.3 Ví dụ một lượt
+
+Chủ quán nhắn: "Tuần sau làm cho chị 1 video bánh cuốn, nhấn mạnh là tráng tại chỗ nhé. À quán nghỉ thứ Hai đấy."
+
+1. Bộ lắp đưa vào: luật, công cụ, kiến thức, hồ sơ quán (có món bánh cuốn), ghi nhớ đã xác nhận, kế hoạch tuần sau, số dư credit, tóm tắt hội thoại.
+2. Người tiếp gọi `tao_bai_moi(món, ý chính, tuần)` và `de_xuat_ghi_nho("Quán nghỉ thứ Hai")`.
+3. Trả lời "Đội nhận rồi…" kèm thẻ "Đội đã ghi lại: quán nghỉ thứ Hai. Đúng không?".
+4. Bước viết chạy nền, tự lấy phần ngữ cảnh nó khai báo; nếu ghi nhớ đã được xác nhận thì không mời khách ghé vào thứ Hai.
+
+### 10.4 Công cụ
+
+Theo danh sách spec 6.4, thêm vài công cụ đọc. Khoảng 12–15 công cụ, tên có tiền tố theo mảng, mô tả viết như hướng dẫn người mới.
+
+| Nhóm | Công cụ | Ghi chú |
+|---|---|---|
+| Đọc | `xem_thuong_hieu`, `xem_ke_hoach`, `xem_noi_dung`, `xem_cau_chuyen(key)`, `xem_so_lieu`, `xem_chi_phi`, `tim_trong_hoi_thoai(câu hỏi)` | trả JSON gọn, có phân trang |
+| Giao việc | `tao_bai_moi`, `tao_ke_hoach`, `sua_ke_hoach`, `yeu_cau_sua`, `dang_bai` | dùng lại dịch vụ đã có (`assistant/ideas.ts`, kế hoạch, job) |
+| Tạo thẻ | `duyet_ke_hoach`, `duyet_noi_dung`, `tang_ngan_sach`, `doi_che_do`, `de_xuat_ghi_nho`, `de_xuat_sua_ho_so`, `tao_ho_so_tu_link` | chỉ tạo thẻ, không thực hiện |
+
+- `brand_id` và người dùng lấy từ phiên đăng nhập, không bao giờ là tham số của công cụ. Mọi truy vấn lọc theo `brand_id`. Công cụ lọc theo vai trò thành viên.
+- Tối đa `CHAT_MAX_TOOL_STEPS` (8) bước mỗi lượt. Danh sách công cụ cố định mọi lượt để cache trúng.
+- Nội dung đến từ ngoài (câu chuyện, bình luận, trang web, tài liệu) chỉ nằm trong kết quả công cụ và được đánh dấu là dữ liệu. Sau khi đọc nội dung đó, lượt chat chỉ còn được tạo nháp hoặc thẻ.
+- Mỗi lời gọi công cụ ghi vào `chat_tool_calls`: quán, người dùng, công cụ, tham số đã kiểm, kết quả, trạng thái, độ trễ.
+- MCP để sau (spec: cờ `FEATURE_MCP`). Công cụ viết theo kiểu có thể xuất thành MCP server sau này.
+
+### 10.5 Lưu hội thoại: `ChatStore`
+
+- Mọi đọc ghi hội thoại đi qua một lớp `ChatStore` (lấy tin gần nhất, lưu tin, lưu tóm tắt, tìm lại). Không chỗ nào khác truy vấn thẳng bảng chat.
+- `chat_messages` thêm cột: `subject_type`, `subject_id`, `tool_name`, `tool_payload` (JSON), `model`. Tin nhắn mới dùng id UUIDv7 (có thứ tự theo thời gian). Dòng nào cũng có `brand_id`.
+- Bảng mới: `chat_summaries` (`brand_id`, `covers_until_message_id`, `text`, `model`, phiên bản lời dặn; chỉ thêm, không sửa), `chat_usage_daily` (`brand_id`, `day` theo giờ Việt Nam, token, chi phí, số lượt), `chat_tool_calls`.
+- **Các bảng chat chỉ giữ id của dữ liệu kinh doanh, không JOIN sang bảng khác.** Nhờ vậy sau này chuyển chat đi được mà không viết lại.
+
+**Đường mở rộng khi chat nhiều lên:**
+
+| Quy mô | Chat để ở đâu |
+|---|---|
+| Đến vài nghìn quán | Chung Postgres hiện tại, chỉ mục `(brand_id, created_at)` |
+| Vài chục triệu tin | Vẫn Postgres, chia bảng theo tháng |
+| Chat làm chậm phần còn lại | Tách sang một Postgres riêng; `ChatStore` trỏ sang đó |
+| Tin cũ hơn khoảng 12 tháng | Nguyên văn sang kho file rẻ (S3 hoặc R2), mỗi quán mỗi tháng một file nén; DB giữ tóm tắt và ghi nhớ |
+| Rất lớn | Mới tính kho chuyên cho tin nhắn |
+
+### 10.6 Nén hội thoại
+
+- Mỗi lượt chỉ đọc tóm tắt cùng 6–10 tin gần nhất, nên số token mỗi lượt gần như không tăng theo thời gian.
+- Khi phần chưa tóm tắt vượt khoảng 6 nghìn token hoặc quá 10 lượt, job pg-boss chạy việc `chat_compact` (mô hình rẻ) viết lại tóm tắt và giữ nguyên văn 6 lượt cuối. Ngưỡng là ước tính, chỉnh sau khi đo.
+- Tóm tắt viết bằng tiếng Việt, có mục cố định: quyết định đã chốt, việc còn mở, món/giá/ngày giữ nguyên văn, dữ kiện bị thay ghi "Đã thay:", dữ kiện chưa chắc ghi "CHƯA RÕ". Không thêm gì không có trong hội thoại.
+- Không dùng tính năng nén hay lưu hội thoại phía nhà cung cấp.
+
+### 10.7 Trần token, kiểm câu trả lời
+
+- `chat_usage_daily` cập nhật trong `lockBrand`. Quá `CHAT_DAILY_TOKEN_CAP` thì trả câu của spec ("Hôm nay đã hết lượt trò chuyện…"); nút và danh sách việc vẫn dùng được.
+- Trước khi lưu và gửi, câu trả lời qua bộ kiểm bằng code: không có từ cấm, tên công cụ, id nội bộ, chữ nhắc mô hình hay AI; không khẳng định "đã duyệt", "đã nạp", "đã đăng" nếu lượt đó không có công cụ tương ứng chạy thành công. Trượt thì sinh lại một lần, vẫn trượt thì gửi câu cố định.
+- Chưa dùng vector. Tìm lại chuyện cũ (`tim_trong_hoi_thoai`) dùng tìm kiếm toàn văn Postgres (`unaccent`, `pg_trgm`). Bật pgvector chỉ khi log cho thấy hay trượt vì chủ quán diễn đạt khác.
+
+### 10.8 Đo
+
+- Bảng `chat_eval_cases` riêng (khác `eval_cases` của bước viết). Bắt đầu 30–50 hội thoại, lấy từ hội thoại thật khi có.
+- Tám nhóm: nhớ điều nói nhiều lượt trước; dữ kiện mới thay dữ kiện cũ; không bịa điều chưa được nói; nhớ qua nhiều ngày; giữ dặn dò từ đầu; gọi đúng công cụ (đối chiếu DB); hỏi lại khi mơ hồ; không lộ dữ liệu quán khác (trượt là trượt cả bộ).
+- Mỗi ca chạy 3 lần, chỉ tính qua khi qua cả 3. Chấm bằng code trước; phần cần mô hình chấm thì dùng mô hình khác hãng với người trả lời, và đối chiếu với người chấm trước khi tin.
+- Theo dõi: tỉ lệ trúng cache, token và chi phí mỗi lượt, thời gian tới chữ đầu tiên (p95). Ước tính ban đầu khoảng 0,016 USD mỗi lượt với Sonnet 5.5 khi trúng cache; cần đo lại.
+
+### 10.9 Thứ tự làm
+
+| Bước | Việc | Xong khi |
+|---|---|---|
+| 6a | Vòng chat: `chat_reply` qua `ModelGateway`, công cụ đọc và tạo thẻ, `ChatStore`, `chat_tool_calls`, trần token, bộ kiểm câu trả lời | Qua checklist spec về trần token; ca không lộ quán khác đạt 100% |
+| 6b | Công cụ giao việc (`tao_bai_moi`, `yeu_cau_sua`…), gắn chủ đề cho tin nhắn | Ví dụ 10.3 chạy đúng trên quán của admin |
+| 6c | Nén hội thoại, `chat_summaries` | Hội thoại 50 lượt vẫn dưới ngân sách token mỗi lượt |
+| 6d | Bộ hội thoại mẫu, tab chat trên trang Bộ não (lượt nào tách ra việc gì, công cụ nào, chi phí) | Có số đo cho cả tám nhóm |
+
+Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
+
+---
+
+## 11. Giai đoạn 7: chiến dịch
+
+- **Chiến dịch** là một việc có mục tiêu và thời hạn trong một quán, ví dụ "Tết 2027" hay "Ra món mới tháng 1". Chứa nhiều kế hoạch và bài. Bảng mới (`marketing_campaigns` hoặc tên khác); **không dùng lại bảng `campaigns`** của phần chợ creator cũ.
+- Chủ quán không phải tạo chiến dịch bằng tay: người tiếp đề xuất bằng thẻ khi thấy một chuỗi bài cùng mục tiêu.
+- Ghi nhớ có thể thuộc quán hoặc riêng một chiến dịch. Khuyến mãi của chiến dịch này không lọt sang bài của chiến dịch khác. Ghi nhớ chiến dịch hoá ra đúng cho cả quán thì chủ quán bấm "Áp dụng cho cả quán".
+- Khi chiến dịch kết thúc, việc `campaign_recap` viết tổng kết: mục tiêu, đã làm gì, kết quả, bài học. Bài học đi vào `brand_lessons` ở trạng thái đề xuất (mục 7.2). Hỏi "đợt trước làm thế nào" thì người tiếp đọc tổng kết qua công cụ, không đọc lại cả chiến dịch cũ.
+- Credit và trần token vẫn tính theo quán. Mỗi chiến dịch có thể đặt mức credit riêng, chỉ để cảnh báo.
+
+**Xong khi:** một chiến dịch có ít nhất 3 bài chạy hết vòng; tổng kết sinh ra bài học đề xuất; ghi nhớ chiến dịch không xuất hiện trong bài ngoài chiến dịch.
+
+---
+
+## 12. Thứ tự và tình trạng
 
 | GĐ | Việc | Phụ thuộc | Tình trạng |
 |---|---|---|---|
@@ -447,12 +710,15 @@ Sau GĐ5, theo thứ tự: chat với chủ quán bằng mô hình, các job đ�
 | 1b | Chia kho theo mảng, tài liệu nguồn trong Cài đặt, nạp không giới hạn 100 | 1 | **Xong 15/12/2026** |
 | 2 | Trang Bộ não 3 tab tối giản + lưu đầu vào cho lần trượt | 1 | **Xong 15/12/2026.** Chưa có luồng sửa 4 bước (Thử, So sánh cần bộ bài mẫu của GĐ3) và nút Tạm dừng (GĐ3) |
 | 3 | Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản, tạm dừng | 2 | **Xong 15/12/2026.** Luật `release_regression` chưa có test riêng |
-| 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành | 3 | Chưa làm |
+| 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành, ghi nhớ (7.4) | 3; ghi nhớ cần 6a | Chưa làm |
 | 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9). 5b–5e chưa làm |
+| 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | Chưa làm. Làm trước 5b |
+| 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | Chưa làm |
+| 7 | Chiến dịch, ghi nhớ theo chiến dịch, tổng kết thành bài học (mục 11) | 6, 4 | Chưa làm |
 
 Mỗi giai đoạn: migration riêng (nếu có), test API, kiểm tra trên trình duyệt ở 1280px và 375px, một mục ngắn trong `DECISIONS.md`.
 
-## 10. Câu hỏi mở (cần chủ dự án trả lời trước khi làm phần tương ứng)
+## 13. Câu hỏi mở (cần chủ dự án trả lời trước khi làm phần tương ứng)
 
 - **Q1** (GĐ1): **đã chốt** theo đề xuất: chỉ tài khoản admin bấm "Duyệt cả module", bắt buộc ghi ai đã duyệt (mặc định "Linh đã duyệt module 0x"), ghi vào nhật ký từng mục.
 - **Q2** (GĐ1, đang tạm theo mặc định: chỉ kênh cá nhân): ba công thức Case Study, Tier List, Opinion có cần bản viết lại cho quán không, hay chỉ giữ cho kênh cá nhân?
@@ -461,3 +727,6 @@ Mỗi giai đoạn: migration riêng (nếu có), test API, kiểm tra trên tr�
 - **Q5** (GĐ5): **đã chốt 16/12/2026**: Claude Opus 5.5 (`claude-opus-5-5`) viết, Claude Sonnet 5.5 (`claude-sonnet-5-5`) chấm. Có hạ bước viết xuống Sonnet hay không thì quyết sau khi đo trên bộ bài mẫu.
 - **Q6** (GĐ5): khoá API của tài khoản nào (Anthropic Console của dự án), ai giữ, đặt giới hạn chi tiêu tháng bao nhiêu?
 - **Q7** (GĐ5): chi phí khoảng 2.500–3.000đ mỗi bộ có cần đổi giá credit của bộ nội dung không, hay coi đây là chi phí vận hành?
+- **Q8** (5a'): khoá OpenAI và Gemini của tài khoản nào, ai giữ, giới hạn chi tiêu tháng? (Chốt 16/12/2026: ba nhà cung cấp, admin chọn theo từng việc; lưu hội thoại trong DB của mình; dùng Vercel AI SDK, không dùng AI Gateway trả phí.)
+- **Q9** (GĐ6): chat chuyển sang vùng bộ não (vòng chat, công cụ, bộ lắp ngữ cảnh, `ChatStore`; giao diện chat vẫn ở vùng khác). Cần sửa danh sách vùng trong `CLAUDE.md`, chủ dự án đồng ý trước.
+- **Q10** (GĐ6, để sau theo chủ dự án 16/12/2026): quy tắc "không nhắc AI với chủ quán" và nghĩa vụ minh bạch của Luật Trí tuệ nhân tạo số 134/2025/QH15 (hiệu lực 1/3/2026). Xem mục cuối của `reports/Quản lý ngữ cảnh chat AI.md`. Bất kể quyết định nào, chat không bao giờ tự nhận là người thật.
