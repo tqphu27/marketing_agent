@@ -1241,3 +1241,15 @@ button.trial-cell[aria-pressed=true] { outline: 2px solid var(--text-secondary);
   .trial-compare > div + div { border-left: 0; border-top: 1px solid var(--border); }
   .kstep { font-size: 12px; }
 }
+
+/* ===== Quán của tôi (staff own brand) và Làm bài mới ===== */
+.ai-chips .ai-new-post { min-height: 30px; padding: 4px 12px; border-radius: 999px; font-size: var(--fs-small); }
+.new-post-form { display: grid; gap: 14px; }
+.new-post-pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+@media (min-width: 640px) { .new-post-pair { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); } }
+.new-post-actions { display: flex; justify-content: flex-end; }
+.own-brand-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--border); }
+.own-brand-pick { min-width: 0; flex: 1; max-width: 360px; }
+.own-brand .ai-home { height: calc(100dvh - var(--topbar-h) - 48px - 57px); min-height: 440px; }
+.own-brand-empty { display: grid; gap: 12px; justify-items: start; max-width: 560px; padding-block: 24px; }
+@media (max-width: 1023px) { .own-brand .ai-home { height: calc(100dvh - 65px - 48px - 57px); } }

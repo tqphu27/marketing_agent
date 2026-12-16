@@ -138,3 +138,9 @@
 - Lời gọi mô hình nằm ngoài transaction: đọc, viết, rồi lưu khi job vẫn `queued` và số lần chạy chưa đổi; nếu đã đổi thì bỏ kết quả. Lý do: không giữ khoá quán và kết nối DB trong vài giây chờ mô hình.
 - Mỗi lần chạy ghi người viết, mô hình, token và chi phí (micro-USD, số nguyên), kể cả lần lỗi, để đo chi phí mỗi bộ trước khi chốt giá credit (Q7).
 - Bật dự phòng phía máy chủ khi mô hình từ chối (`fallbacks: "default"`). Chi phí tính theo mô hình thực sự trả lời.
+
+## 2026-12-16 · Quyền theo thành viên quán, Quán của tôi cho admin và ops, nút Làm bài mới
+
+- Quyền trên một quán đi theo `brand_members`, không theo vai toàn hệ thống: thành viên có đủ quyền (chat, bấm thẻ, nạp credit trong thẻ, làm bài mới), admin và ops ở quán khác chỉ xem và nhận 403 `NOT_BRAND_MEMBER` khi thao tác. Kiểm tra nằm ở `BrandsService.access` / `requireMember`, dùng chung cho chat, thẻ, bài học và ý tưởng. Lý do: admin cũng có quán riêng và muốn tự chạy thử luồng làm nội dung bằng chính tài khoản của mình, không cần tạo tài khoản chủ quán.
+- Admin và ops tạo quán riêng qua `POST /me/brands` (cùng hàm tạo quán của luồng đăng ký) và dùng ở menu "Quán của tôi" (`/admin/my-brand`), ngay trong khu admin. Không mở khu `/brand/*` cho vai nhân viên, vì các màn đó đọc quán qua thành viên đầu tiên và vai `brand_*`.
+- Nút "Làm bài mới" trong chat cho mọi thành viên quán tạo một `content_ideas` rồi gọi `VideoWorkflow.enqueue(..., 'plan_draft')`. Món và địa chỉ chọn từ danh sách của quán hoặc gõ mới một lần (quán mới chưa có gì). Câu chuyện tuỳ chọn, kiểm tra cùng luật với thẻ hỏi chuyện (không giá, liên hệ, cụm bị cấm) trước khi lưu. Mỗi bài 10 credit như bài mẫu, hẹn đăng 7:30 sáng hôm sau; chưa trừ gì lúc tạo, credit vẫn trừ một lần lúc gom bộ. Schema ở `packages/shared/src/own-brand.ts`.

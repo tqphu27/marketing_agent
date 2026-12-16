@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Req } from '@nestjs/common';
-import { addBrandMemberSchema, brandInputSchema, brandVerificationRequestSchema, branchInputSchema, type BrandInput, type BranchInput } from '@campaign/shared';
+import { addBrandMemberSchema, brandInputSchema, myBrandCreateSchema, brandVerificationRequestSchema, branchInputSchema, type BrandInput, type BranchInput } from '@campaign/shared';
 import { z } from 'zod';
 import { ZodBody, type AuthenticatedRequest } from '../../core/http';
 import { Roles } from '../auth/access.guard';
@@ -68,5 +68,23 @@ export class BrandsController {
   @Delete('members/:id')
   removeMember(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
     return this.brands.removeMember(request.session.user.id, id);
+  }
+}
+
+/** Brands the signed-in user belongs to. Ops and admin may open their own (owner brands come from signup). */
+@Controller('me/brands')
+export class MyBrandsController {
+  constructor(private readonly brands: BrandsService) {}
+
+  @Roles('brand_owner', 'brand_member', 'ops', 'admin')
+  @Get()
+  async list(@Req() request: AuthenticatedRequest) {
+    return { data: await this.brands.mine(request.session.user.id) };
+  }
+
+  @Roles('ops', 'admin')
+  @Post()
+  create(@Body(new ZodBody(myBrandCreateSchema)) input: { name: string }, @Req() request: AuthenticatedRequest) {
+    return this.brands.createOwn(request.session.user.id, input.name);
   }
 }

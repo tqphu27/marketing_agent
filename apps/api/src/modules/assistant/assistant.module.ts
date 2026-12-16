@@ -20,6 +20,7 @@ import { BrandsService } from '../brands/brands.service';
 import { AuditModule } from '../audit/audit.module';
 import { FilesModule } from '../files/files.module';
 import { KnowledgeModule } from '../knowledge/knowledge.module';
+import { SettingsModule } from '../settings/settings.module';
 import { BrandOverviewController, BrandOverviewService } from './brand-overview';
 import { JobInspectorController, JobInspectorService } from './job-inspector';
 import { stageOf } from './stage';
@@ -36,6 +37,7 @@ const contentOf = (card: { payload: unknown }) => {
   return typeof id === 'string' ? id : null;
 };
 import { InsightsController, InsightsService } from './insights';
+import { IdeasController, IdeasService } from './ideas';
 
 const uuid = new ZodBody(z.uuid());
 const chatInput = new ZodBody(assistantChatInputSchema);
@@ -73,13 +75,9 @@ export class AssistantService {
     private readonly videoWorkflow: VideoWorkflow, @Inject(CONFIG) private readonly config: Config,
   ) {}
 
-  /** Brand members reach only their own brand; ops and admin read any (writes are blocked by the controller roles). */
-  private async access(user: SessionUser, brandId: string) {
-    if (user.role === 'ops' || user.role === 'admin') {
-      if (!await this.database.brand.findUnique({ where: { id: brandId }, select: { id: true } })) throw notFound();
-      return;
-    }
-    if ((await this.brands.requireMembership(user.id)).brandId !== brandId) throw notFound();
+  /** Members act on their brand whatever their system role; ops and admin read any other brand (BrandsService.access). */
+  private access(user: SessionUser, brandId: string) {
+    return this.brands.access(user, brandId);
   }
 
   private toCard(row: CardWithMessages, names: Map<string, string> = new Map(), media: Map<string, MediaView[]> = new Map()): ActionCard {
@@ -150,8 +148,8 @@ export class AssistantService {
    * `before`: the page of older messages. The poll overlaps by a few seconds so late commits are never skipped; clients dedupe by id.
    */
   async thread(brandId: string, user: SessionUser, cursor: { after?: Date; before?: Date } = {}) {
-    await this.access(user, brandId);
-    if (!cursor.after && !cursor.before && user.role !== 'ops' && user.role !== 'admin') await this.start(brandId);
+    const { member } = await this.access(user, brandId);
+    if (!cursor.after && !cursor.before && member) await this.start(brandId);
     const syncedAt = new Date();
     const since = cursor.after ? new Date(cursor.after.getTime() - SYNC_OVERLAP_MS) : undefined;
     const rows = since
@@ -176,7 +174,7 @@ export class AssistantService {
     // A generated plan already has a prepared brand brief, even when the sample skips onboarding.
     if (progressCards.some((card) => card.kind === 'plan_review' && (card.payload as CardPayload).workflowRunId)) done.add('brand_review');
     return assistantThreadSchema.parse({
-      brandId, brandName: brand.name, balance, stage: stageOf(done), canWrite: user.role !== 'ops' && user.role !== 'admin',
+      brandId, brandName: brand.name, balance, stage: stageOf(done), canWrite: member,
       messages: page.map((row) => this.toMessage(row, user.id, names, media)),
       cards: cards.map((card) => this.toCard(card, names, media)),
       syncedAt: syncedAt.toISOString(), hasOlder,
@@ -200,7 +198,7 @@ export class AssistantService {
 
   /** Stores the user's message first so a dropped connection never loses it, then streams the fixed reply. */
   async chat(brandId: string, input: { text: string; clientId?: string }, user: SessionUser, response: Response, aborted: () => boolean) {
-    await this.access(user, brandId);
+    await this.brands.requireMember(user, brandId);
     await this.start(brandId);
     const { text, clientId } = input;
     const names = new Map([[user.id, user.name]]);
@@ -276,7 +274,7 @@ export class AssistantService {
   async act(cardId: string, input: z.infer<typeof cardActionInputSchema>, key: string, user: SessionUser) {
     const card = await this.database.actionCard.findUnique({ where: { id: cardId } });
     if (!card) throw notFound();
-    await this.access(user, card.brandId);
+    await this.brands.requireMember(user, card.brandId);
     const kind = cardKindSchema.parse(card.kind);
     if (card.state === 'expired' || (card.state === 'pending' && card.expiresAt < new Date())) {
       await this.database.actionCard.updateMany({ where: { id: cardId, state: 'pending' }, data: { state: 'expired' } });
@@ -335,7 +333,7 @@ class AssistantController {
     return this.assistant.thread(id, request.session.user, query);
   }
 
-  @Roles('brand_owner', 'brand_member')
+  @Roles('brand_owner', 'brand_member', 'ops', 'admin')
   @Post('brands/:id/chat')
   @HttpCode(200)
   async chat(@Param('id', uuid) id: string, @Body(chatInput) body: { text: string; clientId?: string }, @Req() request: AuthenticatedRequest, @Res() response: Response) {
@@ -363,7 +361,7 @@ class AssistantController {
     return this.assistant.retryRun(id, request.session.user);
   }
 
-  @Roles('brand_owner', 'brand_member')
+  @Roles('brand_owner', 'brand_member', 'ops', 'admin')
   @Post('cards/:id/act')
   @HttpCode(200)
   act(@Param('id', uuid) id: string, @Body(actInput) body: z.infer<typeof cardActionInputSchema>, @Headers('idempotency-key') key: unknown, @Req() request: AuthenticatedRequest) {
@@ -390,5 +388,5 @@ class AssistantWorker implements OnApplicationBootstrap {
   }
 }
 
-@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule], controllers: [AssistantController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow] })
+@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule], controllers: [AssistantController, IdeasController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow] })
 export class AssistantModule {}

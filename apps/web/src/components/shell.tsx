@@ -4,7 +4,7 @@ import { APP_NAME, pageResponseSchema, taskResponseSchema, type Role } from '@ca
 import {
   ArrowUpRight, Bell, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, ClipboardCheck, Coins, ContactRound, FolderOpen, History,
   Images, Inbox, LayoutDashboard, ListTodo, LogOut, Megaphone, Menu, MessagesSquare, Moon, PanelLeftClose, PanelLeftOpen,
-  Settings, ShieldCheck, SlidersHorizontal, Store, Sun, UserRound, UsersRound, Wallet, Workflow, BrainCircuit, BookOpen, type LucideIcon,
+  Settings, ShieldCheck, SlidersHorizontal, Store, Sun, UserRound, UsersRound, Wallet, Workflow, BrainCircuit, BookOpen, UtensilsCrossed, type LucideIcon,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -49,7 +49,9 @@ const nav: Record<Area, Group[]> = {
     { path: '/creator/earnings', title: 'earnings', icon: Wallet },
     { path: '/creator/profile', title: 'profile', icon: UserRound },
   ] }],
-  admin: [{ label: 'Xử lý', items: [
+  admin: [{ items: [
+    { path: '/admin/my-brand', title: 'myBrand', icon: UtensilsCrossed, roles: ['ops', 'admin'] },
+  ] }, { label: 'Xử lý', items: [
     { path: '/admin', title: 'queue', icon: Inbox, roles: ['ops', 'admin'], market: true },
     { path: '/admin/verifications', title: 'verify', icon: ShieldCheck, roles: ['ops', 'admin'], market: true },
     { path: '/admin/campaigns', title: 'campaigns', icon: Megaphone, roles: ['ops', 'admin'], market: true },

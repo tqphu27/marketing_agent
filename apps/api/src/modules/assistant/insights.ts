@@ -43,13 +43,9 @@ const engagementOf = (row: ContentMetric | null) => (row ? row.likes + row.comme
 export class InsightsService {
   constructor(private readonly database: Database, private readonly brands: BrandsService, private readonly media: MediaService) {}
 
-  /** Same rule as the chat: members see their own brand, ops and admin read any. */
-  private async access(user: SessionUser, brandId: string) {
-    if (user.role === 'ops' || user.role === 'admin') {
-      if (!await this.database.brand.findUnique({ where: { id: brandId }, select: { id: true } })) throw notFound();
-      return;
-    }
-    if ((await this.brands.requireMembership(user.id)).brandId !== brandId) throw notFound();
+  /** Same rule as the chat: members see their own brands, ops and admin read any (BrandsService.access). */
+  private access(user: SessionUser, brandId: string) {
+    return this.brands.access(user, brandId);
   }
 
   private toItem(item: ItemRow, media: Map<string, MediaView[]>) {
@@ -212,7 +208,7 @@ export class InsightsService {
   async deleteLesson(id: string, user: SessionUser) {
     const lesson = await this.database.brandLesson.findUnique({ where: { id }, select: { brandId: true } });
     if (!lesson) throw notFound();
-    await this.access(user, lesson.brandId);
+    await this.brands.requireMember(user, lesson.brandId);
     await this.database.brandLesson.delete({ where: { id } });
   }
 }
@@ -251,7 +247,7 @@ export class InsightsController {
     return this.insights.library(id, request.session.user, query.kind);
   }
 
-  @Roles('brand_owner', 'brand_member')
+  @Roles('brand_owner', 'brand_member', 'ops', 'admin')
   @Delete('lessons/:id')
   @HttpCode(204)
   async deleteLesson(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
