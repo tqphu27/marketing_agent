@@ -76,6 +76,14 @@ export class BrandsRepository {
     });
   }
 
+  membership(userId: string, brandId: string, tx: Prisma.TransactionClient = this.database) {
+    return tx.brandMember.findUnique({ where: { brandId_userId: { brandId, userId } }, select: { role: true } });
+  }
+
+  exists(brandId: string) {
+    return this.database.brand.findUnique({ where: { id: brandId }, select: { id: true } });
+  }
+
   branch(id: string, brandId: string, tx: Prisma.TransactionClient = this.database) {
     return tx.branch.findUnique({ where: { id, brandId } });
   }

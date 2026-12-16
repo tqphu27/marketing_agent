@@ -14,6 +14,7 @@ import { ActionCardView } from './cards';
 import { DueChip, groupByDue, useMinute } from './due';
 import { WeekSummary } from './insights';
 import { streamChat } from './stream';
+import { NewPostButton } from './new-post';
 import { loadOlder, syncThread } from './thread-sync';
 import { useBrandId } from './use-brand';
 import { useTodoPreview } from './use-todos';
@@ -70,24 +71,29 @@ const stageHints: Record<JourneyStage, string> = {
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(-2).map((word) => word[0]).join('').toUpperCase();
 
-/** Where a todo opens: the brand's own chat, or (for staff) the same brand page in the admin area. */
-export type TodoLinks = { card: (cardId: string) => string; all: string | null; staff: boolean };
+/**
+ * Where a todo opens: the brand's own chat, or (for staff) the same brand page in the admin area.
+ * `pages`: whether the brand screens under /brand are open to this viewer (defaults to !staff); staff using a brand of
+ * their own stay in the admin area, so links to those screens are hidden.
+ */
+export type TodoLinks = { card: (cardId: string) => string; all: string | null; staff: boolean; pages?: boolean };
 const brandLinks: TodoLinks = { card: (cardId) => `/brand?card=${cardId}`, all: '/brand/todos', staff: false };
 
 export function TodoPanel({ brandId, links = brandLinks, balance, onClose, hidden, onNavigate }: { brandId: string; links?: TodoLinks; balance?: number; onClose?: () => void; hidden?: boolean; onNavigate?: () => void }) {
   const todos = useTodoPreview(brandId);
   const now = useMinute();
   const title = links.staff ? 'Quán đang cần làm' : 'Cần bạn làm';
+  const pages = links.pages ?? !links.staff;
   return <aside id={onClose ? 'ai-side-panel' : undefined} className="ai-todos" aria-label="Tổng quan" aria-hidden={hidden || undefined} inert={hidden || undefined}>
     {onClose && <div className="ai-side-head">
       <strong>Tổng quan</strong>
       <Button variant="ghost" className="header-icon" aria-label="Ẩn bảng bên" title="Ẩn bảng bên" onClick={onClose}><PanelRightClose className="size-4" aria-hidden /></Button>
     </div>}
-    <WeekSummary brandId={brandId} staff={links.staff} />
+    <WeekSummary brandId={brandId} staff={!pages} />
     {balance !== undefined && <div className="ai-balance ai-side-block">
       <span>Số dư</span>
       <strong>{credits.format(balance)} credit</strong>
-      {!links.staff && <Link className="inline-link" href="/brand/billing">Chi phí</Link>}
+      {pages && <Link className="inline-link" href="/brand/billing">Chi phí</Link>}
     </div>}
     <section className="ai-side-block ai-side-todos" aria-label={title}>
     <h2>{title}{todos.data ? <span>{todos.data.total}</span> : null}</h2>
@@ -239,7 +245,7 @@ export function Conversation({ brandId, focusCard, links }: { brandId: string; f
           <span>Đội marketing của quán</span>
         </div>
         <StageChip stage={stage} />
-        {thread.data && (links?.staff
+        {thread.data && (links && !(links.pages ?? !links.staff)
           ? <span className="ai-head-credit" title="Số dư credit hiện có">{credits.format(thread.data.balance)} credit</span>
           : <Link className="ai-head-credit" href="/brand/billing" title="Số dư credit hiện có, xem chi phí">{credits.format(thread.data.balance)} credit</Link>)}
       </header>
@@ -272,7 +278,7 @@ export function Conversation({ brandId, focusCard, links }: { brandId: string; f
       </div>
       {away && <button type="button" className="ai-jump ui-button ui-secondary" onClick={() => { setAway(false); toBottom(true); }}><ArrowDown className="size-4" aria-hidden />Xuống mới nhất</button>}
       {canWrite ? <div className="ai-compose"><div className="ai-thread">
-        <ul className="ai-chips" aria-label="Gợi ý nhanh">{chips[stage].slice(0, 3).map((chip) => <li key={chip}>
+        <ul className="ai-chips" aria-label="Gợi ý nhanh"><li><NewPostButton brandId={brandId} disabled={streaming} /></li>{chips[stage].slice(0, 3).map((chip) => <li key={chip}>
           <button type="button" className="ai-chip" disabled={streaming} onClick={() => void send(chip)}>{chip}</button>
         </li>)}</ul>
         <form className="ai-composer" onSubmit={(event) => { event.preventDefault(); if (!text.trim()) { box.current?.focus(); return; } void send(text); }}>

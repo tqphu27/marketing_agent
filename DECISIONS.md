@@ -129,3 +129,9 @@
 - Ngưỡng màu: tỉ lệ đạt dưới 80% là đỏ, dưới 95% là vàng; cảnh báo đang mở của bước được ưu tiên hơn tỉ lệ.
 - Tab Vận hành mở đầu bằng 5 ô số liệu: đang làm, chờ chủ quán, trượt kiểm tra 7 ngày, bộ đã giao 7 ngày, chủ quán duyệt ngay. Đường xu hướng 14 ngày lấy từ API mới `GET /admin/brain/trend`, tính theo ngày giờ Việt Nam. "Duyệt ngay" là bộ được duyệt mà `revision_count = 0`. Mỗi việc cần xử lý có nút làm ngay ("Xem", "Đã nhận").
 - Kết quả thử bản nháp kiến thức hiện thành hai hàng ô (bản đang dùng và bản nháp), mỗi bài mẫu một ô. Ô viền đỏ là sai mong đợi, ô có viền vàng là đổi kết quả. Bấm một ô để so sánh Trước/Sau của bài đó.
+
+## 2026-12-16 · Quyền theo thành viên quán, Quán của tôi cho admin và ops, nút Làm bài mới
+
+- Quyền trên một quán đi theo `brand_members`, không theo vai toàn hệ thống: thành viên có đủ quyền (chat, bấm thẻ, nạp credit trong thẻ, làm bài mới), admin và ops ở quán khác chỉ xem và nhận 403 `NOT_BRAND_MEMBER` khi thao tác. Kiểm tra nằm ở `BrandsService.access` / `requireMember`, dùng chung cho chat, thẻ, bài học và ý tưởng. Lý do: admin cũng có quán riêng và muốn tự chạy thử luồng làm nội dung bằng chính tài khoản của mình, không cần tạo tài khoản chủ quán.
+- Admin và ops tạo quán riêng qua `POST /me/brands` (cùng hàm tạo quán của luồng đăng ký) và dùng ở menu "Quán của tôi" (`/admin/my-brand`), ngay trong khu admin. Không mở khu `/brand/*` cho vai nhân viên, vì các màn đó đọc quán qua thành viên đầu tiên và vai `brand_*`.
+- Nút "Làm bài mới" trong chat cho mọi thành viên quán tạo một `content_ideas` rồi gọi `VideoWorkflow.enqueue(..., 'plan_draft')`. Món và địa chỉ chọn từ danh sách của quán hoặc gõ mới một lần (quán mới chưa có gì). Câu chuyện tuỳ chọn, kiểm tra cùng luật với thẻ hỏi chuyện (không giá, liên hệ, cụm bị cấm) trước khi lưu. Mỗi bài 10 credit như bài mẫu, hẹn đăng 7:30 sáng hôm sau; chưa trừ gì lúc tạo, credit vẫn trừ một lần lúc gom bộ. Schema ở `packages/shared/src/own-brand.ts`.

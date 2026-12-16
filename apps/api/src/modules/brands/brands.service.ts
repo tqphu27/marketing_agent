@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Prisma, type Brand } from '@prisma/client';
 import {
-  brandMemberSchema, brandResponseSchema, branchResponseSchema, verificationItemSchema, type BrandInput, type BranchInput,
+  brandMemberSchema, brandResponseSchema, myBrandSchema, type SessionUser, branchResponseSchema, verificationItemSchema, type BrandInput, type BranchInput,
 } from '@campaign/shared';
 import { conflict, notFound, ruleViolation } from '../../core/domain-error';
 import { ApiError } from '../../core/http';
@@ -27,6 +27,38 @@ export class BrandsService {
     const [membership] = await this.repository.memberships(userId, tx);
     if (!membership) throw new ApiError(403, 'NO_BRAND_MEMBERSHIP', 'Tài khoản chưa thuộc thương hiệu nào.');
     return membership;
+  }
+
+  /**
+   * Who may do what on one brand: a member (brand_members) acts on it whatever their role in the whole system, so ops
+   * and admin with a brand of their own use it like any owner. On a brand they do not belong to, ops and admin only
+   * read; everyone else does not see it at all.
+   */
+  async access(user: Pick<SessionUser, 'id' | 'role'>, brandId: string, tx?: Prisma.TransactionClient) {
+    const membership = await this.repository.membership(user.id, brandId, tx);
+    if (membership) return { member: true as const, role: membership.role };
+    if ((user.role === 'ops' || user.role === 'admin') && await this.repository.exists(brandId)) return { member: false as const, role: null };
+    throw notFound();
+  }
+
+  /** Writes on a brand: members only. Staff reading another brand get 403, not a silent 404, since they can see it. */
+  async requireMember(user: Pick<SessionUser, 'id' | 'role'>, brandId: string, tx?: Prisma.TransactionClient) {
+    const access = await this.access(user, brandId, tx);
+    if (!access.member) throw new ApiError(403, 'NOT_BRAND_MEMBER', 'Bạn chỉ xem được quán này, không thao tác thay quán.');
+    return access;
+  }
+
+  /** Every brand the user belongs to, oldest first. */
+  async mine(userId: string) {
+    return (await this.repository.memberships(userId)).map((row) => myBrandSchema.parse({ id: row.brand.id, name: row.brand.name, role: row.role }));
+  }
+
+  /** Staff open a brand of their own through the same path as signup: they become its owner member. */
+  async createOwn(userId: string, name: string) {
+    return this.repository.transaction(async (tx) => {
+      const brand = await this.createForOwner(tx, userId, name);
+      return myBrandSchema.parse({ id: brand.id, name: brand.name, role: 'brand_owner' });
+    });
   }
 
   async requireBranch(id: string, brandId: string, tx?: Prisma.TransactionClient) {

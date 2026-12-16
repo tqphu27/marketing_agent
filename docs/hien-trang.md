@@ -1,6 +1,6 @@
 # Hiện trạng so với spec và thiết kế
 
-Cập nhật 13/12/2026. Ai làm xong một phần ở đây thì sửa lại dòng tương ứng trong cùng commit.
+Cập nhật 16/12/2026. Ai làm xong một phần ở đây thì sửa lại dòng tương ứng trong cùng commit.
 
 ## Tài liệu nào nói gì
 
@@ -21,7 +21,7 @@ Khi các tài liệu nói khác nhau, tin theo thứ tự này:
 | 1. Ẩn creator | Cờ `FEATURE_CREATOR_MARKET=false`, không còn đường vào | **Xong.** Có test `feature-flags` |
 | 2. Khung chat và thẻ | Chat SSE, `chat_messages`, `action_cards`, Cần bạn làm | **Xong phần khung.** Câu trả lời trong chat vẫn là câu cố định gửi qua SSE, **chưa có vòng lặp mô hình**, chưa có tool, chưa có trần token (`CHAT_DAILY_TOKEN_CAP`). Đủ 10 loại thẻ, thẻ xử lý đúng một lần, hết hạn sau `CARD_TTL_HOURS` (24 giờ) |
 | 3. Hồ sơ từ link | Job `brand_extract`, thẻ link_input/question/brand_review, màn Thương hiệu | **Chưa làm phần chạy thật.** Thẻ có trong giao diện nhưng không có job đọc link. Hồ sơ, món và chi nhánh hiện chỉ có từ seed (bảng `menu_items`, `branches` dùng chung với base). Màn Thương hiệu cho ops/admin đã có (`/admin/brands`) |
-| 4. Kế hoạch | Playbook, `plan_draft`, thẻ plan_review, màn Kế hoạch, sổ credit (giữ, trừ, trả) | **Một phần.** Có `plans`, `plan_items`, job `plan_draft`, thẻ duyệt theo từng mục, màn Kế hoạch. Playbook thành kho kiến thức phân tầng. **Chưa có** giữ credit lúc duyệt kế hoạch (xem phần lệch). **Chưa có** đường nào để chủ quán hay nhân viên tạo ý tưởng bài hoặc bắt đầu một kế hoạch: chỉ seed và test làm được |
+| 4. Kế hoạch | Playbook, `plan_draft`, thẻ plan_review, màn Kế hoạch, sổ credit (giữ, trừ, trả) | **Một phần.** Có `plans`, `plan_items`, job `plan_draft`, thẻ duyệt theo từng mục, màn Kế hoạch. Playbook thành kho kiến thức phân tầng. **Chưa có** giữ credit lúc duyệt kế hoạch (xem phần lệch). Nút **Làm bài mới** trong chat (16/12) tạo một ý tưởng bài và bắt đầu `plan_draft`; chưa có màn quản lý món, chi nhánh hay danh sách ý tưởng |
 | 5. Nội dung văn bản và kiểm tra | `script_write`, `caption_write`, chuỗi kiểm tra, thẻ asset_review | **Có luồng chạy cho video kể chuyện.** Gồm script, caption và brief quay/dựng (`edit_spec_write`); kiểm tra cấu trúc, luật cứng, khớp dữ kiện, cụm từ bị cấm. **Bước viết chưa gọi mô hình**: hiện là điền khung từ dữ kiện. **Chưa có** chấm giọng điệu (spec 4.5 bước 4) và nhãn quảng cáo khi là bài quảng cáo. **Chưa có** yêu cầu sửa tạo phiên bản mới |
 | 6. Ảnh và slide | `image_make`, `slide_render` | **Chưa làm** |
 | 7. Thư viện và video | Tải clip, `clip_analyze`, `edit_spec_write`, worker dựng, `npm run doctor` | **Chưa làm phần chạy thật.** Có bảng `library_items`, `content_assets` và màn Thư viện, nhưng file chỉ từ seed (video demo dựng sẵn bằng `apps/api/scripts/demo-media.sh`). Chưa tải clip, chưa phân tích, chưa dựng bằng ffmpeg |
@@ -31,7 +31,7 @@ Khi các tài liệu nói khác nhau, tin theo thứ tự này:
 ## Luồng làm nội dung đang chạy
 
 ```
-content_ideas (seed tạo)
+content_ideas (nút "Làm bài mới" trong chat, hoặc seed)
   → plan_draft → [chủ quán duyệt mục kế hoạch]
   → script_write ──(thiếu câu chuyện thật)──► chờ chủ quán kể, tối đa 7 ngày, hết hạn thì dừng, không trừ credit
   → caption_write + edit_spec_write
@@ -53,7 +53,14 @@ content_ideas (seed tạo)
 - **Hiện có:** bảng `content_ideas` gồm `topic`, `key_message`, `persona_name`, `material_key`, `menu_item_id`, `branch_id`, `scheduled_at`, `credits`. Mỗi ý tưởng có đúng một video kể chuyện. Câu chuyện thật nằm ở `brand_materials` theo `material_key`, chủ quán kể qua thẻ câu hỏi.
 - **Spec nói:** chủ quán nói mục tiêu trong chat, hệ thống tự lập kế hoạch (spec mục 1 bước 3, mục 4.3).
 - **Báo cáo đề xuất (mục 8.3):** chiến lược thương hiệu (trụ cột, tỉ lệ) → kho ý tưởng `idea_bank` (topic, góc, trụ cột, công thức, một key message, chất liệu cần có, khả thi) → chủ quán gắn sao hoặc loại → kế hoạch chọn bài từ kho.
-- **Chưa chốt** giữa hai hướng, và chưa có màn nào tạo ý tưởng. Agent làm khâu đầu vào thì dựng trên `content_ideas` hiện có, gọi `VideoWorkflow.enqueue(tx, brandId, ideaId, 'plan_draft')` để bắt đầu. Không tự dựng bảng chiến lược hay `idea_bank` khi chưa được yêu cầu.
+- **Đã có (16/12):** nút "Làm bài mới" trong chat cho mọi thành viên quán: chọn món (hoặc gõ món mới kèm giá), địa chỉ (hoặc gõ địa chỉ mới), chủ đề, thông điệp chính, câu chuyện tuỳ chọn. Tạo một `content_ideas` (10 credit, đăng 7:30 sáng hôm sau, giờ Việt Nam) rồi gọi `VideoWorkflow.enqueue(..., 'plan_draft')`. Có câu chuyện thì lưu vào `brand_materials` với khoá `idea.<id>`, không có thì bước viết hỏi như cũ.
+- **Chưa chốt** giữa hai hướng chủ quán nói mục tiêu và kho ý tưởng; nút trên chỉ là đường vào tối thiểu. Agent làm khâu đầu vào thì dựng trên `content_ideas` hiện có, gọi `VideoWorkflow.enqueue(tx, brandId, ideaId, 'plan_draft')` để bắt đầu. Không tự dựng bảng chiến lược hay `idea_bank` khi chưa được yêu cầu.
+
+## Quyền theo thành viên quán
+
+- Ai là thành viên quán (`brand_members`) thì có đủ quyền ở quán đó (chat, bấm thẻ, nạp credit trong thẻ, làm bài mới), bất kể vai trò toàn hệ thống. Admin và ops ở quán không phải của mình chỉ xem; gửi thao tác thì nhận 403 `NOT_BRAND_MEMBER`.
+- Admin và ops tạo quán riêng ở menu **Quán của tôi** (`/admin/my-brand`, `POST /me/brands`), thành chủ quán của nó, dùng chat như chủ quán mà không rời khu admin. Có nhiều quán thì chọn ở đầu trang.
+- Các màn `/brand/*` (Kế hoạch, Nội dung, Chi phí...) vẫn chỉ cho vai `brand_owner`, `brand_member`; trong Quán của tôi các liên kết tới đó bị ẩn.
 
 ## Lệch so với spec (đã quyết định)
 
@@ -76,7 +83,7 @@ Kho kiến thức đang dùng vẫn chỉ có 3 mục do seed tạo (1 luật, 1
 
 ## Còn mở, chưa ai nhận
 
-- Khâu đầu vào: màn nhập và sửa món, chi nhánh, tạo ý tưởng bài, nút bắt đầu làm bài.
+- Khâu đầu vào: màn nhập và sửa món, chi nhánh, danh sách ý tưởng bài (nút Làm bài mới đã có).
 - Màn sửa hồ sơ quán: ngành phụ (`brands.sub_industry`) và loại kênh (`brands.channel_type`) đã có trong DB, chưa có màn.
 - Vòng lặp chat có mô hình thật, tool, trần token.
 - Gắn mô hình cho các bước viết; chấm giọng điệu (giai đoạn 5 của `docs/ke-hoach-bo-nao.md`, cần quyết định riêng).

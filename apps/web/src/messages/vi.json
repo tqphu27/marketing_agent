@@ -19,7 +19,8 @@
     "reports": "Báo cáo", "brandSettings": "Cài đặt", "jobs": "Việc mới", "tasks": "Việc của tôi",
     "earnings": "Thu nhập", "profile": "Hồ sơ", "queue": "Hàng chờ", "verify": "Xác minh",
     "disputes": "Tranh chấp", "payouts": "Chi trả", "users": "Người dùng", "brands": "Thương hiệu", "audit": "Nhật ký",
-    "leads": "Liên hệ tư vấn", "runs": "Quy trình nội dung", "brain": "Bộ não", "knowledge": "Kho kiến thức", "home": "Trang chủ", "brand": "Cho thương hiệu", "creator": "Cho người sáng tạo"
+    "leads": "Liên hệ tư vấn", "runs": "Quy trình nội dung", "brain": "Bộ não", "knowledge": "Kho kiến thức", "home": "Trang chủ", "brand": "Cho thương hiệu", "creator": "Cho người sáng tạo",
+    "myBrand": "Quán của tôi"
   },
   "status": { "conversation_viewed": "Đã xem chat",
     "draft": "Nháp", "pending_review": "Chờ duyệt", "pending_payment": "Chờ thanh toán",
