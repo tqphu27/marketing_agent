@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  journeyStages, type AssistantMessage, type AssistantThread, type JourneyStage,
+  journeyStages, type AssistantMessage, type MyBrand, type AssistantThread, type JourneyStage,
 } from '@campaign/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, Megaphone, PanelRightClose, PanelRightOpen, Square } from 'lucide-react';
@@ -133,16 +133,7 @@ export function AssistantHome({ focusCard, brand }: { focusCard?: string; brand?
   return <Load loading={brands.isLoading} error={brands.error} retry={() => void brands.refetch()}>
     {open && (many
       ? <div className="chat-inbox" data-open={brand ? '' : undefined}>
-        <nav className="chat-threads" aria-label="Đoạn chat theo thương hiệu">
-          <h2 className="chat-threads-title">Đoạn chat</h2>
-          <ul>{list.map((item) => <li key={item.id}>
-            <Link href={`/brand?brand=${item.id}`} className="chat-thread" aria-current={item.id === open.id ? 'true' : undefined}>
-              <span className="brand-mark-square" aria-hidden>{brandInitials(item.name)}</span>
-              <span className="chat-thread-text"><span className="truncate">{item.name}</span><small>{brandKind(item)}</small></span>
-              {item.pendingCount > 0 && <span className="chat-thread-count" title={`${item.pendingCount} việc đang chờ bạn`}>{item.pendingCount > 99 ? '99+' : item.pendingCount}<span className="sr-only"> việc đang chờ bạn</span></span>}
-            </Link>
-          </li>)}</ul>
-        </nav>
+        <ChatThreads brands={list} current={open.id} href={(id) => `/brand?brand=${id}`} />
         <Conversation key={open.id} brandId={open.id} focusCard={focusCard} onBack={() => router.push('/brand?list=1')} />
       </div>
       : <Conversation brandId={open.id} focusCard={focusCard} />)}
@@ -150,6 +141,20 @@ export function AssistantHome({ focusCard, brand }: { focusCard?: string; brand?
 }
 
 const LAST_CHAT = 'campaign-last-chat';
+
+/** The list of conversations, one per brand, beside the open one. `action` sits at the list's head (e.g. add a brand). */
+export function ChatThreads({ brands, current, href, action }: { brands: MyBrand[]; current: string; href: (brandId: string) => string; action?: React.ReactNode }) {
+  return <nav className="chat-threads" aria-label="Đoạn chat theo thương hiệu">
+    <div className="chat-threads-head"><h2 className="chat-threads-title">Đoạn chat</h2>{action}</div>
+    <ul>{brands.map((item) => <li key={item.id}>
+      <Link href={href(item.id)} className="chat-thread" aria-current={item.id === current ? 'true' : undefined}>
+        <span className="brand-mark-square" aria-hidden>{brandInitials(item.name)}</span>
+        <span className="chat-thread-text"><span className="truncate">{item.name}</span><small>{brandKind(item)}</small></span>
+        {item.pendingCount > 0 && <span className="chat-thread-count" title={`${item.pendingCount} việc đang chờ bạn`}>{item.pendingCount > 99 ? '99+' : item.pendingCount}<span className="sr-only"> việc đang chờ bạn</span></span>}
+      </Link>
+    </li>)}</ul>
+  </nav>;
+}
 
 export function Conversation({ brandId, focusCard, links, onBack }: { brandId: string; focusCard?: string; links?: TodoLinks; onBack?: () => void }) {
   const client = useQueryClient();

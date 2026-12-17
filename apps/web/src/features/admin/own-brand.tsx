@@ -6,7 +6,7 @@ import { Plus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { Button, ErrorText, Field, Load, Modal } from '@/components/ui';
-import { Conversation, type TodoLinks } from '@/features/assistant/chat';
+import { ChatThreads, Conversation, type TodoLinks } from '@/features/assistant/chat';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/use-api';
 
@@ -14,7 +14,7 @@ const path = (brandId: string, card?: string) => `/admin/my-brand?brand=${brandI
 
 /**
  * "Quán của tôi": staff use a brand they belong to exactly like its owner (chat, cards, credit, new posts),
- * without leaving the admin area. With several brands, a picker in the page header switches between them.
+ * without leaving the admin area. Their brands are listed as conversations, as in the owner's chat.
  */
 export function OwnBrand({ brandId, focusCard }: { brandId?: string; focusCard?: string }) {
   const list = useApi('/me/brands', myBrandListSchema);
@@ -23,18 +23,13 @@ export function OwnBrand({ brandId, focusCard }: { brandId?: string; focusCard?:
   const current = brands.find((brand) => brand.id === brandId) ?? brands[0];
   return <Load loading={list.isLoading} error={list.error} retry={() => void list.refetch()}>
     {list.data && (current ? <div className="own-brand">
-      <div className="own-brand-bar">
-        {brands.length > 1
-          ? <label className="own-brand-pick"><span className="sr-only">Chọn quán</span>
-            <select className="control" value={current.id} onChange={(event) => router.push(path(event.currentTarget.value))}>
-              {brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}
-            </select>
-          </label>
-          : <span />}
-        <NewBrand variant="ghost" onCreated={(brand) => router.push(path(brand.id))} />
+      <div className="chat-inbox" data-open={brandId ? '' : undefined}>
+        <ChatThreads brands={brands} current={current.id} href={(id) => path(id)}
+          action={<NewBrand variant="ghost" onCreated={(brand) => router.push(path(brand.id))} />} />
+        <Conversation key={current.id} brandId={current.id} focusCard={current.id === brandId ? focusCard : undefined}
+          onBack={() => router.push('/admin/my-brand')}
+          links={{ card: (cardId) => path(current.id, cardId), all: null, staff: false, pages: false } satisfies TodoLinks} />
       </div>
-      <Conversation key={current.id} brandId={current.id} focusCard={current.id === brandId ? focusCard : undefined}
-        links={{ card: (cardId) => path(current.id, cardId), all: null, staff: false, pages: false } satisfies TodoLinks} />
     </div> : <section className="own-brand-empty">
       <h1>Quán của tôi</h1>
       <p className="text-muted">Bạn chưa có quán nào. Tạo một quán để dùng chat, duyệt kế hoạch và làm bài như một chủ quán.</p>

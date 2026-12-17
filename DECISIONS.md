@@ -306,4 +306,5 @@
 - Chat vẫn tách mỗi thương hiệu một đoạn, mở từ danh sách đoạn chat trong màn Chat như ứng dụng nhắn tin; nhớ đoạn mở gần nhất.
 - Các màn còn lại mặc định hiện mọi thương hiệu, mỗi mục ghi tên thương hiệu, lọc bằng `?brand=`; Kết quả và Chi phí khi xem tất cả chỉ hiện tổng và một dòng mỗi thương hiệu (biểu đồ, bài học, sổ credit là của từng thương hiệu). Dữ liệu gộp ở web từ các đường `/brands/:id/...` có sẵn, không thêm API.
 - Cài đặt vẫn từng thương hiệu một, chọn trong màn; `X-Brand-Id` chỉ còn dùng cho các đường `/brand/*`.
+- Quán của tôi phía admin bỏ ô select, dùng chung danh sách đoạn chat với chủ quán.
 - Mỗi dòng ở danh sách có số việc đang chờ (thẻ pending chưa hết hạn), lấy trong `GET /me/brands`. "Thêm thương hiệu" chưa làm: chủ quán chưa có luồng tự mở thêm.

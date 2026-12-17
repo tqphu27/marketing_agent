@@ -1330,7 +1330,9 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .chat-inbox { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; height: calc(100dvh - var(--topbar-h) - 48px); min-height: 440px; }
 .chat-inbox .ai-home { height: 100%; min-height: 0; }
 .chat-threads { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--bg); }
-.chat-threads-title { padding: 14px 16px 10px; color: var(--text-muted); font-size: 12px; font-weight: 500; }
+.chat-threads-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px 6px 16px; }
+.chat-threads-head .ui-button { min-height: 32px; font-size: var(--fs-small); }
+.chat-threads-title { padding: 8px 0; color: var(--text-muted); font-size: 12px; font-weight: 500; }
 .chat-thread { display: flex; border-radius: 0; align-items: center; gap: 10px; min-height: 60px; padding: 10px 16px; border-top: 1px solid var(--border); color: var(--text); }
 .chat-threads li:first-child .chat-thread { border-top: 0; }
 .chat-thread:hover { background: var(--bg-subtle); }
@@ -1346,9 +1348,9 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
   .chat-inbox { grid-template-columns: minmax(0, 1fr); border-top: 0; height: auto; min-height: 0; }
   .chat-inbox:not([data-open]) .ai-home { display: none; }
   .chat-inbox[data-open] .chat-threads { display: none; }
-  .chat-inbox .ai-home { height: calc(100dvh - 65px - 24px - var(--tabbar-h) - env(safe-area-inset-bottom) - 12px); }
+  .chat-inbox .ai-home { height: calc(100dvh - 65px - 24px - var(--tabbar-h, 0px) - env(safe-area-inset-bottom) - 12px); }
   .chat-threads { border: 0; border-radius: 0; background: none; }
-  .chat-threads-title { padding-inline: 0; }
+  .chat-threads-head { padding-inline: 0; }
   .chat-thread { padding-inline: 0; border-radius: 0; }
   .chat-thread[aria-current=true] { background: none; box-shadow: none; }
   .chat-inbox[data-open] .chat-back { display: inline-grid; place-items: center; margin-left: -8px; }
