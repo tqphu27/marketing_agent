@@ -293,3 +293,9 @@
 - Tab Chi phí ở Bộ não thay vì trang mới: chi phí mô hình là câu hỏi của người vận hành bộ não, cạnh tab Mô hình.
 - Trần token và số bước của chat chuyển từ `.env` vào bảng `chat_limits`, theo cùng cách của tuyến mô hình: dòng của quán thắng dòng chung, không có dòng nào thì dùng `.env`. Chỉ admin đổi, có lý do, ghi Nhật ký; ops chỉ xem.
 - Câu trả lời bị chặn được lưu (`chat_reply_blocks`) để admin sửa lời dặn khi thấy lặp lại. Xem chi phí và lịch sử chat của một quán chứa lời chủ quán nên được ghi Nhật ký, tối đa một lần mỗi giờ cho mỗi người và mỗi quán.
+
+## 17/12/2026 · Chọn thương hiệu qua header `X-Brand-Id`
+
+- Quán đang chọn đi trong header `X-Brand-Id`, không đổi đường dẫn `/brand/*`: mọi chỗ đang gọi `requireMembership` (brand, chat, chiến dịch, bài nộp, tranh chấp) tự nhận quán đã chọn qua một phạm vi theo request (AsyncLocalStorage), không phải sửa từng route hay từng màn web.
+- Gửi quán không phải của mình thì 404 (không lộ quán có tồn tại); id sai dạng thì 400 `INVALID_BRAND`; có nhiều quán mà không gửi thì 400 `BRAND_REQUIRED`; một quán thì không cần gửi.
+- Web nhớ lựa chọn trong localStorage, băm brandId vào mọi khoá cache và dựng lại cây trang khi đổi quán; lựa chọn cũ không còn hợp lệ thì về quán tạo sớm nhất như trước.

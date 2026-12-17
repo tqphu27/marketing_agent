@@ -1,5 +1,6 @@
 import { errorResponseSchema } from '@campaign/shared';
 import type { z } from 'zod';
+import { chosenBrandId } from './brand-choice';
 
 export class ApiFailure extends Error {
   constructor(readonly status: number, message: string, readonly code?: string, readonly details?: unknown) {
@@ -8,6 +9,7 @@ export class ApiFailure extends Error {
 }
 
 export async function api<T>(path: string, options: { method?: string; body?: unknown; key?: string; schema?: z.ZodType<T>; signal?: AbortSignal } = {}): Promise<T> {
+  const brandId = typeof window === 'undefined' ? null : chosenBrandId();
   const response = await fetch(`/api/v1${path}`, {
     method: options.method ?? 'GET',
     credentials: 'same-origin',
@@ -15,6 +17,7 @@ export async function api<T>(path: string, options: { method?: string; body?: un
     headers: {
       ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       ...(options.key ? { 'Idempotency-Key': options.key } : {}),
+      ...(brandId ? { 'X-Brand-Id': brandId } : {}),
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });

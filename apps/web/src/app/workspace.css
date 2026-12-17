@@ -1320,3 +1320,11 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 /* ===== Bộ não · cho app ngoài nhận việc qua OAuth (kế hoạch 9.9b) ===== */
 .mcp-authorize { max-width: 40rem; }
 .mcp-authorize-list { display: grid; gap: 6px; padding-left: 1.1rem; list-style: disc; }
+
+/* ===== Đổi thương hiệu đang làm việc ===== */
+.brand-switch { display: inline-flex; min-width: 0; }
+.brand-switch select {
+  max-width: 14rem; min-height: 36px; padding: 0 28px 0 10px; overflow: hidden; text-overflow: ellipsis;
+  border: 1px solid var(--border); border-radius: 0; background-color: var(--background); color: inherit; font-size: var(--fs-small); font-weight: 500;
+}
+@media (max-width: 639px) { .brand-switch select { max-width: 9rem; } }

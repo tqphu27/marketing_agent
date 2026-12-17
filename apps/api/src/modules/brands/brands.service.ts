@@ -11,6 +11,7 @@ import { FilesService } from '../files/files.service';
 import { SettingsService } from '../settings/settings.service';
 import { UsersService } from '../users/users.module';
 import { BrandsRepository } from './brands.repository';
+import { selectedBrandId } from './selected-brand';
 
 @Injectable()
 export class BrandsService {
@@ -24,9 +25,16 @@ export class BrandsService {
   ) {}
 
   async requireMembership(userId: string, tx?: Prisma.TransactionClient) {
-    const [membership] = await this.repository.memberships(userId, tx);
-    if (!membership) throw new ApiError(403, 'NO_BRAND_MEMBERSHIP', 'Tài khoản chưa thuộc thương hiệu nào.');
-    return membership;
+    const selected = selectedBrandId();
+    if (selected) {
+      const chosen = await this.repository.membershipWithBrand(userId, selected, tx);
+      if (!chosen) throw notFound('Không tìm thấy thương hiệu này trong tài khoản của bạn.');
+      return chosen;
+    }
+    const memberships = await this.repository.memberships(userId, tx);
+    if (!memberships.length) throw new ApiError(403, 'NO_BRAND_MEMBERSHIP', 'Tài khoản chưa thuộc thương hiệu nào.');
+    if (memberships.length > 1) throw new ApiError(400, 'BRAND_REQUIRED', 'Bạn có nhiều thương hiệu, hãy chọn thương hiệu đang làm việc.');
+    return memberships[0];
   }
 
   /**

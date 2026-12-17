@@ -15,6 +15,7 @@ import { chatUnreadSchema } from '@campaign/shared';
 import { ApiFailure, api } from '@/lib/api';
 import { useBrand, useBrandId } from '@/features/assistant/use-brand';
 import { useTodoPreview } from '@/features/assistant/use-todos';
+import { BrandSwitch, useBrandChoice } from '@/features/brand/brand-switch';
 import { creatorMarket } from '@/lib/features';
 import { roleHome } from '@/lib/format';
 import { useApi, useApiAction, useSession } from '@/lib/use-api';
@@ -217,7 +218,9 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
   }, [area, sidebarPreference]);
 
   const creatorUnread = useChatUnread(area === 'creator' && Boolean(user));
-  const brandName = useBrand({ enabled: area === 'brand' && Boolean(user?.role.startsWith('brand_')) }).data?.name;
+  const brandMember = area === 'brand' && Boolean(user?.role.startsWith('brand_'));
+  const brandChoice = useBrandChoice(brandMember);
+  const brandName = useBrand({ enabled: brandMember && brandChoice.ready }).data?.name;
   if (!user) return <main id="main" className="container-public py-12"><Load loading={session.isLoading || authMissing} error={session.error} retry={() => void session.refetch()}>{null}</Load></main>;
   if (!allowed[area].includes(user.role)) return <main id="main" className="container-public py-12"><Forbidden /></main>;
   const groups = nav[area].map((group) => ({ ...group, items: group.items.filter((entry) => (!entry.roles || entry.roles.includes(user.role)) && (creatorMarket || !entry.market) && (!creatorMarket || !entry.assistant)) })).filter((group) => group.items.length);
@@ -267,6 +270,7 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
             <nav className="sidebar-links" aria-label={areaLabel[area]}><Navigation groups={menu} pathname={pathname} onClick={() => setDrawer(false)} /></nav>
           </Modal>}
           <BrandMark />
+          <BrandSwitch enabled={brandMember} />
           {area !== 'brand' && <>
             <span aria-hidden className={`workspace-divider hidden ${area === 'creator' ? 'xl:inline-block' : 'sm:inline-block'}`} />
             <span className={`workspace-area hidden text-sm font-medium ${area === 'creator' ? 'xl:inline' : 'sm:inline'}`}>{areaLabel[area]}</span>
@@ -285,7 +289,7 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
 
     <div className="workspace-window">
     <div className="workspace-topbar hidden lg:flex" data-collapsed={collapsed || undefined} role="toolbar" aria-label="Công cụ">
-      <div className="topbar-left">{sidebarToggle}<span className="topbar-project"><BrandMark /></span></div>
+      <div className="topbar-left">{sidebarToggle}<span className="topbar-project"><BrandMark /></span><BrandSwitch enabled={brandMember} /></div>
       <div className="topbar-title" aria-hidden>{currentTitle}</div>
       <div className="topbar-right">{messagesLink}{renderNotifications(sideNotices, setSideNotices)}<ThemeToggle /><span data-page-actions className="page-actions" /></div>
     </div>
@@ -303,7 +307,8 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
       </aside>}
       <main id="main" className={`app-main min-h-[calc(100dvh-65px)] flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8 ${area === 'creator' ? 'mx-auto max-w-[688px] pb-24 md:pb-8' : ''}`}>
         <div className={area === 'brand' ? 'brand-content' : ''}>
-          <ErrorText error={logout.error} />{children}
+          <ErrorText error={logout.error} />
+          {brandChoice.ready ? children : <Load loading={brandChoice.list.isLoading} error={brandChoice.list.error} retry={() => void brandChoice.list.refetch()}>{null}</Load>}
         </div>
       </main>
     </div>
