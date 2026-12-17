@@ -2,14 +2,14 @@
 
 import { APP_NAME, pageResponseSchema, taskResponseSchema, type Role } from '@campaign/shared';
 import {
-  ArrowUpRight, Bell, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, ClipboardCheck, Coins, ContactRound, FolderOpen, History,
+  ArrowUpRight, Bell, ChevronsUpDown, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, ClipboardCheck, Coins, ContactRound, FolderOpen, History,
   Images, Inbox, LayoutDashboard, ListTodo, LogOut, Megaphone, Menu, MessagesSquare, Moon, PanelLeftClose, PanelLeftOpen,
   Settings, ShieldCheck, SlidersHorizontal, Store, Sun, UserRound, UsersRound, Wallet, Workflow, BrainCircuit, BookOpen, UtensilsCrossed, type LucideIcon,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { chatUnreadSchema } from '@campaign/shared';
 import { ApiFailure, api } from '@/lib/api';
@@ -78,6 +78,49 @@ export function BrandMark() {
     <span className="brand-mark grid size-6 shrink-0 place-items-center rounded-md text-brand"><ArrowUpRight className="size-4" aria-hidden /></span>
     <span>{APP_NAME}</span>
   </Link>;
+}
+
+function useDarkTheme() {
+  const [dark, setDark] = useState(false);
+  useEffect(() => setDark(document.documentElement.dataset.theme === 'dark'), []);
+  const toggle = () => {
+    const theme = dark ? 'light' : 'dark';
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem('campaign-theme', theme); } catch { /* Storage can be disabled. */ }
+    setDark(!dark);
+  };
+  return [dark, toggle] as const;
+}
+
+/** The account card at the foot of the sidebar; a click opens notifications, theme, settings and sign-out. */
+function AccountMenu({ name, detail, folded, settingsHref, onNotices, onSignOut, signingOut, extra }: {
+  name: string; detail: string; folded: boolean; settingsHref?: string; onNotices: () => void; onSignOut: () => void; signingOut: boolean; extra?: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const [dark, toggleDark] = useDarkTheme();
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: Event) => { if (event instanceof KeyboardEvent ? event.key === 'Escape' : !ref.current?.contains(event.target as Node)) setOpen(false); };
+    document.addEventListener('pointerdown', close); document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', close); };
+  }, [open]);
+  const initials = name.trim().split(/\s+/).slice(-2).map((part) => part[0]).join('');
+  return <div className="account-menu" ref={ref}>
+    {open && <div className="account-popover" role="menu" aria-label="Tài khoản">
+      <div className="account-popover-head"><span className="truncate font-medium">{name}</span><span className="truncate text-xs text-muted">{detail}</span></div>
+      <button type="button" role="menuitem" onClick={() => { setOpen(false); onNotices(); }}><Bell className="size-4" aria-hidden />Thông báo</button>
+      {extra}
+      <button type="button" role="menuitem" onClick={toggleDark}>{dark ? <Sun className="size-4" aria-hidden /> : <Moon className="size-4" aria-hidden />}{dark ? 'Giao diện sáng' : 'Giao diện tối'}</button>
+      {settingsHref && <Link role="menuitem" href={settingsHref} onClick={() => setOpen(false)}><Settings className="size-4" aria-hidden />Cài đặt</Link>}
+      <button type="button" role="menuitem" className="account-signout" disabled={signingOut} onClick={onSignOut}><LogOut className="size-4" aria-hidden />Đăng xuất</button>
+    </div>}
+    <button type="button" className="account-card" aria-haspopup="menu" aria-expanded={open} title={folded ? name : undefined} onClick={() => setOpen(!open)}>
+      <span aria-hidden className="workspace-avatar">{initials}</span>
+      {!folded && <span className="sidebar-user-text"><span className="truncate text-sm font-medium">{name}</span><span className="truncate text-xs text-muted">{detail}</span></span>}
+      {!folded && <ChevronsUpDown className="size-4 text-muted" aria-hidden />}
+    </button>
+  </div>;
 }
 
 export function ThemeToggle() {
@@ -195,7 +238,6 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
   const pathname = usePathname();
   const router = useRouter();
   const t = useTranslations('common');
-  const tNav = useTranslations('nav');
   const cache = useQueryClient();
   const session = useSession();
   useApi('/creator/invitations', pageResponseSchema(taskResponseSchema), area === 'creator' && pathname === '/creator');
@@ -223,19 +265,20 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
   const brandChoice = useBrandChoice(brandMember);
   const brandCount = brandChoice.brands.length;
   // Two modes, like a chat app: Chat is the conversation screen alone; Work is the other screens with the menu, without the chat.
-  const chatMode = area === 'brand' && !creatorMarket && pathname === '/brand';
+  // Admin has the same two modes: chat is "Quán của tôi" (staff's own brands), work is the rest.
+  const chatHome = area === 'brand' && !creatorMarket ? '/brand' : area === 'admin' && (user?.role === 'ops' || user?.role === 'admin') ? '/admin/my-brand' : null;
+  const workHome = area === 'brand' ? '/brand/todos' : '/admin/brain';
+  const chatMode = chatHome !== null && pathname === chatHome;
   const setMode = (mode: 'chat' | 'work') => {
-    if (mode === 'chat' && pathname !== '/brand') router.push('/brand');
-    if (mode === 'work' && pathname === '/brand') router.push('/brand/todos');
+    if (mode === 'chat' && chatHome && !chatMode) router.push(chatHome);
+    if (mode === 'work' && chatMode) router.push(workHome);
   };
   const brandName = brandCount > 1 ? `${brandCount} thương hiệu` : brandChoice.brands[0]?.name;
   if (!user) return <main id="main" className="container-public py-12"><Load loading={session.isLoading || authMissing} error={session.error} retry={() => void session.refetch()}>{null}</Load></main>;
   if (!allowed[area].includes(user.role)) return <main id="main" className="container-public py-12"><Forbidden /></main>;
   const groups = nav[area].map((group) => ({ ...group, items: group.items.filter((entry) => (!entry.roles || entry.roles.includes(user.role)) && (creatorMarket || !entry.market) && (!creatorMarket || !entry.assistant)) })).filter((group) => group.items.length);
-  const menu = groups.map((group) => ({ ...group, items: group.items.filter((entry) => !entry.hidden && !(area === 'brand' && entry.assistant && entry.path === '/brand')) })).filter((group) => group.items.length);
-  const currentItem = groups.flatMap((group) => group.items).filter((entry) => pathname === entry.path || pathname.startsWith(`${entry.path}/`))
-    .sort((a, b) => b.path.length - a.path.length)[0];
-  const currentTitle = currentItem ? tNav(currentItem.title) : '';
+  const menu = groups.map((group) => ({ ...group, items: group.items.filter((entry) => !entry.hidden && entry.path !== chatHome) })).filter((group) => group.items.length);
+  const folded = collapsed || rail;
   const toggleLabel = collapsed ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên';
   const sidebarToggle = <Button className="header-icon sidebar-toggle"
     aria-label={toggleLabel} title={toggleLabel} variant="ghost" aria-expanded={!collapsed} aria-controls="workspace-sidebar-nav"
@@ -250,9 +293,10 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
     router.replace('/login');
   } });
 
-  const renderNotifications = (open: boolean, setOpen: (value: boolean) => void) => (
-          <Modal open={open} setOpen={setOpen} title="Thông báo" trigger={
-            <Button variant="ghost" className="header-icon" aria-label="Thông báo" title="Thông báo"><Bell className="size-4" aria-hidden /></Button>
+  const settingsHref = area === 'brand' ? '/brand/settings' : area === 'creator' ? '/creator/profile' : user.role === 'admin' ? '/admin/settings' : undefined;
+  const renderNotifications = (open: boolean, setOpen: (value: boolean) => void, withTrigger = true) => (
+          <Modal open={open} setOpen={setOpen} title="Thông báo" trigger={withTrigger ?
+            <Button variant="ghost" className="header-icon" aria-label="Thông báo" title="Thông báo"><Bell className="size-4" aria-hidden /></Button> : undefined
           }>
             <Load loading={notice.isLoading} error={notice.error} retry={() => void notice.refetch()}>
               <div className="grid gap-2 text-sm text-muted">
@@ -295,35 +339,35 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
     </header>
 
     <div className="workspace-window">
-    <div className="workspace-topbar hidden lg:flex" data-collapsed={collapsed || undefined} role="toolbar" aria-label="Công cụ">
-      <div className="topbar-left">{sidebarToggle}<span className="topbar-project"><BrandMark /></span></div>
-      {area === 'brand' && !creatorMarket
-        ? <div className="topbar-mode" role="group" aria-label="Chế độ">
-          <button type="button" aria-pressed={chatMode} onClick={() => setMode('chat')}>Trò chuyện</button>
-          <button type="button" aria-pressed={!chatMode} onClick={() => setMode('work')}>Làm việc</button>
+      <aside id="workspace-sidebar" className={`workspace-sidebar hidden shrink-0 ${area === 'brand' ? 'sm:flex' : 'lg:flex'}`} data-collapsed={folded || undefined}>
+        <div className="sidebar-head">
+          {!folded && <span className="sidebar-project"><BrandMark /></span>}
+          <span className="hidden lg:inline-flex">{sidebarToggle}</span>
         </div>
-        : <div className="topbar-title" aria-hidden>{currentTitle}</div>}
-      <div className="topbar-right">{messagesLink}{renderNotifications(sideNotices, setSideNotices)}<ThemeToggle /><span data-page-actions className="page-actions" /></div>
-    </div>
-
-    <div className="mx-auto flex w-full">
-      {<aside id="workspace-sidebar" className={`workspace-sidebar hidden shrink-0 ${area === 'brand' ? 'sm:block' : 'lg:block'}`} data-collapsed={collapsed || rail || undefined}>
-        <div className="workspace-sidebar-content">
-          <nav id="workspace-sidebar-nav" aria-label={areaLabel[area]} className="workspace-sidebar-nav sidebar-links"><Navigation groups={menu} pathname={pathname} collapsed={collapsed || rail} /></nav>
-          <div className="sidebar-account">
-            <span aria-hidden className="workspace-avatar">{user.name.trim().split(/\s+/).slice(-2).map((part) => part[0]).join('')}</span>
-            {!collapsed && !rail && <span className="sidebar-user-text"><span className="truncate text-sm font-medium" title={user.name}>{user.name}</span><span className="truncate text-xs text-muted" title={brandName}>{area === 'brand' && brandName ? brandName : areaLabel[area]}</span></span>}
-            <div className="sidebar-actions">{signOut}</div>
-          </div>
+        {chatHome && <div className="sidebar-mode" role="group" aria-label="Chế độ">
+          <button type="button" aria-pressed={chatMode} title={folded ? 'Trò chuyện' : undefined} onClick={() => setMode('chat')}>
+            <MessagesSquare className="size-4" aria-hidden /><span className={folded ? 'sr-only' : undefined}>Trò chuyện</span>
+          </button>
+          <button type="button" aria-pressed={!chatMode} title={folded ? 'Làm việc' : undefined} onClick={() => setMode('work')}>
+            <LayoutDashboard className="size-4" aria-hidden /><span className={folded ? 'sr-only' : undefined}>Làm việc</span>
+          </button>
+        </div>}
+        {chatMode
+          ? <div className="workspace-sidebar-nav sidebar-threads" data-sidebar-threads />
+          : <nav id="workspace-sidebar-nav" aria-label={areaLabel[area]} className="workspace-sidebar-nav sidebar-links"><Navigation groups={menu} pathname={pathname} collapsed={folded} /></nav>}
+        <div className="sidebar-foot">
+          {renderNotifications(sideNotices, setSideNotices, false)}
+          <AccountMenu name={user.name} detail={area === 'brand' && brandName ? brandName : areaLabel[area]} folded={folded}
+            settingsHref={settingsHref} onNotices={() => setSideNotices(true)} onSignOut={logoutNow} signingOut={logout.isPending}
+            extra={area === 'creator' ? <Link role="menuitem" href="/creator/messages"><MessagesSquare className="size-4" aria-hidden />Tin nhắn{creatorUnread > 0 && <span className="unread-dot" aria-hidden />}</Link> : undefined} />
         </div>
-      </aside>}
-      <main id="main" className={`app-main min-h-[calc(100dvh-65px)] flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8 ${area === 'creator' ? 'mx-auto max-w-[688px] pb-24 md:pb-8' : ''}`}>
-        <div className={area === 'brand' ? 'brand-content' : ''}>
+      </aside>
+      <main id="main" className={`app-main flex-1 ${area === 'creator' ? 'creator-main' : ''}`}>
+        <div key={pathname} className={`page-enter ${area === 'brand' ? 'brand-content' : ''}`}>
           <ErrorText error={logout.error} />
           {brandChoice.ready ? children : <Load loading={brandChoice.list.isLoading} error={brandChoice.list.error} retry={() => void brandChoice.list.refetch()}>{null}</Load>}
         </div>
       </main>
-    </div>
     </div>
 
     {tabbar && <BrandTabBar pathname={pathname} onMore={() => setDrawer(true)} />}

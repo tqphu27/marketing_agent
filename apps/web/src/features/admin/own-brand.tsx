@@ -6,6 +6,7 @@ import { Plus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { Button, ErrorText, Field, Load, Modal } from '@/components/ui';
+import { SidebarThreads } from '@/components/page-actions';
 import { ChatThreads, Conversation, type TodoLinks } from '@/features/assistant/chat';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/use-api';
@@ -23,6 +24,8 @@ export function OwnBrand({ brandId, focusCard }: { brandId?: string; focusCard?:
   const current = brands.find((brand) => brand.id === brandId) ?? brands[0];
   return <Load loading={list.isLoading} error={list.error} retry={() => void list.refetch()}>
     {list.data && (current ? <div className="own-brand">
+      <SidebarThreads><ChatThreads brands={brands} current={current.id} href={(id) => path(id)}
+        action={<NewBrand variant="ghost" onCreated={(brand) => router.push(path(brand.id))} />} /></SidebarThreads>
       <div className="chat-inbox" data-open={brandId ? '' : undefined}>
         <ChatThreads brands={brands} current={current.id} href={(id) => path(id)}
           action={<NewBrand variant="ghost" onCreated={(brand) => router.push(path(brand.id))} />} />

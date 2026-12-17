@@ -10,6 +10,13 @@ export function PageActions({ children }: { children: ReactNode }) {
   return <>{slots.map((slot, index) => createPortal(children, slot, `page-action-${index}`))}</>;
 }
 
+/** Puts the chat's conversation list into the sidebar while the shell is in chat mode (desktop and tablet). */
+export function SidebarThreads({ children }: { children: ReactNode }) {
+  const [slot, setSlot] = useState<Element | null>(null);
+  useEffect(() => { setSlot(document.querySelector('[data-sidebar-threads]')); }, []);
+  return slot ? createPortal(children, slot) : null;
+}
+
 export function useMedia(query: string) {
   const [matches, setMatches] = useState(false);
   useEffect(() => {

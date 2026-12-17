@@ -5,7 +5,7 @@ import { leadResponseSchema, pageResponseSchema, sessionUserSchema, settingsResp
   type BusinessSettings, type Role } from '@campaign/shared';
 import { useState } from 'react';
 import { z } from 'zod';
-import { Button, Empty, ErrorText, Field, Load, Modal, PageHeader, Section, StatusBadge, Table } from '@/components/ui';
+import { Button, Empty, ErrorText, Field, Load, Modal, PageHeader, Pagination, Section, StatusBadge, Table } from '@/components/ui';
 import { dateTime } from '@/lib/format';
 import { useApi, useApiAction, useSession } from '@/lib/use-api';
 import messages from '@/messages/vi.json';
@@ -108,11 +108,7 @@ const entities: Record<string, string> = {
 };
 
 export function Pager({ page, total, setPage, pageSize = 20 }: { page: number; total: number; setPage: (page: number) => void; pageSize?: number }) {
-  return <div className="mt-4 flex items-center justify-between gap-2">
-    <Button disabled={page <= 1} onClick={() => setPage(page - 1)}>Trang trước</Button>
-    <span className="text-sm text-muted">Trang {page} / {Math.max(1, Math.ceil(total / pageSize))}</span>
-    <Button disabled={page * pageSize >= total} onClick={() => setPage(page + 1)}>Trang sau</Button>
-  </div>;
+  return <Pagination page={page} total={total} pageSize={pageSize} onPage={setPage} />;
 }
 
 export function Leads() {

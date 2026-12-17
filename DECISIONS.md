@@ -314,3 +314,18 @@
 
 - Theo yêu cầu của người dùng: khu chủ quán (`.brand-shell`) dùng nền trong mờ (backdrop blur) cho thanh trên và các thẻ ở màn Trò chuyện, bo tròn 18–20px, nút chế độ dạng viên thuốc. Vẫn đen trắng; khác luật "phẳng" cũ nên chỉ áp ở khu chủ quán, gói trong một section CSS riêng để dễ bỏ.
 - Nhãn "Chat" ở nút chế độ, thanh tab điện thoại và menu đổi thành "Trò chuyện".
+
+## 18/12/2026 · Toàn web dùng kiểu kính; bỏ thanh trên, mọi thứ vào thanh bên trái
+
+- Theo yêu cầu của người dùng, luật "phẳng, phân vùng bằng đường kẻ" được thay bằng kiểu kính cho cả khu chủ quán, admin và creator: thanh bên và cửa sổ làm việc là kính mờ bo 22px nổi trên nền dịu, thẻ và menu bo 16–18px có bóng mềm. Vẫn đen trắng; màu vẫn chỉ cho trạng thái và hạn.
+- Bỏ thanh trên ở màn rộng. Nút Trò chuyện / Làm việc, menu, thông báo, sáng/tối và tài khoản dồn vào thanh bên trái; bên phải chỉ còn chỗ làm việc. Ở chế độ Trò chuyện, phần giữa thanh bên là danh sách đoạn chat (mỗi thương hiệu một đoạn) thay cho menu; khung chat và bảng Tổng quan phủ hết phần bên phải. Ở chế độ Làm việc, thanh bên là menu. Thanh bên rộng 288px. Điện thoại vẫn giữ danh sách đoạn chat trong trang.
+- Tiêu đề trang không còn ẩn trên màn rộng, vì không còn thanh trên để ghi tên trang.
+- Chuyển động giống ứng dụng: trang hiện dần khi chuyển, menu bật ra, nút lún khi bấm; tắt hết khi bật giảm chuyển động.
+- Section CSS kính riêng cho khu chủ quán (17/12) gộp vào section chung "Theme kính toàn web".
+
+## 18/12/2026 · Khung chat kiểu ứng dụng; admin cũng có hai chế độ
+
+- Bỏ bảng Tổng quan cố định bên phải khung chat. Tổng quan (tuần này, số dư, việc đang chờ) bật tắt bằng nút ở đầu khung chat: màn từ 1280px là một cột cạnh chat, hiện sẵn, nhớ lựa chọn ẩn; màn hẹp hơn thì mở thành menu dưới nút và tự đóng khi bấm ra ngoài hoặc Esc, để không che chat. Bỏ đường kẻ dưới đầu khung chat và trên ô nhắn.
+- Admin có Trò chuyện / Làm việc như chủ quán: Trò chuyện là "Quán của tôi", danh sách quán của nhân viên nằm ở thanh bên (kèm Thêm quán); Làm việc mở Bộ não. Chỉ ops và admin thấy nút chế độ, vì finance không có Quán của tôi.
+- Ở các màn Làm việc trên màn rộng, tiêu đề đầu tiên của trang thành đầu cửa sổ, dính trên cùng, cao bằng đầu khung chat.
+- Thanh bên thu gọn: các mục là ô vuông 44px nằm trên cùng một trục giữa, cách đều nhau, số đếm là huy hiệu nhỏ ở góc.

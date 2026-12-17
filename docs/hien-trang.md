@@ -11,7 +11,7 @@ Khi các tài liệu nói khác nhau, tin theo thứ tự này:
 3. **`reports/Hệ thống agent viết kịch bản.md`**: báo cáo nghiên cứu và **đề xuất** kiến trúc cho luồng viết nội dung. Mục 7 là kiến trúc gốc; mục 8 là bản mở rộng từ tài liệu tham khảo (chiến lược, kho ý tưởng, nhân vật, chất liệu, `needs_input`, loại kênh). Chưa phải quyết định: chỉ phần nào đã ghi trong `DECISIONS.md` mới là đã chốt.
 4. **`reports/Giao diện quan sát pipeline agent.md`**: đề xuất trang quan sát cho admin (sơ đồ, cảnh báo, nhật ký sự kiện) và lộ trình 5 giai đoạn. Giai đoạn 1–2 đã làm; phần sau thay bằng `docs/ke-hoach-bo-nao.md`.
 5. **`docs/ke-hoach-bo-nao.md`**: kế hoạch tiếp theo của bộ não (15/12/2026), gồm nguyên tắc giao diện tối giản, danh sách 52 mục nạp từ tài liệu Content OS V3, phanh và cá nhân hoá.
-6. **`docs/ui-theme.md`**: token màu, badge, quy ước CSS.
+6. **`docs/ui-theme.md`**: token màu, badge, quy ước CSS. Từ 18/12/2026 toàn web dùng kiểu kính, không còn thanh trên; mọi điều hướng nằm ở thanh bên trái.
 7. Spec cũ của chợ creator (mục 0–18) nằm ngoài repo; phần đó đã xong và đang ẩn sau cờ.
 
 ## Theo thứ tự dựng của spec (mục 9.1)

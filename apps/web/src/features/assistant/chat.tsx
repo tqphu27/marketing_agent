@@ -1,10 +1,11 @@
 'use client';
 
+import { SidebarThreads } from '@/components/page-actions';
 import {
   journeyStages, type AssistantMessage, type MyBrand, type AssistantThread, type JourneyStage,
 } from '@campaign/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, Megaphone, PanelRightClose, PanelRightOpen, Square } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ListChecks, Megaphone, PanelRightClose, Square } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -131,16 +132,18 @@ export function AssistantHome({ focusCard, brand }: { focusCard?: string; brand?
   useEffect(() => { if (open) try { localStorage.setItem(LAST_CHAT, open.id); } catch { /* Storage can be disabled. */ } }, [open]);
   const many = list.length > 1;
   return <Load loading={brands.isLoading} error={brands.error} retry={() => void brands.refetch()}>
+    {open && <SidebarThreads><ChatThreads brands={list} current={open.id} href={(id) => `/brand?brand=${id}`} /></SidebarThreads>}
     {open && (many
       ? <div className="chat-inbox" data-open={brand ? '' : undefined}>
         <ChatThreads brands={list} current={open.id} href={(id) => `/brand?brand=${id}`} />
         <Conversation key={open.id} brandId={open.id} focusCard={focusCard} onBack={() => router.push('/brand?list=1')} />
       </div>
-      : <Conversation brandId={open.id} focusCard={focusCard} />)}
+      : <div className="chat-inbox" data-single=""><Conversation brandId={open.id} focusCard={focusCard} /></div>)}
   </Load>;
 }
 
 const LAST_CHAT = 'campaign-last-chat';
+const OVERVIEW_PREF = 'campaign-chat-overview';
 
 /** The list of conversations, one per brand, beside the open one. `action` sits at the list's head (e.g. add a brand). */
 export function ChatThreads({ brands, current, href, action }: { brands: MyBrand[]; current: string; href: (brandId: string) => string; action?: React.ReactNode }) {
@@ -182,20 +185,27 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   const [draft, setDraft] = useState<Draft | null>(null);
   const [text, setText] = useState('');
   const [away, setAway] = useState(false);
-  // Beside a list of conversations the side panel docks only on wide screens; narrower, it opens as a sheet.
-  // The owner's Chat mode has no menu, so the panel fits from 1280px.
-  const chatModeScreen = usePathname() === '/brand';
-  const wide = useMedia(!onBack ? '(min-width: 1024px)' : chatModeScreen ? '(min-width: 1280px)' : '(min-width: 1440px)');
-  const [panel, setPanel] = useState(true);
-  const [sheet, setSheet] = useState(false);
-  useEffect(() => { try { setPanel(localStorage.getItem(panelPreference) !== 'closed'); } catch { /* Storage can be disabled. */ } }, []);
-  useEffect(() => { if (wide) setSheet(false); }, [wide]);
-  const setDocked = (next: boolean) => {
-    setPanel(next);
-    try { localStorage.setItem(panelPreference, next ? 'open' : 'closed'); } catch { /* Storage can be disabled. */ }
+  // Overview (week, credit, cards waiting) opens under the header from one button, like an app's info menu; no docked side panel.
+  // Wide screens: the overview is a column beside the chat, shown unless the owner hid it (remembered).
+  // Narrow screens: it would cover the chat, so it opens as a popover that closes on any click outside it.
+  const wide = useMedia('(min-width: 1280px)');
+  const [docked, setDockedState] = useState(true);
+  const [pop, setPop] = useState(false);
+  const overviewRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { try { setDockedState(localStorage.getItem(OVERVIEW_PREF) !== 'closed'); } catch { /* Storage can be disabled. */ } }, []);
+  useEffect(() => { if (wide) setPop(false); }, [wide]);
+  useEffect(() => {
+    if (wide || !pop) return;
+    const close = (event: Event) => { if (event instanceof KeyboardEvent ? event.key === 'Escape' : !overviewRef.current?.contains(event.target as Node)) setPop(false); };
+    document.addEventListener('pointerdown', close); document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', close); };
+  }, [wide, pop]);
+  const overview = wide ? docked : pop;
+  const setOverview = (next: boolean) => {
+    if (!wide) { setPop(next); return; }
+    setDockedState(next);
+    try { localStorage.setItem(OVERVIEW_PREF, next ? 'open' : 'closed'); } catch { /* Storage can be disabled. */ }
   };
-  const shown = wide ? panel : sheet;
-  const panelLabel = shown ? 'Ẩn bảng bên' : 'Hiện bảng bên';
   const scroller = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const controller = useRef<AbortController | null>(null);
@@ -271,7 +281,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   };
   const canWrite = thread.data?.canWrite ?? false;
 
-  return <div className="ai-home" data-panel={panel ? undefined : 'closed'}>
+  return <div className="ai-home" data-panel="closed" data-docked={wide && docked ? '' : undefined}>
     <section className="ai-chat" aria-label="Trò chuyện">
       <header className="ai-head">
         {onBack && <button type="button" className="chat-back header-icon" aria-label="Về danh sách đoạn chat" onClick={onBack}><ChevronLeft className="size-5" aria-hidden /></button>}
@@ -284,10 +294,13 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
         {thread.data && (links && !(links.pages ?? !links.staff)
           ? <span className="ai-head-credit" title="Số dư credit hiện có">{credits.format(thread.data.balance)} credit</span>
           : <Link className="ai-head-credit" href="/brand/billing" title="Số dư credit hiện có, xem chi phí">{credits.format(thread.data.balance)} credit</Link>)}
-        <Button variant="ghost" className="header-icon ai-panel-toggle" aria-label={panelLabel} title={panelLabel} aria-expanded={shown} aria-controls="ai-side-panel"
-          onClick={() => (wide ? setDocked(!panel) : setSheet(true))}>
-          {shown ? <PanelRightClose className="size-4" aria-hidden /> : <PanelRightOpen className="size-4" aria-hidden />}
-        </Button>
+        <div className="ai-overview" ref={overviewRef}>
+          <Button variant="ghost" className="header-icon ai-panel-toggle" aria-label="Tổng quan" title="Tổng quan" aria-expanded={overview} aria-haspopup="dialog"
+            data-active={overview || undefined} onClick={() => setOverview(!overview)}><ListChecks className="size-4" aria-hidden /></Button>
+          {!wide && pop && <div className="ai-overview-pop" role="dialog" aria-label="Tổng quan">
+            <TodoPanel brandId={brandId} links={links} onNavigate={() => setPop(false)} />
+          </div>}
+        </div>
       </header>
       <div className="ai-scroll" ref={scroller} onScroll={onScroll} role="log" aria-live="polite" aria-label="Tin nhắn">
         <div className="ai-thread">
@@ -332,12 +345,10 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
         <ErrorText error={thread.error} />
       </div></div> : thread.data && <p className="ai-muted ai-readonly">Chế độ chỉ đọc: bạn xem được cuộc trò chuyện nhưng không gửi tin hay xử lý thẻ thay quán.</p>}
     </section>
-    <TodoPanel brandId={brandId} links={links} hidden={!panel} onClose={() => setDocked(false)} />
-    {!wide && <Modal open={sheet} setOpen={setSheet} title="Tổng quan" side><TodoPanel brandId={brandId} links={links} onNavigate={() => setSheet(false)} /></Modal>}
+    {wide && docked && <TodoPanel brandId={brandId} links={links} />}
   </div>;
 }
 
-const panelPreference = 'campaign-brand-panel';
 
 /** Messages from the same side and person within five minutes read as one run: the time shows once, at its end. */
 const RUN_MS = 5 * 60_000;

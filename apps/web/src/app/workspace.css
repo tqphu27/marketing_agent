@@ -20,65 +20,90 @@ button, input, select, textarea { font-family: inherit; }
 :is(.brand-shell, .creator-shell, .admin-shell) { font-size: var(--fs-body); line-height: var(--lh-body); }
 
 
-/* 1 · Page canvas and app window ----------------------------------------- */
-/* Desktop: the window fills the screen (--window-gap and --radius-window in theme.css can float it on a canvas again). */
-@media (min-width: 1024px) {
-  :is(.brand-shell, .admin-shell, .creator-shell) { min-height: 100dvh; padding: var(--window-gap); background: var(--canvas); }
-  /* Masks content scrolling past the gap above the sticky top bar. */
-  :is(.brand-shell, .admin-shell, .creator-shell)::before { content: ""; position: fixed; inset: 0 0 auto 0; z-index: 30; height: var(--window-gap); background: var(--canvas); }
-  .workspace-window { min-height: calc(100dvh - 2 * var(--window-gap)); border: 0; border-radius: var(--radius-window); background: var(--bg); }
-  :is(.brand-shell, .admin-shell, .creator-shell) .app-main { min-height: calc(100dvh - 2 * var(--window-gap) - var(--topbar-h)); padding-block: 28px; }
+/* 1 · Page canvas, sidebar and work window --------------------------------- */
+/* Desktop (since 18/12/2026): no top bar. A glass sidebar on the left holds everything that is not the page;
+   the rest of the screen is one glass work window. Both float on a soft canvas (tokens in theme.css). */
+:is(.brand-shell, .admin-shell, .creator-shell) {
+  min-height: 100dvh;
+  background:
+    radial-gradient(1100px 620px at 8% -8%, var(--canvas-glow-1), transparent 62%),
+    radial-gradient(900px 560px at 100% 105%, var(--canvas-glow-2), transparent 60%),
+    var(--canvas-tint);
 }
 :is(.brand-shell, .admin-shell) .app-main { padding-inline: var(--page-pad); }
-
-
-/* 2 · Top bar ------------------------------------------------------------- */
-/* The bar's bottom line meets the sidebar's right edge: four panes
-   (toggle + project | title and tools) over (navigation | content). */
 @media (min-width: 1024px) {
-  .workspace-topbar { position: sticky; top: var(--window-gap); z-index: 20; height: var(--topbar-h); border-bottom: 1px solid var(--border); border-radius: var(--radius-window) var(--radius-window) 0 0; background: var(--bg); }
-  .topbar-left { display: flex; flex: none; align-items: center; gap: 4px; width: var(--sidebar-w); padding-inline: 8px 12px; border-inline-end: 1px solid var(--border); }
-  .topbar-project { min-width: 0; overflow: hidden; }
-  .topbar-project .brand-wordmark { min-height: 0; font-size: var(--fs-body); }
-  .topbar-title { display: flex; flex: 1; align-items: center; min-width: 0; padding-inline: 20px; overflow: hidden; color: var(--text-secondary); font-size: var(--fs-body); font-weight: var(--fw-medium); text-overflow: ellipsis; white-space: nowrap; }
-  .topbar-right { display: flex; flex: none; align-items: center; gap: 2px; padding-inline: 12px; }
-  .workspace-topbar .header-icon { min-width: 32px; min-height: 32px; }
-  .workspace-topbar[data-collapsed] .topbar-left { width: var(--sidebar-w-collapsed); justify-content: center; padding-inline: 0; }
-  .workspace-topbar[data-collapsed] .topbar-project { display: none; }
+  .workspace-window { display: flex; gap: var(--window-gap); min-height: 100dvh; padding: var(--window-gap); }
+  :is(.brand-shell, .admin-shell, .creator-shell) .app-main {
+    min-width: 0; min-height: calc(100dvh - 2 * var(--window-gap)); padding-block: 28px;
+    border: 1px solid var(--glass-border); border-radius: var(--radius-window);
+    background: var(--glass); box-shadow: var(--shadow-soft);
+    backdrop-filter: blur(var(--blur)) saturate(1.4); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.4);
+  }
+  .creator-shell .app-main { padding-inline: var(--page-pad); }
+  .creator-shell .app-main > .page-enter { max-width: 688px; margin-inline: auto; }
 }
+@media (max-width: 1023px) {
+  .workspace-window { display: flex; }
+  :is(.brand-shell, .admin-shell, .creator-shell) .app-main { min-height: calc(100dvh - 65px); padding-block: 24px; }
+  .creator-shell .app-main { padding-inline: 16px; padding-bottom: 96px; }
+  .creator-shell .app-main > .page-enter { max-width: 688px; margin-inline: auto; }
+}
+
+
+/* 2 · Sidebar head, mode switch and foot ---------------------------------- */
+.sidebar-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 4px; min-height: 52px; padding: 8px 8px 4px 14px; }
+.sidebar-project { min-width: 0; overflow: hidden; }
+.sidebar-project .brand-wordmark { min-height: 0; font-size: var(--fs-body); }
+[data-collapsed] .sidebar-head { justify-content: center; padding-inline: 0; }
+.sidebar-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; margin: 6px 12px 4px; padding: 3px; border: 1px solid var(--glass-border); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--text) 4%, transparent); }
+.sidebar-mode button { display: inline-flex; min-height: 30px; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border-radius: var(--radius-pill); color: var(--text-muted); font-size: var(--fs-small); font-weight: var(--fw-medium); transition: background var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out); }
+.sidebar-mode button:hover { color: var(--text); }
+.sidebar-mode button[aria-pressed=true] { background: var(--text); color: var(--bg); box-shadow: var(--shadow-pressed); }
+[data-collapsed] .sidebar-mode { grid-template-columns: 1fr; margin-inline: 8px; border-radius: 16px; }
+[data-collapsed] .sidebar-mode button { padding: 0; border-radius: 12px; }
+.sidebar-foot { flex: none; display: grid; gap: 4px; padding: 8px; border-top: 1px solid var(--glass-border); }
+.sidebar-tools { display: flex; gap: 2px; padding-inline: 4px; }
+[data-collapsed] .sidebar-tools { flex-direction: column; align-items: center; }
 
 
 /* 3 · Sidebar and navigation --------------------------------------------- */
-.workspace-sidebar { border-inline-end: 1px solid var(--border); }
-@media (min-width: 1024px) {
+.workspace-sidebar { flex-direction: column; }
+@media (min-width: 640px) {
   :is(.brand-shell, .admin-shell, .creator-shell) .workspace-sidebar {
-    position: sticky; top: calc(var(--window-gap) + var(--topbar-h)); align-self: flex-start; display: block;
-    width: var(--sidebar-w); height: calc(100dvh - 2 * var(--window-gap) - var(--topbar-h)); padding: 0; background: transparent;
+    position: sticky; top: var(--window-gap); align-self: flex-start;
+    width: var(--sidebar-w); height: calc(100dvh - 2 * var(--window-gap)); padding: 0;
+    border: 1px solid var(--glass-border); border-radius: var(--radius-window);
+    background: var(--glass); box-shadow: var(--shadow-soft);
+    backdrop-filter: blur(var(--blur)) saturate(1.4); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.4);
+    transition: width var(--dur-slow) var(--ease-out);
   }
   :is(.brand-shell, .admin-shell, .creator-shell) .workspace-sidebar[data-collapsed] { width: var(--sidebar-w-collapsed); }
-  :is(.brand-shell, .admin-shell, .creator-shell) .workspace-sidebar-content { position: static; display: flex; flex-direction: column; height: 100%; }
-  :is(.brand-shell, .admin-shell, .creator-shell) .workspace-sidebar-nav { position: static; flex: 1; max-height: none; margin: 0; padding: 12px; overflow-y: auto; }
+  :is(.brand-shell, .admin-shell, .creator-shell) .workspace-sidebar-nav { flex: 1; min-height: 0; margin: 0; padding: 8px 12px; overflow-y: auto; }
   :is(.brand-shell, .admin-shell, .creator-shell) [data-collapsed] .workspace-sidebar-nav { padding-inline: 8px; }
   :is(.brand-shell, .admin-shell, .creator-shell) .workspace-sidebar .nav-link { min-height: 36px; padding-inline: 10px; gap: 10px; font-size: var(--fs-nav); }
+}
+@media (min-width: 640px) and (max-width: 1023px) {
+  /* Tablets keep the phone header above; the sidebar sits under it as an icon rail. */
+  :is(.brand-shell, .admin-shell, .creator-shell) .workspace-sidebar { top: 73px; height: calc(100dvh - 65px - 2 * var(--window-gap)); margin: var(--window-gap) 0 var(--window-gap) var(--window-gap); }
 }
 .nav-group-label { padding: 0 10px 6px; color: var(--text-quiet); font-size: var(--fs-small); font-weight: var(--fw-medium); line-height: 16px; }
 .sidebar-links .nav-group + .nav-group { margin-top: 20px; padding-top: 0; border-top: 0; }
 .creator-tabs .nav-group-label, .creator-tabbar .nav-group-label { display: none; }
 
-.sidebar-links .nav-link { border-color: transparent !important; border-radius: var(--radius); color: var(--text-secondary); }
-.sidebar-links .nav-link:hover, .brand-shell .workspace-sidebar .nav-link:hover { background: var(--hover); color: var(--text); }
+.sidebar-links .nav-link { border-color: transparent !important; border-radius: var(--radius); color: var(--text-secondary); transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), translate var(--dur-fast) var(--ease-out); }
+.sidebar-links .nav-link:hover, .brand-shell .workspace-sidebar .nav-link:hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
 .sidebar-links .nav-link[aria-current=page], .sidebar-links .nav-link[aria-current=page]:hover,
-.brand-shell .workspace-sidebar .nav-link[aria-current=page] { background: var(--nav-selected); color: var(--text); font-weight: var(--fw-medium); }
+.brand-shell .workspace-sidebar .nav-link[aria-current=page] { background: var(--glass-strong); color: var(--text); font-weight: var(--fw-medium); box-shadow: var(--shadow-pressed); }
 .sidebar-links .nav-link[aria-current=page]::before { content: none; }
 .brand-shell .workspace-sidebar .nav-link { min-height: 36px; border-radius: var(--radius); font-size: var(--fs-nav); }
 .sidebar-toggle.ui-button { border-color: transparent; background: transparent; }
-.sidebar-toggle.ui-button:hover { background: var(--hover); }
+.sidebar-toggle.ui-button:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
 
 /* Account row: avatar, name and sign-out on one line. */
-.sidebar-account { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px; border-top: 1px solid var(--border); }
+.sidebar-account { flex: none; display: flex; align-items: center; gap: 10px; padding: 6px 4px 2px; }
 .sidebar-user-text { display: grid; flex: 1; min-width: 0; line-height: 18px; }
 .sidebar-actions { display: flex; gap: 2px; margin-inline-start: auto; }
-[data-collapsed] .sidebar-account { flex-direction: column; gap: 6px; padding: 10px 8px; }
+[data-collapsed] .sidebar-account { flex-direction: column; gap: 6px; padding: 6px 0 2px; }
 [data-collapsed] .sidebar-actions { flex-direction: column; margin: 0; }
 
 
@@ -435,13 +460,10 @@ progress.accent-primary::-moz-progress-bar { background: var(--bar, var(--accent
 .ai-billing-balance strong { font-size: var(--fs-stat); line-height: var(--lh-stat); font-weight: var(--fw-strong); font-variant-numeric: tabular-nums; }
 
 /* 12 · Brand shell layout (spec 2.1): 220px sidebar, icon rail on tablets, tab bar on phones */
-.brand-shell { --sidebar-w: 220px; --tabbar-h: 60px; }
+.brand-shell { --tabbar-h: 60px; }
 @media (min-width: 640px) and (max-width: 1023px) {
-  .brand-shell .workspace-sidebar { position: sticky; top: 65px; align-self: flex-start; width: var(--sidebar-w-collapsed); height: calc(100dvh - 65px); padding: 12px 8px; }
-  .brand-shell .workspace-sidebar-content { display: flex; flex-direction: column; height: 100%; }
-  .brand-shell .workspace-sidebar-nav { flex: 1; overflow-y: auto; }
   .brand-shell .workspace-sidebar .nav-link { min-height: 40px; }
-  .brand-shell .workspace-sidebar .sidebar-account { display: none; }
+  .brand-shell .workspace-sidebar .sidebar-foot { display: none; }
   .brand-shell .ai-home { height: calc(100dvh - 65px - 64px); }
 }
 .brand-tabbar { display: none; }
@@ -919,13 +941,9 @@ a.ai-head-credit:hover { background: var(--hover); color: var(--text); }
   .cal-bar .cal-seg button { min-width: 0; padding: 0 10px; }
 }
 
-/* 21 · Compact page headings in the brand area: the toolbar names the page on desktop */
+/* 21 · Compact page headings in the brand area (shown on every width since the top bar went, 18/12/2026) */
 .page-heading.page-compact { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
 .page-heading.page-compact h1 { font-size: 20px; font-weight: var(--fw-strong); line-height: 28px; }
-@media (min-width: 1024px) {
-  .page-heading.page-compact { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .brand-content > .page-compact + .tab-strip, .brand-content > .page-compact + * { margin-top: 0; }
-}
 .ai-todo-list li > a { flex: none; white-space: nowrap; }
 
 /* ---------------------------------------------------------------- 22. Admin: content pipeline (job inspector) */
@@ -1377,11 +1395,6 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
   .brand-filter-row[data-place=overlay] ~ .ai-todo-section:first-of-type h2 { min-height: 40px; padding-right: 15rem; }
   .brand-filter-row[data-place=overlay] + .tab-strip, .brand-filter-row[data-place=overlay] + [role=group] { padding-right: 16rem; }
 }
-.topbar-mode { display: flex; flex: 1; align-items: center; justify-content: center; gap: 0; }
-.topbar-mode button { min-height: 30px; padding: 0 14px; border: 1px solid var(--border); color: var(--text-muted); font-size: var(--fs-small); font-weight: 500; }
-.topbar-mode button + button { border-left: 0; }
-.topbar-mode button[aria-pressed=true] { background: var(--text); border-color: var(--text); color: var(--bg); }
-[data-mode=chat] .workspace-sidebar, [data-mode=chat] .sidebar-toggle { display: none !important; }
 [data-mode=chat] .ai-chat .ai-thread { max-width: 880px; }
 [data-mode=chat] .app-main { padding-inline: 24px; }
 
@@ -1390,16 +1403,270 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 @media (min-width: 1280px) { [data-mode=chat] .chat-inbox .ai-home { grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; } [data-mode=chat] .chat-inbox .ai-home > .ai-todos { display: grid; } }
 [data-mode=chat] .brand-content { max-width: 1440px; }
 
-/* Khu chủ quán: kiểu kính nhẹ, bo tròn hơn (nút chế độ, thẻ ở màn Trò chuyện và các màn Làm việc) */
-.brand-shell { --glass: color-mix(in srgb, var(--bg) 72%, transparent); --glass-border: color-mix(in srgb, var(--border) 70%, transparent); --radius-card: 18px; }
-.brand-shell .app-main { background: radial-gradient(1200px 600px at 15% -10%, color-mix(in srgb, var(--text) 5%, transparent), transparent 60%), radial-gradient(900px 500px at 100% 110%, color-mix(in srgb, var(--text) 4%, transparent), transparent 60%); }
-.brand-shell .workspace-topbar { background: var(--glass); backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4); }
-.brand-shell .topbar-mode { gap: 2px; }
-.brand-shell .topbar-mode button { min-height: 30px; padding: 0 16px; border: 0; border-radius: 999px; transition: background .15s, color .15s; }
-.brand-shell .topbar-mode { flex: 0 0 auto; margin-inline: auto; padding: 3px; border: 1px solid var(--glass-border); border-radius: 999px; background: color-mix(in srgb, var(--text) 4%, transparent); }
-.brand-shell .topbar-mode button[aria-pressed=true] { box-shadow: 0 1px 3px rgb(0 0 0 / .12); }
-.brand-shell .chat-threads, .brand-shell .ai-chat, .brand-shell .chat-inbox .ai-todos { border: 1px solid var(--glass-border); border-radius: 20px; background: var(--glass); backdrop-filter: blur(20px) saturate(1.3); -webkit-backdrop-filter: blur(20px) saturate(1.3); box-shadow: 0 1px 2px rgb(0 0 0 / .03), 0 8px 24px rgb(0 0 0 / .04); overflow: hidden; }
-.brand-shell .chat-thread { margin: 2px 8px; border-radius: 12px; }
-.brand-shell .ai-composer, .brand-shell .ai-chat textarea { border-radius: 16px; }
-.brand-shell .brand-filter, .brand-shell .brand-filter-menu { border-radius: 12px; }
-@media (max-width: 639px) { .brand-shell .chat-threads, .brand-shell .ai-chat { border-radius: 0; box-shadow: none; } }
+/* ===== Theme kính toàn web (18/12/2026): kính mờ, bo tròn, chuyển động ===== */
+/* Values live in theme.css (--glass*, --shadow-*, --radius-*, --dur-*, --ease-*). Black and white stay the only
+   colours; hues are still only for status and deadlines. Reduced-motion users get no movement (end of section). */
+
+/* Chat mode: the conversation cards float straight on the canvas, so the work window steps back. */
+@media (min-width: 1024px) {
+  [data-mode=chat] .app-main { padding: 0; border: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  [data-mode=chat] .chat-inbox { height: calc(100dvh - 2 * var(--window-gap)); }
+}
+
+/* Glass cards: the chat panes and every boxed panel. Line-separated sections inside the window stay flat. */
+:is(.brand-shell, .admin-shell, .creator-shell) :is(.chat-threads, .ai-chat, .chat-inbox .ai-todos) {
+  border: 1px solid var(--glass-border); border-radius: var(--radius-lg); background: var(--glass); box-shadow: var(--shadow-soft); overflow: hidden;
+  backdrop-filter: blur(var(--blur)) saturate(1.3); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.3);
+}
+.chat-thread { margin: 2px 8px; border-radius: 12px; transition: background var(--dur-fast) var(--ease-out); }
+.chat-threads li:first-child .chat-thread, .chat-threads li:last-child .chat-thread { border-bottom: 0; }
+.chat-thread { border-top: 0; }
+.chat-thread[aria-current=true] { background: var(--glass-strong); box-shadow: var(--shadow-pressed); }
+.chat-thread-count, .brand-mark-square { border-radius: 8px; }
+.chat-thread-count { border-radius: var(--radius-pill); }
+:is(.ai-composer, .ai-chat textarea) { border-radius: 16px; }
+.panel { border-color: var(--glass-border); border-radius: var(--radius-card); background: var(--glass-strong); }
+.data-table-frame, .campaign-collection { border: 1px solid var(--glass-border); border-radius: var(--radius-card); background: var(--glass-subtle); }
+.data-table-frame tbody tr { transition: background var(--dur-fast) var(--ease-out); }
+.stat-tile { border-top-color: var(--glass-border); }
+
+/* Menus, dropdowns and dialogs: strong glass with a soft float. */
+.dialog-panel { border: 1px solid var(--glass-border); border-radius: var(--radius-lg); background: var(--glass-strong); box-shadow: var(--shadow-float);
+  backdrop-filter: blur(28px) saturate(1.5); -webkit-backdrop-filter: blur(28px) saturate(1.5); }
+.dialog-side { margin: var(--window-gap); inset: 0 0 0 auto; height: calc(100dvh - 2 * var(--window-gap)); border-radius: var(--radius-window); }
+.dialog-start { border-radius: 0 var(--radius-window) var(--radius-window) 0; }
+.dialog-overlay { background: color-mix(in srgb, var(--overlay) 70%, transparent); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+.brand-filter-button { border-color: var(--glass-border); border-radius: var(--radius); background: var(--glass-subtle); transition: background var(--dur-fast) var(--ease-out); }
+.brand-filter-menu { overflow: hidden; border-color: var(--glass-border); border-radius: var(--radius-md); background: var(--glass-strong); box-shadow: var(--shadow-float);
+  backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); transform-origin: top right; animation: pop-in var(--dur-base) var(--ease-spring); }
+
+/* Controls: rounder, softer edges, a short press. */
+.ui-button { border-radius: var(--radius); transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), scale var(--dur-fast) var(--ease-out); }
+.ui-primary { box-shadow: var(--shadow-pressed); }
+.ui-secondary { border-color: var(--glass-border); background: var(--glass-strong); }
+.ui-secondary:hover:not(:disabled), .ui-ghost:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.control { border-radius: var(--radius); background: var(--glass-strong); transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
+.control:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 22%, transparent); }
+.status-badge { border-radius: var(--radius-pill); }
+.workspace-avatar { border-radius: 10px; }
+
+/* Phones and tablets: the header and the tab bar are glass too. */
+@media (max-width: 1023px) {
+  .workspace-header { position: sticky; top: 0; z-index: 25; border-color: var(--glass-border) !important; background: var(--glass-strong) !important;
+    backdrop-filter: blur(var(--blur)) saturate(1.4); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.4); }
+}
+@media (max-width: 639px) {
+  .brand-tabbar, .creator-tabbar { border-color: var(--glass-border) !important; background: var(--glass-strong) !important;
+    backdrop-filter: blur(var(--blur)) saturate(1.4); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.4); }
+  .brand-tab { transition: color var(--dur-fast) var(--ease-out); }
+  .brand-tab[aria-current=page] .brand-tab-icon { animation: pop-in var(--dur-base) var(--ease-spring); }
+}
+
+/* Motion: pages ease in on every navigation, lists follow with a short stagger, menus pop. */
+.page-enter { animation: page-in var(--dur-slow) var(--ease-out) both; }
+.page-enter :is(.section-card, .ai-todo-section, .data-table-frame, .stat-tile) { animation: rise-in var(--dur-slow) var(--ease-out) both; }
+.page-enter :is(.section-card, .ai-todo-section, .data-table-frame):nth-child(2) { animation-delay: 40ms; }
+.page-enter :is(.section-card, .ai-todo-section, .data-table-frame):nth-child(3) { animation-delay: 80ms; }
+.page-enter :is(.section-card, .ai-todo-section, .data-table-frame):nth-child(n+4) { animation-delay: 120ms; }
+.nav-link:active, .chat-thread:active, .sidebar-mode button:active { scale: .98; }
+@keyframes page-in { from { opacity: 0; translate: 0 8px; } }
+@keyframes rise-in { from { opacity: 0; translate: 0 6px; } }
+@keyframes pop-in { from { opacity: 0; scale: .96; } }
+@media (prefers-reduced-motion: reduce) {
+  .page-enter, .page-enter *, .brand-filter-menu, .brand-tab-icon { animation: none !important; }
+  .workspace-sidebar, .nav-link, .ui-button, .chat-thread, .sidebar-mode button { transition: none !important; }
+  .nav-link:active, .chat-thread:active, .sidebar-mode button:active, .ui-button:active { scale: none !important; }
+}
+/* Where blur is not supported, glass falls back to solid surfaces. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root { --glass: var(--bg); --glass-strong: var(--surface); --glass-subtle: var(--bg); }
+}
+
+/* ===== Chế độ Trò chuyện: danh sách đoạn chat nằm ở thanh bên, chat và bảng bên phải phủ hết cửa sổ (18/12/2026) ===== */
+.sidebar-threads .chat-threads { border: 0 !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; overflow: visible !important; }
+.sidebar-threads .chat-threads-head { padding: 0 4px 4px 10px; }
+.sidebar-threads .chat-thread { margin: 2px 0; padding-inline: 10px; }
+[data-collapsed] .sidebar-threads .chat-threads-head, [data-collapsed] .sidebar-threads .chat-thread-text, [data-collapsed] .sidebar-threads .chat-thread-count { display: none; }
+[data-collapsed] .sidebar-threads .chat-thread { justify-content: center; padding: 6px 0; min-height: 48px; }
+@media (min-width: 640px) {
+  /* The sidebar holds the list now, so the page shows only the open conversation. */
+  [data-mode=chat] .chat-inbox, [data-mode=chat] .chat-inbox[data-open] { grid-template-columns: minmax(0, 1fr); }
+  [data-mode=chat] .chat-inbox > .chat-threads { display: none; }
+  [data-mode=chat] .chat-inbox .ai-home { display: grid; }
+  [data-mode=chat] .chat-back { display: none !important; }
+  [data-mode=chat] .brand-content { max-width: none; }
+}
+@media (min-width: 1024px) {
+  [data-mode=chat] .chat-inbox { height: calc(100dvh - 2 * var(--window-gap)); min-height: 0; }
+  [data-mode=chat] .chat-inbox .ai-home { height: 100%; grid-template-columns: minmax(0, 1fr) clamp(320px, 26vw, 420px); gap: var(--window-gap); }
+  [data-mode=chat] .chat-inbox .ai-home > .ai-todos { display: grid; }
+  [data-mode=chat] .ai-chat .ai-thread { max-width: 920px; }
+}
+@media (min-width: 640px) and (max-width: 1023px) {
+  [data-mode=chat] .chat-inbox { height: calc(100dvh - 65px - 48px); }
+  [data-mode=chat] .chat-inbox .ai-home { height: 100%; }
+}
+
+/* ===== Thanh bên thu gọn đủ cho hai nút chế độ nằm ngang; thẻ tài khoản mở menu (18/12/2026) ===== */
+[data-collapsed] .sidebar-mode { grid-template-columns: 1fr 1fr; margin-inline: 10px; border-radius: var(--radius-pill); }
+[data-collapsed] .sidebar-mode button { padding: 0; border-radius: var(--radius-pill); }
+.sidebar-foot { padding: 8px; }
+.account-menu { position: relative; }
+.account-card { display: flex; width: 100%; align-items: center; gap: 10px; padding: 8px; border-radius: var(--radius-md); color: var(--text); text-align: left; transition: background var(--dur-fast) var(--ease-out); }
+.account-card:hover, .account-card[aria-expanded=true] { background: color-mix(in srgb, var(--text) 6%, transparent); }
+[data-collapsed] .account-card { justify-content: center; }
+.account-popover { position: absolute; z-index: 50; bottom: calc(100% + 6px); left: 0; display: grid; gap: 2px; min-width: 232px; padding: 6px;
+  border: 1px solid var(--glass-border); border-radius: var(--radius-md); background: var(--glass-strong); box-shadow: var(--shadow-float);
+  backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); transform-origin: bottom left; animation: pop-in var(--dur-base) var(--ease-spring); }
+.account-popover-head { display: grid; padding: 6px 10px 8px; margin-bottom: 2px; border-bottom: 1px solid var(--glass-border); line-height: 18px; }
+.account-popover :is(button, a) { position: relative; display: flex; min-height: 36px; align-items: center; gap: 10px; padding: 0 10px; border-radius: var(--radius); color: var(--text-secondary); font-size: var(--fs-body); text-align: left; }
+.account-popover :is(button, a):hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
+.account-popover .account-signout { margin-top: 2px; border-top: 1px solid var(--glass-border); border-radius: 0 0 var(--radius) var(--radius); }
+@media (prefers-reduced-motion: reduce) { .account-popover { animation: none; } }
+
+/* ===== Khung chat kiểu ứng dụng: Tổng quan mở dưới nút ở đầu khung, không kẻ ngang; đầu trang Làm việc; thanh bên thu gọn thoáng hơn (18/12/2026) ===== */
+/* Chat: one column; the overview is a popover under the header button. */
+.ai-home, .ai-home[data-panel=closed], [data-mode=chat] .chat-inbox .ai-home { grid-template-columns: minmax(0, 1fr) !important; }
+.ai-home > .ai-todos { display: none !important; }
+.ai-chat { position: relative; }
+.ai-head { border-bottom: 0 !important; }
+.ai-compose { border-top: 0 !important; background: none !important; }
+.ai-overview { position: relative; flex: none; }
+.ai-panel-toggle[data-active] { background: color-mix(in srgb, var(--text) 8%, transparent) !important; color: var(--text); }
+.ai-overview-pop { position: absolute; z-index: 40; top: calc(100% + 8px); right: -8px; width: min(380px, calc(100vw - 32px)); max-height: min(620px, calc(100dvh - 120px)); overflow-y: auto;
+  border: 1px solid var(--glass-border); border-radius: var(--radius-lg); background: var(--glass-strong); box-shadow: var(--shadow-float);
+  backdrop-filter: blur(28px) saturate(1.5); -webkit-backdrop-filter: blur(28px) saturate(1.5); transform-origin: top right; animation: pop-in var(--dur-base) var(--ease-spring); }
+.ai-overview-pop .ai-todos { display: grid !important; visibility: visible !important; margin: 0; padding: 4px 0; border: 0 !important; border-radius: 0; background: none !important; box-shadow: none !important; backdrop-filter: none !important; overflow: visible !important; }
+@media (prefers-reduced-motion: reduce) { .ai-overview-pop { animation: none; } }
+
+/* Work pages: the first heading becomes the window's header, the same height and weight as the chat header. */
+@media (min-width: 1024px) {
+  :is(.page-enter, .page-enter > div) > .page-heading:first-of-type {
+    position: sticky; top: var(--window-gap); z-index: 15; min-height: 64px; align-items: center;
+    margin: -28px calc(-1 * var(--page-pad)) 20px; padding: 10px var(--page-pad);
+    border-radius: var(--radius-window) var(--radius-window) 0 0; background: var(--glass-strong);
+    backdrop-filter: blur(var(--blur)) saturate(1.4); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.4);
+  }
+  :is(.page-enter, .page-enter > div) > .page-heading:first-of-type h1 { font-size: 17px; line-height: 24px; letter-spacing: -.01em; }
+  :is(.page-enter, .page-enter > div) > .page-heading:first-of-type p { margin-top: 0; font-size: var(--fs-small); }
+}
+
+/* Collapsed sidebar: square icon tiles on one centre line, even spacing, counts as small badges. */
+.workspace-sidebar[data-collapsed] { --rail-tile: 44px; }
+.workspace-sidebar[data-collapsed] .sidebar-head { min-height: 56px; padding: 10px 0 2px; }
+.workspace-sidebar[data-collapsed] .sidebar-mode { width: 84px; margin: 8px auto 10px; padding: 3px; gap: 2px; }
+.workspace-sidebar[data-collapsed] .sidebar-mode button { min-height: 34px; }
+.workspace-sidebar[data-collapsed] .workspace-sidebar-nav { padding: 6px 0 12px; }
+.workspace-sidebar[data-collapsed] .nav-group { display: grid; justify-items: center; gap: 6px; }
+.workspace-sidebar[data-collapsed] .nav-group + .nav-group { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--glass-border); width: 44px; margin-inline: auto; }
+.workspace-sidebar[data-collapsed] .nav-link { width: var(--rail-tile); min-height: var(--rail-tile) !important; justify-content: center; padding: 0 !important; border-radius: 14px; }
+.workspace-sidebar[data-collapsed] .nav-link .unread-count { top: -3px; inset-inline-end: -4px; min-width: 18px; height: 18px; padding-inline: 5px; border: 2px solid var(--bg); border-radius: 999px; font-size: 10px; line-height: 14px; }
+.workspace-sidebar[data-collapsed] .sidebar-threads ul { display: grid; justify-items: center; gap: 6px; }
+.workspace-sidebar[data-collapsed] .sidebar-threads .chat-thread { width: var(--rail-tile); min-height: var(--rail-tile); margin: 0; padding: 0; border-radius: 14px; }
+.workspace-sidebar[data-collapsed] .sidebar-foot { justify-items: center; }
+.workspace-sidebar[data-collapsed] .account-card { width: var(--rail-tile); height: var(--rail-tile); padding: 0; }
+/* Popovers inside a glass panel can't blur what is behind them (nested backdrop), so they use a solid surface. */
+.ai-overview-pop, .account-popover, .brand-filter-menu { background: var(--surface); }
+
+/* ===== Thanh cuộn khung chat: mảnh, cách mép, không dính vào khung (18/12/2026) ===== */
+.ai-scroll { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 18%, transparent) transparent; scrollbar-gutter: stable; }
+.ai-scroll::-webkit-scrollbar, .ai-overview-pop::-webkit-scrollbar, .sidebar-threads::-webkit-scrollbar, .workspace-sidebar-nav::-webkit-scrollbar { width: 14px; }
+.ai-scroll::-webkit-scrollbar-track, .ai-overview-pop::-webkit-scrollbar-track, .sidebar-threads::-webkit-scrollbar-track, .workspace-sidebar-nav::-webkit-scrollbar-track { background: transparent; margin-block: 8px; }
+.ai-scroll::-webkit-scrollbar-thumb, .ai-overview-pop::-webkit-scrollbar-thumb, .sidebar-threads::-webkit-scrollbar-thumb, .workspace-sidebar-nav::-webkit-scrollbar-thumb {
+  border: 4px solid transparent; border-radius: 999px; background: color-mix(in srgb, var(--text) 16%, transparent) padding-box; }
+.ai-scroll:hover::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--text) 28%, transparent); }
+.ai-scroll { padding-right: 4px; }
+/* Chrome ignores ::-webkit-scrollbar once scrollbar-width/-color are set, so keep those for Firefox only. */
+@supports selector(::-webkit-scrollbar) { .ai-scroll { scrollbar-width: auto; scrollbar-color: auto; } }
+
+/* ===== Tổng quan: cột cạnh chat khi màn rộng, menu tự đóng khi màn hẹp (18/12/2026) ===== */
+.ai-home[data-docked], [data-mode=chat] .chat-inbox .ai-home[data-docked] { grid-template-columns: minmax(0, 1fr) clamp(300px, 24vw, 380px) !important; gap: var(--window-gap); }
+.ai-home[data-docked] > .ai-todos { display: grid !important; visibility: visible !important; align-content: start; margin: 0; padding: 4px 0; overflow-y: auto;
+  border: 1px solid var(--glass-border); border-radius: var(--radius-lg); background: var(--glass); box-shadow: var(--shadow-soft); animation: rise-in var(--dur-slow) var(--ease-out); }
+
+/* ===== Cửa sổ Làm việc cố định như khung chat, đầu trang trong suốt, rà kiểu kính cho bảng và khung (18/12/2026) ===== */
+@media (min-width: 1024px) {
+  /* The window keeps its four rounded corners on screen; the page scrolls inside it. */
+  :is(.brand-shell, .admin-shell, .creator-shell) .app-main {
+    position: sticky; top: var(--window-gap); align-self: flex-start;
+    height: calc(100dvh - 2 * var(--window-gap)); min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+  .app-main::-webkit-scrollbar { width: 14px; }
+  .app-main::-webkit-scrollbar-track { background: transparent; margin-block: 16px; }
+  .app-main::-webkit-scrollbar-thumb { border: 4px solid transparent; border-radius: 999px; background: color-mix(in srgb, var(--text) 16%, transparent) padding-box; }
+  .app-main:hover::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--text) 26%, transparent); }
+  /* Header: no band, no line. It blurs what scrolls under it and fades out at its lower edge, like the chat header. */
+  :is(.page-enter, .page-enter > div) > .page-heading:first-of-type {
+    top: 0; border-radius: 0; background: color-mix(in srgb, var(--bg) 40%, transparent);
+    backdrop-filter: blur(14px) saturate(1.3); -webkit-backdrop-filter: blur(14px) saturate(1.3);
+    -webkit-mask-image: linear-gradient(#000 78%, transparent); mask-image: linear-gradient(#000 78%, transparent);
+    margin-bottom: 12px; padding-bottom: 16px;
+  }
+}
+
+/* Inside the work window, "subtle" fills are tints, not grey slabs. */
+:is(.brand-shell, .admin-shell, .creator-shell) .app-main { --bg-subtle: color-mix(in srgb, var(--text) 4%, transparent); --hover: color-mix(in srgb, var(--text) 5%, transparent); --pressed: color-mix(in srgb, var(--text) 8%, transparent); --border: var(--glass-border); }
+
+/* Tables: one rounded glass frame, quiet header, soft row lines and hover. */
+.data-table-frame, .campaign-data .data-table-frame, .campaign-collection { overflow: hidden; border: 1px solid var(--glass-border) !important; border-radius: var(--radius-card) !important; background: var(--glass-subtle); }
+.data-table-frame thead, .data-table-frame thead tr, .data-table-frame th { background: transparent !important; }
+.data-table-frame th { color: var(--text-muted); font-weight: var(--fw-medium); }
+.data-table-frame tbody tr { border-color: var(--glass-border); }
+.data-table-frame tbody tr:hover { background: color-mix(in srgb, var(--text) 3%, transparent); }
+.data-table-stack > * { border-color: var(--glass-border); border-radius: var(--radius-card); background: var(--glass-subtle); }
+
+/* Other boxes and tiles: rounder, tinted. */
+.panel, .review-card, .review-queue { border-radius: var(--radius-card); }
+.review-checklist, .review-media { border-radius: 14px; background: var(--bg-subtle); }
+.skeleton { border-radius: 10px; }
+.campaign-pagination .ui-button, .review-buttons .ui-button, .campaign-create.ui-button { border-radius: var(--radius); }
+:is(.brand-shell, .admin-shell, .creator-shell) .app-main .ui-button.ui-secondary { background: var(--glass-strong); border-color: var(--glass-border); }
+.nav-tab[aria-selected=true], .tab-marker { border-radius: 2px; }
+@media (min-width: 1024px) {
+  /* A blurred parent stops children from blurring what's behind them, so the window drops its own blur (the canvas under it is plain anyway). */
+  :is(.brand-shell, .admin-shell, .creator-shell) .app-main { backdrop-filter: none; -webkit-backdrop-filter: none; background: color-mix(in srgb, var(--bg) 78%, transparent); }
+  :is(.page-enter, .page-enter > div) > .page-heading:first-of-type { background: color-mix(in srgb, var(--bg) 72%, transparent); }
+}
+@media (min-width: 1024px) {
+  /* Sticky offsets count from inside the window's top padding, so pull the header up by that padding. */
+  :is(.page-enter, .page-enter > div) > .page-heading:first-of-type { top: -28px; background: color-mix(in srgb, var(--bg) 86%, transparent); }
+}
+@media (min-width: 1024px) {
+  /* Chat mode keeps its panels on the canvas: no window fill, and the chat scrolls itself. */
+  :is(.brand-shell, .admin-shell)[data-mode=chat] .app-main { overflow: hidden; background: none; box-shadow: none; border: 0; }
+}
+@media (min-width: 1024px) {
+  /* Header must hide what scrolls under it: window and header share one opaque fill (the same tone the glass gave),
+     and a short fade below the header replaces the masked edge. */
+  :is(.brand-shell, .admin-shell, .creator-shell) { --window-fill: color-mix(in srgb, var(--bg) 78%, var(--canvas-tint)); }
+  :is(.brand-shell, .admin-shell, .creator-shell):not([data-mode=chat]) .app-main { background: var(--window-fill); }
+  :is(.page-enter, .page-enter > div) > .page-heading:first-of-type {
+    background: var(--window-fill); backdrop-filter: none; -webkit-backdrop-filter: none;
+    -webkit-mask-image: none; mask-image: none; padding-bottom: 12px; margin-bottom: 16px;
+  }
+  :is(.page-enter, .page-enter > div) > .page-heading:first-of-type::after {
+    content: ""; position: absolute; inset: 100% 0 auto; height: 16px; pointer-events: none;
+    background: linear-gradient(var(--window-fill), transparent);
+  }
+}
+
+/* ===== Bảng cuộn bên trong khung, đầu bảng dính; phân trang dùng chung (18/12/2026) ===== */
+@media (min-width: 768px) {
+  /* The frame fits the window, so the page above it (header, filters, tabs) stays in view while rows scroll. */
+  .app-main .data-table-frame { max-height: max(320px, calc(100dvh - 2 * var(--window-gap) - 220px)); overflow: auto; }
+  .app-main .data-table-frame thead { position: sticky; top: 0; z-index: 2; }
+  .app-main .data-table-frame thead th { background: var(--window-fill, var(--bg)) !important; box-shadow: inset 0 -1px 0 var(--glass-border); }
+  .data-table-frame::-webkit-scrollbar { width: 12px; height: 12px; }
+  .data-table-frame::-webkit-scrollbar-track { background: transparent; margin-block: 40px 6px; }
+  .data-table-frame::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 999px; background: color-mix(in srgb, var(--text) 16%, transparent) padding-box; }
+}
+.pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 12px; }
+.pagination-range { color: var(--text-muted); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+.pagination-pages { display: flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--glass-border); border-radius: var(--radius-pill); background: var(--glass-strong); }
+.pagination :is(.pagination-page, .pagination-step) { display: inline-grid; min-width: 32px; height: 32px; place-items: center; padding: 0 8px; border-radius: var(--radius-pill);
+  color: var(--text-secondary); font-size: var(--fs-small); font-weight: var(--fw-medium); font-variant-numeric: tabular-nums; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.pagination :is(.pagination-page, .pagination-step):hover:not(:disabled) { background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text); }
+.pagination .pagination-page[aria-current=page] { background: var(--text); color: var(--bg); box-shadow: var(--shadow-pressed); }
+.pagination .pagination-step:disabled { opacity: .35; cursor: default; }
+.pagination-gap { min-width: 20px; color: var(--text-muted); text-align: center; }

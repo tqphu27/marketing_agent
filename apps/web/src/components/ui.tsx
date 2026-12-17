@@ -2,7 +2,7 @@
 
 import * as Dialog from '@radix-ui/react-dialog';
 import { cva, type VariantProps } from 'class-variance-authority';
-import { AlertCircle, ArrowLeft, Clock3, LoaderCircle, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ChevronLeft, ChevronRight, Clock3, LoaderCircle, X } from 'lucide-react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode } from 'react';
@@ -225,11 +225,63 @@ export function Modal({ open, setOpen, title, description, children, side, start
   </Dialog.Root>;
 }
 
-export function Table<T>({ rows, columns, keyOf, onRowClick }: {
-  rows: T[]; columns: { label: string; numeric?: boolean; width?: number; render: (row: T) => ReactNode }[]; keyOf: (item: T) => string; onRowClick?: (row: T) => void;
+/** Page numbers around the current one, with gaps: 1 … 4 5 6 … 12. */
+function pageList(page: number, count: number): (number | null)[] {
+  const wanted = new Set([1, count, page - 1, page, page + 1].filter((n) => n >= 1 && n <= count));
+  const sorted = [...wanted].sort((a, b) => a - b);
+  return sorted.flatMap((n, i) => (i > 0 && n - sorted[i - 1] > 1 ? [null, n] : [n]));
+}
+
+/** Shared pagination: previous / page numbers / next, with "a–b of n". Renders nothing for a single page. */
+export function Pagination({ page, total, pageSize, onPage, label = 'Phân trang' }: {
+  page: number; total: number; pageSize: number; onPage: (page: number) => void; label?: string;
 }) {
+  const count = Math.max(1, Math.ceil(total / pageSize));
+  if (count <= 1) return null;
+  const from = (page - 1) * pageSize + 1;
+  const to = Math.min(total, page * pageSize);
+  return <nav className="pagination" aria-label={label}>
+    <span className="pagination-range">{integer(from)}–{integer(to)} / {integer(total)}</span>
+    <div className="pagination-pages">
+      <button type="button" className="pagination-step" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Trang trước"><ChevronLeft className="size-4" aria-hidden /></button>
+      {pageList(page, count).map((n, i) => n === null
+        ? <span key={`gap-${i}`} className="pagination-gap" aria-hidden>…</span>
+        : <button type="button" key={n} className="pagination-page" aria-current={n === page ? 'page' : undefined} onClick={() => onPage(n)} aria-label={`Trang ${n}`}>{n}</button>)}
+      <button type="button" className="pagination-step" disabled={page >= count} onClick={() => onPage(page + 1)} aria-label="Trang sau"><ChevronRight className="size-4" aria-hidden /></button>
+    </div>
+  </nav>;
+}
+
+/**
+ * Table with its header pinned while the rows scroll inside the frame (the page's filters stay in view).
+ * More than `pageSize` rows are paged here; server-paged lists pass at most a page and add their own `Pagination`.
+ */
+export function Table<T>({ rows: all, columns, keyOf, onRowClick, pageSize = 25 }: {
+  rows: T[]; columns: { label: string; numeric?: boolean; width?: number; render: (row: T) => ReactNode }[]; keyOf: (item: T) => string; onRowClick?: (row: T) => void; pageSize?: number;
+}) {
+  const [page, setPage] = useState(1);
+  const count = Math.max(1, Math.ceil(all.length / pageSize));
+  const current = Math.min(page, count);
+  const rows = all.length > pageSize ? all.slice((current - 1) * pageSize, current * pageSize) : all;
+  const frame = useRef<HTMLDivElement>(null);
+  const goTo = (next: number) => { setPage(next); frame.current?.scrollTo({ top: 0 }); };
+  // Fit the frame to what is left of the window below it, so the page itself doesn't scroll and its filters stay put.
+  useLayoutEffect(() => {
+    const node = frame.current;
+    const main = node?.closest('.app-main');
+    if (!node || !main || !matchMedia('(min-width: 1024px)').matches) return;
+    const fit = () => {
+      const top = node.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+      const room = main.clientHeight - top - (all.length > pageSize ? 64 : 24);
+      node.style.maxHeight = `${Math.max(320, room)}px`;
+    };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(main);
+    return () => watch.disconnect();
+  }, [all.length, pageSize]);
   return <>
-    <div className="data-table-frame table-scroll hidden md:block">
+    <div ref={frame} className="data-table-frame table-scroll hidden md:block">
       <table className="w-full text-left text-sm">
         {columns.some((column) => column.width) && <colgroup>{columns.map((column) => <col key={column.label} style={{ width: column.width }} />)}</colgroup>}
         <thead className="sticky top-0 border-b border-line text-[13px]"><tr>{columns.map((column) => <th scope="col" className={`px-3 py-2 font-medium ${column.numeric ? "text-right" : ""}`} key={column.label}>{column.label}</th>)}</tr></thead>
@@ -244,5 +296,6 @@ export function Table<T>({ rows, columns, keyOf, onRowClick }: {
         <dt className="text-xs text-muted">{column.label}</dt><dd className="min-w-0 wrap-break-word">{column.render(row)}</dd>
       </div>)}
     </dl>)}</div>
+    <Pagination page={current} total={all.length} pageSize={pageSize} onPage={goTo} />
   </>;
 }
