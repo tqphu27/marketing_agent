@@ -4,6 +4,16 @@ Ngày 17/12/2026. Danh sách việc còn thiếu, gom theo mảng, để theo d�
 
 Cột "Vùng": **não** là vùng bộ não (CLAUDE.md), **chung** là hạ tầng hoặc web dùng chung, do session khác làm.
 
+## 0. Thứ tự đề xuất (17/12/2026)
+
+Nguyên tắc: làm trước thứ chặn việc khác và thứ mất dữ liệu nếu thiếu; hạ tầng chung ghi lại, làm khi sắp có khách thật.
+
+1. **Chọn thương hiệu** (chung). Chặn 6b và mọi màn của người có nhiều quán; sửa muộn thì phải sửa lại nhiều chỗ hơn.
+2. **Màn admin chi phí, trần token, lịch sử chat** (não). Cần trước khi bật mô hình cho quán thật, để thấy tiền đi đâu và chặn kịp.
+3. **6b**, rồi **6d** (bộ hội thoại mẫu, bật lại bắt thử trước khi bật chat), rồi **6c**, **6e** (não).
+4. **Trước khi có khách thật**, làm một lượt: OTP email, R2, sao lưu DB, giới hạn tần suất, header bảo mật, báo lỗi (chung). Mỗi việc nhỏ và độc lập; ghi ở đây để không quên.
+5. **GĐ7 chiến dịch** sau khi chat ổn.
+
 ## 1. Đã có (để đối chiếu)
 
 - Đăng nhập OTP, phiên lưu dạng băm, cookie `httpOnly` và `secure` khi chạy https, kiểm `Origin` cho request có cookie; giới hạn số lần xin mã và số lần nhập sai mã.
@@ -17,7 +27,7 @@ Cột "Vùng": **não** là vùng bộ não (CLAUDE.md), **chung** là hạ tầ
 
 | Mức | Việc | Vùng |
 |---|---|---|
-| P0 | Bộ gửi OTP thật (SMS hoặc email); hiện mọi mã là `DEV_OTP_CODE` | chung |
+| P0 | Bộ gửi OTP thật **qua email** (đã chốt 17/12: chỉ email, không SMS); hiện mọi mã là `DEV_OTP_CODE` | chung |
 | P0 | Giới hạn tần suất chung cho API (theo IP và theo người), hiện chỉ có cho OTP. Chat và các đường gọi mô hình cần giới hạn riêng | chung · não cho chat |
 | P0 | Header bảo mật cho web và API (CSP, HSTS, chống nhúng khung) | chung |
 | P1 | Khoá của các hãng: chỗ cất bí mật khi chạy thật (secret manager), cách đổi khoá không phải khởi động lại, hạn mức chi tiêu đặt ở trang của hãng | chung |
@@ -29,7 +39,7 @@ Cột "Vùng": **não** là vùng bộ não (CLAUDE.md), **chung** là hạ tầ
 
 | Mức | Việc | Vùng |
 |---|---|---|
-| P0 | Kho file trên S3 hoặc dịch vụ tương thích (R2, MinIO); hiện chỉ có `STORAGE_DRIVER=local`, mất máy là mất ảnh và video của quán | chung |
+| P0 | Kho file trên **Cloudflare R2** (đã chốt 17/12; dùng API S3 nên driver viết theo S3); hiện chỉ có `STORAGE_DRIVER=local`, mất máy là mất ảnh và video của quán | chung |
 | P0 | Sao lưu Postgres tự động hằng ngày, giữ ít nhất 7 ngày, đã thử khôi phục một lần | chung |
 | P1 | Thời hạn giữ dữ liệu: `ai_calls`, `chat_tool_calls`, tin nhắn chat cũ (chuyển sang S3 theo kế hoạch bộ não mục 10) | não |
 | P2 | Xoá dữ liệu khi quán rời đi | chung |

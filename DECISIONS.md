@@ -281,3 +281,9 @@
 
 - `ai_calls` có thêm `job_run_id` và `chat_message_id` (không khoá ngoại: log giữ lại kể cả khi bản ghi gốc bị xoá), để tính được chi phí mô hình của từng bài và từng lượt chat.
 - Id được gắn qua một phạm vi chạy (`withCallScope`) quanh mỗi bước job và mỗi lượt chat, nên mọi lần gọi bên trong (viết, chấm, chat) tự mang id mà không phải truyền qua từng hàm.
+
+## 17/12/2026 · Kênh đăng nhập, nơi lưu file, thứ tự việc
+
+- Mã đăng nhập chỉ gửi qua email, không làm SMS.
+- File (ảnh, video, tài liệu của quán) lưu ở Cloudflare R2, gọi qua API tương thích S3.
+- Hạ tầng chung (OTP email, R2, sao lưu, giới hạn tần suất, header bảo mật, báo lỗi) ghi trong `docs/ra-soat.md`, làm một lượt trước khi có khách thật. Trước đó làm chọn thương hiệu, màn admin chi phí và chat, rồi các bước 6b–6e.
