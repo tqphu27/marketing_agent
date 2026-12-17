@@ -1670,3 +1670,30 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .pagination .pagination-page[aria-current=page] { background: var(--text); color: var(--bg); box-shadow: var(--shadow-pressed); }
 .pagination .pagination-step:disabled { opacity: .35; cursor: default; }
 .pagination-gap { min-width: 20px; color: var(--text-muted); text-align: center; }
+
+/* ===== Nút đóng mở thanh bên: ô bo tròn nhẹ; khi thu gọn hiện logo, rê chuột mới hiện biểu tượng mở (18/12/2026) ===== */
+.sidebar-toggle.ui-button { position: relative; width: 34px; min-width: 34px; min-height: 34px; padding: 0; border: 0; border-radius: 10px; color: var(--text-muted); background: transparent;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), scale var(--dur-fast) var(--ease-out); }
+.sidebar-toggle.ui-button:hover { background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text); }
+.sidebar-toggle.ui-button:active { scale: .94; }
+.sidebar-toggle-mark { display: grid; width: 26px; height: 26px; place-items: center; border-radius: 8px; background: var(--text); color: var(--bg); transition: opacity var(--dur-fast) var(--ease-out), scale var(--dur-base) var(--ease-spring); }
+.sidebar-toggle-icon { position: absolute; inset: 0; margin: auto; opacity: 0; scale: .8; transition: opacity var(--dur-fast) var(--ease-out), scale var(--dur-base) var(--ease-spring); }
+.sidebar-toggle:is(:hover, :focus-visible) .sidebar-toggle-mark { opacity: 0; scale: .8; }
+.sidebar-toggle:is(:hover, :focus-visible) .sidebar-toggle-icon { opacity: 1; scale: 1; }
+[data-collapsed] .sidebar-head .sidebar-toggle.ui-button { width: 40px; min-height: 40px; }
+.sidebar-project .brand-mark { border-radius: 8px; background: var(--text); color: var(--bg); }
+
+/* ===== Mục đang chọn ở menu và danh sách đoạn chat: nền xám rõ, chữ đậm, vạch nhỏ bên trái (18/12/2026) ===== */
+:root { --selected-bg: color-mix(in srgb, var(--text) 9%, transparent); }
+:root[data-theme="dark"] { --selected-bg: color-mix(in srgb, var(--text) 13%, transparent); }
+.sidebar-links .nav-link[aria-current=page], .sidebar-links .nav-link[aria-current=page]:hover,
+.brand-shell .workspace-sidebar .nav-link[aria-current=page],
+.chat-thread[aria-current=true], .chat-thread[aria-current=true]:hover {
+  background: var(--selected-bg) !important; box-shadow: none !important; color: var(--text); font-weight: var(--fw-strong);
+}
+.sidebar-links .nav-link[aria-current=page] .nav-icon { color: var(--text); }
+.workspace-sidebar:not([data-collapsed]) :is(.nav-link[aria-current=page], .chat-thread[aria-current=true])::after {
+  content: ""; position: absolute; inset-block: 9px; inset-inline-start: 0; width: 3px; border-radius: 0 3px 3px 0; background: var(--text);
+}
+.chat-thread { position: relative; }
+.chat-thread[aria-current=true] .chat-thread-text small { color: var(--text-secondary); }

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const APP_NAME = '[Tên sản phẩm]';
+export const APP_NAME = 'BriefFlock';
 
 export const roleSchema = z.enum(['brand_owner', 'brand_member', 'creator', 'ops', 'finance', 'admin']);
 export type Role = z.infer<typeof roleSchema>;

@@ -286,7 +286,9 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
       setCollapsed(!collapsed);
       try { localStorage.setItem(sidebarPreference, collapsed ? 'expanded' : 'collapsed'); } catch { /* Storage can be disabled. */ }
     }}>
-    {collapsed ? <PanelLeftOpen className="size-4" aria-hidden /> : <PanelLeftClose className="size-4" aria-hidden />}
+    {collapsed
+      ? <><span className="sidebar-toggle-mark" aria-hidden><ArrowUpRight className="size-4" /></span><PanelLeftOpen className="sidebar-toggle-icon size-[18px]" strokeWidth={1.75} aria-hidden /></>
+      : <PanelLeftClose className="size-[18px]" strokeWidth={1.75} aria-hidden />}
   </Button>;
   const logoutNow = () => logout.mutate({ path: '/auth/logout' }, { onSuccess: () => {
     cache.clear();
