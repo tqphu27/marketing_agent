@@ -346,3 +346,39 @@ export const knowledgeReleaseSchema = z.object({
   previous: z.object({ id: z.uuid(), version: z.int() }).nullable(),
 });
 export type KnowledgeRelease = z.infer<typeof knowledgeReleaseSchema>;
+
+/**
+ * A shop's lesson as staff see it (plan 7.2, 4b). Writers read only confirmed lessons still in date, at most three.
+ * `promoted`: folded into an industry principle draft with lessons of other shops.
+ */
+export const lessonStatusSchema = z.enum(['proposed', 'confirmed']);
+export const lessonStatusLabels = { proposed: 'Đề xuất', confirmed: 'Đã xác nhận' } as const;
+export const brandLessonSchema = z.object({
+  id: z.uuid(), text: z.string(), basedOnPosts: z.int().nonnegative(), expiresAt: iso, expired: z.boolean(),
+  status: lessonStatusSchema, confirmedAt: iso.nullable(), confirmedByName: z.string().nullable(), promoted: z.boolean(), isDemo: z.boolean(),
+});
+export type BrandLesson = z.infer<typeof brandLessonSchema>;
+export const brandLessonsSchema = z.object({ data: z.array(brandLessonSchema), limit: z.int() });
+export const lessonInputSchema = z.object({
+  text: z.string().trim().min(10, 'Bài học cần ít nhất 10 ký tự.').max(300),
+  basedOnPosts: z.int().min(1).max(1000),
+  days: z.int().min(7).max(180).default(60),
+}).strict();
+export type LessonInput = z.infer<typeof lessonInputSchema>;
+
+/** Lessons alike in at least three shops of one industry: a candidate industry principle (plan 7.2). */
+export const lessonPromotionSchema = z.object({
+  industry: z.string(),
+  lessons: z.array(z.object({ id: z.uuid(), brandId: z.uuid(), brandName: z.string(), text: z.string() })),
+  brands: z.int(),
+});
+export type LessonPromotion = z.infer<typeof lessonPromotionSchema>;
+export const lessonPromotionsSchema = z.object({ data: z.array(lessonPromotionSchema), minBrands: z.int() });
+export const lessonPromoteInputSchema = z.object({
+  lessonIds: z.array(z.uuid()).min(3).max(50),
+  title: text(160),
+  text: text(1000),
+}).strict();
+export type LessonPromoteInput = z.infer<typeof lessonPromoteInputSchema>;
+/** Shops that must share a lesson before it is offered as an industry principle. */
+export const lessonPromotionMinBrands = 3;

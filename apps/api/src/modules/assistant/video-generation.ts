@@ -28,6 +28,8 @@ export type VideoKnowledge = {
   scriptQc?: { criteria: { id: string; text: string }[]; ref: KnowledgeRef } | null;
   /** The shop's voice (plan 7.1, 4a); its ref is among `refs`. Missing in snapshots taken before 4a. */
   voice?: { payload: VoicePayload; ref: KnowledgeRef } | null;
+  /** Up to three confirmed, unexpired lessons of the shop (plan 7.2, 4b), newest first; read by the model writer only. */
+  lessons?: WritingItem[];
 };
 export type WritingItem = { text: string; ref: KnowledgeRef };
 

@@ -2,7 +2,8 @@ import { Body, Controller, Get, Injectable, Module, Param, Patch, Post, Query, R
 import {
   brainOverviewSchema, jobCheckSchema, jobRunKindSchema, knowledgeImportSchema, knowledgeInputSchema, knowledgeLevelSchema, knowledgeLevels,
   knowledgeSectionPublishSchema, knowledgeUpdateSchema, knowledgeUsedBy, evalCaseInputSchema, evalFromAttemptSchema, knowledgePublishSchema,
-  knowledgeRollbackSchema, aiRouteInputSchema, aiRouteTrialInputSchema, routableAiTaskSchema,
+  knowledgeRollbackSchema, aiRouteInputSchema, aiRouteTrialInputSchema, routableAiTaskSchema, lessonInputSchema, lessonPromoteInputSchema,
+  type LessonInput, type LessonPromoteInput,
   type EvalCaseInput, type AiRouteInput, type AiRouteTrialInput, type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeLevel, type KnowledgeUpdate,
 } from '@campaign/shared';
 import { z } from 'zod';
@@ -19,6 +20,7 @@ import { AiRouteService } from './ai-routes';
 import { PromptDefaults } from './prompt-defaults';
 import { ScriptJudgeService } from './script-judge';
 import { VideoWriter } from './video-writer';
+import { LessonService } from './lessons';
 
 const uuid = new ZodBody(z.uuid());
 const routeTrialQuery = new ZodBody(z.object({
@@ -228,10 +230,47 @@ export class KnowledgeController {
   }
 }
 
+/** A shop's lessons and their promotion to the industry (plan 7.2, 4b). */
+@Controller('admin')
+export class LessonController {
+  constructor(private readonly lessons: LessonService) {}
+
+  @Roles('ops', 'admin')
+  @Get('brands/:brandId/lessons')
+  list(@Param('brandId', uuid) brandId: string) {
+    return this.lessons.list(brandId);
+  }
+
+  @Roles('ops', 'admin')
+  @Post('brands/:brandId/lessons')
+  create(@Param('brandId', uuid) brandId: string, @Body(new ZodBody(lessonInputSchema)) body: LessonInput, @Req() request: AuthenticatedRequest) {
+    return this.lessons.create(brandId, body, request.session.user.id);
+  }
+
+  /** An admin confirms on the shop's behalf; the owner confirms from the results page. */
+  @Roles('admin')
+  @Post('lessons/:id/confirm')
+  confirm(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.lessons.confirm(id, request.session.user);
+  }
+
+  @Roles('ops', 'admin')
+  @Get('lesson-promotions')
+  promotions() {
+    return this.lessons.promotions();
+  }
+
+  @Roles('admin')
+  @Post('lesson-promotions')
+  promote(@Body(new ZodBody(lessonPromoteInputSchema)) body: LessonPromoteInput, @Req() request: AuthenticatedRequest) {
+    return this.lessons.promote(body, request.session.user.id);
+  }
+}
+
 @Module({
   imports: [AuditModule, SettingsModule],
-  controllers: [KnowledgeController],
-  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, AiRouteService, PromptDefaults, ScriptJudgeService, { provide: MODEL_CLIENT, useClass: ModelGateway }],
-  exports: [KnowledgeService, TrialService, VideoWriter, AiRouteService, ScriptJudgeService],
+  controllers: [KnowledgeController, LessonController],
+  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, AiRouteService, PromptDefaults, ScriptJudgeService, LessonService, { provide: MODEL_CLIENT, useClass: ModelGateway }],
+  exports: [KnowledgeService, TrialService, VideoWriter, AiRouteService, ScriptJudgeService, LessonService],
 })
 export class KnowledgeModule {}

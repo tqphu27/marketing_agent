@@ -525,8 +525,8 @@ async function seedPlans(tx: Prisma.TransactionClient, brandId: string, now: num
   }
 
   await tx.brandLesson.createMany({ data: [
-    { id: demoId(25, 0), brandId, text: 'Video dưới 15 giây có lượt xem cao hơn ảnh khoảng 3 lần.', basedOnPosts: 18, expiresAt: new Date(now + 60 * 86_400_000), isDemo: true },
-    { id: demoId(25, 1), brandId, text: 'Bài đăng lúc 6:30 được lưu nhiều hơn bài buổi trưa và tối.', basedOnPosts: 14, expiresAt: new Date(now + 55 * 86_400_000), isDemo: true },
+    { id: demoId(25, 0), brandId, status: 'confirmed', confirmedAt: new Date(now - 3 * 86_400_000), text: 'Video dưới 15 giây có lượt xem cao hơn ảnh khoảng 3 lần.', basedOnPosts: 18, expiresAt: new Date(now + 60 * 86_400_000), isDemo: true },
+    { id: demoId(25, 1), brandId, status: 'confirmed', confirmedAt: new Date(now - 4 * 86_400_000), text: 'Bài đăng lúc 6:30 được lưu nhiều hơn bài buổi trưa và tối.', basedOnPosts: 14, expiresAt: new Date(now + 55 * 86_400_000), isDemo: true },
     { id: demoId(25, 2), brandId, text: 'Bài TikTok thường có lượt xem cao hơn Facebook với cùng một video.', basedOnPosts: 12, expiresAt: new Date(now + 48 * 86_400_000), isDemo: true },
     { id: demoId(25, 3), brandId, text: 'Bài có cảnh tráng bánh nhận nhiều bình luận hỏi giờ mở cửa.', basedOnPosts: 6, expiresAt: new Date(now + 40 * 86_400_000), isDemo: true },
   ] });

@@ -1468,3 +1468,88 @@ test('staff give a shop its voice through draft, trial and publish; the model re
     await database.knowledgeItem.update({ where: { id }, data: { status: 'archived' } });
   }
 });
+
+test('a shop\'s lessons count once confirmed: the model reads the newest three, and lessons alike in three shops become an industry draft', async () => {
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const send = (agent, path, body) => agent.post(`/api/v1${path}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const tag = randomUUID().slice(0, 6);
+  const add = async (text) => (await send(ops, `/admin/brands/${sample.brand.id}/lessons`, { text, basedOnPosts: 6, days: 30 }).expect(created)).body.id;
+  await send(sample.agent, `/admin/brands/${sample.brand.id}/lessons`, { text: 'Bài học của chủ quán tự thêm.', basedOnPosts: 3 }).expect(403);
+  await send(ops, `/admin/brands/${sample.brand.id}/lessons`, { text: 'Ngắn', basedOnPosts: 3 }).expect(400);
+
+  const owned = await add(`Bài ${tag} có cảnh tráng bánh được bình luận nhiều.`);
+  const older = await add(`Bài ${tag} đăng lúc 6 giờ 30 được lưu nhiều hơn.`);
+  const proposed = await add(`Bài ${tag} có nhạc nền được chia sẻ ít hơn.`);
+  // The owner confirms from the results page; ops cannot confirm for the shop, an admin can, once.
+  await send(sample.agent, `/lessons/${owned}/confirm`).expect(created);
+  await send(ops, `/admin/lessons/${older}/confirm`).expect(403);
+  await send(admin, `/admin/lessons/${older}/confirm`).expect(created);
+  await send(admin, `/admin/lessons/${older}/confirm`).expect(created);
+  expect(await database.auditEvent.count({ where: { entity: 'brand_lesson', entityId: older, to: 'confirmed' } })).toBe(1);
+  const newer = [];
+  for (const text of [`Video ${tag} mở đầu bằng câu hỏi được xem lâu hơn.`, `Video ${tag} có người kể nhìn thẳng máy được xem hết nhiều hơn.`]) {
+    const id = await add(text);
+    await send(admin, `/admin/lessons/${id}/confirm`).expect(created);
+    newer.push(id);
+  }
+  const expired = await database.brandLesson.create({ data: { brandId: sample.brand.id, text: `Bài ${tag} cũ đã hết hạn.`, basedOnPosts: 4, expiresAt: new Date(Date.now() - 1000), status: 'confirmed', confirmedAt: new Date() } });
+  const results = (await sample.agent.get(`/api/v1/brands/${sample.brand.id}/results?days=30`).expect(200)).body;
+  expect(results.lessons.find((row) => row.id === proposed)).toMatchObject({ status: 'proposed' });
+  const listed = (await ops.get(`/api/v1/admin/brands/${sample.brand.id}/lessons`).expect(200)).body;
+  expect(listed.limit).toBe(3);
+  expect(listed.data.find((row) => row.id === owned)).toMatchObject({ status: 'confirmed', confirmedByName: sample.owner.name });
+  expect(listed.data.find((row) => row.id === expired.id)).toMatchObject({ expired: true });
+
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', enabled: true };
+  await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: sonnet, reason: 'Viết bằng mô hình cho test', force: true }).expect(created);
+  const calls = [];
+  const usage = { model: 'claude-sonnet-5-5', inputTokens: 300, outputTokens: 80, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 1000, latencyMs: 20 };
+  const script = { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé.' };
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    if (request.brandId === sample.brand.id) calls.push(request);
+    return { data: script, usage };
+  });
+  try {
+    await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+    await cardFor(sample, 'asset_review');
+    const write = calls.find((call) => call.task === 'script_write');
+    expect(write.contextReads).toContain('brand_lessons');
+    const read = [older, ...newer];
+    const texts = await database.brandLesson.findMany({ where: { id: { in: [owned, older, proposed, expired.id, ...newer] } } });
+    const textOf = (id) => texts.find((row) => row.id === id).text;
+    for (const id of read) expect(write.prompt).toContain(textOf(id));
+    for (const id of [owned, proposed, expired.id]) expect(write.prompt).not.toContain(textOf(id));
+    expect(write.system).not.toContain(tag);
+    const run = await runOf(sample, 'script_write');
+    expect(run.knowledgeRefs.filter((ref) => ref.key === 'brand.lesson').map((ref) => ref.id).sort()).toEqual([...read].sort());
+  } finally {
+    await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: null, reason: 'Tắt sau test' }).expect(created);
+  }
+
+  // The same lesson in two more shops of the industry is offered once, as one group of three shops.
+  const same = `Video ${tag} mở đầu bằng câu hỏi được xem lâu hơn hẳn.`;
+  const others = [];
+  for (const name of ['Quán thử A', 'Quán thử B']) {
+    const brand = await database.brand.create({ data: { name: `${name} ${tag}`, industry: 'fnb' } });
+    others.push((await database.brandLesson.create({ data: { brandId: brand.id, text: same, basedOnPosts: 5, expiresAt: new Date(Date.now() + 86_400_000), status: 'confirmed', confirmedAt: new Date() } })).id);
+  }
+  const group = (await ops.get('/api/v1/admin/lesson-promotions').expect(200)).body.data.find((row) => row.lessons.some((lesson) => lesson.id === newer[0]));
+  expect(group).toMatchObject({ industry: 'fnb', brands: 3 });
+  expect(group.lessons.map((lesson) => lesson.id).sort()).toEqual([newer[0], ...others].sort());
+  const body = { lessonIds: group.lessons.map((lesson) => lesson.id), title: `Mở đầu bằng câu hỏi ${tag}`, text: 'Mở đầu video bằng một câu hỏi giữ người xem lâu hơn.' };
+  await send(ops, '/admin/lesson-promotions', body).expect(403);
+  await send(admin, '/admin/lesson-promotions', { ...body, lessonIds: [...body.lessonIds, proposed] }).expect(409);
+  const { id } = (await send(admin, '/admin/lesson-promotions', body).expect(created)).body;
+  try {
+    expect(await database.knowledgeItem.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      status: 'draft', level: 'industry', scopeCode: 'fnb', kind: 'principle', title: body.title, payload: { text: body.text, group: 'script', note: 'Gộp từ bài học đã xác nhận của 3 quán.' },
+    });
+    expect(new Set((await database.brandLesson.findMany({ where: { id: { in: body.lessonIds } } })).map((row) => row.promotedItemId))).toEqual(new Set([id]));
+    expect((await ops.get('/api/v1/admin/lesson-promotions').expect(200)).body.data.some((row) => row.lessons.some((lesson) => lesson.id === newer[0]))).toBe(false);
+    await send(admin, '/admin/lesson-promotions', body).expect(409);
+  } finally {
+    await database.knowledgeItem.update({ where: { id }, data: { status: 'archived' } });
+  }
+});

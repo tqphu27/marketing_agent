@@ -1070,6 +1070,12 @@ model BrandLesson {
   basedOnPosts Int      @map("based_on_posts")
   expiresAt    DateTime @map("expires_at") @db.Timestamptz(3)
   isDemo       Boolean  @default(false) @map("is_demo")
+  /// proposed | confirmed (plan 7.2, 4b): writers read only confirmed lessons; the owner or an admin confirms.
+  status        String    @default("proposed")
+  confirmedById String?   @map("confirmed_by_id") @db.Uuid
+  confirmedAt   DateTime? @map("confirmed_at") @db.Timestamptz(3)
+  /// The industry principle draft this lesson was promoted into, with lessons of other shops (plan 7.2).
+  promotedItemId String?  @map("promoted_item_id") @db.Uuid
   brand        Brand    @relation(fields: [brandId], references: [id])
 
   @@index([brandId, expiresAt])

@@ -50,10 +50,18 @@ export type ResolvedKnowledge = {
   scriptQc: { criteria: { id: string; text: string }[]; ref: KnowledgeRef } | null;
   /** The shop's voice (plan 7.1, 4a): the template fills `{greeting}` and `{pronoun}` from it, a model reads it all. */
   voice: { payload: VoicePayload; ref: KnowledgeRef } | null;
+  /** The shop's confirmed lessons still in date, at most three, newest first (plan 7.2, 4b). */
+  lessons: WritingItem[];
 };
 
 /** Examples are long; the writer reads at most this many (plan 8.2), the first by key. */
 const exemplarLimit = 2;
+/** A writer reads at most this many of a shop's lessons (plan 7.2). */
+export const lessonLimit = 3;
+/** How a lesson appears among what a run read: it is not a knowledge item, so it has no version history of its own. */
+export const lessonRef = (lesson: { id: string; text: string }): KnowledgeRef => ({
+  id: lesson.id, key: 'brand.lesson', version: 1, level: 'brand', title: lesson.text.length > 80 ? `${lesson.text.slice(0, 79)}…` : lesson.text,
+});
 
 type Placed = { item: KnowledgeItem; effective: boolean; note: string | null };
 
@@ -156,7 +164,10 @@ export class KnowledgeService {
     const rubric = rubricItem ? knowledgePayloadSchemas.rubric.safeParse(rubricItem.payload).data : undefined;
     const judged = rubric?.criteria.filter((criterion) => criterion.checkedBy === 'judge').map(({ id, text }) => ({ id, text })) ?? [];
     const scriptQc = rubricItem && judged.length ? { criteria: judged, ref: refOf(rubricItem) } : null;
-    return { template, question, bannedPhrases, refs: used.map(refOf), prompts, writing, scriptQc, voice };
+    const lessons = brand.id ? (await db.brandLesson.findMany({
+      where: { brandId: brand.id, status: 'confirmed', expiresAt: { gt: new Date() } }, orderBy: [{ confirmedAt: 'desc' }, { id: 'asc' }], take: lessonLimit,
+    })).map((lesson) => ({ text: lesson.text, ref: lessonRef(lesson) })) : [];
+    return { template, question, bannedPhrases, refs: used.map(refOf), prompts, writing, scriptQc, voice, lessons };
   }
 
   async resolved(brandId: string) {
@@ -388,6 +399,11 @@ export class KnowledgeService {
     });
     await this.audit.record(tx, { entity: 'knowledge_item', entityId: item.id, to: 'draft', actorId, reason: `Tạo ${item.key} v1` });
     return item;
+  }
+
+  /** A draft made inside another change, such as promoting lessons (plan 7.2): same checks and audit as `create`. */
+  createDraftIn(tx: Prisma.TransactionClient, input: KnowledgeInput, actorId: string) {
+    return this.createDraft(tx, input, actorId);
   }
 
   create(input: KnowledgeInput, actorId: string) {

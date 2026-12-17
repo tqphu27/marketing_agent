@@ -75,6 +75,7 @@ export function scriptPrompt(context: VideoContext) {
     brand_profile: [`Món: ${context.facts.dish}`, `Giá: ${price(context.facts.priceVnd)}`, `Địa chỉ: ${context.facts.address}`].join('\n'),
     brand_story: context.material ? `Câu chuyện thật của quán: ${context.material.text}` : null,
     brand_voice: voiceBlock(context),
+    brand_lessons: list('Bài học từ các bài trước của quán (đã được xác nhận; dùng khi hợp với bài này):', context.knowledge.lessons),
     post: [`Chủ đề: ${context.plan.topic}`, `Thông điệp chính: ${context.plan.keyMessage}`, `Người kể: ${context.plan.personaName}`].join('\n'),
   }, 'Viết lời cho 3 nhịp hook, story, visit.');
 }
@@ -217,6 +218,7 @@ export class VideoWriter {
       ...(read.has('knowledge:principles') ? writing?.principles ?? [] : []),
       ...(read.has('knowledge:concepts') ? writing?.concepts ?? [] : []),
       ...(read.has('knowledge:exemplars') ? writing?.exemplars ?? [] : []),
+      ...(read.has('brand_lessons') ? context.knowledge.lessons ?? [] : []),
     ].map((item) => 'ref' in item ? item.ref : item);
     return { generated, writer: 'model', usage: reply.usage, refs };
   }

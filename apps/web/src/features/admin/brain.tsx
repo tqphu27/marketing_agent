@@ -3,9 +3,9 @@
 import {
   brainDesignSchema, brainLiveSchema, brainSampleSchema, brainTrendSchema, evalCaseListSchema, evalOutcomeLabels, jobAttemptOutcomeLabels, jobRunKindLabels,
   pausableStepSchema, jobCheckRuleLabels, knowledgeKindLabels, knowledgeLevelLabels,
-  knowledgeListSchema, knowledgeResolvedSchema, pipelineActorLabels, pipelineBlueprint, pipelineStepLabels, pipelineWaitLabels,
+  brandLessonsSchema, knowledgeListSchema, knowledgeResolvedSchema, lessonPromotionsSchema, lessonStatusLabels, pipelineActorLabels, pipelineBlueprint, pipelineStepLabels, pipelineWaitLabels,
   type BlueprintBranch, type BlueprintStep, type BrainDesign, type BrainLive, type BrainLiveItem, type BrainSample, type BrainTrend, type KnowledgeEntry,
-  type KnowledgeKind, type PipelineAlert, type PipelinePause, type PipelineStep,
+  type KnowledgeKind, type LessonPromotion, type PipelineAlert, type PipelinePause, type PipelineStep,
 } from '@campaign/shared';
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -262,7 +262,9 @@ function Sample({ step, brand }: { step: PipelineStep; brand: string }) {
       <Lines>
         <Line label="Vào">{attempt.input === null ? <span className="text-muted">Lần chạy này chưa lưu đầu vào.</span> : <Value value={attempt.input} />}</Line>
         <Line label="Đọc">{attempt.refs.length
-          ? <span className="brain-chips">{attempt.refs.map((ref) => <a key={ref.id} className="brain-chip" href={`/admin/knowledge?open=${ref.id}`}>{ref.title} v{ref.version} · {knowledgeLevelLabels[ref.level]}</a>)}</span>
+          ? <span className="brain-chips">{attempt.refs.map((ref) => ref.key === 'brand.lesson'
+            ? <span key={ref.id} className="brain-chip">Bài học: {ref.title}</span>
+            : <a key={ref.id} className="brain-chip" href={`/admin/knowledge?open=${ref.id}`}>{ref.title} v{ref.version} · {knowledgeLevelLabels[ref.level]}</a>)}</span>
           : '—'}</Line>
         <Line label="Kiểm">{blueprint.checks.length
           ? <span className="brain-chips">{marksOf(blueprint, attempt).map((row) => <span key={row.label} className="brain-check" data-mark={row.mark}>{markSigns[row.mark]} {row.label}</span>)}</span>
@@ -366,12 +368,94 @@ function Samples() {
   </section>;
 }
 
+/** A shop's lessons (plan 7.2, 4b): staff add proposals, the owner or an admin confirms, writers read the newest confirmed ones. */
+function BrandLessons({ brand }: { brand: string }) {
+  const lessons = useApi(`/admin/brands/${brand}/lessons`, brandLessonsSchema);
+  const session = useSession();
+  const isAdmin = session.data?.user.role === 'admin';
+  const add = useApiAction();
+  const confirm = useApiAction();
+  const [text, setText] = useState('');
+  const [posts, setPosts] = useState(5);
+  const [days, setDays] = useState(60);
+  const live = lessons.data?.data.filter((row) => row.status === 'confirmed' && !row.expired) ?? [];
+  const read = new Set(live.slice(0, lessons.data?.limit ?? 0).map((row) => row.id));
+  return <Load loading={lessons.isLoading} error={lessons.error} retry={() => void lessons.refetch()}>
+    {lessons.data && <section className="brain-section">
+      <h2>Bài học</h2>
+      <p className="text-sm text-muted">Người viết đọc tối đa {lessons.data.limit} bài học đã xác nhận, còn hạn, mới nhất. Bài học mới là đề xuất cho tới khi chủ quán (hoặc quản trị viên) xác nhận.</p>
+      {lessons.data.data.length ? <ul className="lesson-list">{lessons.data.data.map((row) => <li key={row.id} data-off={row.expired || undefined}>
+        <p>{row.text}</p>
+        <p className="text-sm text-muted">
+          <span className="brain-signal" data-tone={row.status === 'confirmed' ? 'ok' : 'warning'}><span className="status-dot" aria-hidden />{lessonStatusLabels[row.status]}</span>
+          {' '}· dựa trên {n.format(row.basedOnPosts)} bài · {row.expired ? 'đã hết hạn' : `hết hạn ${dateTime(row.expiresAt)}`}
+          {read.has(row.id) && ' · đang được đọc'}{row.promoted && ' · đã nâng lên Ngành'}
+          {row.confirmedByName && ` · ${row.confirmedByName} xác nhận`}
+        </p>
+        {isAdmin && row.status === 'proposed' && !row.expired && <Button pending={confirm.isPending}
+          onClick={() => confirm.mutate({ path: `/admin/lessons/${row.id}/confirm` }, { onSuccess: () => void lessons.refetch() })}>Xác nhận thay chủ quán</Button>}
+      </li>)}</ul> : <p className="text-sm text-muted">Quán chưa có bài học nào.</p>}
+      <form className="lesson-form" onSubmit={(event) => {
+        event.preventDefault();
+        add.mutate({ path: `/admin/brands/${brand}/lessons`, body: { text: text.trim(), basedOnPosts: posts, days } }, { onSuccess: () => { setText(''); void lessons.refetch(); } });
+      }}>
+        <Field label="Bài học mới" hint="Một điều thấy được từ số liệu của quán, ví dụ giờ đăng hay kiểu mở đầu nào được xem nhiều hơn.">{(props) => <textarea {...props} className="control" rows={2} maxLength={300} value={text} onChange={(event) => setText(event.currentTarget.value)} />}</Field>
+        <div className="lesson-form-row">
+          <Field label="Dựa trên số bài">{(props) => <input {...props} className="control mono" type="number" min={1} max={1000} value={posts} onChange={(event) => setPosts(Math.max(1, event.currentTarget.valueAsNumber || 1))} />}</Field>
+          <Field label="Còn hạn (ngày)">{(props) => <input {...props} className="control mono" type="number" min={7} max={180} value={days} onChange={(event) => setDays(Math.min(180, Math.max(7, event.currentTarget.valueAsNumber || 60)))} />}</Field>
+          <Button type="submit" pending={add.isPending} disabled={text.trim().length < 10}>Thêm đề xuất</Button>
+        </div>
+      </form>
+      <ErrorText error={add.error ?? confirm.error} />
+    </section>}
+  </Load>;
+}
+
+/** Lessons alike in several shops of one industry (plan 7.2): an admin turns a group into an industry principle draft. */
+function LessonPromotions() {
+  const promotions = useApi('/admin/lesson-promotions', lessonPromotionsSchema);
+  const session = useSession();
+  const [open, setOpen] = useState<LessonPromotion | null>(null);
+  if (!promotions.data?.data.length) return null;
+  return <section className="brain-section">
+    <h2>Đề xuất nâng lên Ngành</h2>
+    <p className="text-sm text-muted">Bài học đã xác nhận, giống nhau ở từ {promotions.data.minBrands} quán cùng ngành trở lên.</p>
+    <ul className="lesson-list">{promotions.data.data.map((group) => <li key={group.lessons[0].id}>
+      <p>{group.lessons[0].text}</p>
+      <p className="text-sm text-muted">{n.format(group.brands)} quán · ngành {group.industry} · {group.lessons.map((row) => row.brandName).join(', ')}</p>
+      {session.data?.user.role === 'admin' && <Button onClick={() => setOpen(group)}>Tạo bản nháp nguyên tắc</Button>}
+    </li>)}</ul>
+    <Modal side open={open !== null} setOpen={(value) => { if (!value) setOpen(null); }} title="Nâng bài học lên Ngành">
+      {open && <Promote key={open.lessons[0].id} group={open} done={() => { setOpen(null); void promotions.refetch(); }} />}
+    </Modal>
+  </section>;
+}
+
+function Promote({ group, done }: { group: LessonPromotion; done: () => void }) {
+  const [title, setTitle] = useState(group.lessons[0].text.slice(0, 160));
+  const [text, setText] = useState(group.lessons[0].text);
+  const promote = useApiAction<{ id: string }>();
+  return <form className="grid gap-3" onSubmit={(event) => {
+    event.preventDefault();
+    promote.mutate({ path: '/admin/lesson-promotions', body: { lessonIds: group.lessons.map((row) => row.id), title: title.trim(), text: text.trim() } }, {
+      onSuccess: (result) => { done(); window.location.href = `/admin/knowledge?open=${result.id}`; },
+    });
+  }}>
+    <ul className="run-list text-sm">{group.lessons.map((row) => <li key={row.id}><span className="font-medium">{row.brandName}:</span> {row.text}</li>)}</ul>
+    <Field label="Tên nguyên tắc">{(props) => <input {...props} className="control" maxLength={160} value={title} onChange={(event) => setTitle(event.currentTarget.value)} />}</Field>
+    <Field label="Nội dung" hint="Viết thành điều cả ngành dùng được, không nhắc tên quán.">{(props) => <textarea {...props} className="control" rows={3} maxLength={1000} value={text} onChange={(event) => setText(event.currentTarget.value)} />}</Field>
+    <p className="text-sm text-muted">Tạo bản nháp nguyên tắc ở tầng Ngành; thử và phát hành như mọi mục khác.</p>
+    <div><Button type="submit" variant="primary" pending={promote.isPending} disabled={!title.trim() || !text.trim()}>Tạo bản nháp</Button></div>
+    <ErrorText error={promote.error} />
+  </form>;
+}
+
 function Knowledge({ brand }: { brand: string }) {
   const list = useApi('/admin/knowledge?level=all&drafts=0', knowledgeListSchema, !brand);
   const session = useSession();
   const meta = useMeta();
   const open = (id: string) => { window.location.href = `/admin/knowledge?open=${id}`; };
-  if (brand) return <><BrandKnowledge brand={brand} /><Link className="inline-link" href="/admin/knowledge">Mở kho kiến thức</Link></>;
+  if (brand) return <><BrandKnowledge brand={brand} /><BrandLessons brand={brand} /><Link className="inline-link" href="/admin/knowledge">Mở kho kiến thức</Link></>;
   return <Load loading={list.isLoading} error={list.error} retry={() => void list.refetch()}>
     {list.data && <>
       <section className="brain-section">
@@ -382,6 +466,7 @@ function Knowledge({ brand }: { brand: string }) {
         </li>)}</ul>
       </section>
       <Samples />
+      <LessonPromotions />
       <section className="brain-section">
         <h2>Theo tài liệu</h2>
         <Sources rows={list.data.data} catalog={list.data.catalog} open={open} isAdmin={session.data?.user.role === 'admin'} />

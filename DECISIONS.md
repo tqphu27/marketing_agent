@@ -225,3 +225,10 @@
 - Q4 chốt tạm: admin nhập giọng trước. Chủ quán trả lời trong chat sẽ làm sau, khi có GĐ6.
 - Quán chưa có giọng thì `{greeting}` là "Chào bạn!" và `{pronoun}` là "Mình", đúng giọng đội đang dùng, để khung thêm hai ô này cũng không làm đổi bài của quán chưa có giọng.
 - Con số trong giọng quán được coi là dữ kiện đã biết: giọng do nhân viên nhập nên đáng tin như hồ sơ quán.
+
+## 2026-12-17 · Bài học cần xác nhận trước khi dùng; gộp bài học giống nhau lên tầng Ngành (bước 4b)
+
+- Bài học mới là đề xuất; chỉ bài đã được chủ quán (trang Kết quả) hoặc admin xác nhận mới được người viết đọc. Bài học có sẵn trước bước này được coi là đã xác nhận, vì chủ quán đã thấy và không xoá.
+- Mô hình viết kịch bản đọc tối đa 3 bài học còn hạn, mới xác nhận nhất. Bộ điền khung không đọc, vì không có chỗ để đưa bài học vào.
+- Bài học được ghi vào `knowledge_refs` với mã `brand.lesson`, dù không phải mục trong kho. Lý do: xem một lần chạy là biết nó đã đọc gì, ở cùng một chỗ.
+- Hai bài học được coi là giống nhau khi chung ít nhất một nửa số cặp âm tiết (đếm trên hợp của hai bài). Cách này thô nhưng đoán trước được; khi đội tự rút bài học bằng mô hình sẽ thay bằng cách so theo nghĩa. Nâng lên Ngành chỉ tạo bản nháp, admin vẫn phải thử và đăng.
