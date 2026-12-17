@@ -78,7 +78,8 @@ export function ContentScreen({ brand }: { brand?: string }) {
   const counts = lists.results.length ? sumCounts(lists.results.map(({ data }) => data.counts)) : undefined;
   const list = { data: lists.results.length || !lists.isLoading ? { data: items } : undefined };
   return <>
-    <PageHeader title="Nội dung" compact action={<BrandFilter brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />} />
+    <PageHeader title="Nội dung" compact />
+    <BrandFilter brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />
     <TabStrip label="Lọc theo trạng thái" value={filter} onChange={setFilter} items={[
       { id: 'all', label: 'Tất cả', count: counts?.all }, { id: 'review', label: 'Chờ duyệt', count: counts?.review },
       { id: 'approved', label: 'Đã duyệt', count: counts?.approved }, { id: 'posted', label: 'Đã đăng', count: counts?.posted },
@@ -144,7 +145,8 @@ export function LibraryScreen({ brand }: { brand?: string }) {
   const counts = lists.results.length ? sumCounts(lists.results.map(({ data }) => data.counts)) : undefined;
   const list = { data: lists.results.length || !lists.isLoading ? { data: items } : undefined };
   return <>
-    <PageHeader title="Thư viện" compact action={<BrandFilter brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />} />
+    <PageHeader title="Thư viện" compact />
+    <BrandFilter brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />
     <TabStrip label="Lọc theo loại" value={kind} onChange={setKind} items={[
       { id: 'all', label: 'Tất cả', count: counts?.all }, { id: 'video', label: 'Clip', count: counts?.video }, { id: 'image', label: 'Ảnh', count: counts?.image },
     ]} />

@@ -6,7 +6,6 @@ import { Check, ChevronDown } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { z } from 'zod';
-import { PageActions } from '@/components/page-actions';
 import { api } from '@/lib/api';
 import { chooseBrand, chosenBrandId, subscribeBrandChoice } from '@/lib/brand-choice';
 
@@ -73,13 +72,10 @@ export function useBrandQueries<T>(ids: string[], path: (brandId: string) => str
 
 type FilterProps = { brands: MyBrand[]; value: string | null; onChange: (id: string | null) => void; allowAll?: boolean };
 
-/**
- * "Tất cả thương hiệu" or one brand, hidden for a single brand. Goes in a page heading's action: on desktop, where
- * that heading is hidden, the same menu shows in the top bar instead.
- */
+/** "Tất cả thương hiệu" or one brand, at the top of the screen's own content. Hidden for a single brand. */
 export function BrandFilter(props: FilterProps) {
   if (props.brands.length < 2) return null;
-  return <><BrandFilterMenu {...props} /><PageActions><BrandFilterMenu {...props} /></PageActions></>;
+  return <div className="brand-filter-row"><BrandFilterMenu {...props} /></div>;
 }
 
 export function BrandFilterMenu({ brands, value, onChange, allowAll = true }: FilterProps) {

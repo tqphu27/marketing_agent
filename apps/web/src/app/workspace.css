@@ -1358,13 +1358,12 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .brand-filter { position: relative; flex: none; }
 .brand-filter-button { display: inline-flex; max-width: 15rem; min-height: 36px; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid var(--border); color: var(--text); font-size: var(--fs-small); font-weight: 500; }
 .brand-filter-button:hover, .brand-filter-button[aria-expanded=true] { background: var(--bg-subtle); }
-.brand-filter-menu { position: absolute; z-index: 40; top: calc(100% + 4px); right: 0; min-width: 220px; max-width: 280px; border: 1px solid var(--border); background: var(--bg); }
+.brand-filter-menu { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; min-width: 220px; max-width: 280px; border: 1px solid var(--border); background: var(--bg); }
 .brand-filter-menu li + li { border-top: 1px solid var(--border); }
 .brand-filter-menu button { display: flex; width: 100%; min-height: 44px; align-items: center; gap: 8px; padding: 0 12px; text-align: left; color: var(--text); font-size: var(--fs-small); }
 .brand-filter-menu button:hover { background: var(--bg-subtle); }
 .brand-filter-check { display: inline-flex; flex: none; width: 16px; margin-left: auto; }
 .brand-tag { display: block; color: var(--text-muted); font-size: 12px; line-height: 16px; }
-.page-compact .brand-filter { margin-left: auto; }
-.workspace-header .brand-filter { display: none; }
-.topbar-right .brand-filter { margin-right: 4px; }
+.brand-filter-row { display: flex; justify-content: flex-start; margin-bottom: 16px; }
 @media (max-width: 639px) { .brand-filter-button { max-width: 11rem; } }
+.page-heading .brand-filter-menu { left: auto; right: 0; }

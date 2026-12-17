@@ -88,7 +88,8 @@ export function PlanScreen({ brand }: { brand?: string }) {
   const credits = items.reduce((sum, item) => sum + item.estimateCredits, 0);
 
   return <>
-    <PageHeader title="Kế hoạch" compact action={<BrandFilter brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />} />
+    <PageHeader title="Kế hoạch" compact />
+    <BrandFilter brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />
     <div className="cal-bar">
       <div className="cal-nav">
         <Button variant="ghost" className="header-icon" aria-label={view === 'week' ? 'Tuần trước' : 'Tháng trước'} onClick={() => step(-1)}><ChevronLeft className="size-4" aria-hidden /></Button>

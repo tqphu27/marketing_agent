@@ -132,7 +132,8 @@ export function ResultsScreen({ brand }: { brand?: string }) {
   const results = useBrandQueries(scope.ids, (id) => `/brands/${id}/results?days=${days}`, resultsSchema);
   const data = scope.tagged ? undefined : results.results[0]?.data;
   return <>
-    <PageHeader title="Kết quả" compact action={<BrandFilter brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />} />
+    <PageHeader title="Kết quả" compact />
+    <BrandFilter brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />
     <TabStrip label="Khoảng thời gian" items={ranges} value={days} onChange={setDays} />
     <Load loading={scope.list.isLoading || results.isLoading} error={scope.list.error ?? results.error} retry={results.refetch}>
       {scope.tagged && results.results.length > 0 && <ResultsByBrand rows={results.results} days={days} nameOf={scope.nameOf} onOpen={scope.setBrand} />}

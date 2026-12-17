@@ -17,7 +17,8 @@ export function TodosPage({ brand }: { brand?: string }) {
   const items = todos.results.flatMap(({ brandId, data }) => data.data.map((todo) => ({ ...todo, brandId })))
     .sort((a, b) => (a.dueAt ?? a.expiresAt).localeCompare(b.dueAt ?? b.expiresAt));
   return <>
-    <PageHeader title="Cần bạn làm" compact action={<BrandFilter brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />} />
+    <PageHeader title="Cần bạn làm" compact />
+    <BrandFilter brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />
     <Load loading={scope.list.isLoading || todos.isLoading} error={scope.list.error ?? todos.error} retry={todos.refetch}>
       {items.length ? groupByDue(items, now).map(({ group, label, items: rows }) => <section key={group} className="ai-todo-section" data-group={group}>
         <h2>{label}<span>{rows.length}</span></h2>
