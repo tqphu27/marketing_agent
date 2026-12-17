@@ -88,6 +88,8 @@ Kho kiến thức đang dùng vẫn chỉ có 3 mục do seed tạo (1 luật, 1
 
 ## Còn mở, chưa ai nhận
 
+Danh sách đầy đủ trước khi chạy thật (bảo mật, kho file, sao lưu, trang admin, chọn thương hiệu, giao diện chat), có mức P0–P2 và vùng phụ trách: `docs/ra-soat.md`.
+
 - Khâu đầu vào: màn nhập và sửa món, chi nhánh, danh sách ý tưởng bài (nút Làm bài mới đã có).
 - Màn sửa hồ sơ quán: ngành phụ (`brands.sub_industry`) và loại kênh (`brands.channel_type`) đã có trong DB, chưa có màn.
 - Vòng lặp chat có mô hình thật, tool, trần token: đã lên kế hoạch ở vùng bộ não (mục 8 ở trên), chờ chủ dự án đồng ý chuyển vùng (Q9).
