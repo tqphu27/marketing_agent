@@ -14,6 +14,7 @@ import { AppExecutor, type AppHolder } from '../assistant/app-executor';
 import { AuditModule } from '../audit/audit.module';
 import { AuditService } from '../audit/audit.service';
 import { BearerAuth, Roles } from '../auth/access.guard';
+import { mcpAddress, OauthController, OauthDiscoveryController, OauthService } from './oauth';
 
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
 const uuid = new ZodBody(z.uuid());
@@ -54,7 +55,7 @@ export class McpTokenService {
     const token = header?.match(/^Bearer\s+(mcp_[\w-]+)$/)?.[1];
     if (!token) return null;
     const row = await this.database.mcpToken.findUnique({ where: { tokenHash: hash(token) } });
-    if (!row || row.revokedAt) return null;
+    if (!row || row.revokedAt || (row.expiresAt && row.expiresAt < new Date())) return null;
     const user = await this.database.user.findUnique({ where: { id: row.userId }, select: { role: true, status: true } });
     if (!user || user.status !== 'active' || !['admin', 'ops'].includes(user.role)) return null;
     await this.database.mcpToken.update({ where: { id: row.id }, data: { lastUsedAt: new Date() } });
@@ -72,10 +73,10 @@ export class McpTokenService {
     ]);
     const nameOf = (id: string | null) => users.find((row) => row.id === id)?.name ?? null;
     return mcpOverviewSchema.parse({
-      enabled: this.config.FEATURE_MCP, url: `${this.config.API_ORIGIN}/api/v1/mcp`,
+      enabled: this.config.FEATURE_MCP, url: mcpAddress(this.config).resource,
       tokens: tokens.map((row) => ({
         id: row.id, name: row.name, prefix: row.prefix, userName: nameOf(row.userId), mine: row.userId === user.id,
-        createdAt: row.createdAt.toISOString(), lastUsedAt: row.lastUsedAt?.toISOString() ?? null, revokedAt: row.revokedAt?.toISOString() ?? null,
+        oauth: row.clientId !== null, createdAt: row.createdAt.toISOString(), lastUsedAt: row.lastUsedAt?.toISOString() ?? null, revokedAt: row.revokedAt?.toISOString() ?? null,
       })),
       holds: holds.map((row) => ({
         jobRunId: row.jobRunId, kind: runs.find((run) => run.id === row.jobRunId)?.kind ?? '', brandName: brands.find((brand) => brand.id === row.brandId)?.name ?? '',
@@ -164,7 +165,7 @@ export class McpController {
     if (!this.config.FEATURE_MCP) throw new ApiError(404, 'feature_disabled', 'Tính năng này đang tắt.');
     const holder = await this.tokens.verify(request.headers.authorization);
     if (!holder) {
-      response.setHeader('WWW-Authenticate', 'Bearer');
+      response.setHeader('WWW-Authenticate', `Bearer resource_metadata="${mcpAddress(this.config).metadata}"`);
       throw new ApiError(401, 'UNAUTHENTICATED', 'Token MCP không hợp lệ hoặc đã bị thu hồi.');
     }
     const log = (tool: string, detail: string) => this.database.$transaction(async (tx) => {
@@ -211,7 +212,7 @@ export class McpAdminController {
 
 @Module({
   imports: [AssistantModule, AuditModule],
-  controllers: [McpController, McpAdminController],
-  providers: [McpTokenService],
+  controllers: [McpController, McpAdminController, OauthDiscoveryController, OauthController],
+  providers: [McpTokenService, OauthService],
 })
 export class McpModule {}

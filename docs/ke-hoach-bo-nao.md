@@ -717,6 +717,15 @@ Mỗi agent làm việc (lên kế hoạch, viết kịch bản, caption, edit s
 - Lúc nhận việc, bộ não chụp ngữ cảnh vào `executor_holds`; brief và kiểm tra lúc nộp dùng cùng bản chụp đó. App khai tên và mô hình khi gọi `lay_viec_tiep_theo`; lần chạy ghi `writer = mcp`, `executor_app`, `model`.
 - Đã chạy thật: một phiên Claude Code nhận việc kịch bản của quán thử, nộp, qua kiểm tra, bài tới thẻ duyệt; giữ quá hạn thì ghi lần `error` và nhận lại được.
 
+**Đã làm 9.9b (17/12/2026):** OAuth cho ChatGPT và Claude app.
+
+- Bộ não tự làm máy chủ OAuth tối giản: mô tả ở `/.well-known/oauth-protected-resource/api/v1/mcp` và `/.well-known/oauth-authorization-server` (web chuyển tiếp sang API), app tự đăng ký (RFC 7591), mã một lần đổi lấy token bằng PKCE S256, trả `iss` theo RFC 9207 nên ChatGPT dùng địa chỉ trả về cố định. Token 1 giờ, refresh 30 ngày, mỗi lần refresh thì cặp cũ hết hiệu lực.
+- Token cấp qua OAuth là một dòng `mcp_tokens` như token tự tạo (tên "ChatGPT (OAuth)"), hiện ở tab Mô hình và thu hồi được ở đó; thu hồi thì refresh cũng hết.
+- Trang cho phép `/mcp-authorize` nằm trên web, chỉ admin và ops cho phép được. Chưa đăng nhập thì sang trang đăng nhập rồi quay lại đúng yêu cầu.
+- Địa chỉ công khai lấy từ `MCP_PUBLIC_URL` (bỏ trống thì dùng `WEB_ORIGIN`). Trên máy dev đã thử bằng đường hầm cloudflared đi qua một proxy chỉ cho qua MCP, mô tả OAuth, đăng ký và lấy token; trang cho phép mở bằng trình duyệt trên chính máy đó.
+- Đã chạy thật: ChatGPT (app trên máy) đăng ký, được admin cho phép, nhận việc kịch bản của quán thử, nộp, qua kiểm tra, bài tới thẻ duyệt.
+- Chưa làm: địa chỉ công khai cố định khi triển khai thật, và hạn chế IP hoặc chứng chỉ mTLS của OpenAI.
+
 ---
 
 ## 10. Giai đoạn 6: chat với chủ quán bằng mô hình
@@ -858,7 +867,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 3 | Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản, tạm dừng | 2 | **Xong 15/12/2026.** Luật `release_regression` chưa có test riêng |
 | 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành, ghi nhớ (7.4) | 3; ghi nhớ cần 6a | **4a (giọng quán) xong 17/12/2026** (mục 7.5), **4b (bài học) xong 17/12/2026** (mục 7.6), **4c (đo độ khác nhau) xong 17/12/2026** (mục 7.7), **4d (ghi nhớ) xong phần nhân viên nhập 17/12/2026** (mục 7.8); rút ghi nhớ từ chat chờ GĐ6 |
 | 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9), **5b xong 17/12/2026** (mục 8.10, chưa chạy với mô hình thật), **5c đã dựng 17/12/2026** (mục 8.11, chờ số liệu 2 tuần), **5d xong 17/12/2026** (mục 8.12), **5e đã dựng 17/12/2026** (mục 8.13, chờ bật mô hình cho mọi quán và đủ số liệu để đặt ngưỡng) |
-| 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). **9.9a xong 17/12** (app ngoài qua MCP bằng token cá nhân). 9.9b (OAuth, Claude app, ChatGPT) chưa làm. Làm trước 5b |
+| 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). **9.9a, 9.9b xong 17/12** (app ngoài qua MCP bằng token cá nhân; OAuth cho ChatGPT, Claude app, đã chạy thật với ChatGPT qua đường hầm). Làm trước 5b |
 | 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | Chưa làm |
 | 7 | Chiến dịch, ghi nhớ theo chiến dịch, tổng kết thành bài học (mục 11) | 6, 4 | Chưa làm |
 

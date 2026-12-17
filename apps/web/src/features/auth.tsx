@@ -15,7 +15,10 @@ import { api } from '@/lib/api';
 import { creatorMarket } from '@/lib/features';
 import { roleHome } from '@/lib/format';
 
-export function AuthScreen({ signup, initialRole }: { signup?: boolean; initialRole?: 'brand_owner' | 'creator' }) {
+/** Only a path on this site, so a link cannot send someone elsewhere after they sign in. */
+const safeNext = (value?: string) => (value && value.startsWith('/') && !value.startsWith('//') ? value : undefined);
+
+export function AuthScreen({ signup, initialRole, next }: { signup?: boolean; initialRole?: 'brand_owner' | 'creator'; next?: string }) {
   const router = useRouter();
   const cache = useQueryClient();
   const [identifier, setIdentifier] = useState('');
@@ -31,7 +34,7 @@ export function AuthScreen({ signup, initialRole }: { signup?: boolean; initialR
   function go(user: SessionUser, newRole?: Role) {
     cache.clear();
     cache.setQueryData(['/auth/me'], { user });
-    router.replace(newRole ? `${roleHome(newRole)}/onboarding` : roleHome(user.role));
+    router.replace(newRole ? `${roleHome(newRole)}/onboarding` : safeNext(next) ?? roleHome(user.role));
   }
 
   async function submit(event: FormEvent) {

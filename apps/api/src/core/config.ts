@@ -36,6 +36,8 @@ const envSchema = z.object({
   VIDEO_MATERIAL_TTL_HOURS: z.coerce.number().int().positive().default(168),
   FEATURE_CREATOR_MARKET: flag,
   FEATURE_MCP: flag,
+  /** The https origin outside apps reach this server at, for OAuth and the MCP address (plan 9.9b). Defaults to WEB_ORIGIN, which proxies /api. */
+  MCP_PUBLIC_URL: z.preprocess((value) => (value === '' ? undefined : value), origin.optional()),
   FEATURE_AUTO_PUBLISH: flag,
   FEATURE_VIDEO_GEN: flag,
   /** Key for the model writer (plan GĐ5). Optional: without it, steps set to the model are written from the template. */

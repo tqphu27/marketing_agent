@@ -260,3 +260,10 @@
 - Lúc nhận việc thì chụp ngữ cảnh, để brief app đọc và kiểm tra lúc nộp dùng cùng một dữ liệu dù quán sửa hồ sơ giữa chừng.
 - Việc của bước định tuyến `mcp` không tự rơi về khung: nó chờ app, xem lại sau 5 phút. Lý do: admin đã chọn app ngoài cho bước đó; muốn chạy tự động thì đổi route.
 - Tên app và mô hình do app tự khai, không kiểm chứng được; ghi vào lần chạy để biết bài từ đâu, không dùng để tính tiền.
+
+## 2026-12-17 · ChatGPT và Claude app nối MCP bằng OAuth của chính bộ não (bước 9.9b)
+
+- ChatGPT không gửi được header token, nên bộ não tự làm máy chủ OAuth tối giản thay vì dùng dịch vụ ngoài: app tự đăng ký, PKCE S256, không có client secret. Lý do: ít phụ thuộc, và người cho phép là nhân viên đã đăng nhập sẵn trên web.
+- Ai cũng đăng ký app được, nhưng chỉ nhận token khi một admin hoặc ops bấm "Cho phép". Token OAuth dùng chung bảng và cách kiểm tra với token tự tạo, nên quyền và việc thu hồi giống hệt.
+- Trang cho phép nằm ngoài khu admin để tự đưa người chưa đăng nhập đi đăng nhập rồi quay lại. Trang đăng nhập nhận `?next=` nhưng chỉ đường dẫn trong trang. Địa chỉ cũ `/admin/mcp-authorize` chuyển hướng sang trang mới cho app đã lưu nó.
+- Địa chỉ công khai là cấu hình `MCP_PUBLIC_URL`. Trên máy dev chỉ mở qua proxy giới hạn đường dẫn, không mở cả web; trang cho phép thì vẫn chạy ở localhost vì trình duyệt của người dùng tự mở nó.
