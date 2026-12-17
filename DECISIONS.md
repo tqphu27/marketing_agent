@@ -163,3 +163,10 @@
 - AI SDK chỉ có bản ES module; API vẫn là CommonJS nên nạp bằng `import()` khi dùng lần đầu, không đổi cả API sang ES module.
 - Giá mô hình chuyển vào bảng `ai_model_prices` (giá khởi đầu trong migration), mô hình chưa có giá tính theo giá cao nhất từng cột để không báo thấp hơn thực tế.
 - Mọi lời gọi ghi một dòng `ai_calls` (việc, quán, hãng, mô hình, token, chi phí, thời gian, lỗi), không có khoá ngoại để nhật ký không mất khi dữ liệu gốc bị xoá. Ghi nhật ký lỗi thì chỉ log, không làm mất câu trả lời đã trả tiền.
+
+## 2026-12-16 · Chat: một luồng mỗi thương hiệu, chủ đề hiện trên chip (kế hoạch)
+
+- Một tài khoản có thể có nhiều thương hiệu (nhiều quán, hoặc quán cộng kênh cá nhân). Mỗi thương hiệu đúng một luồng chat và dữ liệu riêng; thương hiệu là ranh giới cứng duy nhất.
+- Không chia nhiều luồng trong một thương hiệu: chủ quán dễ nhắn nhầm luồng và phải thêm cơ chế chuyển. Thay vào đó mỗi tin nhắn được gắn chủ đề, chủ đề hiện trên chip "Đang nói về" mà chủ quán sửa được, và chip thắng phán đoán của mô hình.
+- Nhắn nhầm thương hiệu được code phát hiện (món, tên thương hiệu khác của cùng tài khoản) và hỏi lại bằng thẻ.
+- Thương hiệu khác nhau chỉ nối bằng liên kết đọc do chủ tài khoản bật (`brand_links`): đọc món, địa chỉ, câu chuyện đã duyệt; không sửa, không dùng credit, không đọc ghi nhớ hay hội thoại.

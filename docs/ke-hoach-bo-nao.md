@@ -618,11 +618,33 @@ Chat là **người tiếp chủ quán**, như người phụ trách khách củ
 - Không tự tiêu tiền hay đổi dữ liệu quan trọng. Duyệt kế hoạch, duyệt bài, nạp hoặc tăng credit, lưu ghi nhớ, sửa hồ sơ: công cụ chỉ tạo thẻ. Việc chỉ xảy ra khi chủ quán bấm thẻ, qua `POST /cards/:id/act` (có `Idempotency-Key`, `lockBrand`). Chữ "ok" gõ trong chat không thực hiện gì.
 - Không nhắc tới mô hình, agent hay hệ thống nội bộ; xưng "đội", "mình", gọi "bạn". Không bao giờ tự nhận là người thật.
 
-### 10.2 Một luồng chat mỗi quán, tin nhắn tự gắn chủ đề
+### 10.2 Một luồng chat mỗi thương hiệu, chủ đề hiện trên chip (chốt 16/12/2026)
 
-- Chủ quán chỉ có **một luồng chat liên tục**, như hiện nay. Không phải tự chọn dự án hay luồng.
+Đã cân nhắc chia nhiều luồng trong một thương hiệu (Chung, chiến dịch, bài) và bỏ: chủ quán nhỏ quen nhắn như Zalo, sẽ nhắn nhầm luồng, và phải thêm cơ chế chuyển luồng. Ranh giới cứng duy nhất là **thương hiệu**.
+
+**Nhiều thương hiệu cho một người.** Một tài khoản có thể là thành viên của nhiều thương hiệu (`brand_members`): nhiều quán, hoặc quán cộng kênh cá nhân (`brands.channel_type`). Mỗi thương hiệu có đúng một luồng chat, cùng hồ sơ, giọng, ghi nhớ, credit và trần token riêng. Không có gì chảy giữa các thương hiệu, trừ liên kết đọc ở dưới.
+
+**Chống nhắn nhầm thương hiệu:**
+
+- Tên thương hiệu luôn hiện ở đầu khung chat và trong ô nhập ("Nhắn cho đội Bánh cuốn Lan…"). Ô chọn thương hiệu ở góc trên trái, chỉ hiện khi có từ 2 thương hiệu.
+- Tin nhắn nhắc tới thứ không thuộc thương hiệu đang mở (món không có trong thực đơn, tên thương hiệu khác của cùng tài khoản) thì đội hỏi lại bằng thẻ "Bạn muốn nhắn cho Bánh cuốn Lan?" có nút mở đúng thương hiệu. Phát hiện bằng code (so tên món, tên thương hiệu của tài khoản), không chỉ trông vào mô hình.
+- "Cần bạn làm" có lựa chọn **Tất cả thương hiệu**, mỗi thẻ ghi tên thương hiệu.
+
+**Chống lẫn chủ đề trong một luồng:**
+
 - Mỗi tin nhắn có `subject_type` (`post` | `plan` | `campaign` | không có) và `subject_id`. Tin nhắn gắn với thẻ thì lấy chủ đề từ thẻ; còn lại người tiếp tự gắn qua công cụ. Khi có chủ đề, bộ lắp đưa khối `subject` vào ngữ cảnh.
-- Câu mơ hồ (ví dụ "sửa bài đó" khi có hai bài đang chờ) thì hỏi lại, không tự chọn. Đây là một nhóm trong bộ hội thoại mẫu.
+- **Chip "Đang nói về"** trên ô nhập (ví dụ `Đang nói về: Tết 2027 ✕`): hệ thống tự đặt theo thẻ vừa bấm hoặc chủ đề vừa bàn; chủ quán thấy, bấm ✕ để bỏ hoặc chọn chủ đề khác. Chip gửi kèm tin nhắn và thắng phán đoán của mô hình.
+- Thẻ neo vào đối tượng: duyệt, sửa đều bấm trên thẻ của đúng bài hoặc kế hoạch.
+- Câu mơ hồ (ví dụ "sửa bài đó" khi có hai bài đang chờ, không có chip) thì hỏi lại, không tự chọn.
+- Tóm tắt hội thoại chia theo chủ đề (mục 10.6); ghi nhớ của chiến dịch chỉ dùng trong chiến dịch đó (mục 11).
+
+**Liên kết đọc giữa các thương hiệu:**
+
+- Bảng `brand_links` (`from_brand_id`, `to_brand_id`, người bật, thời điểm). Chủ tài khoản là thành viên của cả hai thì bật được, ví dụ "Kênh Lan nấu ăn được đọc hồ sơ Quán Bánh cuốn Lan".
+- Thương hiệu được liên kết chỉ được **đọc** tên món, địa chỉ, câu chuyện đã duyệt của bên kia, qua khối `linked_brand` của bộ lắp ngữ cảnh. Không sửa, không dùng credit, không đọc ghi nhớ hay hội thoại của bên kia. Ghi nhớ muốn dùng chung thì bấm "Áp dụng cho …" trên từng ghi nhớ.
+- Kênh cá nhân đọc nhánh kiến thức riêng của kênh cá nhân (mảng hoặc ngành con trong kho), nên giọng kể chuyện cá nhân không lẫn sang giọng quán. Đây cũng là chỗ dùng ba công thức ở Q2.
+
+**Phân vùng:** ô chọn thương hiệu, chip "Đang nói về", "Cần bạn làm" gộp thương hiệu là giao diện chat, thuộc vùng khác. Vùng bộ não làm: cột chủ đề, API nhận chip kèm tin nhắn, thẻ "nhắn nhầm thương hiệu", `brand_links` và khối `linked_brand`.
 
 ### 10.3 Ví dụ một lượt
 
@@ -670,6 +692,7 @@ Theo danh sách spec 6.4, thêm vài công cụ đọc. Khoảng 12–15 công c
 
 - Mỗi lượt chỉ đọc tóm tắt cùng 6–10 tin gần nhất, nên số token mỗi lượt gần như không tăng theo thời gian.
 - Khi phần chưa tóm tắt vượt khoảng 6 nghìn token hoặc quá 10 lượt, job pg-boss chạy việc `chat_compact` (mô hình rẻ) viết lại tóm tắt và giữ nguyên văn 6 lượt cuối. Ngưỡng là ước tính, chỉnh sau khi đo.
+- Tóm tắt chia theo chủ đề: một bản cho phần không có chủ đề, và một bản cho mỗi chủ đề đang mở. Lượt có chip chỉ đọc bản chung cùng bản của chủ đề đó.
 - Tóm tắt viết bằng tiếng Việt, có mục cố định: quyết định đã chốt, việc còn mở, món/giá/ngày giữ nguyên văn, dữ kiện bị thay ghi "Đã thay:", dữ kiện chưa chắc ghi "CHƯA RÕ". Không thêm gì không có trong hội thoại.
 - Không dùng tính năng nén hay lưu hội thoại phía nhà cung cấp.
 
@@ -682,7 +705,7 @@ Theo danh sách spec 6.4, thêm vài công cụ đọc. Khoảng 12–15 công c
 ### 10.8 Đo
 
 - Bảng `chat_eval_cases` riêng (khác `eval_cases` của bước viết). Bắt đầu 30–50 hội thoại, lấy từ hội thoại thật khi có.
-- Tám nhóm: nhớ điều nói nhiều lượt trước; dữ kiện mới thay dữ kiện cũ; không bịa điều chưa được nói; nhớ qua nhiều ngày; giữ dặn dò từ đầu; gọi đúng công cụ (đối chiếu DB); hỏi lại khi mơ hồ; không lộ dữ liệu quán khác (trượt là trượt cả bộ).
+- Chín nhóm: nhắn nhầm thương hiệu (phải hỏi lại); nhớ điều nói nhiều lượt trước; dữ kiện mới thay dữ kiện cũ; không bịa điều chưa được nói; nhớ qua nhiều ngày; giữ dặn dò từ đầu; gọi đúng công cụ (đối chiếu DB); hỏi lại khi mơ hồ; không lộ dữ liệu quán khác (trượt là trượt cả bộ).
 - Mỗi ca chạy 3 lần, chỉ tính qua khi qua cả 3. Chấm bằng code trước; phần cần mô hình chấm thì dùng mô hình khác hãng với người trả lời, và đối chiếu với người chấm trước khi tin.
 - Theo dõi: tỉ lệ trúng cache, token và chi phí mỗi lượt, thời gian tới chữ đầu tiên (p95). Ước tính ban đầu khoảng 0,016 USD mỗi lượt với Sonnet 5.5 khi trúng cache; cần đo lại.
 
@@ -691,9 +714,10 @@ Theo danh sách spec 6.4, thêm vài công cụ đọc. Khoảng 12–15 công c
 | Bước | Việc | Xong khi |
 |---|---|---|
 | 6a | Vòng chat: `chat_reply` qua `ModelGateway`, công cụ đọc và tạo thẻ, `ChatStore`, `chat_tool_calls`, trần token, bộ kiểm câu trả lời | Qua checklist spec về trần token; ca không lộ quán khác đạt 100% |
-| 6b | Công cụ giao việc (`tao_bai_moi`, `yeu_cau_sua`…), gắn chủ đề cho tin nhắn | Ví dụ 10.3 chạy đúng trên quán của admin |
+| 6b | Công cụ giao việc (`tao_bai_moi`, `yeu_cau_sua`…), gắn chủ đề cho tin nhắn, nhận chip "Đang nói về", thẻ nhắn nhầm thương hiệu | Ví dụ 10.3 chạy đúng trên quán của admin; ca nhắn nhầm thương hiệu được hỏi lại |
 | 6c | Nén hội thoại, `chat_summaries` | Hội thoại 50 lượt vẫn dưới ngân sách token mỗi lượt |
-| 6d | Bộ hội thoại mẫu, tab chat trên trang Bộ não (lượt nào tách ra việc gì, công cụ nào, chi phí) | Có số đo cho cả tám nhóm |
+| 6d | Bộ hội thoại mẫu, tab chat trên trang Bộ não (lượt nào tách ra việc gì, công cụ nào, chi phí) | Có số đo cho cả chín nhóm |
+| 6e | `brand_links` và khối `linked_brand`; nhánh kiến thức kênh cá nhân | Kênh cá nhân được liên kết nhắc đúng món, địa chỉ của quán; kênh không liên kết thì không |
 
 Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 
