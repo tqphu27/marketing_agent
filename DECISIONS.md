@@ -329,3 +329,11 @@
 - Admin có Trò chuyện / Làm việc như chủ quán: Trò chuyện là "Quán của tôi", danh sách quán của nhân viên nằm ở thanh bên (kèm Thêm quán); Làm việc mở Bộ não. Chỉ ops và admin thấy nút chế độ, vì finance không có Quán của tôi.
 - Ở các màn Làm việc trên màn rộng, tiêu đề đầu tiên của trang thành đầu cửa sổ, dính trên cùng, cao bằng đầu khung chat.
 - Thanh bên thu gọn: các mục là ô vuông 44px nằm trên cùng một trục giữa, cách đều nhau, số đếm là huy hiệu nhỏ ở góc.
+
+## 18/12/2026 · Tên tạm BriefFlock; bảng cuộn trong khung và phân trang dùng chung; mục đang chọn rõ hơn
+
+- Tên sản phẩm tạm là **BriefFlock** (`APP_NAME` trong `packages/shared/src/index.ts`), thay chỗ giữ chỗ "[Tên sản phẩm]". Chưa phải tên chốt.
+- Cửa sổ Làm việc cao bằng màn hình, trang cuộn bên trong để luôn thấy đủ góc bo; đầu trang dính, nền đặc cùng tông cửa sổ (nền trong mờ để lộ chữ bên dưới nên bỏ).
+- Bảng (`Table`) cuộn bên trong khung, đầu bảng dính, bộ lọc phía trên đứng yên; quá 25 dòng thì tự chia trang. Thêm `Pagination` dùng chung cho cả danh sách phân trang ở API; `Pager` cũ chỉ còn gọi lại nó.
+- Mục đang chọn ở menu và danh sách đoạn chat dùng nền xám rõ, chữ đậm và vạch nhỏ bên trái; nền trắng có bóng trước đây gần trùng màu thanh bên nên khó nhìn.
+- Nút thu gọn thanh bên: khi đã thu gọn hiện logo, rê chuột mới hiện biểu tượng mở.

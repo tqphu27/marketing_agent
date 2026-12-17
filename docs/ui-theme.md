@@ -92,3 +92,10 @@ Trạng thái chưa khai báo dùng màu xám mặc định. Badge cũng dùng �
 
 - `Table` (components/ui.tsx) tự vừa khung với phần còn lại của cửa sổ trên màn rộng: các dòng cuộn bên trong khung, đầu bảng dính, phần tiêu đề, tab và bộ lọc phía trên luôn thấy. Quá `pageSize` dòng (mặc định 25) thì tự chia trang.
 - `Pagination` là component phân trang dùng chung (khoảng "1–25 / 60", nút trước/sau, số trang có dấu …). Danh sách phân trang ở API dùng nó trực tiếp; `Pager` trong `features/admin/records.tsx` giờ chỉ gọi lại `Pagination`.
+
+## Tên, nút thanh bên, mục đang chọn (18/12/2026)
+
+- Tên hiển thị lấy từ `APP_NAME` (`packages/shared/src/index.ts`), hiện là BriefFlock; sửa ở đó rồi build lại shared.
+- Nút thu gọn thanh bên: ô bo 10px; khi thu gọn hiện logo, rê chuột hoặc focus thì đổi sang biểu tượng mở.
+- Mục đang chọn (menu, đoạn chat): nền `--selected-bg` (chữ 9% trên nền sáng, 13% trên nền tối), chữ đậm, vạch 3px bên trái khi thanh bên mở rộng.
+- Cửa sổ Làm việc và đầu trang dùng chung `--window-fill` (nền đặc cùng tông kính) để đầu trang che hẳn nội dung cuộn bên dưới.
