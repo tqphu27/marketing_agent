@@ -726,6 +726,13 @@ Mỗi agent làm việc (lên kế hoạch, viết kịch bản, caption, edit s
 - Đã chạy thật: ChatGPT (app trên máy) đăng ký, được admin cho phép, nhận việc kịch bản của quán thử, nộp, qua kiểm tra, bài tới thẻ duyệt.
 - Chưa làm: địa chỉ công khai cố định khi triển khai thật, và hạn chế IP hoặc chứng chỉ mTLS của OpenAI.
 
+**Cách nối thử trên máy dev:**
+
+1. Chạy API với `FEATURE_MCP=true`. Trên tab Mô hình, đặt bước cần thử của một quán sang "App ngoài qua MCP" (ghi lý do).
+2. Claude Code: tạo token ở mục "App ngoài qua MCP", rồi `claude mcp add --transport http -s local bo-nao <địa chỉ>/api/v1/mcp --header "Authorization: Bearer <token>"`. Token chỉ nằm trong `~/.claude.json`, không vào repo.
+3. ChatGPT, Claude app: cần địa chỉ https công khai. Mở đường hầm tới một proxy chỉ cho qua `/.well-known/oauth-*`, `/.well-known/openid-configuration`, `/api/v1/oauth/register`, `/api/v1/oauth/token`, `/api/v1/mcp`, rồi chạy API với `MCP_PUBLIC_URL=<địa chỉ đường hầm>`. Nếu máy có `~/.cloudflared/config.yml` thì chạy cloudflared với `--config` trỏ tới một file rỗng, không thì ingress của file đó đè lên. Trong ChatGPT: chatgpt.com/plugins → Add custom MCP server → URL `<địa chỉ>/api/v1/mcp`, xác thực OAuth; bấm "Cho phép" trên trang mở ra.
+4. Địa chỉ đường hầm đổi mỗi lần mở; đổi thì phải thêm lại máy chủ trong ChatGPT.
+
 ---
 
 ## 10. Giai đoạn 6: chat với chủ quán bằng mô hình
