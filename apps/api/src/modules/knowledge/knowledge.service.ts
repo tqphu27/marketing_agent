@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import {
   evalRunSchema, knowledgeDetailSchema, knowledgeItemSchema, knowledgeReleaseSchema, knowledgeLevels, knowledgeListSchema, knowledgePayloadSchemas, knowledgeResolvedSchema,
   knowledgeSlots, knowledgeSourceSchema, knowledgeUsedBy, knowledgeLevelLabels, placeholdersIn, questionSetPayloadSchema, rulePayloadSchema,
-  storyTemplatePayloadSchema, voicePayloadSchema,
+  factLimit, factTopicLabels, storyTemplatePayloadSchema, voicePayloadSchema,
   type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeIssue, type KnowledgeLevel, type KnowledgeRef, type KnowledgeUpdate,
   type QuestionSetPayload, type ScriptTemplatePayload, type VoicePayload,
 } from '@campaign/shared';
@@ -52,6 +52,8 @@ export type ResolvedKnowledge = {
   voice: { payload: VoicePayload; ref: KnowledgeRef } | null;
   /** The shop's confirmed lessons still in date, at most three, newest first (plan 7.2, 4b). */
   lessons: WritingItem[];
+  /** What the team remembers about the shop (plan 7.4, 4d): confirmed facts still valid, newest confirmed first. */
+  memory: WritingItem[];
 };
 
 /** Examples are long; the writer reads at most this many (plan 8.2), the first by key. */
@@ -62,6 +64,13 @@ export const lessonLimit = 3;
 export const lessonRef = (lesson: { id: string; text: string }): KnowledgeRef => ({
   id: lesson.id, key: 'brand.lesson', version: 1, level: 'brand', title: lesson.text.length > 80 ? `${lesson.text.slice(0, 79)}…` : lesson.text,
 });
+
+/** How a fact appears among what a run read: like a lesson, not a knowledge item. */
+export const factRef = (fact: { id: string; text: string }): KnowledgeRef => ({
+  id: fact.id, key: 'brand.fact', version: 1, level: 'brand', title: fact.text.length > 80 ? `${fact.text.slice(0, 79)}…` : fact.text,
+});
+/** The facts writers read: confirmed, neither invalidated nor replaced, of the whole shop (not of a campaign). */
+export const readableFacts = (brandId: string) => ({ brandId, scope: 'brand', status: 'confirmed', invalidatedAt: null, supersededById: null });
 
 type Placed = { item: KnowledgeItem; effective: boolean; note: string | null };
 
@@ -167,7 +176,10 @@ export class KnowledgeService {
     const lessons = brand.id ? (await db.brandLesson.findMany({
       where: { brandId: brand.id, status: 'confirmed', expiresAt: { gt: new Date() } }, orderBy: [{ confirmedAt: 'desc' }, { id: 'asc' }], take: lessonLimit,
     })).map((lesson) => ({ text: lesson.text, ref: lessonRef(lesson) })) : [];
-    return { template, question, bannedPhrases, refs: used.map(refOf), prompts, writing, scriptQc, voice, lessons };
+    const memory = brand.id ? (await db.brandFact.findMany({
+      where: readableFacts(brand.id), orderBy: [{ lastConfirmedAt: 'desc' }, { id: 'asc' }], take: factLimit,
+    })).map((fact) => ({ text: `${factTopicLabels[fact.topic as keyof typeof factTopicLabels] ?? fact.topic}: ${fact.text}`, ref: factRef(fact) })) : [];
+    return { template, question, bannedPhrases, refs: used.map(refOf), prompts, writing, scriptQc, voice, lessons, memory };
   }
 
   async resolved(brandId: string) {

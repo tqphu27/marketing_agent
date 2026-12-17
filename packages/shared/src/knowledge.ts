@@ -431,3 +431,30 @@ export function scriptSameness(results: EvalResult[]): SamenessPair[] {
   }
   return pairs.sort((left, right) => right.overlap - left.overlap);
 }
+
+/** What the team remembers about a shop (plan 7.4, 4d): a fixed list of topics. */
+export const factTopicSchema = z.enum(['hours', 'tone', 'avoid', 'audience', 'promotion', 'branch', 'other']);
+export type FactTopic = z.infer<typeof factTopicSchema>;
+export const factTopicLabels: Record<FactTopic, string> = {
+  hours: 'Giờ mở cửa', tone: 'Giọng văn', avoid: 'Điều cần tránh', audience: 'Khách mục tiêu', promotion: 'Khuyến mãi', branch: 'Chi nhánh', other: 'Khác',
+};
+export const factStatusSchema = z.enum(['proposed', 'confirmed', 'rejected']);
+export const factStatusLabels = { proposed: 'Đề xuất', confirmed: 'Đã xác nhận', rejected: 'Không đúng' } as const;
+/** A writer reads at most this many of a shop's confirmed facts, newest confirmed first. */
+export const factLimit = 10;
+export const brandFactSchema = z.object({
+  id: z.uuid(), topic: factTopicSchema, text: z.string(), status: factStatusSchema,
+  /** Confirmed and neither invalidated nor replaced: writers may read it. */
+  valid: z.boolean(), read: z.boolean(),
+  invalidatedAt: iso.nullable(), replacedByText: z.string().nullable(), replacesText: z.string().nullable(),
+  lastConfirmedAt: iso.nullable(), confirmedByName: z.string().nullable(), createdByName: z.string().nullable(), createdAt: iso, isDemo: z.boolean(),
+});
+export type BrandFact = z.infer<typeof brandFactSchema>;
+export const brandFactsSchema = z.object({ data: z.array(brandFactSchema), limit: z.int() });
+export const factInputSchema = z.object({
+  topic: factTopicSchema,
+  text: z.string().trim().min(5, 'Ghi nhớ cần ít nhất 5 ký tự.').max(300),
+  /** A confirmed fact of the same topic that this one replaces once confirmed. */
+  replacesId: z.uuid().nullable().default(null),
+}).strict();
+export type FactInput = z.infer<typeof factInputSchema>;

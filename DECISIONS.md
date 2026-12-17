@@ -239,3 +239,9 @@
 - Hai bài mẫu cùng món, khác địa chỉ, được coi là hai quán. Chỉ đo các cặp mà cả hai kịch bản đều qua kiểm tra.
 - Chỉ hiện trong phần Thử, không chặn đăng bản nháp hay lưu tuyến. Bộ điền khung đang ở 27–29%, sát mốc; chặn bây giờ sẽ chặn chính khung đang dùng. Khi mô hình viết cho mọi quán sẽ cân nhắc chặn.
 - Số được tính lại từ kết quả lần thử đã lưu, bằng một hàm trong `packages/shared`, nên không cần thêm cột.
+
+## 2026-12-17 · Ghi nhớ của quán: nhân viên đề xuất, admin xác nhận, chưa rút từ chat (bước 4d)
+
+- Làm bảng `brand_facts` và đường nhân viên nhập trước, vì rút ghi nhớ từ chat cần GĐ6. Tạm thời chỉ admin xác nhận; chủ quán sẽ xác nhận qua thẻ "Đúng không?" khi có chat.
+- Ghi nhớ không bị xoá. Thay bằng ghi nhớ mới thì tạo một đề xuất cùng chủ đề trỏ tới ghi nhớ cũ; chỉ khi đề xuất được xác nhận thì ghi nhớ cũ mới hết hiệu lực. Nhờ vậy lúc nào cũng xem lại được quán đã từng nói gì.
+- Mô hình viết kịch bản đọc tối đa 10 ghi nhớ đang dùng. Số trong ghi nhớ (ví dụ giờ mở cửa) được tính là số quán đã đưa, nên kịch bản nhắc lại không bị chặn. Giá và số điện thoại vẫn bị chặn như cũ, vì giá món và liên hệ có chỗ riêng trong hồ sơ.

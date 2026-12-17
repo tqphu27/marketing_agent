@@ -30,6 +30,8 @@ export type VideoKnowledge = {
   voice?: { payload: VoicePayload; ref: KnowledgeRef } | null;
   /** Up to three confirmed, unexpired lessons of the shop (plan 7.2, 4b), newest first; read by the model writer only. */
   lessons?: WritingItem[];
+  /** The shop's confirmed facts (plan 7.4, 4d), read by the model writer only. Missing in snapshots taken before 4d. */
+  memory?: WritingItem[];
 };
 export type WritingItem = { text: string; ref: KnowledgeRef };
 
@@ -170,6 +172,8 @@ const knownNumbers = (context: VideoContext) => new Set([
   ...(context.script?.beats ?? []).flatMap((beat) => numbersIn(beat.line)),
   // The shop's voice is staff-entered and may say how long it has been open.
   ...Object.values(context.knowledge.voice?.payload ?? {}).flatMap((value) => numbersIn(String(value))),
+  // So are the shop's confirmed facts, such as its opening hours.
+  ...(context.knowledge.memory ?? []).flatMap((fact) => numbersIn(fact.text)),
 ]);
 /** The first number in the texts that the shop, the plan, the story or the script never gave. */
 const unknownNumber = (texts: string[], context: VideoContext) => {

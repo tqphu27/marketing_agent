@@ -3,9 +3,9 @@
 import {
   brainDesignSchema, brainLiveSchema, brainSampleSchema, brainTrendSchema, evalCaseListSchema, evalOutcomeLabels, jobAttemptOutcomeLabels, jobRunKindLabels,
   pausableStepSchema, jobCheckRuleLabels, knowledgeKindLabels, knowledgeLevelLabels,
-  brandLessonsSchema, knowledgeListSchema, knowledgeResolvedSchema, lessonPromotionsSchema, lessonStatusLabels, pipelineActorLabels, pipelineBlueprint, pipelineStepLabels, pipelineWaitLabels,
+  brandFactsSchema, brandLessonsSchema, factStatusLabels, factTopicLabels, factTopicSchema, knowledgeListSchema, knowledgeResolvedSchema, lessonPromotionsSchema, lessonStatusLabels, pipelineActorLabels, pipelineBlueprint, pipelineStepLabels, pipelineWaitLabels,
   type BlueprintBranch, type BlueprintStep, type BrainDesign, type BrainLive, type BrainLiveItem, type BrainSample, type BrainTrend, type KnowledgeEntry,
-  type KnowledgeKind, type LessonPromotion, type PipelineAlert, type PipelinePause, type PipelineStep,
+  type BrandFact, type FactTopic, type KnowledgeKind, type LessonPromotion, type PipelineAlert, type PipelinePause, type PipelineStep,
 } from '@campaign/shared';
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -264,6 +264,7 @@ function Sample({ step, brand }: { step: PipelineStep; brand: string }) {
         <Line label="Đọc">{attempt.refs.length
           ? <span className="brain-chips">{attempt.refs.map((ref) => ref.key === 'brand.lesson'
             ? <span key={ref.id} className="brain-chip">Bài học: {ref.title}</span>
+            : ref.key === 'brand.fact' ? <span key={ref.id} className="brain-chip">Ghi nhớ: {ref.title}</span>
             : <a key={ref.id} className="brain-chip" href={`/admin/knowledge?open=${ref.id}`}>{ref.title} v{ref.version} · {knowledgeLevelLabels[ref.level]}</a>)}</span>
           : '—'}</Line>
         <Line label="Kiểm">{blueprint.checks.length
@@ -411,6 +412,69 @@ function BrandLessons({ brand }: { brand: string }) {
   </Load>;
 }
 
+/**
+ * What the team remembers about a shop (plan 7.4, 4d): staff propose, an admin confirms or turns a proposal down, and a
+ * fact that stops being true is ended or replaced, never deleted. Writers read the newest confirmed ones.
+ */
+function BrandMemory({ brand }: { brand: string }) {
+  const facts = useApi(`/admin/brands/${brand}/facts`, brandFactsSchema);
+  const session = useSession();
+  const isAdmin = session.data?.user.role === 'admin';
+  const add = useApiAction();
+  const act = useApiAction();
+  const [topic, setTopic] = useState<FactTopic>('hours');
+  const [text, setText] = useState('');
+  const [replacing, setReplacing] = useState<BrandFact | null>(null);
+  const [busy, setBusy] = useState('');
+  const done = () => void facts.refetch();
+  const run = (id: string, step: 'confirm' | 'reject' | 'invalidate') => {
+    setBusy(`${id}/${step}`);
+    act.mutate({ path: `/admin/facts/${id}/${step}` }, { onSuccess: done });
+  };
+  const pending = (id: string, step: string) => act.isPending && busy === `${id}/${step}`;
+  const state = (row: BrandFact) => row.replacedByText ? 'đã có ghi nhớ thay thế'
+    : row.invalidatedAt ? `hết hiệu lực ${dateTime(row.invalidatedAt)}` : row.read ? 'đang được đọc' : null;
+  return <Load loading={facts.isLoading} error={facts.error} retry={() => void facts.refetch()}>
+    {facts.data && <section className="brain-section">
+      <h2>Ghi nhớ</h2>
+      <p className="text-sm text-muted">Điều đội biết về quán, ngoài hồ sơ. Người viết đọc tối đa {facts.data.limit} ghi nhớ đã xác nhận, mới nhất. Ghi nhớ không bị xoá; khi không còn đúng thì cho hết hiệu lực hoặc thay bằng ghi nhớ mới.</p>
+      {facts.data.data.length ? <ul className="lesson-list">{facts.data.data.map((row) => <li key={row.id} data-off={(row.status === 'rejected' || (row.status === 'confirmed' && !row.valid)) || undefined}>
+        <p><span className="font-medium">{factTopicLabels[row.topic]}:</span> {row.text}</p>
+        <p className="text-sm text-muted">
+          <span className="brain-signal" data-tone={row.status === 'confirmed' ? 'ok' : row.status === 'proposed' ? 'warning' : undefined}><span className="status-dot" aria-hidden />{factStatusLabels[row.status]}</span>
+          {state(row) && ` · ${state(row)}`}
+          {row.replacesText && ` · thay cho «${row.replacesText}»`}
+          {row.confirmedByName && ` · ${row.confirmedByName} xác nhận`}
+        </p>
+        {isAdmin && row.status === 'proposed' && <div className="flex flex-wrap gap-2">
+          <Button pending={pending(row.id, 'confirm')} onClick={() => run(row.id, 'confirm')}>Xác nhận</Button>
+          <Button variant="ghost" pending={pending(row.id, 'reject')} onClick={() => run(row.id, 'reject')}>Không đúng</Button>
+        </div>}
+        {row.valid && <div className="flex flex-wrap gap-2">
+          <Button variant="ghost" onClick={() => { setReplacing(row); setTopic(row.topic); setText(row.text); }}>Thay bằng ghi nhớ mới</Button>
+          {isAdmin && <Button variant="ghost" pending={pending(row.id, 'invalidate')} onClick={() => run(row.id, 'invalidate')}>Hết hiệu lực</Button>}
+        </div>}
+      </li>)}</ul> : <p className="text-sm text-muted">Đội chưa ghi nhớ gì về quán.</p>}
+      <form className="lesson-form" onSubmit={(event) => {
+        event.preventDefault();
+        add.mutate({ path: `/admin/brands/${brand}/facts`, body: { topic, text: text.trim(), replacesId: replacing?.id ?? null } }, {
+          onSuccess: () => { setText(''); setReplacing(null); done(); },
+        });
+      }}>
+        {replacing && <p className="text-sm">Thay cho «{replacing.text}» · <button type="button" className="inline-link" onClick={() => { setReplacing(null); setText(''); }}>thôi</button></p>}
+        <div className="lesson-form-row">
+          <Field label="Chủ đề">{(props) => <select {...props} className="control" value={topic} disabled={Boolean(replacing)} onChange={(event) => setTopic(factTopicSchema.parse(event.currentTarget.value))}>
+            {factTopicSchema.options.map((key) => <option key={key} value={key}>{factTopicLabels[key]}</option>)}
+          </select>}</Field>
+        </div>
+        <Field label={replacing ? 'Ghi nhớ mới' : 'Thêm ghi nhớ'} hint="Giá món và địa chỉ chi nhánh sửa trong hồ sơ quán, không ghi ở đây.">{(props) => <textarea {...props} className="control" rows={2} maxLength={300} value={text} onChange={(event) => setText(event.currentTarget.value)} />}</Field>
+        <div><Button type="submit" pending={add.isPending} disabled={text.trim().length < 5}>{replacing ? 'Đề xuất thay' : 'Thêm đề xuất'}</Button></div>
+      </form>
+      <ErrorText error={add.error ?? act.error} />
+    </section>}
+  </Load>;
+}
+
 /** Lessons alike in several shops of one industry (plan 7.2): an admin turns a group into an industry principle draft. */
 function LessonPromotions() {
   const promotions = useApi('/admin/lesson-promotions', lessonPromotionsSchema);
@@ -455,7 +519,7 @@ function Knowledge({ brand }: { brand: string }) {
   const session = useSession();
   const meta = useMeta();
   const open = (id: string) => { window.location.href = `/admin/knowledge?open=${id}`; };
-  if (brand) return <><BrandKnowledge brand={brand} /><BrandLessons brand={brand} /><Link className="inline-link" href="/admin/knowledge">Mở kho kiến thức</Link></>;
+  if (brand) return <><BrandKnowledge brand={brand} /><BrandLessons brand={brand} /><BrandMemory brand={brand} /><Link className="inline-link" href="/admin/knowledge">Mở kho kiến thức</Link></>;
   return <Load loading={list.isLoading} error={list.error} retry={() => void list.refetch()}>
     {list.data && <>
       <section className="brain-section">

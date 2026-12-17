@@ -413,6 +413,7 @@ async function seedPlans(tx: Prisma.TransactionClient, brandId: string, now: num
 
   await tx.plan.deleteMany({ where: { brandId, isDemo: true } });
   await tx.brandLesson.deleteMany({ where: { brandId, isDemo: true } });
+  await tx.brandFact.deleteMany({ where: { brandId, isDemo: true } });
   await tx.libraryItem.deleteMany({ where: { brandId, isDemo: true } });
   await tx.creditLedger.deleteMany({ where: { accountId: brandId, isDemo: true } });
   const files = await seedMediaFiles(tx, owner.userId);
@@ -529,6 +530,13 @@ async function seedPlans(tx: Prisma.TransactionClient, brandId: string, now: num
     { id: demoId(25, 1), brandId, status: 'confirmed', confirmedAt: new Date(now - 4 * 86_400_000), text: 'Bài đăng lúc 6:30 được lưu nhiều hơn bài buổi trưa và tối.', basedOnPosts: 14, expiresAt: new Date(now + 55 * 86_400_000), isDemo: true },
     { id: demoId(25, 2), brandId, text: 'Bài TikTok thường có lượt xem cao hơn Facebook với cùng một video.', basedOnPosts: 12, expiresAt: new Date(now + 48 * 86_400_000), isDemo: true },
     { id: demoId(25, 3), brandId, text: 'Bài có cảnh tráng bánh nhận nhiều bình luận hỏi giờ mở cửa.', basedOnPosts: 6, expiresAt: new Date(now + 40 * 86_400_000), isDemo: true },
+  ] });
+
+  // What the team remembers (plan 7.4): two confirmed, one still a proposal.
+  await tx.brandFact.createMany({ data: [
+    { id: demoId(29, 0), brandId, topic: 'hours', text: 'Quán mở từ 6 giờ sáng tới 2 giờ chiều, nghỉ thứ Hai.', status: 'confirmed', lastConfirmedAt: new Date(now - 5 * 86_400_000), isDemo: true },
+    { id: demoId(29, 1), brandId, topic: 'avoid', text: 'Không quay cảnh bếp lúc đông khách, chủ quán ngại.', status: 'confirmed', lastConfirmedAt: new Date(now - 2 * 86_400_000), isDemo: true },
+    { id: demoId(29, 2), brandId, topic: 'audience', text: 'Khách chủ yếu là dân văn phòng quanh khu, ăn sáng trước 8 giờ.', isDemo: true },
   ] });
 
   // Library: the clips and photos the shop sent.

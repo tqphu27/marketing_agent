@@ -1582,3 +1582,72 @@ test('the sameness of two scripts is the share of the shorter one\'s three-word 
     { a: 'A bẫy', b: 'B', dish: 'Phở bò', overlap: 25 },
   ]);
 });
+
+test('a shop\'s facts count once an admin confirms them; a replaced or ended fact stops being read, and the model may repeat a fact\'s numbers', async () => {
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const send = (agent, path, body) => agent.post(`/api/v1${path}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const tag = randomUUID().slice(0, 6);
+  const add = async (topic, text, replacesId) => (await send(ops, `/admin/brands/${sample.brand.id}/facts`, { topic, text, replacesId }).expect(created)).body.id;
+  await send(sample.agent, `/admin/brands/${sample.brand.id}/facts`, { topic: 'hours', text: 'Chủ quán tự thêm.' }).expect(403);
+  await send(ops, `/admin/brands/${sample.brand.id}/facts`, { topic: 'weather', text: 'Chủ đề lạ.' }).expect(400);
+
+  const hours = await add('hours', `Quán ${tag} mở từ 6 giờ sáng.`);
+  await send(ops, `/admin/facts/${hours}/confirm`).expect(403);
+  await send(admin, `/admin/facts/${hours}/confirm`).expect(created);
+  await send(admin, `/admin/facts/${hours}/confirm`).expect(created);
+  expect(await database.auditEvent.count({ where: { entity: 'brand_fact', entityId: hours, to: 'confirmed' } })).toBe(1);
+  // A new opening time replaces the old one once confirmed; the old one is kept, ended and pointing at the new one.
+  await send(ops, `/admin/brands/${sample.brand.id}/facts`, { topic: 'avoid', text: 'Sai chủ đề khi thay.', replacesId: hours }).expect(422);
+  const later = await add('hours', `Quán ${tag} mở từ 7 giờ sáng, nghỉ thứ Hai.`, hours);
+  await send(admin, `/admin/facts/${later}/confirm`).expect(created);
+  expect(await database.brandFact.findUniqueOrThrow({ where: { id: hours } })).toMatchObject({ supersededById: later, invalidatedAt: expect.any(Date) });
+  await send(ops, `/admin/brands/${sample.brand.id}/facts`, { topic: 'hours', text: 'Thay ghi nhớ đã hết.', replacesId: hours }).expect(409);
+  const avoid = await add('avoid', `Không quay ${tag} cảnh bếp lúc đông khách.`);
+  await send(admin, `/admin/facts/${avoid}/confirm`).expect(created);
+  const ended = await add('promotion', `Khuyến mãi ${tag} đã hết.`);
+  await send(admin, `/admin/facts/${ended}/confirm`).expect(created);
+  await send(admin, `/admin/facts/${ended}/invalidate`).expect(created);
+  await send(admin, `/admin/facts/${ended}/invalidate`).expect(created);
+  const wrong = await add('audience', `Khách ${tag} chủ yếu là du khách.`);
+  await send(admin, `/admin/facts/${wrong}/reject`).expect(created);
+  await send(admin, `/admin/facts/${wrong}/confirm`).expect(409);
+  const proposed = await add('tone', `Giọng ${tag} vui vẻ, nói nhanh.`);
+
+  const listed = (await ops.get(`/api/v1/admin/brands/${sample.brand.id}/facts`).expect(200)).body;
+  expect(listed.limit).toBe(10);
+  const byId = (id) => listed.data.find((row) => row.id === id);
+  expect(byId(hours)).toMatchObject({ status: 'confirmed', valid: false, read: false, replacedByText: expect.stringContaining('7 giờ') });
+  expect(byId(later)).toMatchObject({ valid: true, read: true, replacesText: expect.stringContaining('6 giờ'), confirmedByName: expect.any(String) });
+  expect(byId(ended)).toMatchObject({ valid: false, invalidatedAt: expect.any(String) });
+  expect(byId(wrong)).toMatchObject({ status: 'rejected', valid: false });
+  expect(byId(proposed)).toMatchObject({ status: 'proposed', read: false });
+
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', enabled: true };
+  await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: sonnet, reason: 'Viết bằng mô hình cho test', force: true }).expect(created);
+  const calls = [];
+  const usage = { model: 'claude-sonnet-5-5', inputTokens: 300, outputTokens: 80, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 1000, latencyMs: 20 };
+  // The 7 of the opening hours is no number of the post, only of a confirmed fact.
+  const script = { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Quán mở từ 7 giờ sáng, ghé 24 Nguyễn Thiện Thuật nhé.' };
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    if (request.brandId === sample.brand.id) calls.push(request);
+    return { data: script, usage };
+  });
+  try {
+    await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+    await cardFor(sample, 'asset_review');
+    const write = calls.find((call) => call.task === 'script_write');
+    expect(write.contextReads).toContain('brand_facts');
+    const texts = await database.brandFact.findMany({ where: { id: { in: [hours, later, avoid, ended, wrong, proposed] } } });
+    const textOf = (id) => texts.find((row) => row.id === id).text;
+    for (const id of [later, avoid]) expect(write.prompt).toContain(textOf(id));
+    for (const id of [hours, ended, wrong, proposed]) expect(write.prompt).not.toContain(textOf(id));
+    expect(write.prompt).toContain('Điều cần tránh:');
+    expect(write.system).not.toContain(tag);
+    const run = await runOf(sample, 'script_write');
+    expect(run.knowledgeRefs.filter((ref) => ref.key === 'brand.fact').map((ref) => ref.id).sort()).toEqual([later, avoid].sort());
+  } finally {
+    await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: null, reason: 'Tắt sau test' }).expect(created);
+  }
+});

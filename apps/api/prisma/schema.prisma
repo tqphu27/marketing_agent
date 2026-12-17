@@ -111,6 +111,7 @@ model Brand {
   contents           Content[]
   contentMetrics     ContentMetric[]
   lessons            BrandLesson[]
+  facts              BrandFact[]
   libraryItems       LibraryItem[]
   contentAssets      ContentAsset[]
   menuItems          MenuItem[]
@@ -1080,6 +1081,37 @@ model BrandLesson {
 
   @@index([brandId, expiresAt])
   @@map("brand_lessons")
+}
+
+/// What the team remembers about a shop (plan 7.4, 4d): staff propose, an admin confirms, writers read confirmed ones.
+/// Never deleted: a fact that stops being true is invalidated, or superseded by the fact that replaced it.
+model BrandFact {
+  id              String    @id @default(uuid()) @db.Uuid
+  brandId         String    @map("brand_id") @db.Uuid
+  /// brand | campaign (GĐ7); a campaign fact names its campaign.
+  scope           String    @default("brand")
+  campaignId      String?   @map("campaign_id") @db.Uuid
+  /// hours | tone | avoid | audience | promotion | branch | other
+  topic           String
+  text            String
+  /// proposed | confirmed | rejected
+  status          String    @default("proposed")
+  /// The owner's chat message it came from, once the team extracts facts from chat (GĐ6).
+  sourceMessageId String?   @map("source_message_id") @db.Uuid
+  /// The confirmed fact this one replaces once confirmed.
+  replacesId      String?   @map("replaces_id") @db.Uuid
+  validFrom       DateTime  @default(now()) @map("valid_from") @db.Timestamptz(3)
+  invalidatedAt   DateTime? @map("invalidated_at") @db.Timestamptz(3)
+  supersededById  String?   @map("superseded_by_id") @db.Uuid
+  lastConfirmedAt DateTime? @map("last_confirmed_at") @db.Timestamptz(3)
+  confirmedById   String?   @map("confirmed_by_id") @db.Uuid
+  createdById     String?   @map("created_by_id") @db.Uuid
+  isDemo          Boolean   @default(false) @map("is_demo")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  brand           Brand     @relation(fields: [brandId], references: [id])
+
+  @@index([brandId, status])
+  @@map("brand_facts")
 }
 
 /// A clip or photo the brand sent once and reuses (spec 7, library_item). kind: video, image.
