@@ -8,7 +8,7 @@ Cột "Vùng": **não** là vùng bộ não (CLAUDE.md), **chung** là hạ tầ
 
 Nguyên tắc: làm trước thứ chặn việc khác và thứ mất dữ liệu nếu thiếu; hạ tầng chung ghi lại, làm khi sắp có khách thật.
 
-1. **Chọn thương hiệu** (chung). Chặn 6b và mọi màn của người có nhiều quán; sửa muộn thì phải sửa lại nhiều chỗ hơn.
+1. ~~**Chọn thương hiệu** (chung)~~ xong 17/12/2026. Chặn 6b và mọi màn của người có nhiều quán; sửa muộn thì phải sửa lại nhiều chỗ hơn.
 2. **Màn admin chi phí, trần token, lịch sử chat** (não). Cần trước khi bật mô hình cho quán thật, để thấy tiền đi đâu và chặn kịp.
 3. **6b**, rồi **6d** (bộ hội thoại mẫu, bật lại bắt thử trước khi bật chat), rồi **6c**, **6e** (não).
 4. **Trước khi có khách thật**, làm một lượt: OTP email, R2, sao lưu DB, giới hạn tần suất, header bảo mật, báo lỗi (chung). Mỗi việc nhỏ và độc lập; ghi ở đây để không quên.
@@ -72,7 +72,7 @@ Hiện trạng: một người có thể là thành viên nhiều quán (`brand_
 
 | Mức | Việc | Vùng |
 |---|---|---|
-| P0 | Chọn thương hiệu: mọi đường `/brand/*` nhận quán đang chọn (kiểm thành viên), giao diện có nút đổi quán ở đầu trang, nhớ lựa chọn | chung |
+| P0 | ~~Chọn thương hiệu: mọi đường `/brand/*` nhận quán đang chọn (kiểm thành viên), giao diện có nút đổi quán ở đầu trang, nhớ lựa chọn~~ xong 17/12/2026 (header `X-Brand-Id`) | chung |
 | P1 | Đầu ô chat ghi rõ đang nói với thương hiệu nào; đổi quán thì đổi luồng chat (kế hoạch bộ não mục 10.2) | chung · não (6b) |
 | P1 | Chip "Đang nói về" (bài, kế hoạch) và thẻ hỏi lại khi nhắn nhầm thương hiệu | não (6b) |
 | P1 | Câu trả lời hiện dần khi mô hình đang viết; hiện máy chủ chờ xong mới gửi, câu cần gọi hàm có thể chờ 5–15 giây | não (máy chủ) · chung (web) |

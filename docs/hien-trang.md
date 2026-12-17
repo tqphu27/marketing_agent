@@ -60,6 +60,7 @@ content_ideas (nút "Làm bài mới" trong chat, hoặc seed)
 
 - Ai là thành viên quán (`brand_members`) thì có đủ quyền ở quán đó (chat, bấm thẻ, nạp credit trong thẻ, làm bài mới), bất kể vai trò toàn hệ thống. Admin và ops ở quán không phải của mình chỉ xem; gửi thao tác thì nhận 403 `NOT_BRAND_MEMBER`.
 - Admin và ops tạo quán riêng ở menu **Quán của tôi** (`/admin/my-brand`, `POST /me/brands`), thành chủ quán của nó, dùng chat như chủ quán mà không rời khu admin. Có nhiều quán thì chọn ở đầu trang.
+- Chọn thương hiệu (17/12/2026): web gửi quán đang chọn trong header `X-Brand-Id` cho mọi lời gọi; `BrandsService.requireMembership` đọc nó, kiểm người gọi là thành viên (không phải thì 404), không gửi thì dùng quán duy nhất, có nhiều quán mà không gửi thì 400 `BRAND_REQUIRED`. Khu chủ quán có ô đổi thương hiệu ở đầu trang (chỉ hiện khi có từ 2 quán), lựa chọn nhớ trong localStorage, khoá cache TanStack Query có brandId và đổi quán thì dựng lại trang.
 - Các màn `/brand/*` (Kế hoạch, Nội dung, Chi phí...) vẫn chỉ cho vai `brand_owner`, `brand_member`; trong Quán của tôi các liên kết tới đó bị ẩn.
 
 ## Lệch so với spec (đã quyết định)

@@ -80,6 +80,11 @@ export class BrandsRepository {
     return tx.brandMember.findUnique({ where: { brandId_userId: { brandId, userId } }, select: { role: true } });
   }
 
+  /** One membership with its brand, same shape as a row of memberships(). */
+  membershipWithBrand(userId: string, brandId: string, tx: Prisma.TransactionClient = this.database) {
+    return tx.brandMember.findUnique({ where: { brandId_userId: { brandId, userId } }, include: { brand: true } });
+  }
+
   exists(brandId: string) {
     return this.database.brand.findUnique({ where: { id: brandId }, select: { id: true } });
   }
