@@ -1330,10 +1330,16 @@ model AiCall {
   cacheWriteTokens Int      @default(0) @map("cache_write_tokens")
   costMicroUsd     Int      @default(0) @map("cost_micro_usd")
   latencyMs        Int      @default(0) @map("latency_ms")
+  /// The job step the call was made for, when there is one. No foreign key: the log outlives what it points at.
+  jobRunId         String?  @map("job_run_id") @db.Uuid
+  /// The owner's chat message the call answered, when there is one.
+  chatMessageId    String?  @map("chat_message_id") @db.Uuid
 
   @@index([createdAt])
   @@index([brandId, createdAt])
   @@index([task, createdAt])
+  @@index([jobRunId])
+  @@index([chatMessageId])
   @@map("ai_calls")
 }
 

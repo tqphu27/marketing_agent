@@ -100,6 +100,9 @@ test('the model answers from the brand it reads with tools, every tool call is l
   expect(calls.map((row) => [row.tool, row.status])).toEqual([['xem_thuong_hieu', 'ok'], ['xem_chi_phi', 'ok']]);
   const day = await database.chatUsageDaily.findFirstOrThrow({ where: { brandId: sample.brand.id } });
   expect(day).toMatchObject({ inputTokens: 100, outputTokens: 20, costMicroUsd: 300, turns: 1 });
+  // The turn is scoped to the owner's message, so the gateway logs it on the call.
+  const message = await database.chatMessage.findFirstOrThrow({ where: { brandId: sample.brand.id, role: 'user' } });
+  expect(calls.every((row) => row.messageId === message.id)).toBe(true);
 });
 
 test('a top-up only makes a card for the owner to tap, once, and the balance does not move', async () => {

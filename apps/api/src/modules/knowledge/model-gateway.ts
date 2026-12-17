@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { CONFIG, type Config } from '../../core/config';
+import { callScope } from './call-scope';
 import { Database } from '../../core/database';
 import {
   costMicroUsd, defaultPrices, ModelWriteError,
@@ -285,6 +286,7 @@ export class ModelGateway implements ModelClient, ChatModel {
           status: 'failure' in reply ? 'error' : 'ok', detail: 'failure' in reply ? reply.failure.slice(0, 500) : null,
           promptVersion: request.promptVersion ?? null, contextReads: request.contextReads ?? [],
           ...reply.tokens, costMicroUsd, latencyMs,
+          jobRunId: callScope().jobRunId ?? null, chatMessageId: callScope().chatMessageId ?? null,
         },
       });
     } catch (error) {

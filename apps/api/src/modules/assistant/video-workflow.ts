@@ -1,3 +1,4 @@
+import { withCallScope } from '../knowledge/call-scope';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   videoCaptionSchema, videoEditSpecSchema, videoPlanSchema, videoScriptSchema, type CardKind, type PipelineStep, type VideoPlan, type VideoScript,
@@ -97,7 +98,12 @@ export class VideoWorkflow {
    * Runs one queued step in three parts, so no transaction stays open while the writer works: read the job and its
    * context, write (a model call takes seconds), then save, but only if nobody else ran or retried the job meanwhile.
    */
-  async execute(jobRunId: string, brandId: string, startedAt: Date, answer?: AppAnswer): Promise<'saved' | 'dropped' | 'waiting'> {
+  /** Runs one step; every model call inside it is logged against the job run (`ai_calls.job_run_id`). */
+  execute(jobRunId: string, brandId: string, startedAt: Date, answer?: AppAnswer): Promise<'saved' | 'dropped' | 'waiting'> {
+    return withCallScope({ jobRunId }, () => this.executeStep(jobRunId, brandId, startedAt, answer));
+  }
+
+  private async executeStep(jobRunId: string, brandId: string, startedAt: Date, answer?: AppAnswer): Promise<'saved' | 'dropped' | 'waiting'> {
     const prepared = await this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);
       const run = await tx.jobRun.findUniqueOrThrow({ where: { id: jobRunId }, include: { artifact: true } });

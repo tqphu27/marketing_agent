@@ -1,4 +1,5 @@
 require('reflect-metadata');
+const { withCallScope } = require('../dist/modules/knowledge/call-scope');
 
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -805,7 +806,10 @@ test('the gateway sends each task to its provider, prices it from the database a
   gateway.adapters.anthropic = { ready: true, complete: async () => { throw new Error('mạng lỗi'); } };
 
   // gpt-6.2-sol from the seeded price table: 1000 × 2 + 100 × 10 + 2000 × 0.1.
-  const reply = await gateway.complete({ ...base, provider: 'openai', model: 'gpt-6.2-sol', promptVersion: 'prompt.script_write@v3', contextReads: ['rules', 'post'] });
+  const jobRunId = randomUUID();
+  const chatMessageId = randomUUID();
+  // Calls made inside a job step or a chat turn carry its id (plan 9.3), nested scopes keep both.
+  const reply = await withCallScope({ jobRunId }, () => withCallScope({ chatMessageId }, () => gateway.complete({ ...base, provider: 'openai', model: 'gpt-6.2-sol', promptVersion: 'prompt.script_write@v3', contextReads: ['rules', 'post'] })));
   expect(reply).toMatchObject({ data: { ok: true }, usage: { model: 'gpt-6.2-sol', costMicroUsd: 3200 } });
   // A failed answer still costs what it used: 1000 × 0.75 + 100 × 3.75 + 2000 × 0.075.
   await expect(gateway.complete({ ...base, provider: 'google', model: 'gemini-3.8-flash' }))
@@ -820,6 +824,7 @@ test('the gateway sends each task to its provider, prices it from the database a
     ['anthropic', 'claude-opus-5-5', 'error', 0, brandId],
   ]);
   expect(calls[2].detail).toBe('mạng lỗi');
+  expect(calls.map((row) => [row.jobRunId, row.chatMessageId])).toEqual([[jobRunId, chatMessageId], [null, null], [null, null]]);
   expect([calls[0].promptVersion, calls[0].contextReads, calls[1].promptVersion, calls[1].contextReads]).toEqual(['prompt.script_write@v3', ['rules', 'post'], null, []]);
 });
 

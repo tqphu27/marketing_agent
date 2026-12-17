@@ -11,6 +11,7 @@ import { createAssistantCard } from '../assistant/assistant-cards';
 import { lockBrand, nextCreditEntry } from '../assistant/credit-balance';
 import { vnDate, weekStartOf } from '../assistant/week';
 import { AiRouteService } from '../knowledge/ai-routes';
+import { withCallScope } from '../knowledge/call-scope';
 import { buildPrompt } from '../knowledge/context-builder';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { CHAT_MODEL, ModelWriteError, type ChatModel, type ChatTool, type ConverseReply } from '../knowledge/model-client';
@@ -60,7 +61,11 @@ export class ChatAgent {
   ) {}
 
   /** Null when the chat is not on for this brand; the caller keeps its fixed reply. */
-  async answer(turn: ChatTurn): Promise<ChatAnswer | null> {
+  answer(turn: ChatTurn): Promise<ChatAnswer | null> {
+    return withCallScope({ chatMessageId: turn.messageId }, () => this.reply(turn));
+  }
+
+  private async reply(turn: ChatTurn): Promise<ChatAnswer | null> {
     const route = await this.routes.routeOf('chat_reply', turn.brandId);
     if (!route || route.executor !== 'api' || !this.model.readyFor(route.provider)) return null;
     const day = new Date(`${vnDate(new Date())}T00:00:00Z`);

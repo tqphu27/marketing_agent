@@ -276,3 +276,8 @@
 - Câu trả lời nhắc AI/mô hình/tên hàm/mã nội bộ hoặc nói "mình đã nạp/duyệt/đăng" bị chặn: viết lại một lần không công cụ, hỏng nữa thì gửi câu an toàn.
 - Trần token theo ngày giờ Việt Nam (`chat_usage_daily`, khoá theo quán); lượt hỏng vẫn tính token.
 - `chat_reply` chưa có bộ hội thoại mẫu nên tạm không bắt thử trước khi bật (6d sẽ bật lại); không cho chạy qua app ngoài vì chủ quán chờ trả lời ngay.
+
+## 17/12/2026 · Nối mỗi lần gọi mô hình với việc nó phục vụ
+
+- `ai_calls` có thêm `job_run_id` và `chat_message_id` (không khoá ngoại: log giữ lại kể cả khi bản ghi gốc bị xoá), để tính được chi phí mô hình của từng bài và từng lượt chat.
+- Id được gắn qua một phạm vi chạy (`withCallScope`) quanh mỗi bước job và mỗi lượt chat, nên mọi lần gọi bên trong (viết, chấm, chat) tự mang id mà không phải truyền qua từng hàm.
