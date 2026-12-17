@@ -1298,3 +1298,9 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .lesson-form { display: grid; gap: 0.75rem; margin-top: 1rem; }
 .lesson-form-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.75rem; }
 .lesson-form-row input { max-width: 8rem; }
+
+/* ===== Bộ não · độ trùng câu chữ giữa hai quán cùng món (kế hoạch 4c) ===== */
+.trial-sameness { display: grid; gap: 4px; }
+.trial-sameness ul { display: grid; margin-top: 4px; border-top: 1px solid var(--border); }
+.trial-sameness li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: var(--fs-small); }
+.trial-sameness [data-over] { color: var(--danger); font-weight: 600; }

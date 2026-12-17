@@ -6,7 +6,7 @@ import {
   knowledgePayloadSchemas, knowledgeResolvedSchema, knowledgeStatusLabels, questionSetPayloadSchema, rulePayloadSchema,
   scriptTemplatePayloadSchema, templatePlaceholders, evalOutcomeLabels, jobCheckRuleLabels, jobRunKindLabels,
   type ChannelType, type EvalResult, type EvalRun, type KnowledgeRelease, type KnowledgeCatalog, type KnowledgeDetail, type KnowledgeEntry, type KnowledgeIssue, type KnowledgeKind, type KnowledgeLevel, type KnowledgeMerge,
-  knowledgeSlots, voiceFieldLabels, voicePayloadSchema,
+  knowledgeSlots, samenessLimit, scriptSameness, voiceFieldLabels, voicePayloadSchema,
 } from '@campaign/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Button, Empty, ErrorText, Field, Load, Modal, PageHeader, TabStrip, Table } from '@/components/ui';
@@ -205,6 +205,31 @@ export function Side({ title, row }: { title: string; row?: EvalResult }) {
   </div>;
 }
 
+/**
+ * Two shops selling the same dish (plan 7.3, 4c): how alike their scripts came out, before and after. Shown, not a
+ * brake: a pair at or above the limit is marked.
+ */
+export function Sameness({ baseline, results, label }: { baseline: EvalResult[]; results: EvalResult[]; label: string }) {
+  const before = new Map(scriptSameness(baseline).map((pair) => [`${pair.a}|${pair.b}`, pair.overlap]));
+  const after = scriptSameness(results);
+  if (!after.length && !before.size) return null;
+  const keys = after.length ? after : scriptSameness(baseline);
+  const figure = (value: number | undefined) => value === undefined ? '—'
+    : <span className="mono" data-over={value >= samenessLimit || undefined}>{value}%</span>;
+  return <div className="trial-sameness">
+    <p className="text-sm font-medium">Hai quán cùng món · độ trùng câu chữ</p>
+    <p className="text-sm text-muted">Phần cụm 3 từ của kịch bản ngắn hơn có trong kịch bản kia. Nên dưới {samenessLimit}%.</p>
+    <ul>{keys.map((pair) => {
+      const key = `${pair.a}|${pair.b}`;
+      const next = after.find((row) => `${row.a}|${row.b}` === key)?.overlap;
+      return <li key={key}>
+        <span>{pair.dish}: {pair.a} · {pair.b}</span>
+        <span className="text-sm">Đang dùng {figure(before.get(key))} → {label} {figure(next)}</span>
+      </li>;
+    })}</ul>
+  </div>;
+}
+
 /** Thử, So sánh, Đăng: the draft runs on every sample post beside the version in use before it can go live. */
 function Trial({ detail, isAdmin }: { detail: KnowledgeDetail; isAdmin: boolean }) {
   const { item, trial: run } = detail;
@@ -230,6 +255,7 @@ function Trial({ detail, isAdmin }: { detail: KnowledgeDetail; isAdmin: boolean 
         <Cells label="Bản đang dùng" rows={run.baseline} total={run.total} passed={run.baselinePassed} changed={changed} picked={picked} pick={setPicked} />
         <Cells label={`Bản nháp v${item.version}`} rows={run.results} total={run.total} passed={run.passed} strong changed={changed} picked={picked} pick={setPicked} />
       </div>
+      <Sameness baseline={run.baseline} results={run.results} label={`Bản nháp v${item.version}`} />
       <p className="trial-legend"><span className="trial-cell" data-matched /> ra đúng mong đợi <span className="trial-cell" data-matched={false} /> sai mong đợi
         <span className="trial-cell" data-matched data-changed /> đổi kết quả · bấm một ô để xem bài đó</p>
       <div className="grid gap-2">

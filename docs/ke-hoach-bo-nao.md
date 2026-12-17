@@ -359,6 +359,14 @@ Làm sau giai đoạn 1 để tab Kiến thức có dữ liệu thật để hi�
 - **Nâng lên Ngành:** tab Kiến thức (tất cả quán) có mục "Đề xuất nâng lên Ngành". Bài học đã xác nhận, còn hạn, chưa nâng, cùng ngành, được gộp khi chung ít nhất một nửa số cặp âm tiết; nhóm có từ 3 quán trở lên thì hiện ra. Admin sửa tên và nội dung rồi tạo bản nháp `principle` (nhóm `script`) ở tầng Ngành; bản nháp đi qua Thử → Đăng như mọi mục.
 - **Chưa làm:** đội tự rút bài học từ số liệu (bước phân tích); cách gộp theo nghĩa thay cho cặp âm tiết.
 
+### 7.7 Đã làm 4c (17/12/2026)
+
+- Bộ bài mẫu có thêm 2 bài "Hai quán cùng món" (phở bò tái, cà phê muối): quán khác, địa chỉ khác, người kể và câu chuyện khác (tổng 27). Chạy `npm run eval:seed -w apps/api` để thêm vào máy đã có bộ cũ.
+- **Cách đo** (`scriptSameness` trong `packages/shared/src/knowledge.ts`): hai bài mẫu cùng tên món, khác địa chỉ, là hai quán. Với mỗi cặp mà cả hai kịch bản đều qua kiểm tra, lấy phần cụm 3 từ của kịch bản ngắn hơn có trong kịch bản kia, làm tròn thành phần trăm. Bài bẫy cùng địa chỉ với bài sạch là cùng một quán nên không thành cặp với nhau.
+- Phần Thử (bản nháp kiến thức và tuyến mô hình) hiện mục "Hai quán cùng món · độ trùng câu chữ": mỗi cặp, bên đang dùng và bên thử. Từ 30% trở lên thì số có màu cảnh báo. Chỉ hiện, không chặn đăng hay lưu. Số được tính từ kết quả đã lưu nên không cần cột mới.
+- **Số đo thật (OpenAI gpt-6.1-terra, mức thấp, 0,02 USD):** bộ điền khung 27–29%, mô hình 6–7%; cả hai bên đạt 27/27. Khung còn dưới 30% chỉ nhờ câu chuyện dài, phần mở đầu và kết gần như y hệt.
+- **Chưa làm:** đo trên bài thật của các quán (cần nhiều quán cùng món); chặn khi vượt ngưỡng.
+
 **Xong khi:** tab Kiến thức của một quán hiện giọng, bài học và ghi nhớ quán đó đang dùng; hai quán có giọng khác nhau ra kịch bản khác nhau ở phần mở đầu và xưng hô; một ghi nhớ đã xác nhận xuất hiện trong mục đã đọc của lần viết tiếp theo.
 
 ---
@@ -808,7 +816,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 1b | Chia kho theo mảng, tài liệu nguồn trong Cài đặt, nạp không giới hạn 100 | 1 | **Xong 15/12/2026** |
 | 2 | Trang Bộ não 3 tab tối giản + lưu đầu vào cho lần trượt | 1 | **Xong 15/12/2026.** Chưa có luồng sửa 4 bước (Thử, So sánh cần bộ bài mẫu của GĐ3) và nút Tạm dừng (GĐ3) |
 | 3 | Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản, tạm dừng | 2 | **Xong 15/12/2026.** Luật `release_regression` chưa có test riêng |
-| 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành, ghi nhớ (7.4) | 3; ghi nhớ cần 6a | **4a (giọng quán) xong 17/12/2026** (mục 7.5), **4b (bài học) xong 17/12/2026** (mục 7.6). 4c–4d chưa làm |
+| 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành, ghi nhớ (7.4) | 3; ghi nhớ cần 6a | **4a (giọng quán) xong 17/12/2026** (mục 7.5), **4b (bài học) xong 17/12/2026** (mục 7.6), **4c (đo độ khác nhau) xong 17/12/2026** (mục 7.7). 4d chưa làm |
 | 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9), **5b xong 17/12/2026** (mục 8.10, chưa chạy với mô hình thật), **5c đã dựng 17/12/2026** (mục 8.11, chờ số liệu 2 tuần), **5d xong 17/12/2026** (mục 8.12), **5e đã dựng 17/12/2026** (mục 8.13, chờ bật mô hình cho mọi quán và đủ số liệu để đặt ngưỡng) |
 | 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). 9.9 chưa làm. Làm trước 5b |
 | 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | Chưa làm |

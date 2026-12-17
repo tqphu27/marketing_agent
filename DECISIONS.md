@@ -232,3 +232,10 @@
 - Mô hình viết kịch bản đọc tối đa 3 bài học còn hạn, mới xác nhận nhất. Bộ điền khung không đọc, vì không có chỗ để đưa bài học vào.
 - Bài học được ghi vào `knowledge_refs` với mã `brand.lesson`, dù không phải mục trong kho. Lý do: xem một lần chạy là biết nó đã đọc gì, ở cùng một chỗ.
 - Hai bài học được coi là giống nhau khi chung ít nhất một nửa số cặp âm tiết (đếm trên hợp của hai bài). Cách này thô nhưng đoán trước được; khi đội tự rút bài học bằng mô hình sẽ thay bằng cách so theo nghĩa. Nâng lên Ngành chỉ tạo bản nháp, admin vẫn phải thử và đăng.
+
+## 2026-12-17 · Đo độ trùng câu chữ giữa hai quán cùng món, chỉ hiện chứ không chặn (bước 4c)
+
+- Độ trùng là phần cụm 3 từ của kịch bản ngắn hơn có trong kịch bản kia. Chọn cách này thay cho Jaccard vì nó không bị kịch bản dài làm loãng, nên khó lách hơn. Mốc 30% lấy theo kế hoạch mục 8.8.
+- Hai bài mẫu cùng món, khác địa chỉ, được coi là hai quán. Chỉ đo các cặp mà cả hai kịch bản đều qua kiểm tra.
+- Chỉ hiện trong phần Thử, không chặn đăng bản nháp hay lưu tuyến. Bộ điền khung đang ở 27–29%, sát mốc; chặn bây giờ sẽ chặn chính khung đang dùng. Khi mô hình viết cho mọi quán sẽ cân nhắc chặn.
+- Số được tính lại từ kết quả lần thử đã lưu, bằng một hàm trong `packages/shared`, nên không cần thêm cột.

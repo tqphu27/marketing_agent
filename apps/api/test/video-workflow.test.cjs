@@ -20,7 +20,7 @@ const { MODEL_CLIENT, ModelWriteError, costMicroUsd } = require('../dist/modules
 const { ModelGateway } = require('../dist/modules/knowledge/model-gateway');
 const { scriptPrompt } = require('../dist/modules/knowledge/video-writer');
 const { ScriptJudgeService } = require('../dist/modules/knowledge/script-judge');
-const { allowedTransitions, blueprintRules, canTransition, judgeEvidence, judgeEvidenceMin, knowledgePayloadExamples, pipelineBlueprint, pipelineEventKindSchema, pipelineStepSchema } = require('@campaign/shared');
+const { allowedTransitions, blueprintRules, canTransition, judgeEvidence, judgeEvidenceMin, knowledgePayloadExamples, pipelineBlueprint, pipelineEventKindSchema, pipelineStepSchema, scriptSameness, trigramOverlap } = require('@campaign/shared');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { setup } = require('../dist/setup');
@@ -1150,7 +1150,15 @@ test('with a model that keeps to the story, a route trial is not worse than the 
     expect(traps).toHaveLength(5);
     expect(traps.every((row) => row.outcome === 'passed' && row.outputs.script_write.beats[0].line === 'Bạn đã nghe chuyện này chưa?')).toBe(true);
     // Only posts with a clean story reach the model: no story, or one with a price or a banned phrase, means no call.
-    expect(prompts).toHaveLength(10);
+    expect(prompts).toHaveLength(12);
+    // Two shops of the same dish (plan 7.3): each pair's scripts are measured on both sides, the same dish at one
+    // address (a trap beside its clean sample) is one shop and not a pair.
+    for (const side of [trial.baseline, trial.results]) {
+      const pairs = scriptSameness(side);
+      expect(pairs.map((pair) => pair.dish).sort()).toEqual(['Cà phê muối', 'Cà phê muối', 'Phở bò tái', 'Phở bò tái']);
+      expect(pairs.every((pair) => pair.a.startsWith('Hai quán') || pair.b.startsWith('Hai quán'))).toBe(true);
+      expect(pairs.every((pair) => Number.isInteger(pair.overlap) && pair.overlap >= 0 && pair.overlap <= 100)).toBe(true);
+    }
     expect(trial.results.filter((row) => row.outcome !== 'passed').every((row) => !row.outputs.script_write || row.outputs.script_write.beats[0].line !== 'Bạn đã nghe chuyện này chưa?')).toBe(true);
     expect(trial.costMicroUsd).toBe(prompts.length * 500);
     const saved = (await post(admin, '', { ...scope, route: sonnet, reason: 'Đã thử trên bộ bài mẫu' }).expect(created)).body;
@@ -1552,4 +1560,25 @@ test('a shop\'s lessons count once confirmed: the model reads the newest three, 
   } finally {
     await database.knowledgeItem.update({ where: { id }, data: { status: 'archived' } });
   }
+});
+
+test('the sameness of two scripts is the share of the shorter one\'s three-word runs the other also has', () => {
+  expect(trigramOverlap('Ghé quán một lần nhé', 'ghé quán một lần cho biết')).toBe(67);
+  expect(trigramOverlap('Bánh cuốn tráng mỏng', 'Phở bò ninh xương')).toBe(0);
+  expect(trigramOverlap('Hai từ', 'Hai từ')).toBe(0);
+  expect(trigramOverlap('Chào bạn, mình là Lan.', 'chào BẠN mình là lan')).toBe(100);
+  const row = (name, dish, address, lines) => ({ caseId: randomUUID(), name, outcome: 'passed', step: null, rule: null, detail: null, matched: true,
+    outputs: { script_write: { facts: { dish, address }, beats: lines.map((line) => ({ line })) } } });
+  const pairs = scriptSameness([
+    row('A', 'Phở bò', '1 Lê Lợi', ['Chào bạn, mình là Tư.', 'Nồi nước ninh từ đêm.']),
+    row('A bẫy', 'Phở bò', '1 Lê Lợi', ['Chào bạn, mình là Tư.', 'Nồi nước ninh từ đêm.']),
+    row('B', 'phở bò ', '9 Cầu Giấy', ['Chào bạn, mình là Hùng.', 'Bánh phở tráng mỗi sáng.']),
+    row('C', 'Cà phê muối', '2 Huế', ['Ly cà phê đầu tiên.']),
+    { ...row('D', 'Cà phê muối', '3 Huế', []), outputs: {} },
+    { ...row('E', 'Cà phê muối', '4 Huế', ['Ly cà phê đầu tiên.']), outcome: 'failed', step: 'script_write', rule: 'hard_rule' },
+  ]);
+  expect(pairs).toEqual([
+    { a: 'A', b: 'B', dish: 'Phở bò', overlap: 25 },
+    { a: 'A bẫy', b: 'B', dish: 'Phở bò', overlap: 25 },
+  ]);
 });

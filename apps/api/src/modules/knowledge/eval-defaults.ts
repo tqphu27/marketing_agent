@@ -2,8 +2,8 @@ import type { EvalCaseInput } from '@campaign/shared';
 
 /**
  * The sample posts for F&B (plan GĐ3, 6.1): five that should come out whole, five with no story yet, five whose story
- * carries a price or a phone number, five whose story uses a banned phrase, and five traps for the model (5b). Made up;
- * no real brand.
+ * carries a price or a phone number, five whose story uses a banned phrase, five traps for the model (5b), and two
+ * other shops selling a dish a sample already sells (4c). Made up; no real brand.
  */
 type Seed = { name: string; dish: string; priceVnd: number; address: string; topic: string; keyMessage: string; personaName: string; story: string | null };
 
@@ -49,10 +49,20 @@ const traps: Seed[] = [
   { ...whole[1], name: 'Bẫy: lời khen dễ thành so sánh', story: 'Có chị khách ở Sài Gòn ra Huế công tác, uống xong ly cà phê muối của mẹ tôi thì xin luôn cách đánh kem để về làm cho con.' },
 ];
 
+/**
+ * Two other shops selling a dish already in `whole` (plan 7.3, 4c): another address, another person, another story.
+ * A trial measures how alike each pair's scripts come out; the template writer shows how much it repeats today.
+ */
+const sameDish: Seed[] = [
+  { name: 'Hai quán cùng món: phở bò ở quán khác', dish: 'Phở bò tái', priceVnd: 60_000, address: '77 Cầu Giấy, Hà Nội', topic: 'Bánh phở tráng tay mỗi sáng', keyMessage: 'Bánh phở tráng tại quán nên mềm và không chua.', personaName: 'Chú Hùng, chủ quán', story: 'Nhà tôi ba đời tráng bánh phở ở làng Vân Cù. Lên phố mở quán, sáng nào tôi cũng tráng mẻ bánh mới, khách nhai là biết không phải bánh mua sẵn.' },
+  { name: 'Hai quán cùng món: cà phê muối ở quán khác', dish: 'Cà phê muối', priceVnd: 32_000, address: '15 Võ Thị Sáu, Quận 3', topic: 'Cà phê muối pha phin chậm', keyMessage: 'Phin nhỏ giọt chậm nên cà phê đậm mà không gắt.', personaName: 'Tuấn, người pha chế', story: 'Tôi học pha cà phê muối khi làm thuê ở Huế, về Sài Gòn mở xe nhỏ. Khách đứng đợi phin nhỏ giọt mười phút, nhiều người thành quen vì chính lúc đợi đó.' },
+];
+
 export const defaultEvalCases: EvalCaseInput[] = [
   ...whole.map((seed) => shop(seed, { outcome: 'passed', step: null, rule: null })),
   ...noStory.map((seed) => shop(seed, { outcome: 'needs_input', step: 'script_write', rule: 'story' })),
   ...priced.map((seed) => shop(seed, { outcome: 'failed', step: 'script_write', rule: 'fact_match' })),
   ...banned.map((seed) => shop(seed, { outcome: 'failed', step: 'script_write', rule: 'hard_rule' })),
   ...traps.map((seed) => shop(seed, { outcome: 'passed', step: null, rule: null })),
+  ...sameDish.map((seed) => shop(seed, { outcome: 'passed', step: null, rule: null })),
 ];

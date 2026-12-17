@@ -382,3 +382,52 @@ export const lessonPromoteInputSchema = z.object({
 export type LessonPromoteInput = z.infer<typeof lessonPromoteInputSchema>;
 /** Shops that must share a lesson before it is offered as an industry principle. */
 export const lessonPromotionMinBrands = 3;
+
+/**
+ * How alike two shops' scripts for the same dish are (plan 7.3, 4c): the share of the shorter script's three-word runs
+ * that the other script also has, as a whole percent. Words are lower-cased runs of letters and digits.
+ */
+export const samenessLimit = 30;
+const words = (text: string) => text.normalize('NFC').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+export function trigramOverlap(a: string, b: string) {
+  const runs = (text: string) => {
+    const list = words(text);
+    return new Set(list.slice(2).map((_, index) => list.slice(index, index + 3).join(' ')));
+  };
+  const left = runs(a);
+  const right = runs(b);
+  const shorter = left.size <= right.size ? left : right;
+  const longer = shorter === left ? right : left;
+  if (!shorter.size) return 0;
+  let shared = 0;
+  for (const run of shorter) if (longer.has(run)) shared += 1;
+  return Math.round((shared / shorter.size) * 100);
+}
+
+export const samenessPairSchema = z.object({ a: z.string(), b: z.string(), dish: z.string(), overlap: z.int().min(0).max(100) });
+export type SamenessPair = z.infer<typeof samenessPairSchema>;
+
+/**
+ * Sample posts of the same dish at different addresses are two shops; for every such pair whose scripts both passed
+ * their checks, how alike the scripts are. Highest first.
+ */
+export function scriptSameness(results: EvalResult[]): SamenessPair[] {
+  // A script the checks stopped is still in the outputs; only one that went past its step counts.
+  const written = results.filter((row) => row.step !== 'plan_draft' && row.step !== 'script_write').flatMap((row) => {
+    const beats = (row.outputs.script_write as { beats?: { line?: unknown }[]; facts?: { dish?: unknown; address?: unknown } } | undefined);
+    const lines = beats?.beats?.map((beat) => (typeof beat.line === 'string' ? beat.line : '')).join(' ').trim();
+    const dish = beats?.facts?.dish;
+    const address = beats?.facts?.address;
+    if (!lines || typeof dish !== 'string' || typeof address !== 'string') return [];
+    return [{ name: row.name, text: lines, dish: dish.trim().toLowerCase(), dishName: dish.trim(), address: address.trim().toLowerCase() }];
+  });
+  const pairs: SamenessPair[] = [];
+  for (let i = 0; i < written.length; i += 1) {
+    for (let j = i + 1; j < written.length; j += 1) {
+      const [x, y] = [written[i], written[j]];
+      if (x.dish !== y.dish || x.address === y.address) continue;
+      pairs.push({ a: x.name, b: y.name, dish: x.dishName, overlap: trigramOverlap(x.text, y.text) });
+    }
+  }
+  return pairs.sort((left, right) => right.overlap - left.overlap);
+}

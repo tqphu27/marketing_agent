@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import { Button, ErrorText, Field, Load, Modal } from '@/components/ui';
 import { dateTime } from '@/lib/format';
 import { useApi, useApiAction, useSession } from '@/lib/use-api';
-import { Cells, changedFrom, Side } from './knowledge';
+import { Cells, changedFrom, Sameness, Side } from './knowledge';
 
 const providerLabels: Record<AiProvider, string> = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google Gemini' };
 const effortLabels: Record<AiEffort, string> = { low: 'Thấp', medium: 'Vừa', high: 'Cao' };
@@ -119,6 +119,7 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
           <Cells label="Đang dùng" rows={trial.baseline} total={trial.total} passed={trial.baselinePassed} changed={changed} picked={picked} pick={setPicked} />
           <Cells label={route.model} rows={trial.results} total={trial.total} passed={trial.passed} strong changed={changed} picked={picked} pick={setPicked} />
         </div>
+        <Sameness baseline={trial.baseline} results={trial.results} label={route.model} />
         <p className="text-sm font-medium">{picked ? 'Bài mẫu đang xem' : changed.size ? `${changed.size} bài mẫu đổi kết quả` : 'Không bài mẫu nào đổi kết quả'}
           {picked && <> · <button type="button" className="inline-link" onClick={() => setPicked(null)}>xem các bài đổi kết quả</button></>}</p>
         {shown.map((row) => <div key={row.caseId} className="trial-compare">
