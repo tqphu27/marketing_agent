@@ -1362,9 +1362,40 @@ model McpToken {
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz(3)
   revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(3)
+  /// Set for a token issued over OAuth (plan 9.9b): the app it was issued to, when it lapses, and its refresh token.
+  clientId         String?   @map("client_id")
+  expiresAt        DateTime? @map("expires_at") @db.Timestamptz(3)
+  refreshHash      String?   @unique @map("refresh_hash")
+  refreshExpiresAt DateTime? @map("refresh_expires_at") @db.Timestamptz(3)
 
   @@index([userId])
   @@map("mcp_tokens")
+}
+
+/// An app registered itself to ask staff for MCP access over OAuth (RFC 7591); it gets nothing until someone approves.
+model OauthClient {
+  id           String   @id
+  name         String
+  redirectUris String[] @map("redirect_uris")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("oauth_clients")
+}
+
+/// A one-time code a staff member's approval gives an app, swapped for a token with PKCE.
+model OauthCode {
+  id            String    @id @default(uuid()) @db.Uuid
+  codeHash      String    @unique @map("code_hash")
+  clientId      String    @map("client_id")
+  userId        String    @map("user_id") @db.Uuid
+  redirectUri   String    @map("redirect_uri")
+  codeChallenge String    @map("code_challenge")
+  resource      String
+  expiresAt     DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt        DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("oauth_codes")
 }
 
 /// A job an outside app holds over MCP (plan 9.9), with the context its brief was built from. Gone once the app

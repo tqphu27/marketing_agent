@@ -210,6 +210,8 @@ export type McpTokenInput = z.infer<typeof mcpTokenInputSchema>;
 export const mcpTokenSchema = z.object({
   id: z.uuid(), name: z.string(), prefix: z.string(), userName: z.string().nullable(), mine: z.boolean(),
   createdAt: iso, lastUsedAt: iso.nullable(), revokedAt: iso.nullable(),
+  /** Issued to an app over OAuth (ChatGPT, Claude app) rather than made by hand. */
+  oauth: z.boolean(),
 });
 export type McpToken = z.infer<typeof mcpTokenSchema>;
 /** Tokens, what outside apps hold now, and their latest tool calls. */
@@ -224,3 +226,28 @@ export const mcpOverviewSchema = z.object({
 export type McpOverview = z.infer<typeof mcpOverviewSchema>;
 /** The token itself, shown once. */
 export const mcpTokenCreatedSchema = z.object({ id: z.uuid(), token: z.string() });
+
+/**
+ * An app asks a staff member for MCP access over OAuth (plan 9.9b): authorization code with PKCE S256 only. The consent
+ * page reads these from its query string and sends them back with the decision.
+ */
+export const oauthRequestSchema = z.object({
+  response_type: z.literal('code'),
+  client_id: z.string().min(1).max(200),
+  redirect_uri: z.url(),
+  code_challenge: z.string().regex(/^[\w-]{43,128}$/),
+  code_challenge_method: z.literal('S256'),
+  state: z.string().max(1000).optional(),
+  scope: z.string().max(500).optional(),
+  resource: z.url().optional(),
+});
+export type OauthRequest = z.infer<typeof oauthRequestSchema>;
+export const oauthDecisionSchema = oauthRequestSchema.extend({ approve: z.boolean() });
+export type OauthDecision = z.infer<typeof oauthDecisionSchema>;
+/** What the consent page shows: which app, and where it will send the person back to. */
+export const oauthClientInfoSchema = z.object({ clientName: z.string(), redirectHost: z.string() });
+export const oauthRedirectSchema = z.object({ redirect: z.url() });
+/** Lifetimes of what OAuth hands out. */
+export const oauthCodeMinutes = 10;
+export const oauthAccessHours = 1;
+export const oauthRefreshDays = 30;

@@ -1772,3 +1772,58 @@ test('an outside app\'s script with a price is held for review like a model\'s, 
     await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: null, reason: 'Tắt sau test' }).expect(created);
   }
 });
+
+test('ChatGPT and the Claude app get MCP access over OAuth: a staff member approves, the app swaps the code with PKCE and refreshes', async () => {
+  const { createHash } = require('node:crypto');
+  const raw = request(app.getHttpServer());
+  const admin = await staff('admin');
+  const owner = (await demo(100, story)).agent;
+  const base = config.WEB_ORIGIN;
+  const resource = (await raw.get('/api/v1/well-known/oauth-protected-resource/api/v1/mcp').expect(200)).body;
+  expect(resource).toMatchObject({ resource: `${base}/api/v1/mcp`, authorization_servers: [base] });
+  const server = (await raw.get('/api/v1/well-known/oauth-authorization-server').expect(200)).body;
+  expect(server).toMatchObject({ issuer: base, token_endpoint: `${base}/api/v1/oauth/token`, code_challenge_methods_supported: ['S256'] });
+  const challenge = await raw.post('/api/v1/mcp').send({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).expect(401);
+  expect(challenge.headers['www-authenticate']).toContain(`resource_metadata="${base}/.well-known/oauth-protected-resource/api/v1/mcp"`);
+
+  const callback = 'https://chatgpt.com/connector_platform_oauth_redirect';
+  await raw.post('/api/v1/oauth/register').send({ client_name: 'ChatGPT', redirect_uris: ['http://evil.example/cb'] }).expect(400);
+  const client = (await raw.post('/api/v1/oauth/register').send({ client_name: 'ChatGPT', redirect_uris: [callback] }).expect(201)).body;
+  const verifier = 'v'.repeat(20) + randomUUID().replaceAll('-', '');
+  const ask = { response_type: 'code', client_id: client.client_id, redirect_uri: callback, code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    code_challenge_method: 'S256', state: 'xyz', resource: `${base}/api/v1/mcp` };
+  const query = new URLSearchParams(ask).toString();
+  // Only staff who could use the tools may approve, and only for the return address the app registered.
+  await owner.get(`/api/v1/oauth/authorize?${query}`).expect(403);
+  await admin.get(`/api/v1/oauth/authorize?${new URLSearchParams({ ...ask, redirect_uri: 'https://chatgpt.com/other' })}`).expect(400);
+  expect((await admin.get(`/api/v1/oauth/authorize?${query}`).expect(200)).body).toEqual({ clientName: 'ChatGPT', redirectHost: 'chatgpt.com' });
+  const decide = (approve) => admin.post('/api/v1/oauth/authorize').set('Origin', config.WEB_ORIGIN).send({ ...ask, approve }).expect(created);
+  const denied = new URL((await decide(false)).body.redirect);
+  expect(Object.fromEntries(denied.searchParams)).toEqual({ state: 'xyz', iss: base, error: 'access_denied' });
+  const back = new URL((await decide(true)).body.redirect);
+  expect(back.origin + back.pathname).toBe(callback);
+  expect(back.searchParams.get('iss')).toBe(base);
+  const code = back.searchParams.get('code');
+
+  const swap = (form) => raw.post('/api/v1/oauth/token').type('form').send(form);
+  expect((await swap({ grant_type: 'authorization_code', code, code_verifier: 'x'.repeat(43), client_id: client.client_id }).expect(400)).body.error).toBe('invalid_grant');
+  const issued = (await swap({ grant_type: 'authorization_code', code, code_verifier: verifier, client_id: client.client_id, redirect_uri: callback, resource: `${base}/api/v1/mcp` }).expect(200)).body;
+  expect(issued).toMatchObject({ token_type: 'Bearer', expires_in: 3600 });
+  await swap({ grant_type: 'authorization_code', code, code_verifier: verifier }).expect(400);
+
+  const { client: app1 } = await mcpApp(issued.access_token);
+  expect((await app1.listTools()).tools).toHaveLength(4);
+  await app1.close();
+  // Refreshing rotates both: the old access and refresh tokens stop working.
+  const renewed = (await swap({ grant_type: 'refresh_token', refresh_token: issued.refresh_token, client_id: client.client_id }).expect(200)).body;
+  await raw.post('/api/v1/mcp').set('Authorization', `Bearer ${issued.access_token}`).send({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).expect(401);
+  await swap({ grant_type: 'refresh_token', refresh_token: issued.refresh_token }).expect(400);
+  const { client: app2 } = await mcpApp(renewed.access_token);
+  expect((await app2.listTools()).tools).toHaveLength(4);
+  await app2.close();
+  const listed = (await admin.get('/api/v1/admin/mcp').expect(200)).body.tokens.find((row) => row.prefix === renewed.access_token.slice(0, 10));
+  expect(listed).toMatchObject({ name: 'ChatGPT (OAuth)', oauth: true });
+  // Revoking on the Models tab ends the refresh token too.
+  await admin.post(`/api/v1/admin/mcp-tokens/${listed.id}/revoke`).set('Origin', config.WEB_ORIGIN).expect(created);
+  await swap({ grant_type: 'refresh_token', refresh_token: renewed.refresh_token }).expect(400);
+});
