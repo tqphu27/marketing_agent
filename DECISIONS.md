@@ -309,3 +309,8 @@
 - Quán của tôi phía admin bỏ ô select, dùng chung danh sách đoạn chat với chủ quán.
 - Thêm hai chế độ Chat / Làm việc ở thanh trên (giống ứng dụng chat): màn rộng còn nhiều chỗ trống, chủ quán muốn lúc chỉ chat thì chỉ thấy chat. Chế độ đi theo màn: Chat = màn chat, không menu, vẫn có bảng Tổng quan; Làm việc = các màn còn lại, menu không có mục Chat (bấm Làm việc mở Cần bạn làm).
 - Mỗi dòng ở danh sách có số việc đang chờ (thẻ pending chưa hết hạn), lấy trong `GET /me/brands`. "Thêm thương hiệu" chưa làm: chủ quán chưa có luồng tự mở thêm.
+
+## 17/12/2026 · Khu chủ quán: kiểu kính nhẹ, bo tròn hơn; "Chat" đổi thành "Trò chuyện"
+
+- Theo yêu cầu của người dùng: khu chủ quán (`.brand-shell`) dùng nền trong mờ (backdrop blur) cho thanh trên và các thẻ ở màn Trò chuyện, bo tròn 18–20px, nút chế độ dạng viên thuốc. Vẫn đen trắng; khác luật "phẳng" cũ nên chỉ áp ở khu chủ quán, gói trong một section CSS riêng để dễ bỏ.
+- Nhãn "Chat" ở nút chế độ, thanh tab điện thoại và menu đổi thành "Trò chuyện".

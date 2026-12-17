@@ -144,8 +144,8 @@ const LAST_CHAT = 'campaign-last-chat';
 
 /** The list of conversations, one per brand, beside the open one. `action` sits at the list's head (e.g. add a brand). */
 export function ChatThreads({ brands, current, href, action }: { brands: MyBrand[]; current: string; href: (brandId: string) => string; action?: React.ReactNode }) {
-  return <nav className="chat-threads" aria-label="Đoạn chat theo thương hiệu">
-    <div className="chat-threads-head"><h2 className="chat-threads-title">Đoạn chat</h2>{action}</div>
+  return <nav className="chat-threads" aria-label="Cuộc trò chuyện theo thương hiệu">
+    <div className="chat-threads-head"><h2 className="chat-threads-title">Trò chuyện</h2>{action}</div>
     <ul>{brands.map((item) => <li key={item.id}>
       <Link href={href(item.id)} className="chat-thread" aria-current={item.id === current ? 'true' : undefined}>
         <span className="brand-mark-square" aria-hidden>{brandInitials(item.name)}</span>

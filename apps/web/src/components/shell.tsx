@@ -174,7 +174,7 @@ function Navigation({ groups, pathname, collapsed = false, onClick }: {
 function BrandTabBar({ pathname, onMore }: { pathname: string; onMore: () => void }) {
   const todos = usePendingTotal(!creatorMarket);
   const tabs = [
-    { path: '/brand', label: 'Chat', icon: MessagesSquare },
+    { path: '/brand', label: 'Trò chuyện', icon: MessagesSquare },
     { path: '/brand/todos', label: 'Việc', icon: ListTodo, count: todos },
     { path: '/brand/content', label: 'Nội dung', icon: Images },
     { path: '/brand/results', label: 'Kết quả', icon: ChartNoAxesColumnIncreasing },
@@ -299,7 +299,7 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
       <div className="topbar-left">{sidebarToggle}<span className="topbar-project"><BrandMark /></span></div>
       {area === 'brand' && !creatorMarket
         ? <div className="topbar-mode" role="group" aria-label="Chế độ">
-          <button type="button" aria-pressed={chatMode} onClick={() => setMode('chat')}>Chat</button>
+          <button type="button" aria-pressed={chatMode} onClick={() => setMode('chat')}>Trò chuyện</button>
           <button type="button" aria-pressed={!chatMode} onClick={() => setMode('work')}>Làm việc</button>
         </div>
         : <div className="topbar-title" aria-hidden>{currentTitle}</div>}
