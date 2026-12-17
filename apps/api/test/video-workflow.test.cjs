@@ -1550,6 +1550,11 @@ test('a shop\'s lessons count once confirmed: the model reads the newest three, 
     const brand = await database.brand.create({ data: { name: `${name} ${tag}`, industry: 'fnb' } });
     others.push((await database.brandLesson.create({ data: { brandId: brand.id, text: same, basedOnPosts: 5, expiresAt: new Date(Date.now() + 86_400_000), status: 'confirmed', confirmedAt: new Date() } })).id);
   }
+  // Earlier runs left the same lesson in other shops of the test database; they step aside so only this run's three count.
+  await database.brandLesson.updateMany({
+    where: { text: { contains: 'mở đầu bằng câu hỏi' }, id: { notIn: [newer[0], ...others] } },
+    data: { expiresAt: new Date(Date.now() - 1000) },
+  });
   const group = (await ops.get('/api/v1/admin/lesson-promotions').expect(200)).body.data.find((row) => row.lessons.some((lesson) => lesson.id === newer[0]));
   expect(group).toMatchObject({ industry: 'fnb', brands: 3 });
   expect(group.lessons.map((lesson) => lesson.id).sort()).toEqual([newer[0], ...others].sort());
