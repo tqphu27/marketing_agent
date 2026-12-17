@@ -3,8 +3,7 @@
 import { billingSchema } from '@campaign/shared';
 import { Empty, LinkButton, Load, PageHeader, Table } from '@/components/ui';
 import { dateTime } from '@/lib/format';
-import { useApi } from '@/lib/use-api';
-import { useBrandId } from './use-brand';
+import { BrandFilter, useBrandQueries, useBrandScope } from '@/features/brand/brand-switch';
 
 /**
  * Spec 3 screens: billing reads the credit book. Plan and results live in insights.tsx, content and library in media.tsx.
@@ -14,12 +13,22 @@ const openChat = <LinkButton href="/brand" variant="primary">Mở chat</LinkButt
 const entryTypes: Record<string, string> = { topup: 'Nạp', hold: 'Giữ', charge: 'Trừ', release: 'Trả lại', refund: 'Hoàn' };
 const credits = new Intl.NumberFormat('vi-VN');
 
-export function BillingScreen() {
-  const brandId = useBrandId();
-  const billing = useApi(`/brands/${brandId.data}/billing`, billingSchema, Boolean(brandId.data));
+/** Credit is kept per brand: with every brand in view, one balance per brand; one brand shows its credit book. */
+export function BillingScreen({ brand }: { brand?: string }) {
+  const scope = useBrandScope(brand);
+  const books = useBrandQueries(scope.ids, (id) => `/brands/${id}/billing`, billingSchema);
+  const billing = { data: scope.tagged ? undefined : books.results[0]?.data };
   return <>
-    <PageHeader title="Chi phí" compact />
-    <Load loading={brandId.isLoading || billing.isLoading} error={brandId.error ?? billing.error} retry={() => void billing.refetch()}>
+    <PageHeader title="Chi phí" compact action={<BrandFilter brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />} />
+    {scope.tagged && <Load loading={scope.list.isLoading || books.isLoading} error={books.error} retry={books.refetch}>
+      <Table rows={books.results} keyOf={(row) => row.brandId} columns={[
+        { label: 'Thương hiệu', render: (row) => <button type="button" className="inline-link" onClick={() => scope.setBrand(row.brandId)}>{scope.nameOf(row.brandId)}</button> },
+        { label: 'Số dư', numeric: true, render: (row) => `${credits.format(row.data.balance)} credit` },
+        { label: 'Giao dịch gần nhất', render: (row) => row.data.entries[0] ? dateTime(row.data.entries[0].createdAt) : '—' },
+      ]} />
+      <p className="ai-muted ai-kpi-note">Credit tính riêng cho từng thương hiệu. Chọn một thương hiệu để xem các giao dịch.</p>
+    </Load>}
+    {!scope.tagged && <Load loading={scope.list.isLoading || books.isLoading} error={scope.list.error ?? books.error} retry={books.refetch}>
       {billing.data && <>
         <div className="ai-billing-balance">
           <span>Số dư hiện có</span>
@@ -34,7 +43,7 @@ export function BillingScreen() {
           { label: 'Ghi chú', render: (row) => row.note ?? '—' },
         ]} /> : <Empty text="Chưa có giao dịch credit nào." action={openChat} />}
       </>}
-    </Load>
+    </Load>}
   </>;
 }
 

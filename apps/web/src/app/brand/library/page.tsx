@@ -1,3 +1,5 @@
 import { LibraryScreen } from '@/features/assistant/screens';
 
-export default function Page() { return <LibraryScreen />; }
+export default async function Page({ searchParams }: { searchParams: Promise<{ brand?: string }> }) {
+  return <LibraryScreen brand={(await searchParams).brand} />;
+}

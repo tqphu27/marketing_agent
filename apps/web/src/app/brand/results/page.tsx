@@ -1,3 +1,5 @@
 import { ResultsScreen } from '@/features/assistant/screens';
 
-export default function Page() { return <ResultsScreen />; }
+export default async function Page({ searchParams }: { searchParams: Promise<{ brand?: string }> }) {
+  return <ResultsScreen brand={(await searchParams).brand} />;
+}

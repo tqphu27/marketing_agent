@@ -1,5 +1,5 @@
 import { TodosPage } from '@/features/assistant/todos-page';
 
-export default function Page() {
-  return <TodosPage />;
+export default async function Page({ searchParams }: { searchParams: Promise<{ brand?: string }> }) {
+  return <TodosPage brand={(await searchParams).brand} />;
 }

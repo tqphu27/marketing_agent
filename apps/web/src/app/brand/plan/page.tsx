@@ -1,3 +1,5 @@
 import { PlanScreen } from '@/features/assistant/screens';
 
-export default function Page() { return <PlanScreen />; }
+export default async function Page({ searchParams }: { searchParams: Promise<{ brand?: string }> }) {
+  return <PlanScreen brand={(await searchParams).brand} />;
+}

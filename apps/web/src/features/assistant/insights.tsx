@@ -9,7 +9,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { Button, Empty, ErrorText, LinkButton, Load, PageHeader, TabStrip, Table } from '@/components/ui';
 import { useApi, useApiAction } from '@/lib/use-api';
-import { useBrandId } from './use-brand';
+import { BrandFilter, useBrandQueries, useBrandScope } from '@/features/brand/brand-switch';
 
 const number = new Intl.NumberFormat('vi-VN');
 const clock = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Ho_Chi_Minh' });
@@ -122,15 +122,20 @@ function Spark({ points }: { points: (number | null)[] }) {
   </svg>;
 }
 
-export function ResultsScreen() {
-  const brandId = useBrandId();
+/**
+ * Results of one brand in detail; with every brand in view, the totals and one comparison row per brand, each opening
+ * that brand's detail.
+ */
+export function ResultsScreen({ brand }: { brand?: string }) {
+  const scope = useBrandScope(brand);
   const [days, setDays] = useState(30);
-  const results = useApi(`/brands/${brandId.data}/results?days=${days}`, resultsSchema, Boolean(brandId.data));
-  const data = results.data;
+  const results = useBrandQueries(scope.ids, (id) => `/brands/${id}/results?days=${days}`, resultsSchema);
+  const data = scope.tagged ? undefined : results.results[0]?.data;
   return <>
-    <PageHeader title="Kết quả" compact />
+    <PageHeader title="Kết quả" compact action={<BrandFilter brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />} />
     <TabStrip label="Khoảng thời gian" items={ranges} value={days} onChange={setDays} />
-    <Load loading={brandId.isLoading || results.isLoading} error={brandId.error ?? results.error} retry={() => void results.refetch()}>
+    <Load loading={scope.list.isLoading || results.isLoading} error={scope.list.error ?? results.error} retry={results.refetch}>
+      {scope.tagged && results.results.length > 0 && <ResultsByBrand rows={results.results} days={days} nameOf={scope.nameOf} onOpen={scope.setBrand} />}
       {data && (data.totals.posted ? <>
         <dl className="ai-kpis">
           <Kpi label="Lượt xem" value={data.totals.views} before={data.previous.views} days={days} />
@@ -161,6 +166,32 @@ export function ResultsScreen() {
       </> : <Empty text={`Chưa có bài nào được đăng trong ${days} ngày qua.`} action={openChat} />)}
       {data && <Lessons lessons={data.lessons} />}
     </Load>
+  </>;
+}
+
+type Totals = Results['totals'];
+const totalKeys = ['views', 'engagement', 'posted', 'creditsUsed'] as const;
+const addTotals = (rows: Totals[]) => Object.fromEntries(totalKeys.map((key) => [key, rows.reduce((sum, row) => sum + row[key], 0)])) as Pick<Totals, typeof totalKeys[number]>;
+
+function ResultsByBrand({ rows, days, nameOf, onOpen }: { rows: { brandId: string; data: Results }[]; days: number; nameOf: (id: string) => string; onOpen: (id: string) => void }) {
+  const now = addTotals(rows.map((row) => row.data.totals));
+  const before = addTotals(rows.map((row) => row.data.previous));
+  return <>
+    <dl className="ai-kpis">
+      <Kpi label="Lượt xem" value={now.views} before={before.views} days={days} />
+      <Kpi label="Tương tác" value={now.engagement} before={before.engagement} days={days} />
+      <Kpi label="Bài đã đăng" value={now.posted} before={before.posted} days={days} />
+      <Kpi label="Credit đã dùng" value={now.creditsUsed} before={before.creditsUsed} days={days} plain />
+    </dl>
+    <h2 className="ai-section-title">Theo thương hiệu</h2>
+    <Table rows={rows} keyOf={(row) => row.brandId} columns={[
+      { label: 'Thương hiệu', render: (row) => <button type="button" className="inline-link" onClick={() => onOpen(row.brandId)}>{nameOf(row.brandId)}</button> },
+      { label: 'Lượt xem', numeric: true, render: (row) => number.format(row.data.totals.views) },
+      { label: 'Tương tác', numeric: true, render: (row) => number.format(row.data.totals.engagement) },
+      { label: 'Bài đã đăng', numeric: true, render: (row) => number.format(row.data.totals.posted) },
+      { label: 'Credit đã dùng', numeric: true, render: (row) => number.format(row.data.totals.creditsUsed) },
+    ]} />
+    <p className="ai-muted ai-kpi-note">Chọn một thương hiệu để xem từng bài, biểu đồ và bài học của thương hiệu đó.</p>
   </>;
 }
 

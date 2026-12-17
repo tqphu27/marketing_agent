@@ -13,9 +13,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { chatUnreadSchema } from '@campaign/shared';
 import { ApiFailure, api } from '@/lib/api';
-import { useBrand, useBrandId } from '@/features/assistant/use-brand';
-import { useTodoPreview } from '@/features/assistant/use-todos';
-import { BrandPicker, BrandPickerMobile, SwitchedNote, useBrandChoice } from '@/features/brand/brand-switch';
+import { useBrandChoice, useMyBrands } from '@/features/brand/brand-switch';
 import { creatorMarket } from '@/lib/features';
 import { roleHome } from '@/lib/format';
 import { useApi, useApiAction, useSession } from '@/lib/use-api';
@@ -142,13 +140,17 @@ function Count({ value, label }: { value: number; label: string }) {
   return value > 0 ? <span className="unread-count"><span aria-hidden>{value > 99 ? '99+' : value}</span><span className="sr-only">{value} {label}</span></span> : null;
 }
 
+/** Cards waiting for the owner across every brand they belong to. */
+function usePendingTotal(enabled: boolean) {
+  return useMyBrands(enabled).data?.data.reduce((sum, brand) => sum + brand.pendingCount, 0) ?? 0;
+}
+
 function Navigation({ groups, pathname, collapsed = false, onClick }: {
   groups: Group[]; pathname: string; collapsed?: boolean; onClick?: () => void;
 }) {
   const t = useTranslations('nav');
   const unread = useChatUnread(creatorMarket && groups.some((group) => group.items.some((item) => item.path.endsWith('/messages'))));
-  const brand = useBrandId({ enabled: !creatorMarket && groups.some((group) => group.items.some((item) => item.path === '/brand/todos')) });
-  const todos = useTodoPreview(brand.data).data?.total ?? 0;
+  const todos = usePendingTotal(!creatorMarket && groups.some((group) => group.items.some((item) => item.path === '/brand/todos')));
   return groups.map(({ label: groupLabel, items }) => <ul className="nav-group" key={items[0].path}>
     {groupLabel && !collapsed && <li className="nav-group-label" aria-hidden>{groupLabel}</li>}
     {items.map(({ path, title, icon: Icon }) => {
@@ -170,8 +172,7 @@ function Navigation({ groups, pathname, collapsed = false, onClick }: {
 
 /** Spec 2.1, phones: Chat, Việc (with count), Nội dung, Kết quả, and Khác for the rest of the menu. */
 function BrandTabBar({ pathname, onMore }: { pathname: string; onMore: () => void }) {
-  const brand = useBrandId({ enabled: !creatorMarket });
-  const todos = useTodoPreview(brand.data).data?.total ?? 0;
+  const todos = usePendingTotal(!creatorMarket);
   const tabs = [
     { path: '/brand', label: 'Chat', icon: MessagesSquare },
     { path: '/brand/todos', label: 'Việc', icon: ListTodo, count: todos },
@@ -220,7 +221,8 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
   const creatorUnread = useChatUnread(area === 'creator' && Boolean(user));
   const brandMember = area === 'brand' && Boolean(user?.role.startsWith('brand_'));
   const brandChoice = useBrandChoice(brandMember);
-  const brandName = useBrand({ enabled: brandMember && brandChoice.ready }).data?.name;
+  const brandCount = brandChoice.brands.length;
+  const brandName = brandCount > 1 ? `${brandCount} thương hiệu` : brandChoice.brands[0]?.name;
   if (!user) return <main id="main" className="container-public py-12"><Load loading={session.isLoading || authMissing} error={session.error} retry={() => void session.refetch()}>{null}</Load></main>;
   if (!allowed[area].includes(user.role)) return <main id="main" className="container-public py-12"><Forbidden /></main>;
   const groups = nav[area].map((group) => ({ ...group, items: group.items.filter((entry) => (!entry.roles || entry.roles.includes(user.role)) && (creatorMarket || !entry.market) && (!creatorMarket || !entry.assistant)) })).filter((group) => group.items.length);
@@ -270,7 +272,6 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
             <nav className="sidebar-links" aria-label={areaLabel[area]}><Navigation groups={menu} pathname={pathname} onClick={() => setDrawer(false)} /></nav>
           </Modal>}
           <BrandMark />
-          <BrandPickerMobile enabled={brandMember} />
           {area !== 'brand' && <>
             <span aria-hidden className={`workspace-divider hidden ${area === 'creator' ? 'xl:inline-block' : 'sm:inline-block'}`} />
             <span className={`workspace-area hidden text-sm font-medium ${area === 'creator' ? 'xl:inline' : 'sm:inline'}`}>{areaLabel[area]}</span>
@@ -297,7 +298,6 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
     <div className="mx-auto flex w-full">
       {<aside id="workspace-sidebar" className={`workspace-sidebar hidden shrink-0 ${area === 'brand' ? 'sm:block' : 'lg:block'}`} data-collapsed={collapsed || rail || undefined}>
         <div className="workspace-sidebar-content">
-          {brandMember && <BrandPicker enabled={brandMember} collapsed={collapsed || rail} />}
           <nav id="workspace-sidebar-nav" aria-label={areaLabel[area]} className="workspace-sidebar-nav sidebar-links"><Navigation groups={menu} pathname={pathname} collapsed={collapsed || rail} /></nav>
           <div className="sidebar-account">
             <span aria-hidden className="workspace-avatar">{user.name.trim().split(/\s+/).slice(-2).map((part) => part[0]).join('')}</span>
@@ -315,7 +315,6 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
     </div>
     </div>
 
-    {brandMember && <SwitchedNote />}
     {tabbar && <BrandTabBar pathname={pathname} onMore={() => setDrawer(true)} />}
     {area === 'creator' && <nav className="creator-tabbar fixed inset-x-0 bottom-0 z-30 border-t border-line bg-background px-2 pb-[env(safe-area-inset-bottom)] md:hidden" aria-label="Khu vực người sáng tạo">
       <Navigation groups={menu} pathname={pathname} />

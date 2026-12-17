@@ -8,6 +8,8 @@ import { z } from 'zod';
 import { UploadField, imageAccept } from '@/components/forms';
 import { Button, Empty, ErrorText, Field, Load, Modal, PageHeader, Section, StatusBadge, Table, TabStrip } from '@/components/ui';
 import { money } from '@/lib/format';
+import { chooseBrand } from '@/lib/brand-choice';
+import { BrandFilterMenu, useBrandChoice } from './brand-switch';
 import { useApi, useApiAction, useMeta, useSession } from '@/lib/use-api';
 
 type Brand = z.infer<typeof brandResponseSchema>;
@@ -18,10 +20,13 @@ export function BrandSettings({ onboarding = false }: { onboarding?: boolean }) 
   const session = useSession();
   const isOwner = session.data?.user.role === 'brand_owner';
   const profile = useApi('/brand/profile', brandResponseSchema);
+  // Settings act on one brand at a time: the one chosen here, sent with every /brand/* call.
+  const choice = useBrandChoice(!onboarding);
   const groups = [{ id: 'profile', label: 'Hồ sơ' }, { id: 'branches', label: 'Chi nhánh' },
     ...(isOwner ? [{ id: 'members', label: 'Thành viên' }] : []), { id: 'payments', label: 'Thanh toán' }];
   return <div className="max-w-3xl">
-    <PageHeader title={onboarding ? 'Thiết lập thương hiệu' : 'Cài đặt'} description={onboarding ? 'Thêm hồ sơ doanh nghiệp để vận hành xác minh.' : undefined} />
+    <PageHeader title={onboarding ? 'Thiết lập thương hiệu' : 'Cài đặt'} description={onboarding ? 'Thêm hồ sơ doanh nghiệp để vận hành xác minh.' : undefined}
+      action={!onboarding && <BrandFilterMenu brands={choice.brands} value={choice.chosen} onChange={(id) => chooseBrand(id)} allowAll={false} />} />
     {!onboarding && <TabStrip items={groups} value={tab} onChange={setTab} label="Các mục cài đặt" />}
     {tab === 'profile' && <Load loading={profile.isLoading} error={profile.error} retry={() => void profile.refetch()}>
       {profile.data && <ProfileForm key={profile.data.version} brand={profile.data} />}

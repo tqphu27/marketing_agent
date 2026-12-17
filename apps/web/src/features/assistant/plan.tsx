@@ -7,9 +7,8 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Button, LinkButton, Load, Modal, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
-import { useApi } from '@/lib/use-api';
 import { useMinute } from './due';
-import { useBrandId } from './use-brand';
+import { BrandFilter, brandInitials, useBrandScope } from '@/features/brand/brand-switch';
 
 const number = new Intl.NumberFormat('vi-VN');
 const clock = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Ho_Chi_Minh' });
@@ -49,17 +48,16 @@ function Thumb({ item, className }: { item: PlanItemView; className: string }) {
     : <span className={className} data-empty aria-hidden><Icon className="size-4" /></span>;
 }
 
-export function PlanScreen() {
-  const brandId = useBrandId();
+export function PlanScreen({ brand }: { brand?: string }) {
+  const scope = useBrandScope(brand);
   const now = useMinute();
   const today = vnDate(new Date(now));
   const [view, setView] = useState<View>('week');
   const [anchor, setAnchor] = useState(today);
   const [open, setOpen] = useState<PlanItemView | null>(null);
   const weekStart = mondayOf(anchor);
-  const base = `/brands/${brandId.data}/plans`;
+  const base = (brandId: string) => `/brands/${brandId}/plans`;
 
-  const week = useApi(`${base}?week=${weekStart}`, planWeekSchema, Boolean(brandId.data) && view === 'week');
   const monthWeeks = useMemo(() => {
     const first = monthOf(anchor);
     const last = addDays(addMonths(anchor, 1), -1);
@@ -67,26 +65,30 @@ export function PlanScreen() {
     for (let start = mondayOf(first); start <= last; start = addDays(start, 7)) weeks.push(start);
     return weeks;
   }, [anchor]);
-  const month = useQueries({
-    queries: monthWeeks.map((start) => ({
-      queryKey: [`${base}?week=${start}`],
-      queryFn: ({ signal }: { signal: AbortSignal }) => api(`${base}?week=${start}`, { schema: planWeekSchema, signal }),
-      enabled: Boolean(brandId.data) && view === 'month',
+  // One query per brand and week shown; the week view is the month view's single-week case.
+  const shown = view === 'week' ? [weekStart] : monthWeeks;
+  const pairs = scope.ids.flatMap((brandId) => shown.map((start) => ({ brandId, start })));
+  const queries = useQueries({
+    queries: pairs.map(({ brandId, start }) => ({
+      queryKey: [`${base(brandId)}?week=${start}`],
+      queryFn: ({ signal }: { signal: AbortSignal }) => api(`${base(brandId)}?week=${start}`, { schema: planWeekSchema, signal }),
     })),
   });
 
-  const loading = brandId.isLoading || (view === 'week' ? week.isLoading : month.some((query) => query.isLoading));
-  const error = brandId.error ?? (view === 'week' ? week.error : month.find((query) => query.error)?.error);
-  const items = view === 'week'
-    ? week.data?.plan?.items ?? []
-    : month.flatMap((query) => query.data?.plan?.items ?? []).filter((item) => vnDate(item.scheduledAt).slice(0, 7) === anchor.slice(0, 7));
+  const loading = scope.list.isLoading || queries.some((query) => query.isLoading);
+  const error = scope.list.error ?? queries.find((query) => query.error)?.error;
+  const items = queries.flatMap((query, index) => (query.data?.plan?.items ?? []).map((item) => {
+    // Calendar cells are small: the brand goes in as its initials (the full name shows on hover and in the detail).
+    return scope.tagged ? { ...item, topic: `${brandInitials(scope.nameOf(pairs[index].brandId))} · ${item.topic}` } : item;
+  })).filter((item) => view === 'week' || vnDate(item.scheduledAt).slice(0, 7) === anchor.slice(0, 7));
+  const singlePlan = view === 'week' && scope.ids.length === 1 ? queries[0]?.data?.plan : undefined;
   const step = (direction: 1 | -1) => setAnchor(view === 'week' ? addDays(anchor, direction * 7) : addMonths(anchor, direction));
   const atToday = view === 'week' ? weekStart === mondayOf(today) : monthOf(anchor) === monthOf(today);
   const counts = statusOrder.map((status) => ({ status, count: items.filter((item) => item.status === status).length })).filter((row) => row.count);
   const credits = items.reduce((sum, item) => sum + item.estimateCredits, 0);
 
   return <>
-    <PageHeader title="Kế hoạch" compact />
+    <PageHeader title="Kế hoạch" compact action={<BrandFilter brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />} />
     <div className="cal-bar">
       <div className="cal-nav">
         <Button variant="ghost" className="header-icon" aria-label={view === 'week' ? 'Tuần trước' : 'Tháng trước'} onClick={() => step(-1)}><ChevronLeft className="size-4" aria-hidden /></Button>
@@ -97,14 +99,14 @@ export function PlanScreen() {
       <div className="cal-legend" aria-live="polite">
         {items.length ? <>
           {counts.map(({ status, count }) => <span key={status} data-status={status} title={postStatusLabels[status]}><i aria-hidden />{postStatusLabels[status]} <b>{count}</b></span>)}
-          <span className="cal-legend-credit" title={view === 'week' && week.data?.plan ? `Kế hoạch: ${planStatus[week.data.plan.status] ?? week.data.plan.status}` : undefined}>{number.format(credits)} credit</span>
+          <span className="cal-legend-credit" title={singlePlan ? `Kế hoạch: ${planStatus[singlePlan.status] ?? singlePlan.status}` : undefined}>{number.format(credits)} credit</span>
         </> : !loading && <span className="cal-legend-empty">Chưa có bài{weekStart >= mondayOf(today) && <> · <Link className="inline-link" href="/brand">lập kế hoạch trong chat</Link></>}</span>}
       </div>
       <div className="cal-seg" role="group" aria-label="Kiểu xem">
         {(['week', 'month'] as const).map((id) => <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{id === 'week' ? 'Tuần' : 'Tháng'}</button>)}
       </div>
     </div>
-    <Load loading={loading} error={error} retry={() => void (view === 'week' ? week.refetch() : month.forEach((query) => void query.refetch()))}>
+    <Load loading={loading} error={error} retry={() => queries.forEach((query) => void query.refetch())}>
       {view === 'week'
         ? <>
           <WeekGrid start={weekStart} items={items} today={today} now={now} onOpen={setOpen} />

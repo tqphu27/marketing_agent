@@ -8,8 +8,7 @@ import { ChevronLeft, ChevronRight, Clapperboard, ExternalLink, Image as ImageIc
 import Link from 'next/link';
 import { useState } from 'react';
 import { Button, Empty, LinkButton, Load, Modal, PageHeader, TabStrip } from '@/components/ui';
-import { useApi } from '@/lib/use-api';
-import { useBrandId } from './use-brand';
+import { BrandFilter, BrandTag, useBrandQueries, useBrandScope } from '@/features/brand/brand-switch';
 
 const number = new Intl.NumberFormat('vi-VN');
 const parts = new Intl.DateTimeFormat('vi-VN', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Ho_Chi_Minh' });
@@ -64,24 +63,33 @@ const statusLabels: Record<ContentView['status'], string> = { making: 'Đang là
 type Filter = 'all' | ContentView['status'];
 const cardAction: Record<ContentView['status'], string> = { making: 'Gửi clip', review: 'Duyệt', approved: 'Đăng', posted: 'Nhập số' };
 
-export function ContentScreen() {
-  const brandId = useBrandId();
+type Counts = Record<string, number>;
+const sumCounts = (all: Counts[]) => all.reduce<Counts>((sum, counts) => {
+  for (const [key, value] of Object.entries(counts)) sum[key] = (sum[key] ?? 0) + value;
+  return sum;
+}, {});
+
+export function ContentScreen({ brand }: { brand?: string }) {
+  const scope = useBrandScope(brand);
   const [filter, setFilter] = useState<Filter>('all');
-  const [open, setOpen] = useState<ContentView | null>(null);
-  const list = useApi(`/brands/${brandId.data}/contents${filter === 'all' ? '' : `?status=${filter}`}`, contentListSchema, Boolean(brandId.data));
-  const counts = list.data?.counts;
+  const [open, setOpen] = useState<(ContentView & { brandId: string }) | null>(null);
+  const lists = useBrandQueries(scope.ids, (id) => `/brands/${id}/contents${filter === 'all' ? '' : `?status=${filter}`}`, contentListSchema);
+  const items = lists.results.flatMap(({ brandId, data }) => data.data.map((item) => ({ ...item, brandId })));
+  const counts = lists.results.length ? sumCounts(lists.results.map(({ data }) => data.counts)) : undefined;
+  const list = { data: lists.results.length || !lists.isLoading ? { data: items } : undefined };
   return <>
-    <PageHeader title="Nội dung" compact />
+    <PageHeader title="Nội dung" compact action={<BrandFilter brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />} />
     <TabStrip label="Lọc theo trạng thái" value={filter} onChange={setFilter} items={[
       { id: 'all', label: 'Tất cả', count: counts?.all }, { id: 'review', label: 'Chờ duyệt', count: counts?.review },
       { id: 'approved', label: 'Đã duyệt', count: counts?.approved }, { id: 'posted', label: 'Đã đăng', count: counts?.posted },
       { id: 'making', label: 'Đang làm', count: counts?.making },
     ]} />
-    <Load loading={brandId.isLoading || list.isLoading} error={brandId.error ?? list.error} retry={() => void list.refetch()}>
+    <Load loading={scope.list.isLoading || lists.isLoading} error={scope.list.error ?? lists.error} retry={lists.refetch}>
       {list.data && (list.data.data.length ? <ul className="ai-media-grid">{list.data.data.map((item) => <li key={item.id} className="ai-media-card">
         <MediaThumb media={item.media} label={item.topic} onOpen={() => setOpen(item)} />
         <span className="ai-post-status ai-media-status" data-status={item.status}>{statusLabels[item.status]}</span>
         <div className="ai-media-meta">
+          {scope.tagged && <BrandTag name={scope.nameOf(item.brandId)} />}
           <strong>{item.topic}</strong>
           <span>{postTypeLabels[item.type]} · {channelLabels[item.channel]}</span>
           <span className="ai-media-foot">
@@ -89,19 +97,19 @@ export function ContentScreen() {
               ? <span><strong>{number.format(item.views)}</strong> lượt xem</span>
               : <span>{dayTime.format(new Date(item.postedAt ?? item.scheduledAt))}</span>}
             {item.script && <button type="button" className="inline-link" onClick={() => setOpen(item)}>Xem nội dung</button>}
-            {item.cardId && <Link className="inline-link" href={`/brand?card=${item.cardId}`}>{cardAction[item.status]}</Link>}
+            {item.cardId && <Link className="inline-link" href={`/brand?brand=${item.brandId}&card=${item.cardId}`}>{cardAction[item.status]}</Link>}
           </span>
         </div>
       </li>)}</ul> : <Empty text="Chưa có nội dung nào ở mục này." action={openChat} />)}
     </Load>
     <Modal open={open !== null} setOpen={(value) => { if (!value) setOpen(null); }} title={open?.topic ?? ''}
-      description={open ? `${postTypeLabels[open.type]} · ${channelLabels[open.channel]} · ${statusLabels[open.status]}` : undefined}>
+      description={open ? `${scope.tagged ? `${scope.nameOf(open.brandId)} · ` : ''}${postTypeLabels[open.type]} · ${channelLabels[open.channel]} · ${statusLabels[open.status]}` : undefined}>
       {open && <ContentDetail item={open} />}
     </Modal>
   </>;
 }
 
-function ContentDetail({ item }: { item: ContentView }) {
+function ContentDetail({ item }: { item: ContentView & { brandId: string } }) {
   return <div className="ai-detail">
     {item.media.length > 0
       ? <MediaViewer media={item.media} title={item.topic} autoPlay />
@@ -118,7 +126,7 @@ function ContentDetail({ item }: { item: ContentView }) {
       {item.checks.length > 0 && <section><h3>Đã kiểm tra</h3><ul className="ai-checks">{item.checks.map((check) => <li key={check}>{check}</li>)}</ul></section>}
       {item.revisionCount > 0 && <p className="ai-muted">Đã sửa {item.revisionCount} lần.</p>}
       <div className="ai-detail-actions">
-        {item.cardId && <LinkButton href={`/brand?card=${item.cardId}`} variant="primary">Mở trong chat</LinkButton>}
+        {item.cardId && <LinkButton href={`/brand?brand=${item.brandId}&card=${item.cardId}`} variant="primary">Mở trong chat</LinkButton>}
         {item.postUrl && <a className="inline-link" href={item.postUrl} target="_blank" rel="noreferrer">Xem bài đã đăng<ExternalLink className="size-3" aria-hidden /></a>}
       </div>
     </div>
@@ -127,21 +135,24 @@ function ContentDetail({ item }: { item: ContentView }) {
 
 type Kind = 'all' | 'video' | 'image';
 
-export function LibraryScreen() {
-  const brandId = useBrandId();
+export function LibraryScreen({ brand }: { brand?: string }) {
+  const scope = useBrandScope(brand);
   const [kind, setKind] = useState<Kind>('all');
   const [open, setOpen] = useState<LibraryItemView | null>(null);
-  const list = useApi(`/brands/${brandId.data}/library${kind === 'all' ? '' : `?kind=${kind}`}`, libraryListSchema, Boolean(brandId.data));
-  const counts = list.data?.counts;
+  const lists = useBrandQueries(scope.ids, (id) => `/brands/${id}/library${kind === 'all' ? '' : `?kind=${kind}`}`, libraryListSchema);
+  const items = lists.results.flatMap(({ brandId, data }) => data.data.map((item) => ({ ...item, brandId })));
+  const counts = lists.results.length ? sumCounts(lists.results.map(({ data }) => data.counts)) : undefined;
+  const list = { data: lists.results.length || !lists.isLoading ? { data: items } : undefined };
   return <>
-    <PageHeader title="Thư viện" compact />
+    <PageHeader title="Thư viện" compact action={<BrandFilter brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />} />
     <TabStrip label="Lọc theo loại" value={kind} onChange={setKind} items={[
       { id: 'all', label: 'Tất cả', count: counts?.all }, { id: 'video', label: 'Clip', count: counts?.video }, { id: 'image', label: 'Ảnh', count: counts?.image },
     ]} />
-    <Load loading={brandId.isLoading || list.isLoading} error={brandId.error ?? list.error} retry={() => void list.refetch()}>
+    <Load loading={scope.list.isLoading || lists.isLoading} error={scope.list.error ?? lists.error} retry={lists.refetch}>
       {list.data && (list.data.data.length ? <ul className="ai-media-grid" data-dense>{list.data.data.map((item) => <li key={item.id} className="ai-media-card">
         <MediaThumb media={[item.media]} label={item.title} onOpen={() => setOpen(item)} />
         <div className="ai-media-meta">
+          {scope.tagged && <BrandTag name={scope.nameOf(item.brandId)} />}
           <strong><span className="ai-kind-icon" aria-hidden>{item.media.kind === 'video' ? <Clapperboard className="size-3.5" /> : <ImageIcon className="size-3.5" />}</span>{item.title}</strong>
           <span>{day.format(new Date(item.createdAt))} · {item.media.width}×{item.media.height}</span>
           {item.labels.length > 0 && <ul className="ai-labels" aria-label="Nhãn">{item.labels.map((label) => <li key={label}>{label}</li>)}</ul>}

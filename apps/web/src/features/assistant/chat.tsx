@@ -4,8 +4,9 @@ import {
   journeyStages, type AssistantMessage, type AssistantThread, type JourneyStage,
 } from '@campaign/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Check, ChevronDown, Megaphone, PanelRightClose, PanelRightOpen, Square } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, Megaphone, PanelRightClose, PanelRightOpen, Square } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PageActions, useMedia } from '@/components/page-actions';
 import { Button, ErrorText, Load, Modal } from '@/components/ui';
@@ -16,7 +17,7 @@ import { WeekSummary } from './insights';
 import { streamChat } from './stream';
 import { NewPostButton } from './new-post';
 import { loadOlder, syncThread } from './thread-sync';
-import { useBrandId } from './use-brand';
+import { brandInitials, brandKind, useMyBrands } from '@/features/brand/brand-switch';
 import { useTodoPreview } from './use-todos';
 
 const stageLabels: Record<JourneyStage, string> = { profile: 'Hồ sơ', plan: 'Kế hoạch', content: 'Nội dung', publish: 'Đăng', results: 'Kết quả' };
@@ -116,15 +117,41 @@ export function TodoPanel({ brandId, links = brandLinks, balance, onClose, hidde
 
 type Draft = { user: AssistantMessage | null; text: string; waiting: boolean; failed: string | null; sent: string; clientId: string };
 
-export function AssistantHome({ focusCard }: { focusCard?: string }) {
-  const brandId = useBrandId();
-  const brand = brandId.data;
-  return <Load loading={brandId.isLoading} error={brandId.error} retry={() => void brandId.refetch()}>
-    {brand && <Conversation brandId={brand} focusCard={focusCard} />}
+/**
+ * The owner's chat: one conversation per brand. With several brands a list of conversations sits on the left, like a
+ * messaging app; on phones the list and the open conversation take turns. The last one opened is remembered.
+ */
+export function AssistantHome({ focusCard, brand }: { focusCard?: string; brand?: string }) {
+  const brands = useMyBrands();
+  const router = useRouter();
+  const list = brands.data?.data ?? [];
+  const [last, setLast] = useState<string | null>(null);
+  useEffect(() => { try { setLast(localStorage.getItem(LAST_CHAT)); } catch { /* Storage can be disabled. */ } }, []);
+  const open = list.find((item) => item.id === brand) ?? (brand ? undefined : list.find((item) => item.id === last) ?? list[0]);
+  useEffect(() => { if (open) try { localStorage.setItem(LAST_CHAT, open.id); } catch { /* Storage can be disabled. */ } }, [open]);
+  const many = list.length > 1;
+  return <Load loading={brands.isLoading} error={brands.error} retry={() => void brands.refetch()}>
+    {open && (many
+      ? <div className="chat-inbox" data-open={brand ? '' : undefined}>
+        <nav className="chat-threads" aria-label="Đoạn chat theo thương hiệu">
+          <h2 className="chat-threads-title">Đoạn chat</h2>
+          <ul>{list.map((item) => <li key={item.id}>
+            <Link href={`/brand?brand=${item.id}`} className="chat-thread" aria-current={item.id === open.id ? 'true' : undefined}>
+              <span className="brand-mark-square" aria-hidden>{brandInitials(item.name)}</span>
+              <span className="chat-thread-text"><span className="truncate">{item.name}</span><small>{brandKind(item)}</small></span>
+              {item.pendingCount > 0 && <span className="chat-thread-count" title={`${item.pendingCount} việc đang chờ bạn`}>{item.pendingCount > 99 ? '99+' : item.pendingCount}<span className="sr-only"> việc đang chờ bạn</span></span>}
+            </Link>
+          </li>)}</ul>
+        </nav>
+        <Conversation key={open.id} brandId={open.id} focusCard={focusCard} onBack={() => router.push('/brand?list=1')} />
+      </div>
+      : <Conversation brandId={open.id} focusCard={focusCard} />)}
   </Load>;
 }
 
-export function Conversation({ brandId, focusCard, links }: { brandId: string; focusCard?: string; links?: TodoLinks }) {
+const LAST_CHAT = 'campaign-last-chat';
+
+export function Conversation({ brandId, focusCard, links, onBack }: { brandId: string; focusCard?: string; links?: TodoLinks; onBack?: () => void }) {
   const client = useQueryClient();
   const path = `/brands/${brandId}/chat`;
   const thread = useQuery({
@@ -150,7 +177,8 @@ export function Conversation({ brandId, focusCard, links }: { brandId: string; f
   const [draft, setDraft] = useState<Draft | null>(null);
   const [text, setText] = useState('');
   const [away, setAway] = useState(false);
-  const wide = useMedia('(min-width: 1024px)');
+  // Beside a list of conversations the side panel docks only on wide screens; narrower, it opens as a sheet.
+  const wide = useMedia(onBack ? '(min-width: 1440px)' : '(min-width: 1024px)');
   const [panel, setPanel] = useState(true);
   const [sheet, setSheet] = useState(false);
   useEffect(() => { try { setPanel(localStorage.getItem(panelPreference) !== 'closed'); } catch { /* Storage can be disabled. */ } }, []);
@@ -239,7 +267,8 @@ export function Conversation({ brandId, focusCard, links }: { brandId: string; f
   return <div className="ai-home" data-panel={panel ? undefined : 'closed'}>
     <section className="ai-chat" aria-label="Trò chuyện">
       <header className="ai-head">
-        <span className="ai-avatar" aria-hidden>{thread.data ? initials(thread.data.brandName) : ''}</span>
+        {onBack && <button type="button" className="chat-back header-icon" aria-label="Về danh sách đoạn chat" onClick={onBack}><ChevronLeft className="size-5" aria-hidden /></button>}
+        <span className="ai-avatar" aria-hidden>{thread.data ? brandInitials(thread.data.brandName) : ''}</span>
         <div className="ai-head-title">
           <strong title={thread.data?.brandName}>{thread.data?.brandName ?? 'Trò chuyện'}</strong>
           <span>Đội marketing của quán</span>

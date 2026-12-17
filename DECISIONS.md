@@ -300,9 +300,10 @@
 - Gửi quán không phải của mình thì 404 (không lộ quán có tồn tại); id sai dạng thì 400 `INVALID_BRAND`; có nhiều quán mà không gửi thì 400 `BRAND_REQUIRED`; một quán thì không cần gửi.
 - Web nhớ lựa chọn trong localStorage, băm brandId vào mọi khoá cache và dựng lại cây trang khi đổi quán; lựa chọn cũ không còn hợp lệ thì về quán tạo sớm nhất như trước.
 
-## 17/12/2026 · Thương hiệu đang làm ở đầu thanh bên
+## 17/12/2026 · Nhiều thương hiệu: đoạn chat theo thương hiệu, các màn xem chung có bộ lọc
 
-- Bỏ ô chọn ở đầu trang (trông như chọn tổ chức); đầu thanh bên giờ là thương hiệu đang làm, bấm mở danh sách. Một thương hiệu thì chỉ hiện tên, không bấm được.
-- Mỗi dòng có số việc đang chờ chủ quán (thẻ pending chưa hết hạn, cùng cách đếm với "Cần bạn làm"), lấy luôn trong `GET /me/brands` để không gọi thêm một lần cho mỗi thương hiệu.
-- Đổi thương hiệu thì về "Cần bạn làm" của thương hiệu đó: thứ cần chủ quán làm ngay là việc đang chờ.
-- "Thêm thương hiệu" để sẵn nhưng tắt: chủ quán chưa có luồng tự mở thêm (chỉ admin/ops có, ở Quán của tôi); không dựng luồng mới ở bước này.
+- Người dùng không muốn chọn "thương hiệu đang làm" cho cả khu (ô ở thanh bên trông như chọn tổ chức, và phải chọn trước mỗi lần chat hay xem). Bỏ ô đó.
+- Chat vẫn tách mỗi thương hiệu một đoạn, mở từ danh sách đoạn chat trong màn Chat như ứng dụng nhắn tin; nhớ đoạn mở gần nhất.
+- Các màn còn lại mặc định hiện mọi thương hiệu, mỗi mục ghi tên thương hiệu, lọc bằng `?brand=`; Kết quả và Chi phí khi xem tất cả chỉ hiện tổng và một dòng mỗi thương hiệu (biểu đồ, bài học, sổ credit là của từng thương hiệu). Dữ liệu gộp ở web từ các đường `/brands/:id/...` có sẵn, không thêm API.
+- Cài đặt vẫn từng thương hiệu một, chọn trong màn; `X-Brand-Id` chỉ còn dùng cho các đường `/brand/*`.
+- Mỗi dòng ở danh sách có số việc đang chờ (thẻ pending chưa hết hạn), lấy trong `GET /me/brands`. "Thêm thương hiệu" chưa làm: chủ quán chưa có luồng tự mở thêm.
