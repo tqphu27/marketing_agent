@@ -69,7 +69,16 @@ export type RoutableAiTask = z.infer<typeof routableAiTaskSchema>;
 /** Model ids as providers write them: `claude-opus-5-5`, `gpt-5.2`, `gemini-3.8-flash`. */
 export const aiModelIdSchema = z.string().trim().regex(/^[a-z0-9][a-z0-9.-]{1,79}$/, 'Tên mô hình chỉ gồm chữ thường, số, dấu chấm và gạch ngang.');
 
+/**
+ * Who runs a task (plan 9.9): `api`, the brain calls the provider; `mcp`, the job waits for an outside app (Claude Code,
+ * Claude app, ChatGPT) connected over MCP, and provider, model and effort are not used.
+ */
+export const aiExecutorSchema = z.enum(['api', 'mcp']);
+export type AiExecutor = z.infer<typeof aiExecutorSchema>;
+export const aiExecutorLabels: Record<AiExecutor, string> = { api: 'Gọi API', mcp: 'App ngoài qua MCP' };
+
 export const aiRouteValueSchema = z.object({
+  executor: aiExecutorSchema.default('api'),
   provider: aiProviderSchema,
   model: aiModelIdSchema,
   effort: aiEffortSchema,
@@ -192,3 +201,26 @@ export function judgeEvidence(quality: ScriptQuality): { ok: boolean; reason: st
   }
   return { ok: true, reason: `Bài bị sửa được ${revised.average}/100, bài duyệt ngay ${clean.average}/100, trên ${scored} kịch bản.` };
 }
+
+/** How long an outside app may hold a job over MCP before it goes back to the queue (plan 9.9). */
+export const mcpHoldMinutes = 30;
+
+export const mcpTokenInputSchema = z.object({ name: z.string().trim().min(2, 'Đặt tên cho token, ví dụ "Claude Code máy Bảo".').max(80) }).strict();
+export type McpTokenInput = z.infer<typeof mcpTokenInputSchema>;
+export const mcpTokenSchema = z.object({
+  id: z.uuid(), name: z.string(), prefix: z.string(), userName: z.string().nullable(), mine: z.boolean(),
+  createdAt: iso, lastUsedAt: iso.nullable(), revokedAt: iso.nullable(),
+});
+export type McpToken = z.infer<typeof mcpTokenSchema>;
+/** Tokens, what outside apps hold now, and their latest tool calls. */
+export const mcpOverviewSchema = z.object({
+  enabled: z.boolean(),
+  /** The address an app connects to. */
+  url: z.string(),
+  tokens: z.array(mcpTokenSchema),
+  holds: z.array(z.object({ jobRunId: z.uuid(), kind: z.string(), brandName: z.string(), userName: z.string().nullable(), app: z.string(), model: z.string().nullable(), heldAt: iso, expiresAt: iso })),
+  calls: z.array(z.object({ at: iso, tool: z.string(), userName: z.string().nullable(), detail: z.string() })),
+});
+export type McpOverview = z.infer<typeof mcpOverviewSchema>;
+/** The token itself, shown once. */
+export const mcpTokenCreatedSchema = z.object({ id: z.uuid(), token: z.string() });

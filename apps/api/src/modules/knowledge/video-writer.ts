@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { storyStops, type StepWriter, type VideoContext, type VideoGenerator, type WritingItem, type Written } from '../assistant/video-generation';
 import { AiRouteService } from './ai-routes';
 import { buildPrompt } from './context-builder';
-import { MODEL_CLIENT, ModelWriteError, type ModelClient, type ModelProvider } from './model-client';
+import { MODEL_CLIENT, ModelWriteError, type ModelClient, type ModelProvider, type ModelUsage } from './model-client';
 
 /** The model writes only the three spoken lines; the code puts them into the template's beats with the plan's facts. */
 const linesJsonSchema = {
@@ -143,6 +143,17 @@ const modelSteps = new Set<GenerationJobKind>(['script_write', 'caption_write', 
 const wanted = (kind: GenerationJobKind, context: VideoContext) => modelSteps.has(kind) &&
   (kind === 'script_write' ? Boolean(context.material) && !storyStops(context) : Boolean(context.script));
 
+type Built = ReturnType<typeof buildPrompt>;
+/** What a writer is asked for one step: the built prompt and the JSON shape of the answer. A model call, or an outside app's answer. */
+type Ask = (task: RoutableAiTask, built: Built, schema: Record<string, unknown>, maxTokens: number) => Promise<{ data: unknown; usage?: ModelUsage }>;
+/** The JSON shape an answer must have, by step. */
+export const answerSchemas: Partial<Record<GenerationJobKind, Record<string, unknown>>> = {
+  script_write: linesJsonSchema, caption_write: captionJsonSchema, edit_spec_write: shotsJsonSchema,
+};
+const prompts: Partial<Record<GenerationJobKind, (context: VideoContext) => Built>> = {
+  script_write: scriptPrompt, caption_write: captionPrompt, edit_spec_write: editSpecPrompt,
+};
+
 /** The model writer (plan GĐ5a). Which model writes, if any, comes from `ai_routes` (plan 9b). */
 @Injectable()
 export class VideoWriter {
@@ -160,6 +171,34 @@ export class VideoWriter {
    * answers at no cost. A route to a provider the server
    * has no key for falls back to the template.
    */
+  /**
+   * Whether a step of this brand waits for an outside app (plan 9.9): its route is on, sends it to `mcp`, and the step
+   * would go to a model at all.
+   */
+  async waitsForApp(kind: GenerationJobKind, context: VideoContext, brandId: string) {
+    if (!wanted(kind, context)) return false;
+    return (await this.routes.routeOf(kind as RoutableAiTask, brandId))?.executor === 'mcp';
+  }
+
+  /** What an outside app reads for a step (plan 9.9): the same instructions and blocks a model gets, and the answer's shape. */
+  brief(kind: GenerationJobKind, context: VideoContext) {
+    const build = prompts[kind];
+    const schema = answerSchemas[kind];
+    if (!build || !schema || !wanted(kind, context)) throw new Error(`Bước ${kind} không giao cho app ngoài.`);
+    const built = build(context);
+    return { system: built.system, prompt: built.prompt, reads: built.reads, schema };
+  }
+
+  /** An outside app's answer, put together and refs recorded exactly as a model's would be; checked as `mcp`. */
+  async fromApp(generator: VideoGenerator, kind: GenerationJobKind, context: VideoContext, data: unknown): Promise<Written> {
+    const ask: Ask = async () => ({ data });
+    const written = kind === 'script_write' ? await this.writeScript(context, ask)
+      : kind === 'caption_write' ? await this.writeCaption(generator, context, ask)
+        : kind === 'edit_spec_write' ? await this.writeEditSpec(generator, context, ask) : null;
+    if (!written) throw new Error(`Bước ${kind} không giao cho app ngoài.`);
+    return { ...written, writer: 'mcp' };
+  }
+
   forBrand(generator: VideoGenerator, brandId: string | null): StepWriter {
     return async (kind, context) => {
       const route = wanted(kind, context) ? await this.routes.routeOf(kind as RoutableAiTask, brandId) : null;
@@ -182,11 +221,16 @@ export class VideoWriter {
   }
 
   private async write(generator: VideoGenerator, kind: GenerationJobKind, context: VideoContext, brandId: string | null, route: AiRouteValue | null): Promise<Written> {
-    if (route && wanted(kind, context)) {
+    // A step routed to an outside app is waited for by the pipeline; anywhere else, such as a trial, the template writes it.
+    if (route && route.executor !== 'mcp' && wanted(kind, context)) {
       if (this.client.readyFor(route.provider)) {
-        if (kind === 'script_write') return this.writeScript(context, brandId, route);
-        if (kind === 'caption_write') return this.writeCaption(generator, context, brandId, route);
-        if (kind === 'edit_spec_write') return this.writeEditSpec(generator, context, brandId, route);
+        const ask: Ask = (task, built, schema, maxTokens) => this.client.complete({
+          task, brandId, provider: route.provider, model: route.model, system: built.system, prompt: built.prompt,
+          schema, maxTokens, effort: route.effort, promptVersion: built.promptVersion, contextReads: built.reads,
+        });
+        if (kind === 'script_write') return this.writeScript(context, ask);
+        if (kind === 'caption_write') return this.writeCaption(generator, context, ask);
+        if (kind === 'edit_spec_write') return this.writeEditSpec(generator, context, ask);
       }
       if (!this.warnedNoKey.has(route.provider)) {
         this.logger.warn(`Bước ${kind} đang chọn ${route.provider} nhưng máy chủ chưa có khoá; tạm viết theo khung.`);
@@ -196,14 +240,11 @@ export class VideoWriter {
     return { generated: generator.generate(kind, context), writer: 'template' };
   }
 
-  private async writeScript(context: VideoContext, brandId: string | null, route: AiRouteValue): Promise<Written> {
+  private async writeScript(context: VideoContext, ask: Ask): Promise<Written> {
     const template = context.knowledge.template;
     if (!template || !context.material) throw new Error('Thiếu khung hoặc câu chuyện để viết kịch bản.');
     const built = scriptPrompt(context);
-    const reply = await this.client.complete({
-      task: 'script_write', brandId, provider: route.provider, model: route.model, system: built.system, prompt: built.prompt,
-      schema: linesJsonSchema, maxTokens: 16_000, effort: route.effort, promptVersion: built.promptVersion, contextReads: built.reads,
-    });
+    const reply = await ask('script_write', built, linesJsonSchema, 16_000);
     const lines = linesSchema.safeParse(reply.data);
     if (!lines.success) throw new ModelWriteError('Mô hình trả về thiếu lời cho một nhịp.', reply.usage);
     const [hook, story, visit] = template.beats.map((beat) => ({ section: beat.section, seconds: beat.seconds, line: lines.data[beat.section] }));
@@ -226,12 +267,9 @@ export class VideoWriter {
   }
 
   /** The caption from the model; the team's hashtags always lead, the model's follow up to five in all. */
-  private async writeCaption(generator: VideoGenerator, context: VideoContext, brandId: string | null, route: AiRouteValue): Promise<Written> {
+  private async writeCaption(generator: VideoGenerator, context: VideoContext, ask: Ask): Promise<Written> {
     const built = captionPrompt(context);
-    const reply = await this.client.complete({
-      task: 'caption_write', brandId, provider: route.provider, model: route.model, system: built.system, prompt: built.prompt,
-      schema: captionJsonSchema, maxTokens: 8_000, effort: route.effort, promptVersion: built.promptVersion, contextReads: built.reads,
-    });
+    const reply = await ask('caption_write', built, captionJsonSchema, 8_000);
     const parsed = captionSchema.safeParse(reply.data);
     if (!parsed.success) throw new ModelWriteError('Mô hình trả về caption hoặc hashtag không hợp lệ.', reply.usage);
     const team = (generator.generate('caption_write', context) as VideoCaption).hashtags;
@@ -242,12 +280,9 @@ export class VideoWriter {
   }
 
   /** The brief from the model: only what to film; each shot keeps the template's on-screen words and the script's timing. */
-  private async writeEditSpec(generator: VideoGenerator, context: VideoContext, brandId: string | null, route: AiRouteValue): Promise<Written> {
+  private async writeEditSpec(generator: VideoGenerator, context: VideoContext, ask: Ask): Promise<Written> {
     const built = editSpecPrompt(context);
-    const reply = await this.client.complete({
-      task: 'edit_spec_write', brandId, provider: route.provider, model: route.model, system: built.system, prompt: built.prompt,
-      schema: shotsJsonSchema, maxTokens: 8_000, effort: route.effort, promptVersion: built.promptVersion, contextReads: built.reads,
-    });
+    const reply = await ask('edit_spec_write', built, shotsJsonSchema, 8_000);
     const parsed = shotsSchema.safeParse(reply.data);
     if (!parsed.success) throw new ModelWriteError('Mô hình trả về thiếu mô tả cho một cảnh.', reply.usage);
     const frame = generator.generate('edit_spec_write', context) as VideoEditSpec;

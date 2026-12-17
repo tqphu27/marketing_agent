@@ -29,6 +29,7 @@ import { createAssistantCard, type CardPayload } from './assistant-cards';
 import { lockBrand, nextCreditEntry } from './credit-balance';
 import { VideoGenerator } from './video-generation';
 import { VideoWorkflow } from './video-workflow';
+import { AppExecutor } from './app-executor';
 import { PipelineMonitorController, PipelineMonitorService } from './pipeline-monitor';
 
 /** Cards about one planned post carry its contentId in the body. */
@@ -388,5 +389,5 @@ class AssistantWorker implements OnApplicationBootstrap {
   }
 }
 
-@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule], controllers: [AssistantController, IdeasController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow] })
+@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule], controllers: [AssistantController, IdeasController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, AppExecutor], exports: [AppExecutor] })
 export class AssistantModule {}

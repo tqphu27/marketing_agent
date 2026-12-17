@@ -24,6 +24,8 @@ const { allowedTransitions, blueprintRules, canTransition, judgeEvidence, judgeE
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { setup } = require('../dist/setup');
+const { Client: McpClient } = require('@modelcontextprotocol/sdk/client/index.js');
+const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js');
 
 jest.setTimeout(35_000);
 
@@ -44,7 +46,7 @@ beforeAll(async () => {
   config = loadConfig();
   if (!config.TEST_DATABASE_URL || config.TEST_DATABASE_URL === config.DATABASE_URL) throw new Error('Cần database kiểm thử riêng.');
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
-    .overrideProvider(CONFIG).useValue({ ...config, DATABASE_URL: config.TEST_DATABASE_URL, WORKERS_ENABLED: true, FEATURE_CREATOR_MARKET: false })
+    .overrideProvider(CONFIG).useValue({ ...config, DATABASE_URL: config.TEST_DATABASE_URL, WORKERS_ENABLED: true, FEATURE_CREATOR_MARKET: false, FEATURE_MCP: true })
     .overrideProvider(MODEL_CLIENT).useValue(fakeModel)
     .compile();
   app = moduleRef.createNestApplication();
@@ -1647,6 +1649,125 @@ test('a shop\'s facts count once an admin confirms them; a replaced or ended fac
     expect(write.system).not.toContain(tag);
     const run = await runOf(sample, 'script_write');
     expect(run.knowledgeRefs.filter((ref) => ref.key === 'brand.fact').map((ref) => ref.id).sort()).toEqual([later, avoid].sort());
+  } finally {
+    await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: null, reason: 'Tắt sau test' }).expect(created);
+  }
+});
+
+
+/** An outside app connected over MCP with a staff token, as Claude Code would be (plan 9.9). */
+async function mcpApp(token) {
+  if (!app.getHttpServer().listening) await app.listen(0, '127.0.0.1');
+  const { port } = app.getHttpServer().address();
+  const client = new McpClient({ name: 'test-app', version: '1.0.0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/api/v1/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+  const call = async (name, args) => {
+    const result = await client.callTool({ name, arguments: args });
+    const text = result.content[0].text;
+    let body;
+    try { body = JSON.parse(text); } catch { body = text; }
+    return { error: Boolean(result.isError), body };
+  };
+  return { client, call };
+}
+
+test('an outside app works a script over MCP: it takes the job, reads the brief, and its answer goes through the same checks', async () => {
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const send = (agent, path, body) => agent.post(`/api/v1${path}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const mcp = { executor: 'mcp', provider: 'anthropic', model: 'mcp', effort: 'medium', enabled: true };
+  const route = { task: 'script_write', brandId: sample.brand.id, route: mcp, reason: 'Thử app ngoài qua MCP' };
+  // No trial is possible for an outside app, so turning it on needs a reason.
+  await send(admin, '/admin/ai-routes/trial', { task: 'script_write', brandId: sample.brand.id, route: mcp }).expect(409);
+  await send(admin, '/admin/ai-routes', route).expect(409);
+  await send(admin, '/admin/ai-routes', { ...route, force: true }).expect(created);
+  const token = (await send(ops, '/admin/mcp-tokens', { name: 'Claude Code test' }).expect(created)).body.token;
+  expect(token).toMatch(/^mcp_/);
+  await send(sample.agent, '/admin/mcp-tokens', { name: 'Chủ quán thử' }).expect(403);
+  // No token, a wrong token, or no Origin on the admin API: refused.
+  const raw = request(app.getHttpServer());
+  await raw.post('/api/v1/mcp').send({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).expect(401);
+  await raw.post('/api/v1/mcp').set('Authorization', 'Bearer mcp_wrong').send({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).expect(401);
+
+  try {
+    await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+    const run = await until(() => database.jobRun.findFirst({ where: { brandId: sample.brand.id, kind: 'script_write' } }), 'job kịch bản');
+    // The worker sees the route and leaves the job waiting, untouched.
+    await until(async () => (await database.pipelineEvent.count({ where: { jobRunId: run.id } })) > 0 && await delay(400).then(() => true), 'job chờ');
+    expect(await database.jobRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({ state: 'queued', attemptCount: 0 });
+
+    const { client, call } = await mcpApp(token);
+    expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(['bao_loi', 'lay_viec_tiep_theo', 'nop_ket_qua', 'xem_brief']);
+    const taken = await call('lay_viec_tiep_theo', { ten_app: 'Claude Code test', mo_hinh: 'claude-opus-5-5' });
+    expect(taken.body).toMatchObject({ jobId: run.id, step: 'script_write', brand: sample.brand.name });
+    const brief = (await call('xem_brief', { ma_viec: run.id })).body;
+    expect(brief.task).toContain('Mẹ chỉ mình đợi khách gọi mới tráng bánh');
+    expect(brief.answerSchema.required).toEqual(['hook', 'story', 'visit']);
+    // Another staff member's app sees nothing of a job it does not hold.
+    const other = (await send(await staff('admin'), '/admin/mcp-tokens', { name: 'Máy khác' }).expect(created)).body.token;
+    const stranger = await mcpApp(other);
+    expect(await stranger.call('xem_brief', { ma_viec: run.id })).toMatchObject({ error: true });
+    expect(await stranger.call('lay_viec_tiep_theo', { ten_app: 'Máy khác' })).toMatchObject({ body: 'Không có việc nào đang chờ app ngoài.' });
+
+    // An answer of the wrong shape puts the job back in the queue with an error attempt.
+    expect((await call('nop_ket_qua', { ma_viec: run.id, ket_qua: { hook: 'Chỉ một câu.' } })).body).toMatchObject({ outcome: 'rejected' });
+    expect(await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: run.id } })).toMatchObject({ outcome: 'error', writer: 'mcp', executorApp: 'Claude Code test' });
+    expect(await call('xem_brief', { ma_viec: run.id })).toMatchObject({ error: true });
+    expect((await call('lay_viec_tiep_theo', { ten_app: 'Claude Code test' })).body).toMatchObject({ jobId: run.id });
+
+    // A hold that runs out goes back too; the next take records it.
+    await database.executorHold.update({ where: { jobRunId: run.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    expect((await call('lay_viec_tiep_theo', { ten_app: 'Claude Code test', mo_hinh: 'claude-opus-5-5' })).body).toMatchObject({ jobId: run.id });
+    expect(await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: run.id }, orderBy: { attempt: 'desc' } })).toMatchObject({ outcome: 'error', detail: expect.stringContaining('quá 30 phút') });
+
+    // A good answer passes the model's checks and the post moves on, recorded as written by the app.
+    const lines = { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh, nên bánh lúc nào cũng nóng.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé.' };
+    expect((await call('nop_ket_qua', { ma_viec: run.id, ket_qua: lines })).body).toMatchObject({ outcome: 'passed' });
+    await cardFor(sample, 'asset_review');
+    const passed = await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: run.id, outcome: 'passed' } });
+    expect(passed).toMatchObject({ writer: 'mcp', executorApp: 'Claude Code test', model: 'claude-opus-5-5', costMicroUsd: 0, inputTokens: 0 });
+    expect(passed.output.beats[0].line).toBe(lines.hook);
+    expect(await database.executorHold.count({ where: { jobRunId: run.id } })).toBe(0);
+    expect(await call('nop_ket_qua', { ma_viec: run.id, ket_qua: lines })).toMatchObject({ error: true });
+
+    // Every tool call is in the log; a revoked token is refused.
+    expect(await database.auditEvent.count({ where: { entity: 'mcp_call', to: 'nop_ket_qua' } })).toBeGreaterThanOrEqual(2);
+    const overview = (await ops.get('/api/v1/admin/mcp').expect(200)).body;
+    expect(overview.tokens.some((row) => row.prefix === token.slice(0, 10))).toBe(true);
+    const tokenId = overview.tokens.find((row) => row.prefix === token.slice(0, 10)).id;
+    await send(ops, `/admin/mcp-tokens/${tokenId}/revoke`).expect(created);
+    await raw.post('/api/v1/mcp').set('Authorization', `Bearer ${token}`).send({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).expect(401);
+    await client.close();
+    await stranger.client.close();
+  } finally {
+    await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: null, reason: 'Tắt sau test' }).expect(created);
+  }
+});
+
+test('an outside app\'s script with a price is held for review like a model\'s, and an app that gives up hands the job back', async () => {
+  const sample = await demo(100, story);
+  const admin = await staff('admin');
+  const send = (agent, path, body) => agent.post(`/api/v1${path}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const mcp = { executor: 'mcp', provider: 'anthropic', model: 'mcp', effort: 'medium', enabled: true };
+  await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: mcp, reason: 'Thử app ngoài qua MCP', force: true }).expect(created);
+  const token = (await send(admin, '/admin/mcp-tokens', { name: 'Claude Code giá' }).expect(created)).body.token;
+  try {
+    await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+    const run = await until(() => database.jobRun.findFirst({ where: { brandId: sample.brand.id, kind: 'script_write' } }), 'job kịch bản');
+    const { client, call } = await mcpApp(token);
+    const take = () => until(async () => {
+      const got = await call('lay_viec_tiep_theo', { ten_app: 'Claude Code giá' });
+      return got.body?.jobId === run.id ? got.body : null;
+    }, 'việc cho app');
+    await take();
+    expect((await call('bao_loi', { ma_viec: run.id, ly_do: 'Không đọc được câu chuyện.' })).body).toMatchObject({ back: true });
+    expect(await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: run.id } })).toMatchObject({ outcome: 'error', detail: expect.stringContaining('Không đọc được câu chuyện') });
+    await take();
+    const priced = { hook: 'Bánh cuốn chỉ 25.000 đồng một đĩa.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé.' };
+    expect((await call('nop_ket_qua', { ma_viec: run.id, ket_qua: priced })).body).toMatchObject({ outcome: 'failed' });
+    expect(await database.jobRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({ state: 'needs_review' });
+    await client.close();
   } finally {
     await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: null, reason: 'Tắt sau test' }).expect(created);
   }

@@ -205,5 +205,6 @@ export const brainTrendSchema = z.object({
 export type BrainTrend = z.infer<typeof brainTrendSchema>;
 
 /** Who wrote an attempt: the template filler, or a model. Which model writes which task is set in `ai_routes` (ai-tasks.ts). */
-export const writerSchema = z.enum(['template', 'model']);
+/** `mcp`: an outside app wrote it over MCP (plan 9.9); it is checked like a model's. */
+export const writerSchema = z.enum(['template', 'model', 'mcp']);
 export type Writer = z.infer<typeof writerSchema>;

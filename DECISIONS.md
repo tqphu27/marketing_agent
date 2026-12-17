@@ -245,3 +245,12 @@
 - Làm bảng `brand_facts` và đường nhân viên nhập trước, vì rút ghi nhớ từ chat cần GĐ6. Tạm thời chỉ admin xác nhận; chủ quán sẽ xác nhận qua thẻ "Đúng không?" khi có chat.
 - Ghi nhớ không bị xoá. Thay bằng ghi nhớ mới thì tạo một đề xuất cùng chủ đề trỏ tới ghi nhớ cũ; chỉ khi đề xuất được xác nhận thì ghi nhớ cũ mới hết hiệu lực. Nhờ vậy lúc nào cũng xem lại được quán đã từng nói gì.
 - Mô hình viết kịch bản đọc tối đa 10 ghi nhớ đang dùng. Số trong ghi nhớ (ví dụ giờ mở cửa) được tính là số quán đã đưa, nên kịch bản nhắc lại không bị chặn. Giá và số điện thoại vẫn bị chặn như cũ, vì giá món và liên hệ có chỗ riêng trong hồ sơ.
+
+## 2026-12-17 · App ngoài làm thay bước viết qua MCP, đăng nhập bằng token cá nhân (bước 9.9a)
+
+- Làm token cá nhân trước OAuth: đủ để Claude Code nối vào máy dev và chạy thử đầu-cuối, chưa cần địa chỉ công khai. OAuth cho Claude app, ChatGPT để sang 9.9b.
+- Chỉ admin và ops tạo được token; token lưu dạng hash, hiện một lần. Endpoint MCP bỏ qua kiểm tra Origin và phiên đăng nhập (`@BearerAuth()` trong `access.guard.ts`), chỉ nhận token.
+- Bài app ngoài nộp đi qua đúng các kiểm tra, ngưỡng chấm điểm và `transition()` như bài mô hình viết. App không quyết định qua hay trượt.
+- Lúc nhận việc thì chụp ngữ cảnh, để brief app đọc và kiểm tra lúc nộp dùng cùng một dữ liệu dù quán sửa hồ sơ giữa chừng.
+- Việc của bước định tuyến `mcp` không tự rơi về khung: nó chờ app, xem lại sau 5 phút. Lý do: admin đã chọn app ngoài cho bước đó; muốn chạy tự động thì đổi route.
+- Tên app và mô hình do app tự khai, không kiểm chứng được; ghi vào lần chạy để biết bài từ đâu, không dùng để tính tiền.

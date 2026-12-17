@@ -971,6 +971,8 @@ model JobAttempt {
   /// Who wrote this attempt (plan GĐ5): `template` or `model`; for the model, which one, and what it cost.
   writer           String         @default("template")
   model            String?
+  /// For `mcp`: the outside app that wrote it, as it named itself (plan 9.9); `model` is then the model it said it ran.
+  executorApp      String?        @map("executor_app")
   cacheReadTokens  Int            @default(0) @map("cache_read_tokens")
   cacheWriteTokens Int            @default(0) @map("cache_write_tokens")
   /// Millionths of a US dollar, an integer like every other amount.
@@ -1299,6 +1301,8 @@ model AiRoute {
   enabled     Boolean  @default(true)
   /// Only for `script_judge` (plan 8.4, 5e): a passed script scored below this is written again once, then held for review. Null: record only.
   blockBelow  Int?     @map("block_below")
+  /// api | mcp (plan 9.9): `mcp` waits for an outside app to take the job; provider and model are then not used.
+  executor    String   @default("api")
   updatedById String   @map("updated_by_id") @db.Uuid
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -1345,4 +1349,39 @@ model AiModelPrice {
 
   @@id([provider, model])
   @@map("ai_model_prices")
+}
+
+/// A personal token an admin or ops user gives an outside app (Claude Code…) to work jobs over MCP (plan 9.9).
+/// Only its hash is kept; the token is shown once.
+model McpToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  name       String
+  tokenHash  String    @unique @map("token_hash")
+  prefix     String
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz(3)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("mcp_tokens")
+}
+
+/// A job an outside app holds over MCP (plan 9.9), with the context its brief was built from. Gone once the app
+/// hands in, gives up or lets it run out; the attempt and the audit log keep the history.
+model ExecutorHold {
+  id        String   @id @default(uuid()) @db.Uuid
+  jobRunId  String   @unique @map("job_run_id") @db.Uuid
+  brandId   String   @map("brand_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  tokenId   String   @map("token_id") @db.Uuid
+  /// What the app says it is and which model it runs; not verifiable.
+  app       String
+  model     String?
+  context   Json
+  heldAt    DateTime @default(now()) @map("held_at") @db.Timestamptz(3)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+
+  @@index([expiresAt])
+  @@map("executor_holds")
 }

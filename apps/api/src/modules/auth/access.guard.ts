@@ -12,6 +12,12 @@ const PUBLIC = Symbol('campaign.public');
 const ROLES = Symbol('campaign.roles');
 export const Public = () => SetMetadata(PUBLIC, true);
 export const Roles = (...roles: Role[]) => SetMetadata(ROLES, roles);
+const BEARER = Symbol('campaign.bearer');
+/**
+ * A route that checks its own bearer token instead of the session cookie (the MCP endpoint, plan 9.9). With no cookie
+ * there is no cross-site request to guard against, so the Origin check is skipped too.
+ */
+export const BearerAuth = () => SetMetadata(BEARER, true);
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 @Injectable()
@@ -27,6 +33,7 @@ export class AccessGuard implements CanActivate {
     if (!this.config.FEATURE_CREATOR_MARKET && isCreatorMarketRoute(request.path.replace(/^\/api\/v1/, ''))) {
       throw new ApiError(404, 'feature_disabled', 'Tính năng này đang tắt.');
     }
+    if (this.reflector.getAllAndOverride<boolean>(BEARER, [context.getHandler(), context.getClass()])) return true;
     if (!READ_METHODS.has(request.method) && request.headers.origin !== this.config.WEB_ORIGIN) {
       throw new ApiError(403, 'INVALID_ORIGIN', 'Nguồn gửi yêu cầu không hợp lệ.');
     }

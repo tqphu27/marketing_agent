@@ -5,6 +5,7 @@ import { Database } from './core/database';
 import { ApiError } from './core/http';
 import { Public } from './modules/auth/access.guard';
 import { AuthModule } from './modules/auth/auth.module';
+import { McpModule } from './modules/mcp/mcp.module';
 import { CampaignsModule } from './modules/campaigns/campaigns.module';
 import { FilesModule } from './modules/files/files.module';
 import { VerificationModule } from './modules/verification/verification.module';
@@ -43,7 +44,7 @@ class HealthController {
 }
 
 @Module({
-  imports: [CoreModule, JobsModule, AuthModule, SettingsModule, CampaignsModule, FilesModule, VerificationModule, TasksModule, MatchingModule, NotificationsModule, SubmissionsModule, MetricsModule, PayoutsModule, DisputesModule, ChatModule, AssistantModule, SettlementModule, ReportsModule, LeadsModule, OperationsModule, UserAdminModule, ShowcaseModule],
+  imports: [CoreModule, JobsModule, AuthModule, SettingsModule, CampaignsModule, FilesModule, VerificationModule, TasksModule, MatchingModule, NotificationsModule, SubmissionsModule, MetricsModule, PayoutsModule, DisputesModule, ChatModule, AssistantModule, SettlementModule, ReportsModule, LeadsModule, OperationsModule, UserAdminModule, ShowcaseModule, McpModule],
   controllers: [HealthController],
 })
 export class AppModule {}

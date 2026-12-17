@@ -57,6 +57,8 @@ export async function recordAttempt(tx: Prisma.TransactionClient, run: RunRef & 
   contextSnapshot?: Prisma.InputJsonValue; output?: Prisma.InputJsonValue;
   /** Who wrote it, and for the model what the call cost (also when its answer could not be used). */
   writer?: Writer; usage?: ModelUsage;
+  /** For `mcp`: the outside app and the model it said it ran (plan 9.9). */
+  app?: { name: string; model: string | null };
   /** The judge's marks of a passed script (plan 8.4, 5c). */
   judge?: ScriptJudge | null;
 }) {
@@ -74,6 +76,7 @@ export async function recordAttempt(tx: Prisma.TransactionClient, run: RunRef & 
         cacheReadTokens: input.usage.cacheReadTokens, cacheWriteTokens: input.usage.cacheWriteTokens,
         costMicroUsd: input.usage.costMicroUsd, latencyMs: input.usage.latencyMs,
       } : {}),
+      ...(input.app ? { executorApp: input.app.name, model: input.app.model } : {}),
       ...(input.judge ? { judgeScore: input.judge.score, judge: input.judge as Prisma.InputJsonObject } : {}),
     },
   });

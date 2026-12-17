@@ -708,6 +708,15 @@ Mỗi agent làm việc (lên kế hoạch, viết kịch bản, caption, edit s
 
 **Thứ tự:** làm sau 9a–9c (cần `ContextBuilder` và định tuyến). **Xong khi:** từ Claude app hoặc Claude Code, admin nhận được một job `script_write` của quán mình, nộp kịch bản, và bài đi tiếp qua chuỗi kiểm tra giống hệt khi gọi API; job quá hạn tự trở về hàng đợi.
 
+**Đã làm 9.9a (17/12/2026), khác kế hoạch ở mấy chỗ:**
+
+- Đăng nhập bằng **token cá nhân** (`mcp_…`, lưu hash trong `mcp_tokens`), không phải OAuth. Admin hoặc ops tạo token ở mục "App ngoài qua MCP" trên tab Mô hình; token chỉ hiện một lần, thu hồi được, thu hồi thì việc đang giữ trả về hàng đợi. Claude Code thêm bằng `claude mcp add --transport http … --header "Authorization: Bearer …"`. OAuth và địa chỉ công khai để nối Claude app, ChatGPT là **9.9b**, chưa làm.
+- Ba bước được định tuyến `mcp`: `script_write`, `caption_write`, `edit_spec_write`. Route `mcp` vẫn giữ cột nhà cung cấp, mô hình (giá trị giữ chỗ, không dùng) để khỏi đổi schema `ai_routes`.
+- Route `mcp` không thử được trên bộ bài mẫu, nên lưu luôn cần lý do. Phần Thử và bộ bài mẫu chạy bước đó bằng khung.
+- Worker gặp việc của bước `mcp` thì không làm, hẹn xem lại sau 5 phút. Nhờ vậy đổi route về `api` hay khung thì việc tự chạy tiếp.
+- Lúc nhận việc, bộ não chụp ngữ cảnh vào `executor_holds`; brief và kiểm tra lúc nộp dùng cùng bản chụp đó. App khai tên và mô hình khi gọi `lay_viec_tiep_theo`; lần chạy ghi `writer = mcp`, `executor_app`, `model`.
+- Đã chạy thật: một phiên Claude Code nhận việc kịch bản của quán thử, nộp, qua kiểm tra, bài tới thẻ duyệt; giữ quá hạn thì ghi lần `error` và nhận lại được.
+
 ---
 
 ## 10. Giai đoạn 6: chat với chủ quán bằng mô hình
@@ -825,7 +834,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 3 | Phanh: bộ bài mẫu, tỉ lệ trượt theo phiên bản, tạm dừng | 2 | **Xong 15/12/2026.** Luật `release_regression` chưa có test riêng |
 | 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành, ghi nhớ (7.4) | 3; ghi nhớ cần 6a | **4a (giọng quán) xong 17/12/2026** (mục 7.5), **4b (bài học) xong 17/12/2026** (mục 7.6), **4c (đo độ khác nhau) xong 17/12/2026** (mục 7.7), **4d (ghi nhớ) xong phần nhân viên nhập 17/12/2026** (mục 7.8); rút ghi nhớ từ chat chờ GĐ6 |
 | 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9), **5b xong 17/12/2026** (mục 8.10, chưa chạy với mô hình thật), **5c đã dựng 17/12/2026** (mục 8.11, chờ số liệu 2 tuần), **5d xong 17/12/2026** (mục 8.12), **5e đã dựng 17/12/2026** (mục 8.13, chờ bật mô hình cho mọi quán và đủ số liệu để đặt ngưỡng) |
-| 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). 9.9 chưa làm. Làm trước 5b |
+| 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). **9.9a xong 17/12** (app ngoài qua MCP bằng token cá nhân). 9.9b (OAuth, Claude app, ChatGPT) chưa làm. Làm trước 5b |
 | 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | Chưa làm |
 | 7 | Chiến dịch, ghi nhớ theo chiến dịch, tổng kết thành bài học (mục 11) | 6, 4 | Chưa làm |
 

@@ -18,10 +18,12 @@ import { bannedPhraseIn } from '../knowledge/text-rules';
 import { ModelWriteError } from '../knowledge/model-client';
 import { ScriptJudgeService } from '../knowledge/script-judge';
 import { VideoWriter } from '../knowledge/video-writer';
-import { checkVideoOutput, hasContactOrPrice, runVideoStep, VideoGenerator, type VideoContext, type VideoKnowledge } from './video-generation';
+import { checkVideoOutput, hasContactOrPrice, runVideoStep, VideoGenerator, type StepWriter, type VideoContext, type VideoKnowledge } from './video-generation';
 import { weekStartOf } from './week';
 
 const hour = 3_600_000;
+/** An outside app's answer to a held step (plan 9.9): the context its brief came from, what it wrote, and who it says it is. */
+export type AppAnswer = { context: VideoContext; data: unknown; app: { name: string; model: string | null } };
 const vnDay = new Intl.DateTimeFormat('vi-VN', { weekday: 'short', timeZone: 'Asia/Ho_Chi_Minh' });
 const vnTime = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
 
@@ -95,7 +97,7 @@ export class VideoWorkflow {
    * Runs one queued step in three parts, so no transaction stays open while the writer works: read the job and its
    * context, write (a model call takes seconds), then save, but only if nobody else ran or retried the job meanwhile.
    */
-  private async execute(jobRunId: string, brandId: string, startedAt: Date) {
+  async execute(jobRunId: string, brandId: string, startedAt: Date, answer?: AppAnswer): Promise<'saved' | 'dropped' | 'waiting'> {
     const prepared = await this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);
       const run = await tx.jobRun.findUniqueOrThrow({ where: { id: jobRunId }, include: { artifact: true } });
@@ -104,12 +106,21 @@ export class VideoWorkflow {
         await this.publishBundle(tx, run);
         return null;
       }
-      return { kind: run.kind, attemptCount: run.attemptCount, context: await this.context(tx, run) };
+      // An outside app answers on the context its brief was built from (plan 9.9).
+      return { kind: run.kind, attemptCount: run.attemptCount, context: answer?.context ?? await this.context(tx, run) };
     });
-    if (!prepared) return;
+    if (!prepared) return 'dropped';
 
     const { context } = prepared;
-    const step = await runVideoStep(this.writer.forBrand(this.generator, brandId), prepared.kind, context);
+    // A step routed to an outside app waits for it (plan 9.9): look again in 5 minutes, in case the route changed back.
+    if (!answer && await this.writer.waitsForApp(prepared.kind, context, brandId)) {
+      await this.database.$transaction(async (tx) => {
+        if (!await this.jobs.send(tx, queues.videoWorkflow, { jobRunId }, new Date(Date.now() + 5 * 60_000))) throw new Error('Không thể xếp lịch làm nội dung.');
+      });
+      return 'waiting';
+    }
+    const write: StepWriter = answer ? () => this.writer.fromApp(this.generator, prepared.kind, context, answer.data) : this.writer.forBrand(this.generator, brandId);
+    const step = await runVideoStep(write, prepared.kind, context);
     const { generated, written } = step;
     let { result } = step;
     // A passed script is marked by the judge (plan 8.4, 5c), also outside any transaction. It only records, unless a
@@ -117,16 +128,17 @@ export class VideoWorkflow {
     const judged = prepared.kind === 'script_write' && result.status === 'passed'
       ? await this.judge.score(context, result.output as VideoScript, brandId)
       : null;
-    const floor = judged && written?.writer === 'model' ? await this.judge.blockBelow(brandId) : null;
+    const floor = judged && written && written.writer !== 'template' ? await this.judge.blockBelow(brandId) : null;
     if (judged && floor !== null && judged.score < floor) {
       result = { status: 'failed', rule: 'judge', detail: `Điểm chấm ${judged.score}/100, dưới ngưỡng ${floor}.` };
     }
 
-    await this.database.$transaction(async (tx) => {
+    return this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);
       const run = await tx.jobRun.findUniqueOrThrow({ where: { id: jobRunId } });
       // Another worker saved or retried this step while the writer worked; that result stands and this one is dropped.
-      if (run.state !== 'queued' || run.attemptCount !== prepared.attemptCount) return;
+      if (run.state !== 'queued' || run.attemptCount !== prepared.attemptCount) return 'dropped';
+      if (answer) await tx.executorHold.deleteMany({ where: { jobRunId } });
       const snapshot = context satisfies Prisma.InputJsonObject;
       const contextHash = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
       const { template } = context.knowledge;
@@ -145,6 +157,7 @@ export class VideoWorkflow {
       await recordAttempt(tx, run, {
         startedAt, outcome: result.status, contextHash, knowledgeRefs: refs, contextSnapshot: snapshot,
         ...(written ? { writer: written.writer, ...(written.usage ? { usage: written.usage } : {}) } : {}),
+        ...(answer ? { app: answer.app } : {}),
         judge: judged,
         ...(generated === undefined ? {} : { output: generated as Prisma.InputJsonValue }),
         ...(result.status === 'passed' ? {} : { rule: result.rule, detail: result.detail }),
@@ -152,12 +165,12 @@ export class VideoWorkflow {
 
       if (result.status === 'needs_input') {
         await this.askForStory(tx, run, checkResults, context.knowledge);
-        return;
+        return 'saved';
       }
       if (result.status === 'failed') {
         await transition(tx, run, 'needs_review', { data: { checkResults }, detail: { rule: result.rule } });
         await this.message(tx, run.brandId, 'Bản nháp cần được kiểm tra thêm trước khi gửi cho bạn. Chưa trừ credit.');
-        return;
+        return 'saved';
       }
 
       const artifact = await tx.generationArtifact.create({
@@ -173,7 +186,13 @@ export class VideoWorkflow {
         const parent = await tx.jobRun.findFirstOrThrow({ where: { id: run.parentRunId, brandId: run.brandId } });
         await this.publishBundle(tx, parent);
       }
+      return 'saved';
     });
+  }
+
+  /** The context a step is written from, for an outside app's brief (plan 9.9). */
+  contextFor(tx: Prisma.TransactionClient, run: JobRun) {
+    return this.context(tx, run);
   }
 
   private async resolveKnowledge(tx: Prisma.TransactionClient, brandId: string): Promise<VideoKnowledge> {
@@ -380,7 +399,7 @@ export class VideoWorkflow {
     const context = await this.context(tx, run, (scriptArtifact.contextSnapshot as Partial<VideoContext>).knowledge);
     // A script the model wrote is held to the model's checks again (plan 8.3); its passed attempt says who wrote it.
     const wrote = await tx.jobAttempt.findFirst({ where: { jobRunId: scriptArtifact.jobRunId, outcome: 'passed' }, orderBy: { attempt: 'desc' }, select: { writer: true } });
-    const current = checkVideoOutput('script_write', script, context, wrote?.writer === 'model' ? 'model' : 'template');
+    const current = checkVideoOutput('script_write', script, context, wrote?.writer === 'model' || wrote?.writer === 'mcp' ? wrote.writer : 'template');
     if (current.status !== 'passed') {
       await transition(tx, run, 'needs_review', { step: 'bundle', reason: 'Kiểm tra lại lúc gom bộ không đạt', detail: { rule: current.rule } });
       await this.message(tx, run.brandId, 'Thông tin của quán đã thay đổi trong lúc làm bài. Mình cần kiểm tra lại trước khi gửi. Chưa trừ credit.');

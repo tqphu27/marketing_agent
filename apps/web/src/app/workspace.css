@@ -1304,3 +1304,15 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .trial-sameness ul { display: grid; margin-top: 4px; border-top: 1px solid var(--border); }
 .trial-sameness li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: var(--fs-small); }
 .trial-sameness [data-over] { color: var(--danger); font-weight: 600; }
+
+/* ===== Bộ não · app ngoài qua MCP (kế hoạch 9.9) ===== */
+.mcp-panel .mono { overflow-wrap: anywhere; }
+.mcp-made { display: grid; gap: 4px; margin: 12px 0; padding: 12px; border: 1px solid var(--border); }
+.mcp-name { min-width: 16rem; }
+.mcp-calls { display: grid; margin-top: 4px; border-top: 1px solid var(--border); }
+.mcp-calls li { display: grid; grid-template-columns: auto auto 1fr; gap: 4px 12px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: var(--fs-small); }
+@media (max-width: 639px) {
+  .mcp-name { min-width: 0; }
+  .mcp-calls li { grid-template-columns: 1fr; }
+}
+.mcp-panel .lesson-form-row input { max-width: none; }

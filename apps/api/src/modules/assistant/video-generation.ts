@@ -231,7 +231,7 @@ export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context:
           duration < template.duration.min || duration > template.duration.max) {
         return invalid('hard_rule', `Kịch bản phải theo khung: hook ${expected[0].seconds} giây, tổng ${template.duration.min}–${template.duration.max} giây.`);
       }
-      const byModel = writer === 'model';
+      const byModel = writer !== 'template';
       if (script.keyMessage !== context.plan.keyMessage || script.personaName !== context.plan.personaName ||
           script.materialRefs[0] !== context.material?.id || (!byModel && script.beats[1].line !== expected[1].line)) {
         return invalid('hard_rule', 'Thông điệp, người kể và câu chuyện phải khớp với kế hoạch và chất liệu đã xác nhận.');
@@ -250,7 +250,7 @@ export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context:
     case 'caption_write': {
       const parsed = videoCaptionSchema.safeParse(raw);
       if (!parsed.success) return invalid('schema', 'Caption hoặc hashtag vượt giới hạn.');
-      if (writer === 'model') {
+      if (writer !== 'template') {
         // The model writes its own caption (plan 8.5): it keeps the team's hashtags and the dish, and brings no other
         // price, phone number or number the shop never gave.
         const text = parsed.data.caption;
@@ -275,7 +275,7 @@ export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context:
         return invalid('fact_match', 'Thông tin trên brief quay và dựng phải khớp kịch bản.');
       }
       // The model writes only what to film (plan 8.5); timing and on-screen words are checked above as for the template.
-      const unknown = writer === 'model' ? unknownNumber(shots.map((shot) => shot.description), context) : undefined;
+      const unknown = writer !== 'template' ? unknownNumber(shots.map((shot) => shot.description), context) : undefined;
       if (unknown) return invalid('fact_match', `Brief quay và dựng có con số ${unknown} không có trong hồ sơ quán, câu chuyện hay kịch bản.`);
       return bannedIn(context, shots.map((shot) => shot.description)) ?? pass(parsed.data);
     }

@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   aiTaskOf, judgeEvidence, scriptQualitySchema,
-  aiEffortSchema, aiProviderSchema, aiRoutesSchema, aiTasks,
+  aiEffortSchema, aiExecutorSchema, aiProviderSchema, aiRoutesSchema, aiTasks,
   type AiRouteInput, type AiRouteValue, type AiTaskKey,
 } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
@@ -15,7 +15,7 @@ import { MODEL_CLIENT, modelProviders, type ModelClient } from './model-client';
 const trialMaxAgeMs = 7 * 24 * 60 * 60_000;
 
 const describe = (route: AiRouteValue | null) => route
-  ? route.enabled ? `${route.provider}/${route.model}/${route.effort}` : 'fallback'
+  ? !route.enabled ? 'fallback' : route.executor === 'mcp' ? 'mcp' : `${route.provider}/${route.model}/${route.effort}`
   : 'inherit';
 
 type Db = Prisma.TransactionClient | Database;
@@ -67,7 +67,7 @@ export class AiRouteService {
     const row = rows.find((item) => item.scopeKey === brandId) ?? rows.find((item) => item.scopeKey === 'all');
     if (!row?.enabled) return null;
     return {
-      provider: aiProviderSchema.parse(row.provider), model: row.model, effort: aiEffortSchema.parse(row.effort), enabled: true,
+      executor: aiExecutorSchema.parse(row.executor), provider: aiProviderSchema.parse(row.provider), model: row.model, effort: aiEffortSchema.parse(row.effort), enabled: true,
     };
   }
 
@@ -92,6 +92,8 @@ export class AiRouteService {
    */
   private async gate(tx: Prisma.TransactionClient, input: AiRouteInput) {
     if (!input.route?.enabled || input.force || !aiTaskOf(input.task).trial) return;
+    // An outside app cannot be tried on the sample posts; what it hands in still goes through every check (plan 9.9).
+    if (input.route.executor === 'mcp') throw new ApiError(409, 'NEEDS_REASON', 'App ngoài qua MCP không thử trên bộ bài mẫu được. Ghi lý do để lưu.');
     const { provider, model, effort } = input.route;
     const trials = await tx.evalRun.findMany({
       where: { routeTask: input.task, routeScopeKey: input.brandId ?? 'all', createdAt: { gte: new Date(Date.now() - trialMaxAgeMs) } },
@@ -154,7 +156,7 @@ export class AiRouteService {
       tasks: aiTasks.map((task) => ({ ...task, reads: [...task.reads] })),
       data: rows.map((row) => ({
         task: row.task, brandId: row.brandId, brandName: brands.find((brand) => brand.id === row.brandId)?.name ?? null,
-        provider: row.provider, model: row.model, effort: row.effort, enabled: row.enabled,
+        executor: row.executor, provider: row.provider, model: row.model, effort: row.effort, enabled: row.enabled,
         priced: prices.some((price) => price.provider === row.provider && price.model === row.model),
         blockBelow: row.blockBelow,
         updatedAt: row.updatedAt.toISOString(), updatedByName: users.find((user) => user.id === row.updatedById)?.name ?? null,
@@ -173,7 +175,7 @@ export class AiRouteService {
       const where = { task_scopeKey: { task: input.task, scopeKey } };
       const before = await tx.aiRoute.findUnique({ where });
       await this.evidenceGate(tx, input, before?.blockBelow ?? null);
-      const from = before ? describe({ ...before, provider: aiProviderSchema.parse(before.provider), effort: aiEffortSchema.parse(before.effort) }) : null;
+      const from = before ? describe({ ...before, executor: aiExecutorSchema.parse(before.executor), provider: aiProviderSchema.parse(before.provider), effort: aiEffortSchema.parse(before.effort) }) : null;
       const forced = !input.force ? '' : aiTaskOf(input.task).trial ? 'lưu khi chưa thử hoặc thử kém hơn · '
         : input.blockBelow !== null && input.blockBelow > (before?.blockBelow ?? 0) ? 'đặt ngưỡng chặn khi chưa đủ số liệu · ' : '';
       const threshold = input.blockBelow === (before?.blockBelow ?? null) ? '' : `ngưỡng chặn ${before?.blockBelow ?? 'không'} → ${input.blockBelow ?? 'không'} · `;

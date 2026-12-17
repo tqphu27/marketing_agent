@@ -196,6 +196,7 @@ export class TrialService {
    */
   async runRoute(input: AiRouteTrialInput, actorId: string) {
     if (!aiTaskOf(input.task).trial) throw new ApiError(409, 'NO_TRIAL', 'Việc này chỉ ghi điểm, không chặn bài, nên không cần thử trên bộ bài mẫu.');
+    if (input.route.executor === 'mcp') throw new ApiError(409, 'NO_TRIAL', 'App ngoài qua MCP không thử trên bộ bài mẫu được.');
     if (input.route.enabled && !this.writer.ready(input.route.provider)) {
       throw new ApiError(409, 'NO_KEY', `Máy chủ chưa có khoá cho ${input.route.provider}, chưa thử được.`);
     }
@@ -232,7 +233,7 @@ export class TrialService {
     ]);
     return aiRouteTrialSchema.parse({
       id: run.id, at: run.createdAt.toISOString(), byName: by?.name ?? null, task: saved.task, brandId: saved.brandId,
-      route: aiRouteValueSchema.parse(Object.fromEntries(Object.entries(run.route as Record<string, unknown>).filter(([key]) => ['provider', 'model', 'effort', 'enabled'].includes(key)))),
+      route: aiRouteValueSchema.parse(Object.fromEntries(Object.entries(run.route as Record<string, unknown>).filter(([key]) => ['executor', 'provider', 'model', 'effort', 'enabled'].includes(key)))),
       total: run.total, passed: run.passed, baselinePassed: run.baselinePassed, results: run.results, baseline: run.baseline,
       costMicroUsd: run.costMicroUsd, fresh: !changedAt || run.createdAt > changedAt,
     });
