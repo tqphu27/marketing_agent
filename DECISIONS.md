@@ -307,5 +307,5 @@
 - Các màn còn lại mặc định hiện mọi thương hiệu, mỗi mục ghi tên thương hiệu, lọc bằng `?brand=`; Kết quả và Chi phí khi xem tất cả chỉ hiện tổng và một dòng mỗi thương hiệu (biểu đồ, bài học, sổ credit là của từng thương hiệu). Dữ liệu gộp ở web từ các đường `/brands/:id/...` có sẵn, không thêm API.
 - Cài đặt vẫn từng thương hiệu một, chọn trong màn; `X-Brand-Id` chỉ còn dùng cho các đường `/brand/*`.
 - Quán của tôi phía admin bỏ ô select, dùng chung danh sách đoạn chat với chủ quán.
-- Thêm hai chế độ Chat / Làm việc ở thanh trên (giống ứng dụng chat): màn rộng còn nhiều chỗ trống, chủ quán muốn lúc chỉ chat thì chỉ thấy chat. Lựa chọn nhớ trong máy; chế độ Chat chỉ áp ở màn Chat, sang màn khác là Làm việc.
+- Thêm hai chế độ Chat / Làm việc ở thanh trên (giống ứng dụng chat): màn rộng còn nhiều chỗ trống, chủ quán muốn lúc chỉ chat thì chỉ thấy chat. Chế độ đi theo màn: Chat = màn chat, không menu, vẫn có bảng Tổng quan; Làm việc = các màn còn lại, menu không có mục Chat (bấm Làm việc mở Cần bạn làm).
 - Mỗi dòng ở danh sách có số việc đang chờ (thẻ pending chưa hết hạn), lấy trong `GET /me/brands`. "Thêm thương hiệu" chưa làm: chủ quán chưa có luồng tự mở thêm.

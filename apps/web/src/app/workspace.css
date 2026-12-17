@@ -1382,7 +1382,10 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .topbar-mode button + button { border-left: 0; }
 .topbar-mode button[aria-pressed=true] { background: var(--text); border-color: var(--text); color: var(--bg); }
 [data-mode=chat] .workspace-sidebar, [data-mode=chat] .sidebar-toggle { display: none !important; }
-[data-mode=chat] .ai-home { grid-template-columns: minmax(0, 1fr) !important; gap: 0; }
-[data-mode=chat] .ai-home > .ai-todos, [data-mode=chat] .ai-panel-toggle { display: none; }
 [data-mode=chat] .ai-chat .ai-thread { max-width: 880px; }
 [data-mode=chat] .app-main { padding-inline: 24px; }
+
+/* Chế độ Chat: danh sách đoạn chat rộng hơn */
+@media (min-width: 1024px) { .chat-inbox { grid-template-columns: 288px minmax(0, 1fr); } }
+@media (min-width: 1280px) { [data-mode=chat] .chat-inbox .ai-home { grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; } [data-mode=chat] .chat-inbox .ai-home > .ai-todos { display: grid; } }
+[data-mode=chat] .brand-content { max-width: 1440px; }

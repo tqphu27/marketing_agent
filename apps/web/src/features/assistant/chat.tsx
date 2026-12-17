@@ -6,7 +6,7 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, Megaphone, PanelRightClose, PanelRightOpen, Square } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useMedia } from '@/components/page-actions';
 import { Button, ErrorText, Load, Modal } from '@/components/ui';
@@ -183,7 +183,9 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   const [text, setText] = useState('');
   const [away, setAway] = useState(false);
   // Beside a list of conversations the side panel docks only on wide screens; narrower, it opens as a sheet.
-  const wide = useMedia(onBack ? '(min-width: 1440px)' : '(min-width: 1024px)');
+  // The owner's Chat mode has no menu, so the panel fits from 1280px.
+  const chatModeScreen = usePathname() === '/brand';
+  const wide = useMedia(!onBack ? '(min-width: 1024px)' : chatModeScreen ? '(min-width: 1280px)' : '(min-width: 1440px)');
   const [panel, setPanel] = useState(true);
   const [sheet, setSheet] = useState(false);
   useEffect(() => { try { setPanel(localStorage.getItem(panelPreference) !== 'closed'); } catch { /* Storage can be disabled. */ } }, []);

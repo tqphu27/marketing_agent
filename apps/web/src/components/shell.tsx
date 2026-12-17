@@ -222,20 +222,17 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
   const brandMember = area === 'brand' && Boolean(user?.role.startsWith('brand_'));
   const brandChoice = useBrandChoice(brandMember);
   const brandCount = brandChoice.brands.length;
-  // Chat mode (owner's chat only): the conversation alone, without the menu or the side panel, like a chat app.
-  const [modePref, setModePref] = useState<'chat' | 'work'>('work');
-  useEffect(() => { try { if (localStorage.getItem(MODE_KEY) === 'chat') setModePref('chat'); } catch { /* Storage can be disabled. */ } }, []);
-  const chatMode = area === 'brand' && !creatorMarket && pathname === '/brand' && modePref === 'chat';
+  // Two modes, like a chat app: Chat is the conversation screen alone; Work is the other screens with the menu, without the chat.
+  const chatMode = area === 'brand' && !creatorMarket && pathname === '/brand';
   const setMode = (mode: 'chat' | 'work') => {
-    setModePref(mode);
-    try { localStorage.setItem(MODE_KEY, mode); } catch { /* Storage can be disabled. */ }
     if (mode === 'chat' && pathname !== '/brand') router.push('/brand');
+    if (mode === 'work' && pathname === '/brand') router.push('/brand/todos');
   };
   const brandName = brandCount > 1 ? `${brandCount} thương hiệu` : brandChoice.brands[0]?.name;
   if (!user) return <main id="main" className="container-public py-12"><Load loading={session.isLoading || authMissing} error={session.error} retry={() => void session.refetch()}>{null}</Load></main>;
   if (!allowed[area].includes(user.role)) return <main id="main" className="container-public py-12"><Forbidden /></main>;
   const groups = nav[area].map((group) => ({ ...group, items: group.items.filter((entry) => (!entry.roles || entry.roles.includes(user.role)) && (creatorMarket || !entry.market) && (!creatorMarket || !entry.assistant)) })).filter((group) => group.items.length);
-  const menu = groups.map((group) => ({ ...group, items: group.items.filter((entry) => !entry.hidden) })).filter((group) => group.items.length);
+  const menu = groups.map((group) => ({ ...group, items: group.items.filter((entry) => !entry.hidden && !(area === 'brand' && entry.assistant && entry.path === '/brand')) })).filter((group) => group.items.length);
   const currentItem = groups.flatMap((group) => group.items).filter((entry) => pathname === entry.path || pathname.startsWith(`${entry.path}/`))
     .sort((a, b) => b.path.length - a.path.length)[0];
   const currentTitle = currentItem ? tNav(currentItem.title) : '';
@@ -336,7 +333,6 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
   </div>;
 }
 
-const MODE_KEY = 'campaign-brand-mode';
 
 const noticeLabels: Record<string, string> = {
   'task.invited': 'Bạn có lời mời nhận việc mới.', 'task.accepted': 'Bạn đã nhận công việc.',
