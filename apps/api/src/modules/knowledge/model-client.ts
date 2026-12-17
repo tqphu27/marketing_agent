@@ -81,3 +81,29 @@ export function costMicroUsd(
     tokens.cacheReadTokens * price.cacheRead + tokens.cacheWriteTokens * price.cacheWrite,
   );
 }
+
+/** Injection token for the chat's tool loop (plan 10, step 6a); tests replace it with a scripted model. */
+export const CHAT_MODEL = Symbol('campaign.chatModel');
+
+/** A tool the chat may call. `run` checks its own input; the model never chooses the brand or the user. */
+export type ChatTool = {
+  name: string;
+  description: string;
+  /** JSON Schema of the input, strict: every field required, optional ones nullable, no extra fields. */
+  inputSchema: Record<string, unknown>;
+  run(input: unknown): Promise<unknown>;
+};
+
+export type ConverseRequest = Omit<ModelRequest, 'prompt' | 'schema'> & {
+  /** Earlier turns, oldest first, ending with the owner's new message. */
+  messages: { role: 'user' | 'assistant'; text: string }[];
+  tools: ChatTool[];
+  maxSteps: number;
+};
+
+export type ConverseReply = { text: string; usage: ModelUsage; toolCalls: { name: string; ok: boolean }[] };
+
+export interface ChatModel {
+  readyFor(provider: ModelProvider): boolean;
+  converse(request: ConverseRequest): Promise<ConverseReply>;
+}

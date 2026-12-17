@@ -267,3 +267,12 @@
 - Ai cũng đăng ký app được, nhưng chỉ nhận token khi một admin hoặc ops bấm "Cho phép". Token OAuth dùng chung bảng và cách kiểm tra với token tự tạo, nên quyền và việc thu hồi giống hệt.
 - Trang cho phép nằm ngoài khu admin để tự đưa người chưa đăng nhập đi đăng nhập rồi quay lại. Trang đăng nhập nhận `?next=` nhưng chỉ đường dẫn trong trang. Địa chỉ cũ `/admin/mcp-authorize` chuyển hướng sang trang mới cho app đã lưu nó.
 - Địa chỉ công khai là cấu hình `MCP_PUBLIC_URL`. Trên máy dev chỉ mở qua proxy giới hạn đường dẫn, không mở cả web; trang cho phép thì vẫn chạy ở localhost vì trình duyệt của người dùng tự mở nó.
+
+## 17/12/2026 · GĐ6a: chat với chủ quán dùng mô hình
+
+- Chat chuyển sang vùng bộ não (`apps/api/src/modules/owner-chat/`); giao diện chat ở web giữ nguyên chủ.
+- Một vòng có công cụ cho cả Claude, GPT, Gemini qua AI SDK (`ModelGateway.converse`), để đổi hãng không phải viết lại vòng. Kịch bản vẫn đi đường cũ (SDK Anthropic có `fallbacks`).
+- Chat chỉ đọc và tạo thẻ; tiền, duyệt, đăng vẫn chỉ xảy ra khi chủ quán bấm thẻ. Quán luôn lấy từ phiên, công cụ không nhận mã quán.
+- Câu trả lời nhắc AI/mô hình/tên hàm/mã nội bộ hoặc nói "mình đã nạp/duyệt/đăng" bị chặn: viết lại một lần không công cụ, hỏng nữa thì gửi câu an toàn.
+- Trần token theo ngày giờ Việt Nam (`chat_usage_daily`, khoá theo quán); lượt hỏng vẫn tính token.
+- `chat_reply` chưa có bộ hội thoại mẫu nên tạm không bắt thử trước khi bật (6d sẽ bật lại); không cho chạy qua app ngoài vì chủ quán chờ trả lời ngay.

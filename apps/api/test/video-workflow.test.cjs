@@ -849,7 +849,7 @@ test('a brand routed to a model gets its script from the model, checked like any
   const routes = (await post(admin, { task: 'script_write', brandId: sample.brand.id, route: opus, reason, force: true }).expect(created)).body;
   expect(routes.providers).toEqual([{ provider: 'anthropic', ready: true }, { provider: 'openai', ready: true }, { provider: 'google', ready: true }]);
   expect(routes.tasks.find((task) => task.key === 'script_write')).toMatchObject({ label: 'Viết kịch bản', wired: true, fallback: 'template' });
-  expect(routes.tasks.find((task) => task.key === 'chat_reply')).toMatchObject({ wired: false, fallback: 'fixed_reply' });
+  expect(routes.tasks.find((task) => task.key === 'chat_reply')).toMatchObject({ wired: true, fallback: 'fixed_reply' });
   expect(routes.data).toEqual(expect.arrayContaining([expect.objectContaining({
     task: 'script_write', brandId: sample.brand.id, brandName: sample.brand.name, ...opus, priced: true, updatedByName: 'Vận hành',
   })]));

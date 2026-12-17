@@ -14,7 +14,7 @@ import { Roles } from '../auth/access.guard';
 import { SettingsModule } from '../settings/settings.module';
 import { KnowledgeService } from './knowledge.service';
 import { TrialService } from './trial.service';
-import { MODEL_CLIENT } from './model-client';
+import { CHAT_MODEL, MODEL_CLIENT } from './model-client';
 import { ModelGateway } from './model-gateway';
 import { AiRouteService } from './ai-routes';
 import { PromptDefaults } from './prompt-defaults';
@@ -307,7 +307,7 @@ export class FactController {
 @Module({
   imports: [AuditModule, SettingsModule],
   controllers: [KnowledgeController, LessonController, FactController],
-  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, AiRouteService, PromptDefaults, ScriptJudgeService, LessonService, FactService, { provide: MODEL_CLIENT, useClass: ModelGateway }],
-  exports: [KnowledgeService, TrialService, VideoWriter, AiRouteService, ScriptJudgeService, LessonService, FactService],
+  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, AiRouteService, PromptDefaults, ScriptJudgeService, LessonService, FactService, ModelGateway, { provide: MODEL_CLIENT, useExisting: ModelGateway }, { provide: CHAT_MODEL, useExisting: ModelGateway }],
+  exports: [KnowledgeService, TrialService, VideoWriter, AiRouteService, CHAT_MODEL, ScriptJudgeService, LessonService, FactService],
 })
 export class KnowledgeModule {}

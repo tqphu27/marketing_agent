@@ -4,6 +4,7 @@ import { CONFIG, type Config } from '../../core/config';
 import { Database } from '../../core/database';
 import {
   costMicroUsd, defaultPrices, ModelWriteError,
+  type ChatModel, type ConverseReply, type ConverseRequest,
   type ModelClient, type ModelPrice, type ModelProvider, type ModelReply, type ModelRequest, type ModelUsage,
 } from './model-client';
 
@@ -26,6 +27,11 @@ const loadAiSdk = async () => {
   return { ai, openai, google };
 };
 type AiSdk = Awaited<ReturnType<typeof loadAiSdk>>;
+/** The chat also reaches Claude through the AI SDK, so one tool loop serves all three providers. */
+const loadChatSdk = async () => {
+  const [sdk, anthropic] = await Promise.all([loadAiSdk(), import('@ai-sdk/anthropic')]);
+  return { sdk, anthropic };
+};
 type ProviderOptions = Record<string, Record<string, string | boolean | Record<string, string>>>;
 const noTokens: Tokens = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
@@ -142,18 +148,26 @@ function tokensOf(usage: {
   return { inputTokens, outputTokens: usage.outputTokens ?? 0, cacheReadTokens, cacheWriteTokens };
 }
 
+/** Effort and storage per provider: OpenAI stores nothing (`store: false`), Gemini keeps no conversation anyway. */
+function providerOptionsOf(request: Pick<ModelRequest, 'provider' | 'effort'>): ProviderOptions {
+  if (request.provider === 'openai') return { openai: { store: false, reasoningEffort: request.effort } };
+  if (request.provider === 'google') return { google: { thinkingConfig: { thinkingLevel: request.effort === 'low' ? 'minimal' : request.effort } } };
+  return {};
+}
+
 /**
  * The one place the API calls a language model (plan section 9.3). Picks the provider's adapter, prices the call from
  * `ai_model_prices`, and writes every call, failed ones included, to `ai_calls`.
  */
 @Injectable()
-export class ModelGateway implements ModelClient {
+export class ModelGateway implements ModelClient, ChatModel {
   private readonly logger = new Logger('ModelGateway');
   /** Public so tests can swap one provider for a stub without touching the network. */
   readonly adapters: Record<ModelProvider, ModelAdapter>;
   private prices: { table: Record<string, ModelPrice>; loadedAt: number } | null = null;
 
   constructor(@Inject(CONFIG) config: Config, private readonly database: Database) {
+    this.keys = { anthropic: config.ANTHROPIC_API_KEY, openai: config.OPENAI_API_KEY, google: config.GOOGLE_GENERATIVE_AI_API_KEY };
     this.adapters = {
       anthropic: new AnthropicAdapter(config.ANTHROPIC_API_KEY),
       openai: new AiSdkAdapter('openai', config.OPENAI_API_KEY),
@@ -163,6 +177,73 @@ export class ModelGateway implements ModelClient {
 
   readyFor(provider: ModelProvider) {
     return this.adapters[provider].ready;
+  }
+
+  private keys: Record<ModelProvider, string | undefined>;
+  private chatSdk: ReturnType<typeof loadChatSdk> | null = null;
+
+  /**
+   * The chat's tool loop (plan 10, step 6a), on all three providers through the AI SDK: the loop, tool calls and replays
+   * are the same code whatever the provider. Logged to `ai_calls` as one call with the tokens of every step.
+   */
+  async converse(request: ConverseRequest): Promise<ConverseReply> {
+    const apiKey = this.keys[request.provider];
+    if (!apiKey) throw new ModelWriteError(`Máy chủ chưa có khoá cho ${request.provider}.`);
+    this.chatSdk ??= loadChatSdk();
+    const { sdk, anthropic } = await this.chatSdk;
+    const { generateText, isStepCount, jsonSchema, tool } = sdk.ai;
+    const model = request.provider === 'anthropic' ? anthropic.createAnthropic({ apiKey })(request.model)
+      : request.provider === 'openai' ? sdk.openai.createOpenAI({ apiKey }).responses(request.model)
+        : sdk.google.createGoogle({ apiKey })(request.model);
+    const toolCalls: ConverseReply['toolCalls'] = [];
+    const tools = Object.fromEntries(request.tools.map((item) => [item.name, tool({
+      description: item.description,
+      inputSchema: jsonSchema(item.inputSchema),
+      execute: async (input: unknown) => {
+        try {
+          const result = await item.run(input);
+          toolCalls.push({ name: item.name, ok: true });
+          return result;
+        } catch (error) {
+          toolCalls.push({ name: item.name, ok: false });
+          return { loi: error instanceof Error ? error.message : 'Không làm được.' };
+        }
+      },
+    })]));
+    const started = Date.now();
+    const base = { task: request.task, brandId: request.brandId, provider: request.provider, promptVersion: request.promptVersion, contextReads: request.contextReads };
+    try {
+      const result = await generateText({
+        model,
+        allowSystemInMessages: true,
+        messages: [
+          // The stable part is cached on Anthropic; OpenAI and Gemini cache a repeated prefix on their own.
+          { role: 'system', content: request.system, providerOptions: { anthropic: { cacheControl: { type: 'ephemeral' } } } },
+          ...request.messages.map((message) => ({ role: message.role, content: message.text })),
+        ],
+        tools,
+        stopWhen: isStepCount(request.maxSteps),
+        maxOutputTokens: request.maxTokens,
+        maxRetries: 2,
+        abortSignal: AbortSignal.timeout(timeoutMs),
+        providerOptions: providerOptionsOf(request),
+      });
+      const tokens = tokensOf(result.totalUsage);
+      const modelId = result.response.modelId || request.model;
+      const cost = costMicroUsd(modelId, tokens, await this.priceTable());
+      const usage: ModelUsage = { model: modelId, ...tokens, costMicroUsd: cost, latencyMs: Date.now() - started };
+      const failure = result.finishReason === 'content-filter' ? 'Mô hình từ chối trả lời.'
+        : result.finishReason === 'length' ? 'Câu trả lời bị cắt giữa chừng.'
+          : result.text.trim() ? null : 'Mô hình không trả lời bằng chữ.';
+      await this.log({ ...base, model: request.model } as ModelRequest, failure ? { model: modelId, tokens, failure } : { model: modelId, tokens, data: null }, cost, usage.latencyMs);
+      if (failure) throw new ModelWriteError(failure, usage);
+      return { text: result.text.trim(), usage, toolCalls };
+    } catch (error) {
+      if (error instanceof ModelWriteError) throw error;
+      const detail = error instanceof Error ? error.message : String(error);
+      await this.log({ ...base, model: request.model } as ModelRequest, { model: request.model, tokens: noTokens, failure: detail }, 0, Date.now() - started);
+      throw new ModelWriteError(`Gọi mô hình không thành công: ${detail}`);
+    }
   }
 
   /** Prices from the database, read at most once a minute; the built-in table when the database has none. */

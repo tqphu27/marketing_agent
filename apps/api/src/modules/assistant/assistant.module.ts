@@ -19,6 +19,8 @@ import { BrandsModule } from '../brands/brands.module';
 import { BrandsService } from '../brands/brands.service';
 import { AuditModule } from '../audit/audit.module';
 import { FilesModule } from '../files/files.module';
+import { OwnerChatModule } from '../owner-chat/owner-chat.module';
+import { ChatAgent } from '../owner-chat/chat-agent';
 import { KnowledgeModule } from '../knowledge/knowledge.module';
 import { SettingsModule } from '../settings/settings.module';
 import { BrandOverviewController, BrandOverviewService } from './brand-overview';
@@ -74,6 +76,7 @@ export class AssistantService {
   constructor(
     private readonly database: Database, private readonly brands: BrandsService, private readonly media: MediaService,
     private readonly videoWorkflow: VideoWorkflow, @Inject(CONFIG) private readonly config: Config,
+    private readonly chatAgent: ChatAgent,
   ) {}
 
   /** Members act on their brand whatever their system role; ops and admin read any other brand (BrandsService.access). */
@@ -219,12 +222,15 @@ export class AssistantService {
       response.end();
       return;
     }
+    // The model's answer when the chat is on for this brand (plan 10, step 6a), else the fixed reply. Cards a tool made
+    // are already saved as their own messages; the client picks them up with the conversation.
+    const answer = await this.chatAgent.answer({ brandId, userId: user.id, messageId: userRow.id, text }).catch(() => null);
     let sent = '';
-    for (const word of FIXED_REPLY.split(/(?<= )/)) {
+    for (const word of (answer?.text ?? FIXED_REPLY).split(/(?<= )/)) {
       if (aborted()) break;
       sent += word;
       send({ type: 'text', delta: word });
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      if (!answer) await new Promise((resolve) => setTimeout(resolve, 30));
     }
     if (sent) {
       const reply = await this.database.chatMessage.create({ data: { brandId, role: 'assistant', text: sent, clientId: replyKey }, include: { card: true } });
@@ -389,5 +395,5 @@ class AssistantWorker implements OnApplicationBootstrap {
   }
 }
 
-@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule], controllers: [AssistantController, IdeasController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, AppExecutor], exports: [AppExecutor] })
+@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, AppExecutor], exports: [AppExecutor] })
 export class AssistantModule {}

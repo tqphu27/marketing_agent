@@ -1416,3 +1416,34 @@ model ExecutorHold {
   @@index([expiresAt])
   @@map("executor_holds")
 }
+
+/// Chat tokens and cost per brand per Vietnam day (plan 10.7), updated under lockBrand to hold CHAT_DAILY_TOKEN_CAP.
+model ChatUsageDaily {
+  brandId      String @map("brand_id") @db.Uuid
+  day          DateTime @db.Date
+  inputTokens  Int    @default(0) @map("input_tokens")
+  outputTokens Int    @default(0) @map("output_tokens")
+  cacheTokens  Int    @default(0) @map("cache_tokens")
+  costMicroUsd Int    @default(0) @map("cost_micro_usd")
+  turns        Int    @default(0)
+
+  @@id([brandId, day])
+  @@map("chat_usage_daily")
+}
+
+/// Every tool the chat ran (plan 10.4). No foreign keys, like ai_calls.
+model ChatToolCall {
+  id        String   @id @default(uuid()) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  brandId   String   @map("brand_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  messageId String?  @map("message_id") @db.Uuid
+  tool      String
+  input     Json
+  status    String
+  result    Json?
+  latencyMs Int      @default(0) @map("latency_ms")
+
+  @@index([brandId, createdAt])
+  @@map("chat_tool_calls")
+}

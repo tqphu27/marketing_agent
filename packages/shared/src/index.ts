@@ -79,3 +79,4 @@ export * from './pipeline';
 export * from './blueprint';
 export * from './own-brand';
 export * from './ai-tasks';
+export * from './chat-agent';

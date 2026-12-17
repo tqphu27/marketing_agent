@@ -55,7 +55,8 @@ export const aiTasks: readonly AiTask[] = [
   { key: 'caption_write', label: 'Viết caption', reads: ['rules', 'knowledge:caption', 'brand_profile', 'brand_story', 'brand_voice', 'post', 'script'], fallback: 'template', wired: true, trial: true, suggested: sonnet },
   { key: 'edit_spec_write', label: 'Viết hướng dẫn dựng', reads: ['rules', 'knowledge:edit_spec', 'brand_profile', 'brand_story', 'post', 'script'], fallback: 'template', wired: true, trial: true, suggested: sonnet },
   { key: 'script_judge', label: 'Chấm kịch bản', reads: ['rules', 'knowledge:script_qc', 'brand_story', 'brand_voice', 'post', 'script'], fallback: 'skip', wired: true, trial: false, suggested: sonnet },
-  { key: 'chat_reply', label: 'Trả lời chủ quán', reads: ['rules', 'brand_profile', 'brand_facts', 'chat_summary', 'subject'], fallback: 'fixed_reply', wired: false, trial: true, suggested: sonnet },
+  // No sample conversations yet (plan 10.8, step 6d): turning the chat on needs a reason until they exist.
+  { key: 'chat_reply', label: 'Trả lời chủ quán', reads: ['rules', 'tools', 'brand_profile', 'brand_facts', 'current_state', 'chat_summary', 'subject'], fallback: 'fixed_reply', wired: true, trial: false, suggested: sonnet },
   { key: 'chat_compact', label: 'Tóm tắt hội thoại', reads: ['chat_summary'], fallback: 'skip', wired: false, trial: true, suggested: cheap },
   { key: 'fact_extract', label: 'Rút ghi nhớ', reads: ['brand_facts'], fallback: 'skip', wired: false, trial: true, suggested: cheap },
   { key: 'campaign_recap', label: 'Tổng kết chiến dịch', reads: ['brand_profile', 'brand_lessons'], fallback: 'skip', wired: false, trial: true, suggested: sonnet },
@@ -63,7 +64,9 @@ export const aiTasks: readonly AiTask[] = [
 
 export const aiTaskOf = (key: AiTaskKey) => aiTasks.find((task) => task.key === key)!;
 /** The tasks a route can be saved for. Grows as tasks are wired. */
-export const routableAiTaskSchema = z.enum(['script_write', 'caption_write', 'edit_spec_write', 'script_judge']);
+export const routableAiTaskSchema = z.enum(['script_write', 'caption_write', 'edit_spec_write', 'script_judge', 'chat_reply']);
+/** Tasks a route can be tried for on the sample posts; the chat has no sample posts. */
+export const trialAiTaskSchema = z.enum(['script_write', 'caption_write', 'edit_spec_write', 'script_judge']);
 export type RoutableAiTask = z.infer<typeof routableAiTaskSchema>;
 
 /** Model ids as providers write them: `claude-opus-5-5`, `gpt-5.2`, `gemini-3.8-flash`. */
@@ -105,6 +108,8 @@ export const aiRouteInputSchema = z.object({
   blockBelow: z.int().min(1).max(100).nullable().default(null),
 }).strict().refine((value) => value.blockBelow === null || (value.task === 'script_judge' && value.route?.enabled), {
   path: ['blockBelow'], message: 'Chỉ đặt ngưỡng chặn cho việc Chấm kịch bản đang dùng mô hình.',
+}).refine((value) => value.task !== 'chat_reply' || value.route?.executor !== 'mcp', {
+  path: ['route', 'executor'], message: 'Trả lời chủ quán phải trả lời ngay, không chạy qua app ngoài.',
 });
 export type AiRouteInput = z.infer<typeof aiRouteInputSchema>;
 
@@ -119,7 +124,7 @@ export type AiRoute = z.infer<typeof aiRouteSchema>;
 
 /** Try a route on every sample post beside what the scope uses now, before saving it. */
 export const aiRouteTrialInputSchema = z.object({
-  task: routableAiTaskSchema, brandId: z.uuid().nullable(), route: aiRouteValueSchema,
+  task: trialAiTaskSchema, brandId: z.uuid().nullable(), route: aiRouteValueSchema,
 }).strict();
 export type AiRouteTrialInput = z.infer<typeof aiRouteTrialInputSchema>;
 

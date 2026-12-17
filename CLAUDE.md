@@ -39,7 +39,8 @@ Các file dưới đây thuộc luồng làm nội dung và trang quan sát củ
 
 - `apps/api/src/modules/assistant/video-workflow.ts`, `video-generation.ts`, `pipeline-events.ts`, `pipeline-monitor.ts`, `job-inspector.ts`
 - `apps/api/src/modules/knowledge/`
-- `packages/shared/src/pipeline.ts`, `knowledge.ts`, `job-runs.ts`
+- `apps/api/src/modules/owner-chat/` (vòng chat với chủ quán có mô hình, công cụ của chat, trần token; từ 17/12/2026) và hàm `chat()` trong `apps/api/src/modules/assistant/assistant.module.ts` chỉ ở chỗ gọi vòng chat. Giao diện chat ở web vẫn thuộc vùng khác.
+- `packages/shared/src/pipeline.ts`, `knowledge.ts`, `job-runs.ts`, `ai-tasks.ts`, `chat-agent.ts`
 - `apps/web/src/features/admin/brain.tsx`, `knowledge.tsx`, `runs.tsx`
 
 Mọi đổi trạng thái của job đi qua `transition()` trong `pipeline-events.ts`; không cập nhật `job_runs.state` trực tiếp. Muốn bắt đầu làm một bài thì gọi `VideoWorkflow.enqueue()`.
