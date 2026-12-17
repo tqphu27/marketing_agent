@@ -58,14 +58,18 @@ export class BrandsService {
 
   /** Every brand the user belongs to, oldest first. */
   async mine(userId: string) {
-    return (await this.repository.memberships(userId)).map((row) => myBrandSchema.parse({ id: row.brand.id, name: row.brand.name, role: row.role }));
+    const rows = await this.repository.memberships(userId);
+    const pending = await this.repository.pendingCounts(rows.map((row) => row.brandId));
+    return rows.map((row) => myBrandSchema.parse({
+      id: row.brand.id, name: row.brand.name, role: row.role, channelType: row.brand.channelType, pendingCount: pending.get(row.brandId) ?? 0,
+    }));
   }
 
   /** Staff open a brand of their own through the same path as signup: they become its owner member. */
   async createOwn(userId: string, name: string) {
     return this.repository.transaction(async (tx) => {
       const brand = await this.createForOwner(tx, userId, name);
-      return myBrandSchema.parse({ id: brand.id, name: brand.name, role: 'brand_owner' });
+      return myBrandSchema.parse({ id: brand.id, name: brand.name, role: 'brand_owner', channelType: brand.channelType, pendingCount: 0 });
     });
   }
 

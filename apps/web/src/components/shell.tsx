@@ -15,7 +15,7 @@ import { chatUnreadSchema } from '@campaign/shared';
 import { ApiFailure, api } from '@/lib/api';
 import { useBrand, useBrandId } from '@/features/assistant/use-brand';
 import { useTodoPreview } from '@/features/assistant/use-todos';
-import { BrandSwitch, useBrandChoice } from '@/features/brand/brand-switch';
+import { BrandPicker, BrandPickerMobile, SwitchedNote, useBrandChoice } from '@/features/brand/brand-switch';
 import { creatorMarket } from '@/lib/features';
 import { roleHome } from '@/lib/format';
 import { useApi, useApiAction, useSession } from '@/lib/use-api';
@@ -270,7 +270,7 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
             <nav className="sidebar-links" aria-label={areaLabel[area]}><Navigation groups={menu} pathname={pathname} onClick={() => setDrawer(false)} /></nav>
           </Modal>}
           <BrandMark />
-          <BrandSwitch enabled={brandMember} />
+          <BrandPickerMobile enabled={brandMember} />
           {area !== 'brand' && <>
             <span aria-hidden className={`workspace-divider hidden ${area === 'creator' ? 'xl:inline-block' : 'sm:inline-block'}`} />
             <span className={`workspace-area hidden text-sm font-medium ${area === 'creator' ? 'xl:inline' : 'sm:inline'}`}>{areaLabel[area]}</span>
@@ -289,7 +289,7 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
 
     <div className="workspace-window">
     <div className="workspace-topbar hidden lg:flex" data-collapsed={collapsed || undefined} role="toolbar" aria-label="Công cụ">
-      <div className="topbar-left">{sidebarToggle}<span className="topbar-project"><BrandMark /></span><BrandSwitch enabled={brandMember} /></div>
+      <div className="topbar-left">{sidebarToggle}<span className="topbar-project"><BrandMark /></span></div>
       <div className="topbar-title" aria-hidden>{currentTitle}</div>
       <div className="topbar-right">{messagesLink}{renderNotifications(sideNotices, setSideNotices)}<ThemeToggle /><span data-page-actions className="page-actions" /></div>
     </div>
@@ -297,6 +297,7 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
     <div className="mx-auto flex w-full">
       {<aside id="workspace-sidebar" className={`workspace-sidebar hidden shrink-0 ${area === 'brand' ? 'sm:block' : 'lg:block'}`} data-collapsed={collapsed || rail || undefined}>
         <div className="workspace-sidebar-content">
+          {brandMember && <BrandPicker enabled={brandMember} collapsed={collapsed || rail} />}
           <nav id="workspace-sidebar-nav" aria-label={areaLabel[area]} className="workspace-sidebar-nav sidebar-links"><Navigation groups={menu} pathname={pathname} collapsed={collapsed || rail} /></nav>
           <div className="sidebar-account">
             <span aria-hidden className="workspace-avatar">{user.name.trim().split(/\s+/).slice(-2).map((part) => part[0]).join('')}</span>
@@ -314,6 +315,7 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
     </div>
     </div>
 
+    {brandMember && <SwitchedNote />}
     {tabbar && <BrandTabBar pathname={pathname} onMore={() => setDrawer(true)} />}
     {area === 'creator' && <nav className="creator-tabbar fixed inset-x-0 bottom-0 z-30 border-t border-line bg-background px-2 pb-[env(safe-area-inset-bottom)] md:hidden" aria-label="Khu vực người sáng tạo">
       <Navigation groups={menu} pathname={pathname} />

@@ -77,3 +77,21 @@ test('a member of one brand works without sending a choice', async () => {
   expect((await profile(agent).expect(200)).body.id).toBe(only.id);
   expect((await profile(agent, only.id).expect(200)).body.id).toBe(only.id);
 });
+
+test('my brands list each brand with its kind and the cards still waiting for the owner', async () => {
+  const { agent, brands: [shop, channel] } = await owner('Bếp Mộc', 'Kênh của Mai');
+  await database.brand.update({ where: { id: channel.id }, data: { channelType: 'personal' } });
+  const soon = new Date(Date.now() + 86_400_000);
+  const card = (brandId, data = {}) => database.actionCard.create({ data: { brandId, kind: 'plan_review', payload: {}, expiresAt: soon, ...data } });
+  await card(shop.id);
+  await card(shop.id);
+  await card(shop.id, { state: 'confirmed' });
+  await card(shop.id, { expiresAt: new Date(Date.now() - 1000) });
+  await card(channel.id);
+
+  const { data } = (await agent.get('/api/v1/me/brands').expect(200)).body;
+  expect(data).toEqual([
+    expect.objectContaining({ id: shop.id, channelType: 'business', pendingCount: 2 }),
+    expect.objectContaining({ id: channel.id, channelType: 'personal', pendingCount: 1 }),
+  ]);
+});

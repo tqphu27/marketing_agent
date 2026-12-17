@@ -80,6 +80,15 @@ export class BrandsRepository {
     return tx.brandMember.findUnique({ where: { brandId_userId: { brandId, userId } }, select: { role: true } });
   }
 
+  /** Pending, unexpired cards per brand, for the brand switcher. */
+  async pendingCounts(brandIds: string[]) {
+    if (!brandIds.length) return new Map<string, number>();
+    const rows = await this.database.actionCard.groupBy({
+      by: ['brandId'], where: { brandId: { in: brandIds }, state: 'pending', expiresAt: { gt: new Date() } }, _count: { _all: true },
+    });
+    return new Map(rows.map((row) => [row.brandId, row._count._all]));
+  }
+
   /** One membership with its brand, same shape as a row of memberships(). */
   membershipWithBrand(userId: string, brandId: string, tx: Prisma.TransactionClient = this.database) {
     return tx.brandMember.findUnique({ where: { brandId_userId: { brandId, userId } }, include: { brand: true } });

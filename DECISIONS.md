@@ -299,3 +299,10 @@
 - Quán đang chọn đi trong header `X-Brand-Id`, không đổi đường dẫn `/brand/*`: mọi chỗ đang gọi `requireMembership` (brand, chat, chiến dịch, bài nộp, tranh chấp) tự nhận quán đã chọn qua một phạm vi theo request (AsyncLocalStorage), không phải sửa từng route hay từng màn web.
 - Gửi quán không phải của mình thì 404 (không lộ quán có tồn tại); id sai dạng thì 400 `INVALID_BRAND`; có nhiều quán mà không gửi thì 400 `BRAND_REQUIRED`; một quán thì không cần gửi.
 - Web nhớ lựa chọn trong localStorage, băm brandId vào mọi khoá cache và dựng lại cây trang khi đổi quán; lựa chọn cũ không còn hợp lệ thì về quán tạo sớm nhất như trước.
+
+## 17/12/2026 · Thương hiệu đang làm ở đầu thanh bên
+
+- Bỏ ô chọn ở đầu trang (trông như chọn tổ chức); đầu thanh bên giờ là thương hiệu đang làm, bấm mở danh sách. Một thương hiệu thì chỉ hiện tên, không bấm được.
+- Mỗi dòng có số việc đang chờ chủ quán (thẻ pending chưa hết hạn, cùng cách đếm với "Cần bạn làm"), lấy luôn trong `GET /me/brands` để không gọi thêm một lần cho mỗi thương hiệu.
+- Đổi thương hiệu thì về "Cần bạn làm" của thương hiệu đó: thứ cần chủ quán làm ngay là việc đang chờ.
+- "Thêm thương hiệu" để sẵn nhưng tắt: chủ quán chưa có luồng tự mở thêm (chỉ admin/ops có, ở Quán của tôi); không dựng luồng mới ở bước này.

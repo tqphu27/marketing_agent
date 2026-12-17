@@ -8,6 +8,10 @@ export const myBrandSchema = z.object({
   id: z.uuid(),
   name: z.string(),
   role: z.enum(['brand_owner', 'brand_member']),
+  /** 'business' is a shop; 'personal' is a personal channel. */
+  channelType: z.string().default('business'),
+  /** Cards still waiting for the owner (pending, not expired): the same count as the brand's to-do list. */
+  pendingCount: z.int().min(0).default(0),
 });
 export type MyBrand = z.infer<typeof myBrandSchema>;
 export const myBrandListSchema = z.object({ data: z.array(myBrandSchema) });
