@@ -1364,6 +1364,25 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .brand-filter-menu button:hover { background: var(--bg-subtle); }
 .brand-filter-check { display: inline-flex; flex: none; width: 16px; margin-left: auto; }
 .brand-tag { display: block; color: var(--text-muted); font-size: 12px; line-height: 16px; }
-.brand-filter-row { display: flex; justify-content: flex-start; margin-bottom: 16px; }
 @media (max-width: 639px) { .brand-filter-button { max-width: 11rem; } }
-.page-heading .brand-filter-menu { left: auto; right: 0; }
+
+/* ===== Bộ lọc thương hiệu ở cuối hàng đầu của màn; chế độ Chat / Làm việc ===== */
+.brand-filter-row { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+.brand-filter-row .brand-filter-menu, .page-heading .brand-filter-menu { left: auto; right: 0; }
+.brand-filter-row[data-place=inline] { margin: 0; }
+@media (min-width: 640px) {
+  /* Sits at the right end of the row that follows (tabs, first heading) instead of taking a row of its own. */
+  .brand-filter-row[data-place=overlay] { position: relative; z-index: 5; height: 0; margin: 0; }
+  .brand-filter-row[data-place=overlay] > .brand-filter { position: absolute; top: -2px; right: 0; }
+  .brand-filter-row[data-place=overlay] ~ .ai-todo-section:first-of-type h2 { min-height: 40px; padding-right: 15rem; }
+  .brand-filter-row[data-place=overlay] + .tab-strip, .brand-filter-row[data-place=overlay] + [role=group] { padding-right: 16rem; }
+}
+.topbar-mode { display: flex; flex: 1; align-items: center; justify-content: center; gap: 0; }
+.topbar-mode button { min-height: 30px; padding: 0 14px; border: 1px solid var(--border); color: var(--text-muted); font-size: var(--fs-small); font-weight: 500; }
+.topbar-mode button + button { border-left: 0; }
+.topbar-mode button[aria-pressed=true] { background: var(--text); border-color: var(--text); color: var(--bg); }
+[data-mode=chat] .workspace-sidebar, [data-mode=chat] .sidebar-toggle { display: none !important; }
+[data-mode=chat] .ai-home { grid-template-columns: minmax(0, 1fr) !important; gap: 0; }
+[data-mode=chat] .ai-home > .ai-todos, [data-mode=chat] .ai-panel-toggle { display: none; }
+[data-mode=chat] .ai-chat .ai-thread { max-width: 880px; }
+[data-mode=chat] .app-main { padding-inline: 24px; }

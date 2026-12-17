@@ -8,7 +8,7 @@ import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, Megaphone, PanelRi
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { PageActions, useMedia } from '@/components/page-actions';
+import { useMedia } from '@/components/page-actions';
 import { Button, ErrorText, Load, Modal } from '@/components/ui';
 import { api } from '@/lib/api';
 import { ActionCardView } from './cards';
@@ -282,6 +282,10 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
         {thread.data && (links && !(links.pages ?? !links.staff)
           ? <span className="ai-head-credit" title="Số dư credit hiện có">{credits.format(thread.data.balance)} credit</span>
           : <Link className="ai-head-credit" href="/brand/billing" title="Số dư credit hiện có, xem chi phí">{credits.format(thread.data.balance)} credit</Link>)}
+        <Button variant="ghost" className="header-icon ai-panel-toggle" aria-label={panelLabel} title={panelLabel} aria-expanded={shown} aria-controls="ai-side-panel"
+          onClick={() => (wide ? setDocked(!panel) : setSheet(true))}>
+          {shown ? <PanelRightClose className="size-4" aria-hidden /> : <PanelRightOpen className="size-4" aria-hidden />}
+        </Button>
       </header>
       <div className="ai-scroll" ref={scroller} onScroll={onScroll} role="log" aria-live="polite" aria-label="Tin nhắn">
         <div className="ai-thread">
@@ -328,12 +332,6 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
     </section>
     <TodoPanel brandId={brandId} links={links} hidden={!panel} onClose={() => setDocked(false)} />
     {!wide && <Modal open={sheet} setOpen={setSheet} title="Tổng quan" side><TodoPanel brandId={brandId} links={links} onNavigate={() => setSheet(false)} /></Modal>}
-    <PageActions>
-      <Button variant="ghost" className="header-icon" aria-label={panelLabel} title={panelLabel} aria-expanded={shown} aria-controls="ai-side-panel"
-        onClick={() => (wide ? setDocked(!panel) : setSheet(true))}>
-        {shown ? <PanelRightClose className="size-4" aria-hidden /> : <PanelRightOpen className="size-4" aria-hidden />}
-      </Button>
-    </PageActions>
   </div>;
 }
 

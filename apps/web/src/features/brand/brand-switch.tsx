@@ -71,11 +71,13 @@ export function useBrandQueries<T>(ids: string[], path: (brandId: string) => str
 }
 
 type FilterProps = { brands: MyBrand[]; value: string | null; onChange: (id: string | null) => void; allowAll?: boolean };
+/** overlay: at the right end of the screen's first row (its tabs or first heading); row: its own row, right-aligned; inline: where it is put. */
+type Place = 'overlay' | 'row' | 'inline';
 
 /** "Tất cả thương hiệu" or one brand, at the top of the screen's own content. Hidden for a single brand. */
-export function BrandFilter(props: FilterProps) {
+export function BrandFilter({ place = 'overlay', ...props }: FilterProps & { place?: Place }) {
   if (props.brands.length < 2) return null;
-  return <div className="brand-filter-row"><BrandFilterMenu {...props} /></div>;
+  return <div className="brand-filter-row" data-place={place}><BrandFilterMenu {...props} /></div>;
 }
 
 export function BrandFilterMenu({ brands, value, onChange, allowAll = true }: FilterProps) {

@@ -20,7 +20,7 @@ export function BillingScreen({ brand }: { brand?: string }) {
   const billing = { data: scope.tagged ? undefined : books.results[0]?.data };
   return <>
     <PageHeader title="Chi phí" compact />
-    <BrandFilter brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />
+    <BrandFilter place="row" brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />
     {scope.tagged && <Load loading={scope.list.isLoading || books.isLoading} error={books.error} retry={books.refetch}>
       <Table rows={books.results} keyOf={(row) => row.brandId} columns={[
         { label: 'Thương hiệu', render: (row) => <button type="button" className="inline-link" onClick={() => scope.setBrand(row.brandId)}>{scope.nameOf(row.brandId)}</button> },

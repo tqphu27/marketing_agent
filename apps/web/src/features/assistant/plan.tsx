@@ -89,7 +89,6 @@ export function PlanScreen({ brand }: { brand?: string }) {
 
   return <>
     <PageHeader title="Kế hoạch" compact />
-    <BrandFilter brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />
     <div className="cal-bar">
       <div className="cal-nav">
         <Button variant="ghost" className="header-icon" aria-label={view === 'week' ? 'Tuần trước' : 'Tháng trước'} onClick={() => step(-1)}><ChevronLeft className="size-4" aria-hidden /></Button>
@@ -103,6 +102,7 @@ export function PlanScreen({ brand }: { brand?: string }) {
           <span className="cal-legend-credit" title={singlePlan ? `Kế hoạch: ${planStatus[singlePlan.status] ?? singlePlan.status}` : undefined}>{number.format(credits)} credit</span>
         </> : !loading && <span className="cal-legend-empty">Chưa có bài{weekStart >= mondayOf(today) && <> · <Link className="inline-link" href="/brand">lập kế hoạch trong chat</Link></>}</span>}
       </div>
+      <BrandFilter place="inline" brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />
       <div className="cal-seg" role="group" aria-label="Kiểu xem">
         {(['week', 'month'] as const).map((id) => <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{id === 'week' ? 'Tuần' : 'Tháng'}</button>)}
       </div>

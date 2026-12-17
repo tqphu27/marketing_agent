@@ -222,6 +222,15 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
   const brandMember = area === 'brand' && Boolean(user?.role.startsWith('brand_'));
   const brandChoice = useBrandChoice(brandMember);
   const brandCount = brandChoice.brands.length;
+  // Chat mode (owner's chat only): the conversation alone, without the menu or the side panel, like a chat app.
+  const [modePref, setModePref] = useState<'chat' | 'work'>('work');
+  useEffect(() => { try { if (localStorage.getItem(MODE_KEY) === 'chat') setModePref('chat'); } catch { /* Storage can be disabled. */ } }, []);
+  const chatMode = area === 'brand' && !creatorMarket && pathname === '/brand' && modePref === 'chat';
+  const setMode = (mode: 'chat' | 'work') => {
+    setModePref(mode);
+    try { localStorage.setItem(MODE_KEY, mode); } catch { /* Storage can be disabled. */ }
+    if (mode === 'chat' && pathname !== '/brand') router.push('/brand');
+  };
   const brandName = brandCount > 1 ? `${brandCount} thương hiệu` : brandChoice.brands[0]?.name;
   if (!user) return <main id="main" className="container-public py-12"><Load loading={session.isLoading || authMissing} error={session.error} retry={() => void session.refetch()}>{null}</Load></main>;
   if (!allowed[area].includes(user.role)) return <main id="main" className="container-public py-12"><Forbidden /></main>;
@@ -262,7 +271,7 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
   const messagesLink = area === 'creator' && <LinkButton href="/creator/messages" variant="ghost" className="header-icon"><MessagesSquare className="size-4" aria-hidden /><span className="sr-only">Tin nhắn</span>{creatorUnread > 0 && <span className="unread-dot" aria-hidden />}</LinkButton>;
   const signOut = <Button variant="ghost" aria-label={t('signOut')} title={t('signOut')} className="header-icon" pending={logout.isPending} onClick={logoutNow}><LogOut className="size-4" aria-hidden /></Button>;
 
-  return <div className={`${area}-shell`} data-tabbar={tabbar || undefined}>
+  return <div className={`${area}-shell`} data-tabbar={tabbar || undefined} data-mode={chatMode ? 'chat' : undefined}>
     <header className="workspace-header border-b border-line bg-background lg:hidden">
       <div className="mx-auto flex min-h-16 w-full items-center justify-between gap-2 px-4 sm:px-6">
         <div className="flex min-w-0 items-center gap-1 sm:gap-3">
@@ -291,7 +300,12 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
     <div className="workspace-window">
     <div className="workspace-topbar hidden lg:flex" data-collapsed={collapsed || undefined} role="toolbar" aria-label="Công cụ">
       <div className="topbar-left">{sidebarToggle}<span className="topbar-project"><BrandMark /></span></div>
-      <div className="topbar-title" aria-hidden>{currentTitle}</div>
+      {area === 'brand' && !creatorMarket
+        ? <div className="topbar-mode" role="group" aria-label="Chế độ">
+          <button type="button" aria-pressed={chatMode} onClick={() => setMode('chat')}>Chat</button>
+          <button type="button" aria-pressed={!chatMode} onClick={() => setMode('work')}>Làm việc</button>
+        </div>
+        : <div className="topbar-title" aria-hidden>{currentTitle}</div>}
       <div className="topbar-right">{messagesLink}{renderNotifications(sideNotices, setSideNotices)}<ThemeToggle /><span data-page-actions className="page-actions" /></div>
     </div>
 
@@ -321,6 +335,8 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
     </nav>}
   </div>;
 }
+
+const MODE_KEY = 'campaign-brand-mode';
 
 const noticeLabels: Record<string, string> = {
   'task.invited': 'Bạn có lời mời nhận việc mới.', 'task.accepted': 'Bạn đã nhận công việc.',
