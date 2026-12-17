@@ -68,6 +68,7 @@ content_ideas (nút "Làm bài mới" trong chat, hoặc seed)
 - **Playbook** (spec 4.2) thành kho kiến thức phân tầng có phiên bản và phát hành, do ops soạn và admin phát hành.
 - **Thêm trạng thái chờ câu chuyện thật** (`waiting_user`) theo báo cáo mục 8.4; spec không có.
 - **Thanh 5 bước** ở đầu chat gộp thành một nút "Bước x/5" (bố cục chat v2).
+- **MCP** (spec để sau, cờ `FEATURE_MCP`): đã làm sớm nhưng cho **nhân viên**, không cho khách. Admin, ops nối Claude Code (token cá nhân) hoặc ChatGPT, Claude app (OAuth) để làm thay bước viết kịch bản, caption, brief quay dựng; bài nộp vẫn qua cùng kiểm tra. Executor của khách vẫn chưa làm. Theo kế hoạch bộ não mục 9.9.
 
 ## Vùng bộ não
 
