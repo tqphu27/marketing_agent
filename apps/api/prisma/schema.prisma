@@ -1453,3 +1453,30 @@ model ChatToolCall {
   @@index([brandId, createdAt])
   @@map("chat_tool_calls")
 }
+
+/// Chat limits set by an admin (plan 10.5): the row for all brands, or one brand's. Without a row, the env defaults apply.
+model ChatLimit {
+  id            String   @id @default(uuid()) @db.Uuid
+  scopeKey      String   @unique @map("scope_key")
+  brandId       String?  @map("brand_id") @db.Uuid
+  dailyTokenCap Int      @map("daily_token_cap")
+  maxToolSteps  Int      @map("max_tool_steps")
+  updatedById   String   @map("updated_by_id") @db.Uuid
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("chat_limits")
+}
+
+/// A chat reply the checks stopped (plan 10.7): what was said, why, and whether the rewrite also failed.
+model ChatReplyBlock {
+  id        String   @id @default(uuid()) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  brandId   String   @map("brand_id") @db.Uuid
+  messageId String   @map("message_id") @db.Uuid
+  reason    String
+  text      String
+  final     Boolean  @default(false)
+
+  @@index([brandId, createdAt])
+  @@map("chat_reply_blocks")
+}

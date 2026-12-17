@@ -163,3 +163,58 @@ test('the chat route cannot run through an outside app', async () => {
       if (response.status >= 300) throw new Error(`${response.status} ${JSON.stringify(response.body)}`);
     });
 });
+
+async function staff(role) {
+  const user = await database.user.create({ data: { name: role === 'admin' ? 'Admin' : 'Vận hành', email: `${randomUUID()}@owner-chat.test`, role } });
+  const agent = request.agent(app.getHttpAdapter().getInstance());
+  await agent.post('/api/v1/auth/otp/request').set('Origin', config.WEB_ORIGIN).send({ identifier: user.email }).expect(200);
+  await agent.post('/api/v1/auth/otp/verify').set('Origin', config.WEB_ORIGIN).send({ identifier: user.email, code: config.DEV_OTP_CODE }).expect(200);
+  return { user, agent };
+}
+
+test('an admin sets a brand its own chat limits, audited; ops can read but not change them', async () => {
+  const sample = await shop();
+  const admin = await staff('admin');
+  const ops = await staff('ops');
+  const limit = { dailyTokenCap: 5000, maxToolSteps: 3 };
+  await ops.agent.post('/api/v1/admin/chat-limits').set('Origin', config.WEB_ORIGIN).send({ brandId: sample.brand.id, limit, reason: 'Quán thử nghiệm' }).expect(403);
+  await admin.agent.post('/api/v1/admin/chat-limits').set('Origin', config.WEB_ORIGIN).send({ brandId: sample.brand.id, limit: { ...limit, maxToolSteps: 40 }, reason: 'Quá nhiều bước' }).expect(400);
+  const saved = (await admin.agent.post('/api/v1/admin/chat-limits').set('Origin', config.WEB_ORIGIN).send({ brandId: sample.brand.id, limit, reason: 'Quán thử nghiệm' }).expect(201)).body;
+  expect(saved.limits).toEqual(expect.arrayContaining([expect.objectContaining({ brandId: sample.brand.id, ...limit, updatedByName: 'Admin' })]));
+  const audit = await database.auditEvent.findFirstOrThrow({ where: { entity: 'chat_limit', actorId: admin.user.id } });
+  expect(audit).toMatchObject({ from: 'inherit', to: '5000 token/ngày · 3 bước' });
+
+  let steps;
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => { steps = req.maxSteps; return { text: 'Dạ.', usage: usage(4000), toolCalls: [] }; });
+  await say(sample, 'Chào');
+  expect(steps).toBe(3);
+  // 4000 + 20 tokens is under this brand's 5000; a second turn goes past it.
+  await say(sample, 'Còn đó không?');
+  expect(await say(sample, 'Alo')).toBe(capReply);
+
+  // Removing the brand's row falls back to the server default.
+  await admin.agent.post('/api/v1/admin/chat-limits').set('Origin', config.WEB_ORIGIN).send({ brandId: sample.brand.id, limit: null, reason: 'Hết thử nghiệm' }).expect(201);
+  expect(await database.chatLimit.findUnique({ where: { scopeKey: sample.brand.id } })).toBeNull();
+  const usageAll = (await ops.agent.get('/api/v1/admin/ai-usage?days=7').expect(200)).body;
+  expect(usageAll.defaults).toEqual({ dailyTokenCap: 1000, maxToolSteps: config.CHAT_MAX_TOOL_STEPS });
+  expect(usageAll.brands.find((row) => row.brandId === sample.brand.id)).toMatchObject({ chatTurnsToday: 2, chatTokensToday: 8040, dailyTokenCap: 1000 });
+});
+
+test('a brand\'s usage shows blocked replies and what the chat looked up, and reading it is logged', async () => {
+  const sample = await shop();
+  const ops = await staff('ops');
+  jest.spyOn(fakeChat, 'converse')
+    .mockImplementationOnce(async (req) => { await tool(req, 'xem_ke_hoach').run({}); return { text: 'Mình là agent.', usage: usage(), toolCalls: [] }; })
+    .mockResolvedValueOnce({ text: 'Vẫn là agent.', usage: usage(), toolCalls: [] });
+  expect(await say(sample, 'Tuần này có gì?')).toBe(failReply);
+
+  const body = (await ops.agent.get(`/api/v1/admin/ai-usage/brands/${sample.brand.id}?days=7`).expect(200)).body;
+  expect(body.blocked.map((row) => [row.text, row.final])).toEqual([['Vẫn là agent.', true], ['Mình là agent.', false]]);
+  expect(body.tools.map((row) => [row.tool, row.status])).toEqual([['xem_ke_hoach', 'ok']]);
+  await ops.agent.get(`/api/v1/admin/ai-usage/brands/${sample.brand.id}`).expect(200);
+  const views = await database.auditEvent.findMany({ where: { entity: 'brand', entityId: sample.brand.id, to: 'chat_usage_viewed' } });
+  expect(views).toHaveLength(1);
+  expect((await ops.agent.get('/api/v1/admin/ai-usage').expect(200)).body.brands.find((row) => row.brandId === sample.brand.id).blockedReplies).toBe(2);
+  // The owner cannot read the admin view.
+  await sample.agent.get(`/api/v1/admin/ai-usage/brands/${sample.brand.id}`).expect(403);
+});

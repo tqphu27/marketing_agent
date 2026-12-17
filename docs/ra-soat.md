@@ -60,11 +60,11 @@ Phía chủ quán có: Việc cần làm, Kế hoạch, Nội dung, Thư viện,
 | Mức | Việc | Vùng |
 |---|---|---|
 | P1 | Trang một quán của admin xem được như chủ quán: hồ sơ (món, chi nhánh, câu chuyện), kế hoạch tuần, các bài, thư viện, kết quả. Chỉ xem, sửa thì qua quy trình riêng | chung |
-| P1 | Sửa trần token chat và số bước trên giao diện, đặt riêng cho từng quán; hiện chỉ nằm trong `.env` | não |
-| P1 | Chi phí mô hình theo quán, theo bài, theo lượt chat (dữ liệu đã có trong `ai_calls`) | não |
-| P1 | Lịch sử chat dùng hàm và các câu trả lời bị chặn | não |
+| ~~P1~~ | ~~Sửa trần token chat và số bước trên giao diện, đặt riêng cho từng quán~~ **xong 17/12**: Bộ não › Chi phí, bảng `chat_limits`, ghi Nhật ký | não |
+| ~~P1~~ | ~~Chi phí mô hình theo quán, theo bài, theo lượt chat~~ **xong 17/12**: Bộ não › Chi phí (24 giờ, 7, 30 ngày); lần gọi trước 17/12 chưa gắn bài nên chỉ hiện ở tổng | não |
+| ~~P1~~ | ~~Lịch sử chat dùng hàm và các câu trả lời bị chặn~~ **xong 17/12**: mở một quán ở Bộ não › Chi phí; câu bị chặn lưu ở `chat_reply_blocks`; lượt xem ghi Nhật ký | não |
 | P2 | Sửa giá mô hình (`ai_model_prices`), hiện chỉ đọc | não |
-| P2 | Tách trang Mô hình thành tab: Tuyến, Thử, Chi phí, App ngoài | não |
+| P2 | Tách trang Mô hình thành tab: Tuyến, Thử, App ngoài (Chi phí đã thành tab riêng của Bộ não 17/12) | não |
 
 ## 6. Nhiều thương hiệu và giao diện chat
 

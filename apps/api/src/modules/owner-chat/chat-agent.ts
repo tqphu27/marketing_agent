@@ -69,8 +69,11 @@ export class ChatAgent {
     const route = await this.routes.routeOf('chat_reply', turn.brandId);
     if (!route || route.executor !== 'api' || !this.model.readyFor(route.provider)) return null;
     const day = new Date(`${vnDate(new Date())}T00:00:00Z`);
-    const used = await this.database.chatUsageDaily.findUnique({ where: { brandId_day: { brandId: turn.brandId, day } } });
-    if (used && used.inputTokens + used.outputTokens + used.cacheTokens >= this.config.CHAT_DAILY_TOKEN_CAP) return { text: capReply, by: 'cap' };
+    const [used, limit] = await Promise.all([
+      this.database.chatUsageDaily.findUnique({ where: { brandId_day: { brandId: turn.brandId, day } } }),
+      this.limitFor(turn.brandId),
+    ]);
+    if (used && used.inputTokens + used.outputTokens + used.cacheTokens >= limit.dailyTokenCap) return { text: capReply, by: 'cap' };
 
     const resolved = await this.knowledge.resolveFor(this.database, turn.brandId, videoStream);
     const built = buildPrompt('chat_reply', resolved.prompts[promptKeyOf('chat_reply')], {
@@ -89,7 +92,7 @@ export class ChatAgent {
     const tools = this.tools(turn, succeeded);
     const base = {
       task: 'chat_reply', brandId: turn.brandId, provider: route.provider, model: route.model, effort: route.effort,
-      system: [built.system, built.prompt].filter(Boolean).join('\n\n'), maxTokens: 4_000, maxSteps: this.config.CHAT_MAX_TOOL_STEPS,
+      system: [built.system, built.prompt].filter(Boolean).join('\n\n'), maxTokens: 4_000, maxSteps: limit.maxToolSteps,
       promptVersion: built.promptVersion, contextReads: built.reads, tools,
     };
     const spent: ConverseReply['usage'][] = [];
@@ -100,7 +103,7 @@ export class ChatAgent {
       const problem = replyProblem(first.text, succeeded);
       if (!problem) text = first.text;
       else {
-        this.logger.warn(`Câu trả lời cho quán ${turn.brandId} bị chặn: ${problem}; viết lại một lần.`);
+        await this.recordBlock(turn, problem, first.text, false);
         const second = await this.model.converse({
           ...base, tools: [],
           messages: [...messages, { role: 'assistant', text: first.text }, {
@@ -108,7 +111,9 @@ export class ChatAgent {
           }],
         });
         spent.push(second.usage);
-        if (!replyProblem(second.text, succeeded)) text = second.text;
+        const again = replyProblem(second.text, succeeded);
+        if (!again) text = second.text;
+        else await this.recordBlock(turn, again, second.text, true);
       }
     } catch (error) {
       if (error instanceof ModelWriteError && error.usage) spent.push(error.usage);
@@ -116,6 +121,22 @@ export class ChatAgent {
     }
     await this.recordUsage(turn.brandId, day, spent);
     return text ? { text, by: 'model' } : { text: failReply, by: 'fallback' };
+  }
+
+  /** The limits that apply to a brand: its own row, else the row for all brands, else the server's defaults. */
+  async limitFor(brandId: string) {
+    const rows = await this.database.chatLimit.findMany({ where: { scopeKey: { in: ['all', brandId] } } });
+    const row = rows.find((item) => item.scopeKey === brandId) ?? rows.find((item) => item.scopeKey === 'all');
+    return row
+      ? { dailyTokenCap: row.dailyTokenCap, maxToolSteps: row.maxToolSteps }
+      : { dailyTokenCap: this.config.CHAT_DAILY_TOKEN_CAP, maxToolSteps: this.config.CHAT_MAX_TOOL_STEPS };
+  }
+
+  /** Kept for admins to read (plan 10.7); `final` when the rewrite failed too and the owner got the safe sentence. */
+  private async recordBlock(turn: ChatTurn, reason: string, text: string, final: boolean) {
+    this.logger.warn(`Câu trả lời cho quán ${turn.brandId} bị chặn: ${reason}${final ? '; gửi câu an toàn.' : '; viết lại một lần.'}`);
+    await this.database.chatReplyBlock.create({ data: { brandId: turn.brandId, messageId: turn.messageId, reason, text: text.slice(0, 4000), final } })
+      .catch((error: unknown) => this.logger.error(`Không ghi được câu bị chặn: ${error instanceof Error ? error.message : String(error)}`));
   }
 
   /** Adds this turn's tokens and cost to the brand's day, under the brand lock like every balance write. */

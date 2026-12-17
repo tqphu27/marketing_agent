@@ -287,3 +287,9 @@
 - Mã đăng nhập chỉ gửi qua email, không làm SMS.
 - File (ảnh, video, tài liệu của quán) lưu ở Cloudflare R2, gọi qua API tương thích S3.
 - Hạ tầng chung (OTP email, R2, sao lưu, giới hạn tần suất, header bảo mật, báo lỗi) ghi trong `docs/ra-soat.md`, làm một lượt trước khi có khách thật. Trước đó làm chọn thương hiệu, màn admin chi phí và chat, rồi các bước 6b–6e.
+
+## 17/12/2026 · Trang Chi phí và giới hạn chat cho admin
+
+- Tab Chi phí ở Bộ não thay vì trang mới: chi phí mô hình là câu hỏi của người vận hành bộ não, cạnh tab Mô hình.
+- Trần token và số bước của chat chuyển từ `.env` vào bảng `chat_limits`, theo cùng cách của tuyến mô hình: dòng của quán thắng dòng chung, không có dòng nào thì dùng `.env`. Chỉ admin đổi, có lý do, ghi Nhật ký; ops chỉ xem.
+- Câu trả lời bị chặn được lưu (`chat_reply_blocks`) để admin sửa lời dặn khi thấy lặp lại. Xem chi phí và lịch sử chat của một quán chứa lời chủ quán nên được ghi Nhật ký, tối đa một lần mỗi giờ cho mỗi người và mỗi quán.

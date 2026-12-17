@@ -32,3 +32,52 @@ export const chatDoneClaims: readonly { pattern: RegExp; tool: ChatToolName | nu
   { pattern: /(mình|đội|bên mình)( vừa| đã)* (nạp|duyệt|đăng|trừ)\b/i, tool: null },
   { pattern: /(mình|đội|bên mình)( vừa| đã)* (gửi|tạo|làm) (thẻ|yêu cầu) nạp/i, tool: 'de_xuat_nap_credit' },
 ];
+
+const iso = z.iso.datetime();
+
+/** Limits on the owner's chat (plan 10.5). A brand's row wins over the row for all; neither: the server's defaults. */
+export const chatLimitValueSchema = z.object({
+  dailyTokenCap: z.int().min(1_000, 'Tối thiểu 1.000 token mỗi ngày.').max(10_000_000),
+  maxToolSteps: z.int().min(1).max(20),
+}).strict();
+export type ChatLimitValue = z.infer<typeof chatLimitValueSchema>;
+
+/** `limit: null` removes the row: the brand then follows the row for all brands, or the defaults. */
+export const chatLimitInputSchema = z.object({
+  brandId: z.uuid().nullable(),
+  limit: chatLimitValueSchema.nullable(),
+  reason: z.string().trim().min(5, 'Ghi lý do đổi, tối thiểu 5 ký tự.').max(500),
+}).strict();
+export type ChatLimitInput = z.infer<typeof chatLimitInputSchema>;
+
+export const aiUsageBrandSchema = z.object({
+  brandId: z.uuid(), brandName: z.string(),
+  calls: z.int(), failedCalls: z.int(), costMicroUsd: z.int(),
+  /** Chat today, in Vietnam's day, against the limit that applies to the brand. */
+  chatTokensToday: z.int(), chatTurnsToday: z.int(), dailyTokenCap: z.int(),
+  blockedReplies: z.int(),
+});
+export type AiUsageBrand = z.infer<typeof aiUsageBrandSchema>;
+
+export const aiUsageSchema = z.object({
+  days: z.int(),
+  total: z.object({ calls: z.int(), failedCalls: z.int(), costMicroUsd: z.int() }),
+  /** Calls with no brand, such as trials on sample posts. */
+  unbranded: z.object({ calls: z.int(), costMicroUsd: z.int() }),
+  brands: z.array(aiUsageBrandSchema),
+  defaults: chatLimitValueSchema,
+  limits: z.array(chatLimitValueSchema.extend({
+    brandId: z.uuid().nullable(), brandName: z.string().nullable(), updatedAt: iso, updatedByName: z.string().nullable(),
+  })),
+});
+export type AiUsage = z.infer<typeof aiUsageSchema>;
+
+/** One brand's model spend by post and by chat turn, and what its chat did and had stopped. */
+export const brandAiUsageSchema = z.object({
+  brandId: z.uuid(), brandName: z.string(), days: z.int(),
+  jobs: z.array(z.object({ jobRunId: z.uuid(), kind: z.string().nullable(), topic: z.string().nullable(), calls: z.int(), costMicroUsd: z.int(), lastAt: iso })),
+  chats: z.array(z.object({ messageId: z.uuid(), text: z.string().nullable(), calls: z.int(), costMicroUsd: z.int(), lastAt: iso })),
+  tools: z.array(z.object({ at: iso, tool: z.string(), status: z.string(), input: z.unknown(), latencyMs: z.int() })),
+  blocked: z.array(z.object({ at: iso, reason: z.string(), text: z.string(), final: z.boolean() })),
+});
+export type BrandAiUsage = z.infer<typeof brandAiUsageSchema>;
