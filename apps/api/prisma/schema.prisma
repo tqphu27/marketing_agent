@@ -111,6 +111,7 @@ model Brand {
   contents           Content[]
   contentMetrics     ContentMetric[]
   lessons            BrandLesson[]
+  facts              BrandFact[]
   libraryItems       LibraryItem[]
   contentAssets      ContentAsset[]
   menuItems          MenuItem[]
@@ -970,11 +971,17 @@ model JobAttempt {
   /// Who wrote this attempt (plan GĐ5): `template` or `model`; for the model, which one, and what it cost.
   writer           String         @default("template")
   model            String?
+  /// For `mcp`: the outside app that wrote it, as it named itself (plan 9.9); `model` is then the model it said it ran.
+  executorApp      String?        @map("executor_app")
   cacheReadTokens  Int            @default(0) @map("cache_read_tokens")
   cacheWriteTokens Int            @default(0) @map("cache_write_tokens")
   /// Millionths of a US dollar, an integer like every other amount.
   costMicroUsd     Int            @default(0) @map("cost_micro_usd")
   latencyMs        Int?           @map("latency_ms")
+  /// The judge's score of a passed script (plan 8.4, 5c), 0–100: the sum of its 0–2 marks over twice the criteria. Recorded only; it stops nothing yet.
+  judgeScore       Int?           @map("judge_score")
+  /// Each criterion's mark and reason, the model that judged and the rubric version it read.
+  judge            Json?
   brand         Brand             @relation(fields: [brandId], references: [id])
   idea          ContentIdea       @relation(fields: [ideaId], references: [id])
 
@@ -1066,10 +1073,47 @@ model BrandLesson {
   basedOnPosts Int      @map("based_on_posts")
   expiresAt    DateTime @map("expires_at") @db.Timestamptz(3)
   isDemo       Boolean  @default(false) @map("is_demo")
+  /// proposed | confirmed (plan 7.2, 4b): writers read only confirmed lessons; the owner or an admin confirms.
+  status        String    @default("proposed")
+  confirmedById String?   @map("confirmed_by_id") @db.Uuid
+  confirmedAt   DateTime? @map("confirmed_at") @db.Timestamptz(3)
+  /// The industry principle draft this lesson was promoted into, with lessons of other shops (plan 7.2).
+  promotedItemId String?  @map("promoted_item_id") @db.Uuid
   brand        Brand    @relation(fields: [brandId], references: [id])
 
   @@index([brandId, expiresAt])
   @@map("brand_lessons")
+}
+
+/// What the team remembers about a shop (plan 7.4, 4d): staff propose, an admin confirms, writers read confirmed ones.
+/// Never deleted: a fact that stops being true is invalidated, or superseded by the fact that replaced it.
+model BrandFact {
+  id              String    @id @default(uuid()) @db.Uuid
+  brandId         String    @map("brand_id") @db.Uuid
+  /// brand | campaign (GĐ7); a campaign fact names its campaign.
+  scope           String    @default("brand")
+  campaignId      String?   @map("campaign_id") @db.Uuid
+  /// hours | tone | avoid | audience | promotion | branch | other
+  topic           String
+  text            String
+  /// proposed | confirmed | rejected
+  status          String    @default("proposed")
+  /// The owner's chat message it came from, once the team extracts facts from chat (GĐ6).
+  sourceMessageId String?   @map("source_message_id") @db.Uuid
+  /// The confirmed fact this one replaces once confirmed.
+  replacesId      String?   @map("replaces_id") @db.Uuid
+  validFrom       DateTime  @default(now()) @map("valid_from") @db.Timestamptz(3)
+  invalidatedAt   DateTime? @map("invalidated_at") @db.Timestamptz(3)
+  supersededById  String?   @map("superseded_by_id") @db.Uuid
+  lastConfirmedAt DateTime? @map("last_confirmed_at") @db.Timestamptz(3)
+  confirmedById   String?   @map("confirmed_by_id") @db.Uuid
+  createdById     String?   @map("created_by_id") @db.Uuid
+  isDemo          Boolean   @default(false) @map("is_demo")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  brand           Brand     @relation(fields: [brandId], references: [id])
+
+  @@index([brandId, status])
+  @@map("brand_facts")
 }
 
 /// A clip or photo the brand sent once and reuses (spec 7, library_item). kind: video, image.
@@ -1135,6 +1179,9 @@ enum KnowledgeKind {
   exemplar
   principle
   concept_pattern
+  prompt
+  /// A shop's voice (plan 7.1, 4a): how it speaks, read by every writer.
+  voice
 }
 
 enum KnowledgeStatus {
@@ -1206,6 +1253,12 @@ model EvalRun {
   id             String   @id @default(uuid()) @db.Uuid
   itemId         String?  @map("item_id") @db.Uuid
   itemVersion    Int?     @map("item_version")
+  /// A trial of a model route instead of a knowledge draft (plan 9d): `{ task, scopeKey, brandId, provider, model, effort, enabled }`.
+  route          Json?
+  routeTask      String?  @map("route_task")
+  routeScopeKey  String?  @map("route_scope_key")
+  /// What the model calls of the trial and its baseline cost.
+  costMicroUsd   Int      @default(0) @map("cost_micro_usd")
   knowledgeRefs  Json     @default("[]") @map("knowledge_refs")
   results        Json
   baseline       Json
@@ -1216,6 +1269,7 @@ model EvalRun {
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([itemId, createdAt])
+  @@index([routeTask, routeScopeKey, createdAt])
   @@map("eval_runs")
 }
 
@@ -1234,18 +1288,26 @@ model PipelinePause {
   @@map("pipeline_pauses")
 }
 
-/// Who writes a step (plan GĐ5). `scopeKey` is `all` or the brand's id; a brand's row overrides the row for all.
-model WriterSetting {
+/// Which provider and model run a task (plan section 9.4). `scopeKey` is `all` or the brand's id; a brand's row wins
+/// over the row for all brands. No row: the task uses its fallback. `enabled: false` keeps one brand on the fallback.
+model AiRoute {
   id          String   @id @default(uuid()) @db.Uuid
-  step        String
+  task        String
   scopeKey    String   @map("scope_key")
   brandId     String?  @map("brand_id") @db.Uuid
-  writer      String
+  provider    String
+  model       String
+  effort      String
+  enabled     Boolean  @default(true)
+  /// Only for `script_judge` (plan 8.4, 5e): a passed script scored below this is written again once, then held for review. Null: record only.
+  blockBelow  Int?     @map("block_below")
+  /// api | mcp (plan 9.9): `mcp` waits for an outside app to take the job; provider and model are then not used.
+  executor    String   @default("api")
   updatedById String   @map("updated_by_id") @db.Uuid
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  @@unique([step, scopeKey])
-  @@map("writer_settings")
+  @@unique([task, scopeKey])
+  @@map("ai_routes")
 }
 
 /// One call to a language model, from any task (plan section 9.5). No foreign keys: the log outlives what it points to.
@@ -1258,6 +1320,10 @@ model AiCall {
   model            String
   status           String
   detail           String?
+  /// The instructions the call used, as `prompt.<task>@v<version>`; `@default` when the code's built-in text stood in.
+  promptVersion    String?  @map("prompt_version")
+  /// Context blocks the prompt was built from, in order (plan section 9.6).
+  contextReads     String[] @default([]) @map("context_reads")
   inputTokens      Int      @default(0) @map("input_tokens")
   outputTokens     Int      @default(0) @map("output_tokens")
   cacheReadTokens  Int      @default(0) @map("cache_read_tokens")
@@ -1283,4 +1349,39 @@ model AiModelPrice {
 
   @@id([provider, model])
   @@map("ai_model_prices")
+}
+
+/// A personal token an admin or ops user gives an outside app (Claude Code…) to work jobs over MCP (plan 9.9).
+/// Only its hash is kept; the token is shown once.
+model McpToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  name       String
+  tokenHash  String    @unique @map("token_hash")
+  prefix     String
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz(3)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("mcp_tokens")
+}
+
+/// A job an outside app holds over MCP (plan 9.9), with the context its brief was built from. Gone once the app
+/// hands in, gives up or lets it run out; the attempt and the audit log keep the history.
+model ExecutorHold {
+  id        String   @id @default(uuid()) @db.Uuid
+  jobRunId  String   @unique @map("job_run_id") @db.Uuid
+  brandId   String   @map("brand_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  tokenId   String   @map("token_id") @db.Uuid
+  /// What the app says it is and which model it runs; not verifiable.
+  app       String
+  model     String?
+  context   Json
+  heldAt    DateTime @default(now()) @map("held_at") @db.Timestamptz(3)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+
+  @@index([expiresAt])
+  @@map("executor_holds")
 }

@@ -166,13 +166,16 @@ export function ResultsScreen() {
 
 function Lessons({ lessons }: { lessons: Results['lessons'] }) {
   const remove = useApiAction();
+  const confirm = useApiAction();
   const [asking, setAsking] = useState<string | null>(null);
   return <section className="ai-lessons" aria-labelledby="lessons-title">
     <h2 id="lessons-title" className="ai-section-title">Bài học</h2>
     {lessons.length ? <ul>{lessons.map((lesson) => <li key={lesson.id}>
       <p>{lesson.text}</p>
       <span className="ai-lesson-foot">
-        <span>Dựa trên {lesson.basedOnPosts} bài</span>
+        <span>{lesson.status === 'proposed' && <span className="brain-signal" data-tone="warning"><span className="status-dot" aria-hidden />Đội đề xuất</span>} Dựa trên {lesson.basedOnPosts} bài</span>
+        {lesson.status === 'proposed' && asking !== lesson.id && <Button variant="secondary" pending={confirm.isPending}
+          onClick={() => confirm.mutate({ path: `/lessons/${lesson.id}/confirm` })}>Đúng</Button>}
         {asking === lesson.id ? <span className="ai-lesson-confirm">
           Xoá bài học này?
           <Button variant="secondary" pending={remove.isPending} onClick={() => remove.mutate({ path: `/lessons/${lesson.id}`, method: 'DELETE' }, { onSuccess: () => setAsking(null) })}>Xoá</Button>
@@ -180,7 +183,7 @@ function Lessons({ lessons }: { lessons: Results['lessons'] }) {
         </span> : <button type="button" className="inline-link" onClick={() => setAsking(lesson.id)}>Xoá</button>}
       </span>
     </li>)}</ul> : <p className="ai-muted">Cần ít nhất 5 bài có số liệu để rút ra bài học đầu tiên.</p>}
-    <ErrorText error={remove.error} />
-    <p className="ai-muted ai-kpi-note">Đây là điều thường đi cùng nhau trong số liệu của quán, không phải nguyên nhân chắc chắn. Bài học dùng khi lập kế hoạch tuần sau; xoá nếu bạn thấy không đúng.</p>
+    <ErrorText error={remove.error ?? confirm.error} />
+    <p className="ai-muted ai-kpi-note">Đây là điều thường đi cùng nhau trong số liệu của quán, không phải nguyên nhân chắc chắn. Bài học đội đề xuất chỉ được dùng khi bạn bấm Đúng; xoá nếu bạn thấy không đúng.</p>
   </section>;
 }

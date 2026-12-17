@@ -1,16 +1,35 @@
 import { Injectable } from '@nestjs/common';
 import {
-  evalCaseInputSchema, evalCaseListSchema, evalCaseSchema, evalExpectedSchema, evalResultSchema, videoFactsSchema, videoPlanSchema,
-  type EvalCaseInput, type EvalExpected, type EvalResult, type KnowledgeSectionPublish, type VideoScript,
+  aiTaskOf, aiRouteTrialSchema, aiRouteValueSchema, evalCaseInputSchema, evalCaseListSchema, evalCaseSchema, evalExpectedSchema, evalResultSchema,
+  videoFactsSchema, videoPlanSchema,
+  type AiRouteTrialInput, type EvalCaseInput, type EvalExpected, type EvalResult, type KnowledgeSectionPublish, type VideoScript,
 } from '@campaign/shared';
-import type { EvalCase, GenerationJobKind, KnowledgeItem, Prisma } from '@prisma/client';
+import type { EvalCase, EvalRun, GenerationJobKind, KnowledgeItem, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { Database } from '../../core/database';
 import { notFound } from '../../core/domain-error';
 import { ApiError } from '../../core/http';
 import { runVideoStep, VideoGenerator, type StepWriter, type VideoContext, type VideoKnowledge } from '../assistant/video-generation';
+import { AiRouteService } from './ai-routes';
 import { KnowledgeService, videoStream, type BrandScope } from './knowledge.service';
+import { ModelWriteError } from './model-client';
 import { VideoWriter } from './video-writer';
+
+/** A writer that adds up what its model calls cost, failed ones included. */
+function metered(write: StepWriter) {
+  let spent = 0;
+  const wrapped: StepWriter = async (kind, context) => {
+    try {
+      const written = await write(kind, context);
+      spent += written.usage?.costMicroUsd ?? 0;
+      return written;
+    } catch (error) {
+      if (error instanceof ModelWriteError) spent += error.usage?.costMicroUsd ?? 0;
+      throw error;
+    }
+  };
+  return { write: wrapped, spent: () => spent };
+}
 
 const steps: GenerationJobKind[] = ['plan_draft', 'script_write', 'caption_write', 'edit_spec_write'];
 /** A sample post has no date of its own; any fixed time keeps trials comparable. */
@@ -32,7 +51,12 @@ const matches = (expected: EvalExpected, actual: Pick<EvalResult, 'outcome' | 's
 export class TrialService {
   private readonly generator = new VideoGenerator();
 
-  constructor(private readonly database: Database, private readonly knowledge: KnowledgeService, private readonly writer: VideoWriter) {}
+  constructor(
+    private readonly database: Database,
+    private readonly knowledge: KnowledgeService,
+    private readonly writer: VideoWriter,
+    private readonly routes: AiRouteService,
+  ) {}
 
   private present(row: EvalCase) {
     return evalCaseSchema.parse({
@@ -117,15 +141,16 @@ export class TrialService {
     return evalResultSchema.parse({ caseId: sample.id, name: sample.name, ...end, matched: matches(expected, end), outputs });
   }
 
-  private async runAll(cases: EvalCase[], swap?: KnowledgeItem) {
+  private async runAll(cases: EvalCase[], swap?: KnowledgeItem, override?: { brandId: string | null; write: StepWriter }) {
     const byScope = new Map<string, VideoKnowledge>();
     const refs = new Map<string, unknown>();
     // A brand-tier draft is tried as that brand would read it, with that brand's writer; anything wider on the sample's
-    // own industry, with the writer set for all brands.
-    const brand = swap?.level === 'brand' && swap.brandId
-      ? await this.database.brand.findUniqueOrThrow({ where: { id: swap.brandId }, select: { id: true, industry: true, subIndustry: true, channelType: true } })
+    // own industry, with the writer set for all brands. A route trial says which brand, and brings its writer.
+    const brandId = override ? override.brandId : swap?.level === 'brand' && swap.brandId ? swap.brandId : null;
+    const brand = brandId
+      ? await this.database.brand.findUniqueOrThrow({ where: { id: brandId }, select: { id: true, industry: true, subIndustry: true, channelType: true } })
       : null;
-    const write = this.writer.forBrand(this.generator, brand?.id ?? null);
+    const write = override?.write ?? this.writer.forBrand(this.generator, brand?.id ?? null);
     const jobs: { sample: EvalCase; knowledge: VideoKnowledge }[] = [];
     for (const sample of cases) {
       const scope: BrandScope = brand ?? { id: null, industry: sample.industry, subIndustry: sample.subIndustry, channelType: sample.channelType };
@@ -134,7 +159,8 @@ export class TrialService {
       if (!knowledge) {
         knowledge = await this.knowledge.resolveWith(this.database, scope, videoStream, swap);
         byScope.set(key, knowledge);
-        for (const ref of knowledge.refs) refs.set(ref.id, ref);
+        const modelReads = [...Object.values(knowledge.prompts ?? {}), ...Object.values(knowledge.writing ?? {}).flat()];
+        for (const ref of [...knowledge.refs, ...modelReads.map((item) => item.ref)]) refs.set(ref.id, ref);
       }
       jobs.push({ sample, knowledge });
     }
@@ -162,6 +188,55 @@ export class TrialService {
       },
     });
     return this.knowledge.presentTrial(run, item);
+  }
+
+  /**
+   * Try a model route (plan 9d): every active sample with what the scope uses now, then with the route. Both sides may
+   * call a model, so the trial records what it cost.
+   */
+  async runRoute(input: AiRouteTrialInput, actorId: string) {
+    if (!aiTaskOf(input.task).trial) throw new ApiError(409, 'NO_TRIAL', 'Việc này chỉ ghi điểm, không chặn bài, nên không cần thử trên bộ bài mẫu.');
+    if (input.route.executor === 'mcp') throw new ApiError(409, 'NO_TRIAL', 'App ngoài qua MCP không thử trên bộ bài mẫu được.');
+    if (input.route.enabled && !this.writer.ready(input.route.provider)) {
+      throw new ApiError(409, 'NO_KEY', `Máy chủ chưa có khoá cho ${input.route.provider}, chưa thử được.`);
+    }
+    if (input.brandId && !await this.database.brand.findUnique({ where: { id: input.brandId }, select: { id: true } })) throw notFound();
+    const cases = await this.database.evalCase.findMany({ where: { archivedAt: null }, orderBy: [{ createdAt: 'asc' }, { name: 'asc' }] });
+    if (!cases.length) throw new ApiError(409, 'NO_SAMPLES', 'Chưa có bài mẫu để thử.');
+    const now = metered(this.writer.forBrand(this.generator, input.brandId));
+    const next = metered(this.writer.withRoute(this.generator, input.brandId, input.task, input.route));
+    const baseline = await this.runAll(cases, undefined, { brandId: input.brandId, write: now.write });
+    const trial = await this.runAll(cases, undefined, { brandId: input.brandId, write: next.write });
+    const scopeKey = input.brandId ?? 'all';
+    const run = await this.database.evalRun.create({
+      data: {
+        route: { task: input.task, scopeKey, brandId: input.brandId, ...input.route }, routeTask: input.task, routeScopeKey: scopeKey,
+        knowledgeRefs: trial.refs as Prisma.InputJsonArray, results: trial.results as Prisma.InputJsonArray, baseline: baseline.results as Prisma.InputJsonArray,
+        total: cases.length, passed: trial.results.filter((row) => row.matched).length, baselinePassed: baseline.results.filter((row) => row.matched).length,
+        costMicroUsd: now.spent() + next.spent(), createdById: actorId,
+      },
+    });
+    return this.presentRoute(run);
+  }
+
+  /** The newest trial of any route for a task and scope, or null. */
+  async latestRoute(task: string, brandId: string | null) {
+    const run = await this.database.evalRun.findFirst({ where: { routeTask: task, routeScopeKey: brandId ?? 'all' }, orderBy: { createdAt: 'desc' } });
+    return { data: run ? await this.presentRoute(run) : null };
+  }
+
+  private async presentRoute(run: EvalRun) {
+    const saved = z.object({ task: z.string(), brandId: z.uuid().nullable() }).parse(run.route);
+    const [by, changedAt] = await Promise.all([
+      this.database.user.findUnique({ where: { id: run.createdById }, select: { name: true } }),
+      this.routes.changedAt(saved.task, saved.brandId),
+    ]);
+    return aiRouteTrialSchema.parse({
+      id: run.id, at: run.createdAt.toISOString(), byName: by?.name ?? null, task: saved.task, brandId: saved.brandId,
+      route: aiRouteValueSchema.parse(Object.fromEntries(Object.entries(run.route as Record<string, unknown>).filter(([key]) => ['executor', 'provider', 'model', 'effort', 'enabled'].includes(key)))),
+      total: run.total, passed: run.passed, baselinePassed: run.baselinePassed, results: run.results, baseline: run.baseline,
+      costMicroUsd: run.costMicroUsd, fresh: !changedAt || run.createdAt > changedAt,
+    });
   }
 
   /** Approving a module tries each of its drafts first; the publish then holds each to its trial. */

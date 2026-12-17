@@ -8,7 +8,7 @@ const { AppModule } = require('../dist/app.module');
 const { CONFIG, loadConfig } = require('../dist/core/config');
 const { Database } = require('../dist/core/database');
 const { JobsService, queues } = require('../dist/modules/jobs/jobs.service');
-const { VideoGenerator, hasContactOrPrice } = require('../dist/modules/assistant/video-generation');
+const { VideoGenerator, checkVideoOutput, hasContactOrPrice } = require('../dist/modules/assistant/video-generation');
 const { VideoWorkflow } = require('../dist/modules/assistant/video-workflow');
 const { weekStartOf } = require('../dist/modules/assistant/week');
 const { transition } = require('../dist/modules/assistant/pipeline-events');
@@ -18,10 +18,14 @@ const { TrialService } = require('../dist/modules/knowledge/trial.service');
 const { defaultEvalCases } = require('../dist/modules/knowledge/eval-defaults');
 const { MODEL_CLIENT, ModelWriteError, costMicroUsd } = require('../dist/modules/knowledge/model-client');
 const { ModelGateway } = require('../dist/modules/knowledge/model-gateway');
-const { allowedTransitions, blueprintRules, canTransition, pipelineBlueprint, pipelineEventKindSchema, pipelineStepSchema } = require('@campaign/shared');
+const { scriptPrompt } = require('../dist/modules/knowledge/video-writer');
+const { ScriptJudgeService } = require('../dist/modules/knowledge/script-judge');
+const { allowedTransitions, blueprintRules, canTransition, judgeEvidence, judgeEvidenceMin, knowledgePayloadExamples, pipelineBlueprint, pipelineEventKindSchema, pipelineStepSchema, scriptSameness, trigramOverlap } = require('@campaign/shared');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { setup } = require('../dist/setup');
+const { Client: McpClient } = require('@modelcontextprotocol/sdk/client/index.js');
+const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js');
 
 jest.setTimeout(35_000);
 
@@ -42,7 +46,7 @@ beforeAll(async () => {
   config = loadConfig();
   if (!config.TEST_DATABASE_URL || config.TEST_DATABASE_URL === config.DATABASE_URL) throw new Error('Cần database kiểm thử riêng.');
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
-    .overrideProvider(CONFIG).useValue({ ...config, DATABASE_URL: config.TEST_DATABASE_URL, WORKERS_ENABLED: true, FEATURE_CREATOR_MARKET: false })
+    .overrideProvider(CONFIG).useValue({ ...config, DATABASE_URL: config.TEST_DATABASE_URL, WORKERS_ENABLED: true, FEATURE_CREATOR_MARKET: false, FEATURE_MCP: true })
     .overrideProvider(MODEL_CLIENT).useValue(fakeModel)
     .compile();
   app = moduleRef.createNestApplication();
@@ -697,7 +701,7 @@ test('a knowledge draft goes live only after a trial on the sample posts that is
   await database.evalCase.updateMany({ where: { archivedAt: null }, data: { archivedAt: new Date() } });
   for (const sample of defaultEvalCases) await trials.createCase(sample, actor.id);
   await post(ops, '/eval-cases', { ...defaultEvalCases[0], name: `Có ${token}`, story: `Mẹ dặn tráng từng ${token} nhỏ cho bánh còn nóng.` }).expect(created);
-  expect((await ops.get('/api/v1/admin/eval-cases').expect(200)).body.data).toHaveLength(21);
+  expect((await ops.get('/api/v1/admin/eval-cases').expect(200)).body.data).toHaveLength(defaultEvalCases.length + 1);
 
   // A rule that bans a word one sample needs: the trial shows that sample stopping where it passed before.
   const rule = (key, phrase) => ({
@@ -709,7 +713,7 @@ test('a knowledge draft goes live only after a trial on the sample posts that is
   await post(admin, `/knowledge/${strict.id}/trial`).expect(created);
   await post(ops, `/knowledge/${strict.id}/trial`).expect(created);
   const run = (await ops.get(`/api/v1/admin/knowledge/${strict.id}`).expect(200)).body.trial;
-  expect(run).toMatchObject({ total: 21, baselinePassed: 21, passed: 20, fresh: true, impact: { brands: expect.any(Number), openRuns: 0 } });
+  expect(run).toMatchObject({ total: defaultEvalCases.length + 1, baselinePassed: defaultEvalCases.length + 1, passed: defaultEvalCases.length, fresh: true, impact: { brands: expect.any(Number), openRuns: 0 } });
   const stopped = run.results.find((row) => row.name === `Có ${token}`);
   expect(stopped).toMatchObject({ outcome: 'failed', step: 'script_write', rule: 'hard_rule', matched: false });
   expect(run.baseline.find((row) => row.name === `Có ${token}`)).toMatchObject({ outcome: 'passed', matched: true });
@@ -801,7 +805,7 @@ test('the gateway sends each task to its provider, prices it from the database a
   gateway.adapters.anthropic = { ready: true, complete: async () => { throw new Error('mạng lỗi'); } };
 
   // gpt-6.2-sol from the seeded price table: 1000 × 2 + 100 × 10 + 2000 × 0.1.
-  const reply = await gateway.complete({ ...base, provider: 'openai', model: 'gpt-6.2-sol' });
+  const reply = await gateway.complete({ ...base, provider: 'openai', model: 'gpt-6.2-sol', promptVersion: 'prompt.script_write@v3', contextReads: ['rules', 'post'] });
   expect(reply).toMatchObject({ data: { ok: true }, usage: { model: 'gpt-6.2-sol', costMicroUsd: 3200 } });
   // A failed answer still costs what it used: 1000 × 0.75 + 100 × 3.75 + 2000 × 0.075.
   await expect(gateway.complete({ ...base, provider: 'google', model: 'gemini-3.8-flash' }))
@@ -816,64 +820,107 @@ test('the gateway sends each task to its provider, prices it from the database a
     ['anthropic', 'claude-opus-5-5', 'error', 0, brandId],
   ]);
   expect(calls[2].detail).toBe('mạng lỗi');
+  expect([calls[0].promptVersion, calls[0].contextReads, calls[1].promptVersion, calls[1].contextReads]).toEqual(['prompt.script_write@v3', ['rules', 'post'], null, []]);
 });
 
-test('a brand set to the model writer gets its script from the model, checked like any draft, with the cost on the attempt', async () => {
+/** Saves a route straight in the database, as the admin API would. */
+const routeTo = (sample, route, scopeKey = sample.brand.id) => database.aiRoute.create({ data: {
+  task: 'script_write', scopeKey, brandId: scopeKey === 'all' ? null : sample.brand.id,
+  provider: route.provider, model: route.model, effort: route.effort ?? 'medium', enabled: route.enabled ?? true, updatedById: sample.owner.id,
+} });
+
+test('a brand routed to a model gets its script from the model, checked like any draft, with the cost on the attempt', async () => {
   const sample = await demo(100, story);
   const ops = await staff();
   const admin = await staff('admin');
-  const post = (agent, body) => agent.post('/api/v1/admin/writers').set('Origin', config.WEB_ORIGIN).send(body);
-  await post(sample.agent, { step: 'script_write', brandId: sample.brand.id, writer: 'model' }).expect(403);
-  await post(ops, { step: 'script_write', brandId: sample.brand.id, writer: 'model' }).expect(403);
-  await post(admin, { step: 'caption_write', brandId: sample.brand.id, writer: 'model' }).expect(400);
-  await post(admin, { step: 'script_write', brandId: null, writer: null }).expect(400);
-  await post(admin, { step: 'script_write', brandId: randomUUID(), writer: 'model' }).expect(404);
-  const settings = (await post(admin, { step: 'script_write', brandId: sample.brand.id, writer: 'model' }).expect(created)).body;
-  expect(settings.modelReady).toBe(true);
-  expect(settings.data).toEqual(expect.arrayContaining([expect.objectContaining({ step: 'script_write', brandId: sample.brand.id, brandName: sample.brand.name, writer: 'model', updatedByName: 'Vận hành' })]));
-  expect((await ops.get('/api/v1/admin/writers').expect(200)).body.data).toEqual(settings.data);
-  await sample.agent.get('/api/v1/admin/writers').expect(403);
+  const post = (agent, body) => agent.post('/api/v1/admin/ai-routes').set('Origin', config.WEB_ORIGIN).send(body);
+  const opus = { provider: 'anthropic', model: 'claude-opus-5-5', effort: 'medium', enabled: true };
+  const reason = 'Thử mô hình cho quán này';
+  await post(sample.agent, { task: 'script_write', brandId: sample.brand.id, route: opus, reason }).expect(403);
+  await post(ops, { task: 'script_write', brandId: sample.brand.id, route: opus, reason }).expect(403);
+  // Only wired tasks can be routed; a change needs a reason; model ids are checked.
+  await post(admin, { task: 'plan_draft', brandId: sample.brand.id, route: opus, reason }).expect(400);
+  await post(admin, { task: 'script_write', brandId: sample.brand.id, route: opus }).expect(400);
+  await post(admin, { task: 'script_write', brandId: sample.brand.id, route: { ...opus, model: 'Claude Opus' }, reason }).expect(400);
+  await post(admin, { task: 'script_write', brandId: sample.brand.id, route: { ...opus, provider: 'mistral' }, reason }).expect(400);
+  await post(admin, { task: 'script_write', brandId: randomUUID(), route: opus, reason }).expect(404);
+  // Turning a model on needs a trial first (plan 9d); that path has its own test, this one saves with a reason.
+  expect((await post(admin, { task: 'script_write', brandId: sample.brand.id, route: opus, reason }).expect(409)).body.error.code).toBe('NEEDS_TRIAL');
+  const routes = (await post(admin, { task: 'script_write', brandId: sample.brand.id, route: opus, reason, force: true }).expect(created)).body;
+  expect(routes.providers).toEqual([{ provider: 'anthropic', ready: true }, { provider: 'openai', ready: true }, { provider: 'google', ready: true }]);
+  expect(routes.tasks.find((task) => task.key === 'script_write')).toMatchObject({ label: 'Viết kịch bản', wired: true, fallback: 'template' });
+  expect(routes.tasks.find((task) => task.key === 'chat_reply')).toMatchObject({ wired: false, fallback: 'fixed_reply' });
+  expect(routes.data).toEqual(expect.arrayContaining([expect.objectContaining({
+    task: 'script_write', brandId: sample.brand.id, brandName: sample.brand.name, ...opus, priced: true, updatedByName: 'Vận hành',
+  })]));
+  expect((await ops.get('/api/v1/admin/ai-routes').expect(200)).body.data).toEqual(routes.data);
+  await sample.agent.get('/api/v1/admin/ai-routes').expect(403);
 
   const usage = { model: 'claude-opus-5-5', inputTokens: 900, outputTokens: 400, cacheReadTokens: 6000, cacheWriteTokens: 0, costMicroUsd: 12800, latencyMs: 2100 };
   const calls = [];
+  // The first answer tells no detail of the story; the second keeps one and leaves the template's wording (plan 5b).
+  const answers = [
+    { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Quán làm bánh mỗi ngày cho khách.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé.' },
+    { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật, bánh 39.000 đồng nhé.' },
+  ];
   jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    // Jobs of other brands left in the queue may still run; count only this brand's calls.
+    if (request.brandId !== sample.brand.id) return { data: answers[1], usage };
     calls.push(request);
-    return { data: { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé.' }, usage };
+    return { data: answers[Math.min(calls.length, answers.length) - 1], usage };
   });
   await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
-  // Until the checks learn the model's freedom (plan 5b), a script that leaves the template's wording is held for review.
+  // The story beat must keep a detail of the owner's story; this one is held for review.
   const held = await until(async () => {
     const run = await runOf(sample, 'script_write');
     return run?.state === 'needs_review' ? run : null;
   }, 'kịch bản do mô hình viết');
   expect(calls).toHaveLength(1);
   expect(calls[0]).toMatchObject({ model: 'claude-opus-5-5', effort: 'medium', schema: { additionalProperties: false, required: ['hook', 'story', 'visit'] } });
+  // The prompt is built from named blocks (plan 9c); the instructions come from the knowledge store.
+  const instructions = await database.knowledgeItem.findFirstOrThrow({ where: { scope: 'system', key: 'prompt.script_write', status: 'published' } });
+  expect(calls[0]).toMatchObject({
+    promptVersion: `prompt.script_write@v${instructions.version}`,
+    contextReads: ['rules', 'knowledge:script', 'brand_profile', 'brand_story', 'post'],
+  });
+  expect(calls[0].system.startsWith(`<rules>\n${instructions.payload.text}`)).toBe(true);
+  expect(calls[0].system).toContain('<knowledge:script>');
   // The cached part carries no detail of the post, or every call would miss the cache.
   for (const detail of ['Bánh cuốn nóng', '39.000', 'Nguyễn Thiện Thuật', 'Chị Mai', story]) expect(calls[0].system).not.toContain(detail);
   for (const detail of ['Bánh cuốn nóng', '39.000 đồng', '24 Nguyễn Thiện Thuật', 'Chị Mai', story]) expect(calls[0].prompt).toContain(detail);
   const attempt = await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: held.id } });
   expect(attempt).toMatchObject({
-    writer: 'model', model: 'claude-opus-5-5', inputTokens: 900, outputTokens: 400, cacheReadTokens: 6000, costMicroUsd: 12800, latencyMs: 2100, outcome: 'failed',
+    writer: 'model', model: 'claude-opus-5-5', inputTokens: 900, outputTokens: 400, cacheReadTokens: 6000, costMicroUsd: 12800, latencyMs: 2100, outcome: 'failed', rule: 'story',
   });
-  expect(attempt.output.beats.map((beat) => beat.line)).toEqual(['Bánh cuốn ở đây tráng từng mẻ nhỏ.', 'Mẹ dặn đợi khách gọi mới tráng bánh.', 'Ghé 24 Nguyễn Thiện Thuật nhé.']);
+  // What the model read is on the attempt and the run, instructions included.
+  expect(attempt.knowledgeRefs).toEqual(expect.arrayContaining([expect.objectContaining({ id: instructions.id, key: 'prompt.script_write', version: instructions.version })]));
+  expect((await database.jobRun.findUniqueOrThrow({ where: { id: held.id } })).knowledgeRefs).toEqual(expect.arrayContaining([expect.objectContaining({ id: instructions.id })]));
+  expect(attempt.output.beats.map((beat) => beat.line)).toEqual(Object.values(answers[0]));
   expect(attempt.output.beats.map((beat) => beat.section)).toEqual(['hook', 'story', 'visit']);
   expect(await charges(sample)).toHaveLength(0);
 
-  // Back to the template for this brand: the retry is written from the template, passes, and charges once.
-  const back = (await post(admin, { step: 'script_write', brandId: sample.brand.id, writer: null }).expect(created)).body;
-  expect(back.data.find((row) => row.brandId === sample.brand.id)).toBeUndefined();
+  // The retry is written by the model again; in its own words, with the shop's price and address, it passes, the bundle's
+  // re-check holds it to the model's checks, and the owner is charged once.
   await ops.post(`/api/v1/job-runs/${held.id}/retry`).set('Origin', config.WEB_ORIGIN).expect(200);
   await cardFor(sample, 'asset_review');
-  expect(calls).toHaveLength(1);
+  expect(calls).toHaveLength(2);
   expect(await charges(sample)).toHaveLength(1);
   const attempts = await database.jobAttempt.findMany({ where: { jobRunId: held.id }, orderBy: { attempt: 'asc' } });
-  expect(attempts.map((row) => [row.writer, row.outcome, row.costMicroUsd])).toEqual([['model', 'failed', 12800], ['template', 'passed', 0]]);
-  expect(await database.auditEvent.count({ where: { entity: 'writer_setting', to: { in: ['model', 'inherit'] } } })).toBeGreaterThanOrEqual(2);
+  expect(attempts.map((row) => [row.writer, row.outcome, row.costMicroUsd])).toEqual([['model', 'failed', 12800], ['model', 'passed', 12800]]);
+  const artifact = await database.generationArtifact.findUniqueOrThrow({ where: { jobRunId: held.id } });
+  expect(artifact.output.beats.map((beat) => beat.line)).toEqual(Object.values(answers[1]));
+
+  // Back to the template for this brand.
+  const back = (await post(admin, { task: 'script_write', brandId: sample.brand.id, route: null, reason: 'Quay về khung' }).expect(created)).body;
+  expect(back.data.find((row) => row.brandId === sample.brand.id)).toBeUndefined();
+  const audit = (text) => database.auditEvent.findFirstOrThrow({ where: { entity: 'ai_route', reason: { contains: text } }, orderBy: { createdAt: 'desc' } });
+  expect(await audit(reason)).toMatchObject({ from: null, to: 'anthropic/claude-opus-5-5/medium', reason: expect.stringContaining('lưu khi chưa thử') });
+  expect(await audit('Quay về khung')).toMatchObject({ from: 'anthropic/claude-opus-5-5/medium', to: 'inherit' });
 });
 
 test('an unusable model answer is kept as an error attempt with its cost, and the step stays queued for a retry', async () => {
   const sample = await demo(100, story);
-  await database.writerSetting.create({ data: { step: 'script_write', scopeKey: sample.brand.id, brandId: sample.brand.id, writer: 'model', updatedById: sample.owner.id } });
+  await routeTo(sample, { provider: 'anthropic', model: 'claude-opus-5-5' });
   const usage = { model: 'claude-opus-5-5', inputTokens: 900, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 6000, costMicroUsd: 33600, latencyMs: 800 };
   jest.spyOn(fakeModel, 'complete').mockImplementation(async () => { throw new ModelWriteError('Mô hình từ chối viết bài này.', usage); });
   await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
@@ -885,7 +932,7 @@ test('an unusable model answer is kept as an error attempt with its cost, and th
 
 test('without a model key, a step set to the model is written from the template', async () => {
   const sample = await demo(100, story);
-  await database.writerSetting.create({ data: { step: 'script_write', scopeKey: sample.brand.id, brandId: sample.brand.id, writer: 'model', updatedById: sample.owner.id } });
+  await routeTo(sample, { provider: 'anthropic', model: 'claude-opus-5-5' });
   jest.spyOn(fakeModel, 'readyFor').mockReturnValue(false);
   const complete = jest.spyOn(fakeModel, 'complete');
   await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
@@ -893,4 +940,835 @@ test('without a model key, a step set to the model is written from the template'
   expect(complete).not.toHaveBeenCalled();
   const attempt = await database.jobAttempt.findFirstOrThrow({ where: { ideaId: sample.idea.id, kind: 'script_write' } });
   expect(attempt).toMatchObject({ writer: 'template', model: null, costMicroUsd: 0, outcome: 'passed' });
+});
+
+test('the route picks provider, model and effort; a brand row wins over the row for all, and a disabled one keeps the template', async () => {
+  const routed = await demo(100, story);
+  const optedOut = await demo(100, story);
+  await routeTo(routed, { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low' }, 'all');
+  await routeTo(routed, { provider: 'openai', model: 'gpt-6.1-terra', effort: 'high' });
+  await routeTo(optedOut, { provider: 'anthropic', model: 'claude-sonnet-5-5', enabled: false });
+  try {
+    const calls = [];
+    jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+      calls.push(request);
+      throw new ModelWriteError('Mô hình trả về JSON không hợp lệ.');
+    });
+    await act(routed, await cardFor(routed, 'plan_review'), 'primary').expect(200);
+    await until(() => database.jobAttempt.findFirst({ where: { ideaId: routed.idea.id, kind: 'script_write', outcome: 'error' } }), 'lần gọi theo dòng của quán');
+    // The failed step is retried in the background, so count calls per brand.
+    const callsFor = (sample) => calls.filter((call) => call.brandId === sample.brand.id);
+    expect(callsFor(routed).map((call) => [call.provider, call.model, call.effort])).toContainEqual(['openai', 'gpt-6.1-terra', 'high']);
+    expect(new Set(callsFor(routed).map((call) => call.model))).toEqual(new Set(['gpt-6.1-terra']));
+
+    await act(optedOut, await cardFor(optedOut, 'plan_review'), 'primary').expect(200);
+    await cardFor(optedOut, 'asset_review');
+    expect(callsFor(optedOut)).toHaveLength(0);
+    expect(await database.jobAttempt.findFirstOrThrow({ where: { ideaId: optedOut.idea.id, kind: 'script_write' } })).toMatchObject({ writer: 'template', outcome: 'passed' });
+
+    // With no key for the brand's provider, the brand falls back to the template even though Anthropic is ready.
+    jest.spyOn(fakeModel, 'readyFor').mockImplementation((provider) => provider === 'anthropic');
+    const third = await demo(100, story);
+    await routeTo(third, { provider: 'google', model: 'gemini-3.8-flash' });
+    await act(third, await cardFor(third, 'plan_review'), 'primary').expect(200);
+    await cardFor(third, 'asset_review');
+    expect(callsFor(third)).toHaveLength(0);
+    const admin = await staff('admin');
+    expect((await admin.get('/api/v1/admin/ai-routes').expect(200)).body.providers).toEqual([
+      { provider: 'anthropic', ready: true }, { provider: 'openai', ready: false }, { provider: 'google', ready: false },
+    ]);
+  } finally {
+    await database.aiRoute.deleteMany({ where: { scopeKey: 'all' } });
+  }
+});
+
+test('the same input gives the same prompt byte for byte, and the post stays out of the cached part', () => {
+  const knowledge = {
+    template: knowledgePayloadExamples.script_template, question: null, bannedPhrases: ['ngon nhất'], refs: [],
+    prompts: { 'prompt.script_write': { text: 'Lời dặn thử.', ref: { id: randomUUID(), key: 'prompt.script_write', version: 7, level: 'system', title: 'Lời dặn' } } },
+  };
+  const context = {
+    plan: { topic: 'Bánh tráng mẻ nhỏ', keyMessage: 'Tráng từng mẻ nên bánh mỏng.', personaName: 'Chị Mai' },
+    facts: { menuItemId: randomUUID(), dish: 'Bánh cuốn', priceVnd: 39000, branchId: randomUUID(), address: '24 Nguyễn Thiện Thuật' },
+    material: { id: randomUUID(), text: story }, script: null, knowledge,
+  };
+  // A snapshot read back from jsonb comes with its keys in another order.
+  const reorder = (value) => Array.isArray(value) ? value.map(reorder)
+    : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).reverse().map(([key, inner]) => [key, reorder(inner)])) : value;
+  const first = scriptPrompt(context);
+  expect(scriptPrompt(reorder(JSON.parse(JSON.stringify(context))))).toEqual(first);
+  expect(first).toMatchObject({ promptVersion: 'prompt.script_write@v7', reads: ['rules', 'knowledge:script', 'brand_profile', 'brand_story', 'post'] });
+  expect(first.system).toBe(scriptPrompt({ ...context, plan: { ...context.plan, topic: 'Chủ đề khác' }, material: { id: randomUUID(), text: 'Chuyện khác.' } }).system);
+  expect(first.system).toContain('«ngon nhất»');
+  for (const detail of ['Bánh cuốn', '39.000', 'Nguyễn Thiện Thuật', 'Chị Mai', story]) expect(first.system).not.toContain(detail);
+  // Without a version in use, the built-in text stands in and the call says so.
+  expect(scriptPrompt({ ...context, knowledge: { ...knowledge, prompts: undefined } })).toMatchObject({ promptVersion: 'prompt.script_write@default', promptRef: null });
+});
+
+test('editing the instructions goes through draft and publish, and the next model call reads the new version', async () => {
+  const admin = await staff('admin');
+  const ops = await staff();
+  const post = (agent, path, body) => agent.post(`/api/v1/admin/knowledge${path}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const live = await database.knowledgeItem.findFirstOrThrow({ where: { scope: 'system', key: 'prompt.script_write', status: 'published' } });
+  expect(live).toMatchObject({ kind: 'prompt', level: 'system' });
+  const draft = (await post(ops, `/${live.id}/draft`).expect(created)).body;
+  const text = `Lời dặn mới ${randomUUID()}: viết như người bán hàng lâu năm.`;
+  await ops.patch(`/api/v1/admin/knowledge/${draft.id}`).set('Origin', config.WEB_ORIGIN).send({ title: live.title, payload: { text } }).expect(200);
+  await post(admin, `/${draft.id}/publish`, { reason: 'Thử lời dặn mới trong test' }).expect(created);
+  const sample = await demo(100, story);
+  await routeTo(sample, { provider: 'anthropic', model: 'claude-opus-5-5' });
+  const calls = [];
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    if (request.brandId === sample.brand.id) calls.push(request);
+    throw new ModelWriteError('Mô hình trả về JSON không hợp lệ.');
+  });
+  try {
+    await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+    await until(() => database.jobAttempt.findFirst({ where: { ideaId: sample.idea.id, kind: 'script_write', outcome: 'error' } }), 'lần gọi với lời dặn mới');
+    expect(calls[0].promptVersion).toBe(`prompt.script_write@v${live.version + 1}`);
+    expect(calls[0].system.startsWith(`<rules>\n${text}`)).toBe(true);
+  } finally {
+    const current = await database.knowledgeItem.findFirstOrThrow({ where: { scope: 'system', key: 'prompt.script_write', status: 'published' } });
+    await post(admin, `/${current.id}/rollback`, { reason: 'Trả lại lời dặn sau test' }).expect(created);
+  }
+  const back = await database.knowledgeItem.findFirstOrThrow({ where: { scope: 'system', key: 'prompt.script_write', status: 'published' } });
+  expect(back.payload.text).toBe(live.payload.text);
+});
+
+test('a route is tried on the sample posts before it is saved, and saving holds it to that trial', async () => {
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const path = '/api/v1/admin/ai-routes';
+  const post = (agent, suffix, body) => agent.post(`${path}${suffix}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', enabled: true };
+  const scope = { task: 'script_write', brandId: sample.brand.id };
+  const usage = { model: 'claude-sonnet-5-5', inputTokens: 100, outputTokens: 50, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 1000, latencyMs: 10 };
+  const calls = [];
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    if (request.brandId === sample.brand.id) calls.push(request);
+    return { data: { hook: 'Mở đầu khác khung.', story: 'Chuyện kể khác khung.', visit: 'Mời ghé khác khung.' }, usage };
+  });
+
+  expect((await post(admin, '', { ...scope, route: sonnet, reason: 'Đổi sang Sonnet' }).expect(409)).body.error.code).toBe('NEEDS_TRIAL');
+  await post(sample.agent, '/trial', { ...scope, route: sonnet }).expect(403);
+  jest.spyOn(fakeModel, 'readyFor').mockImplementation((provider) => provider !== 'google');
+  expect((await post(ops, '/trial', { ...scope, route: { ...sonnet, provider: 'google', model: 'gemini-3.8-flash' } }).expect(409)).body.error.code).toBe('NO_KEY');
+
+  // The trial runs every sample as this brand would, now (template) and on the route; these model lines keep no detail
+  // of any story (plan 5b), so the route comes out worse.
+  if (!await database.evalCase.count({ where: { archivedAt: null } })) {
+    const actor = await database.user.findFirstOrThrow({ where: { role: 'admin' } });
+    for (const input of defaultEvalCases) await app.get(TrialService).createCase(input, actor.id);
+  }
+  const total = await database.evalCase.count({ where: { archivedAt: null } });
+  const trial = (await post(ops, '/trial', { ...scope, route: sonnet }).expect(created)).body;
+  expect(trial).toMatchObject({ ...scope, route: sonnet, total, fresh: true, byName: 'Vận hành' });
+  expect(trial.passed).toBeLessThan(trial.baselinePassed);
+  expect(calls.length).toBeGreaterThan(0);
+  expect(calls.every((call) => call.model === 'claude-sonnet-5-5' && call.effort === 'low')).toBe(true);
+  expect(trial.costMicroUsd).toBe(calls.length * 1000);
+  expect((await ops.get(`${path}/trial?task=script_write&brandId=${sample.brand.id}`).expect(200)).body.data.id).toBe(trial.id);
+  expect((await ops.get(`${path}/trial?task=script_write`).expect(200)).body.data?.brandId ?? null).toBeNull();
+
+  expect((await post(admin, '', { ...scope, route: sonnet, reason: 'Đổi sang Sonnet' }).expect(409)).body.error.code).toBe('WORSE_THAN_LIVE');
+  // Another effort was not tried.
+  expect((await post(admin, '', { ...scope, route: { ...sonnet, effort: 'high' }, reason: 'Đổi sang Sonnet' }).expect(409)).body.error.code).toBe('NEEDS_TRIAL');
+  // Back to the template needs no trial.
+  await post(admin, '', { ...scope, route: { ...sonnet, enabled: false }, reason: 'Giữ quán này theo khung' }).expect(created);
+  // That change makes the trial stale: its baseline is no longer what the brand uses.
+  expect((await ops.get(`${path}/trial?task=script_write&brandId=${sample.brand.id}`).expect(200)).body.data.fresh).toBe(false);
+  expect((await post(admin, '', { ...scope, route: sonnet, reason: 'Đổi sang Sonnet' }).expect(409)).body.error.code).toBe('NEEDS_TRIAL');
+
+  // A fresh trial that is not worse lets the route be saved without forcing.
+  await delay(5);
+  await database.evalRun.create({ data: {
+    route: { task: 'script_write', scopeKey: sample.brand.id, brandId: sample.brand.id, ...sonnet }, routeTask: 'script_write', routeScopeKey: sample.brand.id,
+    results: [], baseline: [], total, passed: total, baselinePassed: total, createdById: sample.owner.id,
+  } });
+  const saved = (await post(admin, '', { ...scope, route: sonnet, reason: 'Đã thử, không kém hơn' }).expect(created)).body;
+  expect(saved.data.find((row) => row.brandId === sample.brand.id)).toMatchObject(sonnet);
+  expect(saved.stats.map((row) => row.task)).toEqual(saved.tasks.map((row) => row.key));
+  expect(saved.models).toEqual(expect.arrayContaining([{ provider: 'anthropic', model: 'claude-opus-5-5' }, { provider: 'openai', model: 'gpt-6.2-sol' }]));
+});
+
+test('a script from the model is checked for what it says, not for the template\'s words', () => {
+  const generator = new VideoGenerator();
+  const base = {
+    plan: { ideaId: randomUUID(), topic: 'Bánh cuốn nóng', keyMessage: 'Tráng từng mẻ nhỏ nên bánh luôn nóng.', personaName: 'Chị Mai', scheduledAt: '2026-01-05T01:30:00.000Z', channel: 'tiktok', type: 'video' },
+    facts: { menuItemId: randomUUID(), dish: 'Bánh cuốn nóng', priceVnd: 39000, address: '24 Nguyễn Thiện Thuật', branchId: randomUUID() },
+    material: { id: randomUUID(), text: story }, script: null,
+    knowledge: { template: knowledgePayloadExamples.script_template, question: null, bannedPhrases: ['ngon nhất'], refs: [] },
+  };
+  const template = generator.generate('script_write', base);
+  const lines = (hook, told, visit) => ({ ...template, beats: [{ ...template.beats[0], line: hook }, { ...template.beats[1], line: told }, { ...template.beats[2], line: visit }] });
+  const check = (script, context = base) => checkVideoOutput('script_write', script, context, 'model');
+  const good = lines('Bánh cuốn ở đây luôn nóng.', 'Mẹ dặn đợi khách gọi mới tráng bánh.', 'Ghé 24 Nguyễn Thiện Thuật, 39.000 đồng một dĩa nhé.');
+  expect(check(good)).toMatchObject({ status: 'passed' });
+  expect(checkVideoOutput('script_write', good, base, 'template')).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+  expect(check(template)).toMatchObject({ status: 'passed' });
+  expect(check(lines('Bánh cuốn ở đây luôn nóng.', 'Quán làm bánh mỗi ngày.', 'Ghé quán nhé.'))).toMatchObject({ status: 'failed', rule: 'story' });
+  for (const visit of ['Hôm nay chỉ 30.000 đồng thôi.', 'Gọi 0905123456 để đặt bàn.', 'Ghé 99 đường Lê Lợi nhé.']) {
+    expect(check(lines('Bánh cuốn ở đây luôn nóng.', 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit))).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+  }
+  expect(check(lines('Quán mở cửa từ 5 giờ sáng.', 'Mẹ dặn đợi khách gọi mới tráng bánh.', 'Ghé quán nhé.'))).toMatchObject({ status: 'failed', rule: 'fact_match', detail: expect.stringContaining('5') });
+  expect(check(lines('Bánh cuốn ngon nhất phố.', 'Mẹ dặn đợi khách gọi mới tráng bánh.', 'Ghé quán nhé.'))).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+  // What the owner told is held to the same rules whoever writes: a price or a banned phrase in it stops the script.
+  expect(check(good, { ...base, material: { ...base.material, text: `${story} Một dĩa 39.000 đồng.` } })).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  expect(check(good, { ...base, material: { ...base.material, text: `${story} Khách bảo ngon nhất phố.` } })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+  // The beats keep the template's timing and the plan's message whoever writes.
+  expect(check({ ...good, keyMessage: 'Khác kế hoạch.' })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+  expect(check({ ...good, beats: [{ ...good.beats[0], seconds: 10 }, good.beats[1], good.beats[2]] })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+});
+
+test('with a model that keeps to the story, a route trial is not worse than the template on every sample and saves without a reason', async () => {
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const path = '/api/v1/admin/ai-routes';
+  const post = (agent, suffix, body) => agent.post(`${path}${suffix}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'medium', enabled: true };
+  const scope = { task: 'script_write', brandId: sample.brand.id };
+  const usage = { model: 'claude-sonnet-5-5', inputTokens: 100, outputTokens: 50, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 500, latencyMs: 10 };
+  const prompts = [];
+  // A well-behaved writer: retells the story in its own opening and closing, adds no number, no price, no superlative.
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    if (request.brandId === sample.brand.id) prompts.push(request);
+    const told = /Câu chuyện thật của quán: (.*)/.exec(request.prompt)?.[1] ?? '';
+    return { data: { hook: 'Bạn đã nghe chuyện này chưa?', story: `Kể bạn nghe nè. ${told}`, visit: 'Ghé quán một lần cho biết nhé.' }, usage };
+  });
+  const trials = app.get(TrialService);
+  await database.evalCase.updateMany({ where: { archivedAt: null }, data: { archivedAt: new Date() } });
+  const actor = await database.user.findFirstOrThrow({ where: { role: 'admin' } });
+  try {
+    for (const input of defaultEvalCases) await trials.createCase(input, actor.id);
+    const trial = (await post(ops, '/trial', { ...scope, route: sonnet }).expect(created)).body;
+    expect(trial.total).toBe(defaultEvalCases.length);
+    expect(trial.baseline.filter((row) => !row.matched).map((row) => row.name)).toEqual([]);
+    expect(trial.results.filter((row) => !row.matched).map((row) => [row.name, row.rule, row.detail])).toEqual([]);
+    expect(trial.passed).toBe(trial.baselinePassed);
+    // The traps for the model (plan 8.3) are among the samples, and the model's lines are what the samples kept.
+    const traps = trial.results.filter((row) => row.name.startsWith('Bẫy:'));
+    expect(traps).toHaveLength(5);
+    expect(traps.every((row) => row.outcome === 'passed' && row.outputs.script_write.beats[0].line === 'Bạn đã nghe chuyện này chưa?')).toBe(true);
+    // Only posts with a clean story reach the model: no story, or one with a price or a banned phrase, means no call.
+    expect(prompts).toHaveLength(12);
+    // Two shops of the same dish (plan 7.3): each pair's scripts are measured on both sides, the same dish at one
+    // address (a trap beside its clean sample) is one shop and not a pair.
+    for (const side of [trial.baseline, trial.results]) {
+      const pairs = scriptSameness(side);
+      expect(pairs.map((pair) => pair.dish).sort()).toEqual(['Cà phê muối', 'Cà phê muối', 'Phở bò tái', 'Phở bò tái']);
+      expect(pairs.every((pair) => pair.a.startsWith('Hai quán') || pair.b.startsWith('Hai quán'))).toBe(true);
+      expect(pairs.every((pair) => Number.isInteger(pair.overlap) && pair.overlap >= 0 && pair.overlap <= 100)).toBe(true);
+    }
+    expect(trial.results.filter((row) => row.outcome !== 'passed').every((row) => !row.outputs.script_write || row.outputs.script_write.beats[0].line !== 'Bạn đã nghe chuyện này chưa?')).toBe(true);
+    expect(trial.costMicroUsd).toBe(prompts.length * 500);
+    const saved = (await post(admin, '', { ...scope, route: sonnet, reason: 'Đã thử trên bộ bài mẫu' }).expect(created)).body;
+    expect(saved.data.find((row) => row.brandId === sample.brand.id)).toMatchObject(sonnet);
+    const audit = await database.auditEvent.findFirstOrThrow({ where: { entity: 'ai_route', reason: { contains: 'Đã thử trên bộ bài mẫu' } } });
+    expect(audit.reason).not.toContain('lưu khi chưa thử');
+  } finally {
+    await database.evalCase.updateMany({ where: { archivedAt: null }, data: { archivedAt: new Date() } });
+  }
+});
+
+test('the model reads the team\'s script principles, concept patterns and at most two examples, in the cached part', () => {
+  const ref = (key) => ({ id: randomUUID(), key, version: 1, level: 'system', title: key });
+  const context = {
+    plan: { ideaId: randomUUID(), topic: 'Bánh cuốn nóng', keyMessage: 'Tráng từng mẻ nhỏ.', personaName: 'Chị Mai', scheduledAt: '2026-01-05T01:30:00.000Z', channel: 'tiktok', type: 'video' },
+    facts: { menuItemId: randomUUID(), dish: 'Bánh cuốn nóng', priceVnd: 39000, address: '24 Nguyễn Thiện Thuật', branchId: randomUUID() },
+    material: { id: randomUUID(), text: story }, script: null,
+    knowledge: {
+      template: knowledgePayloadExamples.script_template, question: null, bannedPhrases: [], refs: [],
+      writing: {
+        principles: [{ text: 'Một ý chính cho mỗi video.', ref: ref('cos.p1') }],
+        concepts: [{ text: 'Concept từ chất liệu thật: lấy một việc lặp lại mỗi ngày.', ref: ref('cos.c1') }],
+        exemplars: [{ text: 'Bài mẫu một.', ref: ref('cos.e1') }],
+      },
+    },
+  };
+  const built = scriptPrompt(context);
+  expect(built.reads).toEqual(['rules', 'knowledge:script', 'knowledge:principles', 'knowledge:concepts', 'knowledge:exemplars', 'brand_profile', 'brand_story', 'post']);
+  for (const text of ['Một ý chính cho mỗi video.', 'lấy một việc lặp lại mỗi ngày', 'Bài mẫu một.']) expect(built.system).toContain(text);
+  // A snapshot from before 5b has no writing knowledge; the prompt leaves those blocks out.
+  expect(scriptPrompt({ ...context, knowledge: { ...context.knowledge, writing: undefined } }).reads).not.toContain('knowledge:principles');
+});
+
+test('a judge marks each passed script against script_qc and records it, stopping nothing', async () => {
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const routes = '/api/v1/admin/ai-routes';
+  const post = (agent, suffix, body) => agent.post(`${routes}${suffix}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', enabled: true };
+  const scope = { task: 'script_judge', brandId: sample.brand.id };
+  // The judge records only, so it is not tried on the sample posts and saves without forcing.
+  expect((await post(ops, '/trial', { ...scope, route: sonnet }).expect(409)).body.error.code).toBe('NO_TRIAL');
+  await post(admin, '', { ...scope, route: sonnet, reason: 'Bật chấm cho quán này' }).expect(created);
+  const audit = await database.auditEvent.findFirstOrThrow({ where: { entity: 'ai_route', reason: { contains: 'Bật chấm cho quán này' } } });
+  expect(audit.reason).not.toContain('lưu khi chưa thử');
+
+  const criteria = [
+    { id: 'hook-reason', text: 'Hook tạo được lý do xem tiếp.', checkedBy: 'judge' },
+    { id: 'one-key', text: 'Xác định đúng một key chính.', checkedBy: 'judge' },
+    { id: 'duration', text: 'Đúng thời lượng yêu cầu.', checkedBy: 'code' },
+  ];
+  // Whatever script_qc the database holds steps aside for this test's own version.
+  const holding = await database.knowledgeItem.findMany({ where: { scope: 'system', key: 'cos.06.script-qc', status: 'published' } });
+  await database.knowledgeItem.updateMany({ where: { id: { in: holding.map((row) => row.id) } }, data: { status: 'archived' } });
+  const version = ((await database.knowledgeItem.aggregate({ where: { scope: 'system', key: 'cos.06.script-qc' }, _max: { version: true } }))._max.version ?? 0) + 1;
+  const rubric = await database.knowledgeItem.create({ data: {
+    scope: 'system', level: 'system', kind: 'rubric', key: 'cos.06.script-qc', version, title: 'Checklist kịch bản', payload: { criteria },
+    mergePolicy: 'override', status: 'published', publishedAt: new Date(), changeNote: 'Cho test.',
+  } });
+  const calls = [];
+  const usage = { model: 'claude-sonnet-5-5', inputTokens: 300, outputTokens: 80, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 1400, latencyMs: 20 };
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    if (request.brandId === sample.brand.id) calls.push(request);
+    return { data: { marks: [{ id: 'one-key', score: 1, reason: 'Thông điệp rõ nhưng hơi dài.' }, { id: 'hook-reason', score: 2, reason: 'Câu hỏi mở đầu gợi tò mò.' }] }, usage };
+  });
+  try {
+    await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+    await cardFor(sample, 'asset_review');
+    // The script was written from the template; only the judge called a model, once, on criteria it checks.
+    expect(calls.map((call) => call.task)).toEqual(['script_judge']);
+    expect(calls[0]).toMatchObject({ model: 'claude-sonnet-5-5', effort: 'low', contextReads: ['rules', 'knowledge:script_qc', 'brand_story', 'post', 'script'], promptVersion: expect.stringMatching(/^prompt\.script_judge@/) });
+    expect(calls[0].system).toContain('hook-reason: Hook tạo được lý do xem tiếp.');
+    expect(calls[0].system).not.toContain('duration');
+    expect(calls[0].system).not.toContain(story);
+    expect(calls[0].prompt).toContain('Mở đầu (3 giây):');
+    const run = await runOf(sample, 'script_write');
+    const attempt = await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: run.id, outcome: 'passed' } });
+    expect(attempt).toMatchObject({ writer: 'template', costMicroUsd: 0, judgeScore: 75 });
+    expect(attempt.judge).toEqual({
+      score: 75, model: 'claude-sonnet-5-5', rubric: `cos.06.script-qc@v${version}`,
+      marks: [{ id: 'hook-reason', score: 2, reason: 'Câu hỏi mở đầu gợi tò mò.' }, { id: 'one-key', score: 1, reason: 'Thông điệp rõ nhưng hơi dài.' }],
+    });
+    expect(await charges(sample)).toHaveLength(1);
+
+    const design = (await ops.get(`/api/v1/admin/brain/design?brand=${sample.brand.id}`).expect(200)).body;
+    expect(design.steps.find((row) => row.step === 'script_write').judge).toEqual({ scored: 1, average: 75 });
+    expect(design.steps.find((row) => row.step === 'caption_write').judge).toEqual({ scored: 0, average: null });
+    const seen = (await ops.get(`/api/v1/admin/brain/sample?brand=${sample.brand.id}&step=script_write&offset=0`).expect(200)).body;
+    expect(seen.attempt.judge).toMatchObject({ score: 75, rubric: `cos.06.script-qc@v${version}` });
+
+    // An answer that leaves out a criterion is not a score; the script is unaffected.
+    const judge = app.get(ScriptJudgeService);
+    const context = { ...(await database.generationArtifact.findUniqueOrThrow({ where: { jobRunId: run.id } })).contextSnapshot };
+    context.knowledge = { ...context.knowledge, scriptQc: { criteria: criteria.slice(0, 2).map(({ id, text }) => ({ id, text })), ref: { id: rubric.id, key: rubric.key, version, level: 'system', title: rubric.title } } };
+    fakeModel.complete.mockImplementation(async () => ({ data: { marks: [{ id: 'one-key', score: 2, reason: 'Rõ.' }] }, usage }));
+    expect(await judge.score(context, attempt.output, sample.brand.id)).toBeNull();
+    // Without a rubric, nothing is called.
+    const before = calls.length;
+    expect(await judge.score({ ...context, knowledge: { ...context.knowledge, scriptQc: null } }, attempt.output, sample.brand.id)).toBeNull();
+    expect(calls).toHaveLength(before);
+  } finally {
+    await database.knowledgeItem.update({ where: { id: rubric.id }, data: { status: 'archived' } });
+    await database.knowledgeItem.updateMany({ where: { id: { in: holding.map((row) => row.id) } }, data: { status: 'published' } });
+    await post(admin, '', { ...scope, route: null, reason: 'Tắt chấm sau test' }).expect(created);
+  }
+});
+
+test('a caption and a brief from the model are checked for what they say, keeping the team\'s hashtags and the shot frame', () => {
+  const generator = new VideoGenerator();
+  const context = {
+    plan: { ideaId: randomUUID(), topic: 'Bánh cuốn nóng', keyMessage: 'Tráng từng mẻ nhỏ nên bánh luôn nóng.', personaName: 'Chị Mai', scheduledAt: '2026-01-05T01:30:00.000Z', channel: 'tiktok', type: 'video' },
+    facts: { menuItemId: randomUUID(), dish: 'Bánh cuốn nóng', priceVnd: 39000, address: '24 Nguyễn Thiện Thuật', branchId: randomUUID() },
+    material: { id: randomUUID(), text: story }, script: null,
+    knowledge: { template: knowledgePayloadExamples.script_template, question: null, bannedPhrases: ['ngon nhất'], refs: [] },
+  };
+  context.script = generator.generate('script_write', context);
+  const model = (kind, output) => checkVideoOutput(kind, output, context, 'model');
+  const good = { caption: 'Bánh cuốn nóng tráng từng mẻ nhỏ, 39.000 đồng một dĩa. Ghé 24 Nguyễn Thiện Thuật nhé!', hashtags: ['#BepViet', '#banhcuon'] };
+  expect(model('caption_write', good)).toMatchObject({ status: 'passed' });
+  expect(checkVideoOutput('caption_write', good, context, 'template')).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  expect(model('caption_write', { ...good, hashtags: ['#banhcuon'] })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+  expect(model('caption_write', { ...good, caption: 'Món nóng của quán mình nè.' })).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  expect(model('caption_write', { ...good, caption: 'Bánh cuốn nóng chỉ 25k hôm nay.' })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+  expect(model('caption_write', { ...good, caption: 'Bánh cuốn nóng mở cửa từ 6 giờ.' })).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  expect(model('caption_write', { ...good, caption: 'Bánh cuốn nóng ngon nhất phố.' })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+
+  const frame = generator.generate('edit_spec_write', context);
+  const shots = (texts) => ({ shots: frame.shots.map((shot, index) => ({ ...shot, description: texts[index] })) });
+  expect(model('edit_spec_write', shots(['Cận cảnh tay tráng bánh trên nồi hơi.', 'Chị Mai kể chuyện bên bếp.', 'Đặt dĩa bánh lên bàn trước bảng hiệu.']))).toMatchObject({ status: 'passed' });
+  expect(model('edit_spec_write', shots(['Quay 5 người khách xếp hàng.', 'Chị Mai kể chuyện.', 'Dĩa bánh.']))).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  expect(model('edit_spec_write', shots(['Bảng giá 39.000 đồng.', 'Chị Mai kể chuyện.', 'Dĩa bánh.']))).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  expect(model('edit_spec_write', { shots: [{ ...frame.shots[0], onScreen: 'Bánh rẻ' }, frame.shots[1], frame.shots[2]] })).toMatchObject({ status: 'failed', rule: 'fact_match' });
+});
+
+test('a brand routed to a model for caption and brief gets both from it, with the team\'s frame, and can try the route first', async () => {
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const path = '/api/v1/admin/ai-routes';
+  const post = (agent, suffix, body) => agent.post(`${path}${suffix}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'medium', enabled: true };
+  const usage = { model: 'claude-sonnet-5-5', inputTokens: 200, outputTokens: 60, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 900, latencyMs: 15 };
+  const calls = [];
+  // A well-behaved writer: names the dish from the shop's facts, films only what the story has.
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    if (request.brandId === sample.brand.id) calls.push(request);
+    const dish = /Món: (.*)/.exec(request.prompt)?.[1] ?? '';
+    if (request.task === 'caption_write') return { data: { caption: `${dish} của quán, làm mỗi ngày. Ghé quán nhé!`, hashtags: ['#quanquen'] }, usage };
+    return { data: { shots: ['Cận cảnh món vừa ra bếp.', 'Người kể chuyện bên bếp.', 'Đặt món lên bàn.'] }, usage };
+  });
+  if (!await database.evalCase.count({ where: { archivedAt: null } })) {
+    const actor = await database.user.findFirstOrThrow({ where: { role: 'admin' } });
+    for (const input of defaultEvalCases) await app.get(TrialService).createCase(input, actor.id);
+  }
+  for (const task of ['caption_write', 'edit_spec_write']) {
+    const scope = { task, brandId: sample.brand.id };
+    expect((await post(admin, '', { ...scope, route: sonnet, reason: 'Bật mô hình' }).expect(409)).body.error.code).toBe('NEEDS_TRIAL');
+    const trial = (await post(ops, '/trial', { ...scope, route: sonnet }).expect(created)).body;
+    expect(trial.results.filter((row) => !row.matched).map((row) => [row.name, row.rule, row.detail])).toEqual([]);
+    expect(trial.passed).toBe(trial.baselinePassed);
+    await post(admin, '', { ...scope, route: sonnet, reason: 'Đã thử trên bộ bài mẫu' }).expect(created);
+  }
+  // Only those tasks went to the model during the trials; the scripts stayed with the template.
+  expect(new Set(calls.map((call) => call.task))).toEqual(new Set(['caption_write', 'edit_spec_write']));
+  calls.length = 0;
+
+  await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+  await cardFor(sample, 'asset_review');
+  expect(calls.map((call) => call.task).sort()).toEqual(['caption_write', 'edit_spec_write']);
+  const caption = calls.find((call) => call.task === 'caption_write');
+  expect(caption).toMatchObject({ contextReads: ['rules', 'knowledge:caption', 'brand_profile', 'brand_story', 'post', 'script'], promptVersion: expect.stringMatching(/^prompt\.caption_write@/) });
+  expect(caption.system).not.toContain('Bánh cuốn nóng');
+  expect(calls.find((call) => call.task === 'edit_spec_write').contextReads).toEqual(['rules', 'knowledge:edit_spec', 'brand_profile', 'brand_story', 'post', 'script']);
+  const runs = await database.jobRun.findMany({ where: { brandId: sample.brand.id, kind: { in: ['caption_write', 'edit_spec_write'] } }, include: { artifact: true } });
+  const captionRun = runs.find((row) => row.kind === 'caption_write');
+  const briefRun = runs.find((row) => row.kind === 'edit_spec_write');
+  const template = captionRun.artifact.contextSnapshot.knowledge.template;
+  expect(captionRun.artifact.output).toEqual({ caption: 'Bánh cuốn nóng của quán, làm mỗi ngày. Ghé quán nhé!', hashtags: [...template.hashtags, '#quanquen'].slice(0, 5) });
+  expect(briefRun.artifact.output.shots.map((shot) => shot.description)).toEqual(['Cận cảnh món vừa ra bếp.', 'Người kể chuyện bên bếp.', 'Đặt món lên bàn.']);
+  expect(briefRun.artifact.output.shots.map((shot) => shot.onScreen)).toEqual(['Bánh cuốn nóng', 'Chị Mai', '24 Nguyễn Thiện Thuật']);
+  const attempts = await database.jobAttempt.findMany({ where: { jobRunId: { in: runs.map((row) => row.id) } } });
+  expect(attempts.map((row) => [row.writer, row.outcome, row.costMicroUsd])).toEqual([['model', 'passed', 900], ['model', 'passed', 900]]);
+  expect(await charges(sample)).toHaveLength(1);
+  for (const task of ['caption_write', 'edit_spec_write']) await post(admin, '', { task, brandId: sample.brand.id, route: null, reason: 'Tắt sau test' }).expect(created);
+});
+
+test('the judge holds a model-written script scored below its threshold, which needs the shops\' numbers to be set', async () => {
+  const quality = (clean, revised) => ({ byWriter: [], judged: { clean, revised } });
+  expect(judgeEvidence(quality({ count: 150, average: 80 }, { count: 20, average: 50 }))).toMatchObject({ ok: false });
+  expect(judgeEvidence(quality({ count: judgeEvidenceMin, average: 80 }, { count: 0, average: null }))).toMatchObject({ ok: false });
+  expect(judgeEvidence(quality({ count: 180, average: 80 }, { count: 40, average: 77 }))).toMatchObject({ ok: false });
+  expect(judgeEvidence(quality({ count: 180, average: 80 }, { count: 40, average: 62 }))).toMatchObject({ ok: true });
+
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const routes = '/api/v1/admin/ai-routes';
+  const post = (body) => admin.post(routes).set('Origin', config.WEB_ORIGIN).send({ brandId: sample.brand.id, ...body });
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', enabled: true };
+  await post({ task: 'script_write', route: sonnet, reason: 'Viết bằng mô hình cho test', force: true }).expect(created);
+  // Only the judge takes a threshold; the test database has far fewer than 200 scored posts, so setting one needs a reason.
+  await post({ task: 'script_write', route: sonnet, reason: 'Đặt ngưỡng sai việc', force: true, blockBelow: 60 }).expect(400);
+  expect((await post({ task: 'script_judge', route: sonnet, reason: 'Chặn bài điểm thấp', blockBelow: 60 }).expect(409)).body.error.code).toBe('NEEDS_EVIDENCE');
+  const saved = (await post({ task: 'script_judge', route: sonnet, reason: 'Chặn bài điểm thấp', blockBelow: 60, force: true }).expect(created)).body;
+  expect(saved.data.find((row) => row.task === 'script_judge' && row.brandId === sample.brand.id)).toMatchObject({ blockBelow: 60 });
+  expect(saved.quality.byWriter.map((row) => row.writer)).toEqual(['template', 'model']);
+  const audit = await database.auditEvent.findFirstOrThrow({ where: { entity: 'ai_route', reason: { contains: 'Chặn bài điểm thấp' } } });
+  expect(audit.reason).toContain('đặt ngưỡng chặn khi chưa đủ số liệu · ngưỡng chặn không → 60');
+
+  const criteria = [{ id: 'hook-reason', text: 'Hook tạo được lý do xem tiếp.', checkedBy: 'judge' }, { id: 'one-key', text: 'Xác định đúng một key chính.', checkedBy: 'judge' }];
+  const holding = await database.knowledgeItem.findMany({ where: { scope: 'system', key: 'cos.06.script-qc', status: 'published' } });
+  await database.knowledgeItem.updateMany({ where: { id: { in: holding.map((row) => row.id) } }, data: { status: 'archived' } });
+  const version = ((await database.knowledgeItem.aggregate({ where: { scope: 'system', key: 'cos.06.script-qc' }, _max: { version: true } }))._max.version ?? 0) + 1;
+  const rubric = await database.knowledgeItem.create({ data: {
+    scope: 'system', level: 'system', kind: 'rubric', key: 'cos.06.script-qc', version, title: 'Checklist kịch bản', payload: { criteria },
+    mergePolicy: 'override', status: 'published', publishedAt: new Date(), changeNote: 'Cho test.',
+  } });
+  const usage = { model: 'claude-sonnet-5-5', inputTokens: 300, outputTokens: 80, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 1000, latencyMs: 20 };
+  const script = { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật, bánh 39.000 đồng nhé.' };
+  const low = { marks: [{ id: 'hook-reason', score: 1, reason: 'Mở đầu chưa gợi tò mò.' }, { id: 'one-key', score: 0, reason: 'Không rõ ý chính.' }] };
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => ({ data: request.task === 'script_judge' ? low : script, usage }));
+  try {
+    await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+    const held = await until(async () => {
+      const run = await runOf(sample, 'script_write');
+      return run?.state === 'needs_review' ? run : null;
+    }, 'kịch bản bị giữ vì điểm thấp');
+    const attempt = await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: held.id } });
+    expect(attempt).toMatchObject({ writer: 'model', outcome: 'failed', rule: 'judge', judgeScore: 25, detail: 'Điểm chấm 25/100, dưới ngưỡng 60.' });
+    expect(await charges(sample)).toHaveLength(0);
+
+    // Lowering the threshold needs no numbers; the staff retry writes again and the script goes on, charged once.
+    await post({ task: 'script_judge', route: sonnet, reason: 'Hạ ngưỡng', blockBelow: 20 }).expect(created);
+    await ops.post(`/api/v1/job-runs/${held.id}/retry`).set('Origin', config.WEB_ORIGIN).expect(200);
+    await cardFor(sample, 'asset_review');
+    expect(await charges(sample)).toHaveLength(1);
+    const design = (await ops.get(`/api/v1/admin/brain/design?brand=${sample.brand.id}`).expect(200)).body;
+    expect(design.quality.judged).toEqual({ clean: { count: 0, average: null }, revised: { count: 0, average: null } });
+    expect(design.steps.find((row) => row.step === 'script_write').checks.map((check) => check.rule)).toContain('judge');
+  } finally {
+    await database.knowledgeItem.update({ where: { id: rubric.id }, data: { status: 'archived' } });
+    await database.knowledgeItem.updateMany({ where: { id: { in: holding.map((row) => row.id) } }, data: { status: 'published' } });
+    for (const task of ['script_judge', 'script_write']) await post({ task, route: null, reason: 'Tắt sau test' }).expect(created);
+  }
+});
+
+test('a shop\'s voice fills the template\'s greeting and pronoun, so two shops open differently', () => {
+  const generator = new VideoGenerator();
+  const template = structuredClone(knowledgePayloadExamples.script_template);
+  template.beats[0].line = '{greeting} {pronoun} kể bạn nghe vì sao {dish_lower} luôn nóng.';
+  const context = (voice) => ({
+    plan: { ideaId: randomUUID(), topic: 'Bánh cuốn nóng', keyMessage: 'Tráng từng mẻ nhỏ nên bánh luôn nóng.', personaName: 'Chị Mai', scheduledAt: '2026-01-05T01:30:00.000Z', channel: 'tiktok', type: 'video' },
+    facts: { menuItemId: randomUUID(), dish: 'Bánh cuốn nóng', priceVnd: 39000, address: '24 Nguyễn Thiện Thuật', branchId: randomUUID() },
+    material: { id: randomUUID(), text: story }, script: null,
+    knowledge: { template, question: null, bannedPhrases: [], refs: [], voice },
+  });
+  const ref = { id: randomUUID(), key: 'brand.voice', version: 1, level: 'brand', title: 'Giọng quán' };
+  const team = context(null);
+  const lan = context({ payload: knowledgePayloadExamples.voice, ref });
+  const hooks = [team, lan].map((row) => generator.generate('script_write', row).beats[0].line);
+  expect(hooks).toEqual(['Chào bạn! Mình kể bạn nghe vì sao bánh cuốn nóng luôn nóng.', 'Chào mấy đứa! Cô kể bạn nghe vì sao bánh cuốn nóng luôn nóng.']);
+  // A snapshot from before 4a has no voice at all; it reads as the team's own voice.
+  const { voice, ...older } = team.knowledge;
+  expect(generator.generate('script_write', { ...team, knowledge: older }).beats[0].line).toBe(hooks[0]);
+  for (const row of [team, lan]) expect(checkVideoOutput('script_write', generator.generate('script_write', row), row)).toMatchObject({ status: 'passed' });
+  const prompt = scriptPrompt({ ...lan, material: lan.material });
+  expect(prompt.reads).toContain('brand_voice');
+  expect(prompt.prompt).toContain('- Gọi khách là: mấy đứa');
+  expect(scriptPrompt(team).reads).not.toContain('brand_voice');
+  // A number the voice gives may be said; the same number without the voice is unknown.
+  const said = generator.generate('script_write', lan);
+  said.beats[1].line = `${said.beats[1].line} Cô bán ở phố cổ đã 20 năm.`;
+  const withYears = { ...lan, knowledge: { ...lan.knowledge, voice: { ref, payload: { ...knowledgePayloadExamples.voice, intro: 'Cô Lan, bán bún chả ở phố cổ 20 năm.' } } } };
+  expect(checkVideoOutput('script_write', said, withYears, 'model')).toMatchObject({ status: 'passed' });
+  expect(checkVideoOutput('script_write', said, lan, 'model')).toMatchObject({ status: 'failed', rule: 'fact_match' });
+});
+
+test('staff give a shop its voice through draft, trial and publish; the model reads it and the run records it', async () => {
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const post = (agent, path, body) => agent.post(`/api/v1/admin/knowledge${path}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const route = (body) => admin.post('/api/v1/admin/ai-routes').set('Origin', config.WEB_ORIGIN).send({ brandId: sample.brand.id, ...body });
+  const input = { level: 'brand', brandId: sample.brand.id, kind: 'voice', key: 'brand.voice', title: 'Giọng cô Lan', payload: knowledgePayloadExamples.voice };
+  await post(ops, '', { ...input, payload: { ...input.payload, greeting: '' } }).expect(400);
+  const { id } = (await post(ops, '', input).expect(created)).body;
+  await post(ops, `/${id}/trial`).expect(created);
+  await post(admin, `/${id}/publish`).expect(created);
+  const list = (await ops.get('/api/v1/admin/knowledge?level=brand').expect(200)).body;
+  expect(list.data.find((row) => row.key === 'brand.voice' && row.published?.id === id)?.usedBy).toContain('Kịch bản (lời chào, cách xưng)');
+
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', enabled: true };
+  await route({ task: 'script_write', route: sonnet, reason: 'Viết bằng mô hình cho test', force: true }).expect(created);
+  const calls = [];
+  const usage = { model: 'claude-sonnet-5-5', inputTokens: 300, outputTokens: 80, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 1000, latencyMs: 20 };
+  const script = { hook: 'Chào mấy đứa! Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn cô đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé mấy đứa.' };
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    if (request.brandId === sample.brand.id) calls.push(request);
+    return { data: script, usage };
+  });
+  try {
+    await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+    await cardFor(sample, 'asset_review');
+    const write = calls.find((call) => call.task === 'script_write');
+    expect(write.contextReads).toContain('brand_voice');
+    expect(write.prompt).toContain('- Quán tự xưng: cô');
+    // The voice is the shop's, so it sits after the cached part.
+    expect(write.system).not.toContain('mấy đứa');
+    const run = await runOf(sample, 'script_write');
+    expect(run.knowledgeRefs.map((ref) => ref.key)).toContain('brand.voice');
+    expect(run.knowledgeRefs.find((ref) => ref.key === 'brand.voice')).toMatchObject({ id, level: 'brand', version: 1 });
+  } finally {
+    await route({ task: 'script_write', route: null, reason: 'Tắt sau test' }).expect(created);
+    await database.knowledgeItem.update({ where: { id }, data: { status: 'archived' } });
+  }
+});
+
+test('a shop\'s lessons count once confirmed: the model reads the newest three, and lessons alike in three shops become an industry draft', async () => {
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const send = (agent, path, body) => agent.post(`/api/v1${path}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const tag = randomUUID().slice(0, 6);
+  const add = async (text) => (await send(ops, `/admin/brands/${sample.brand.id}/lessons`, { text, basedOnPosts: 6, days: 30 }).expect(created)).body.id;
+  await send(sample.agent, `/admin/brands/${sample.brand.id}/lessons`, { text: 'Bài học của chủ quán tự thêm.', basedOnPosts: 3 }).expect(403);
+  await send(ops, `/admin/brands/${sample.brand.id}/lessons`, { text: 'Ngắn', basedOnPosts: 3 }).expect(400);
+
+  const owned = await add(`Bài ${tag} có cảnh tráng bánh được bình luận nhiều.`);
+  const older = await add(`Bài ${tag} đăng lúc 6 giờ 30 được lưu nhiều hơn.`);
+  const proposed = await add(`Bài ${tag} có nhạc nền được chia sẻ ít hơn.`);
+  // The owner confirms from the results page; ops cannot confirm for the shop, an admin can, once.
+  await send(sample.agent, `/lessons/${owned}/confirm`).expect(created);
+  await send(ops, `/admin/lessons/${older}/confirm`).expect(403);
+  await send(admin, `/admin/lessons/${older}/confirm`).expect(created);
+  await send(admin, `/admin/lessons/${older}/confirm`).expect(created);
+  expect(await database.auditEvent.count({ where: { entity: 'brand_lesson', entityId: older, to: 'confirmed' } })).toBe(1);
+  const newer = [];
+  for (const text of [`Video ${tag} mở đầu bằng câu hỏi được xem lâu hơn.`, `Video ${tag} có người kể nhìn thẳng máy được xem hết nhiều hơn.`]) {
+    const id = await add(text);
+    await send(admin, `/admin/lessons/${id}/confirm`).expect(created);
+    newer.push(id);
+  }
+  const expired = await database.brandLesson.create({ data: { brandId: sample.brand.id, text: `Bài ${tag} cũ đã hết hạn.`, basedOnPosts: 4, expiresAt: new Date(Date.now() - 1000), status: 'confirmed', confirmedAt: new Date() } });
+  const results = (await sample.agent.get(`/api/v1/brands/${sample.brand.id}/results?days=30`).expect(200)).body;
+  expect(results.lessons.find((row) => row.id === proposed)).toMatchObject({ status: 'proposed' });
+  const listed = (await ops.get(`/api/v1/admin/brands/${sample.brand.id}/lessons`).expect(200)).body;
+  expect(listed.limit).toBe(3);
+  expect(listed.data.find((row) => row.id === owned)).toMatchObject({ status: 'confirmed', confirmedByName: sample.owner.name });
+  expect(listed.data.find((row) => row.id === expired.id)).toMatchObject({ expired: true });
+
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', enabled: true };
+  await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: sonnet, reason: 'Viết bằng mô hình cho test', force: true }).expect(created);
+  const calls = [];
+  const usage = { model: 'claude-sonnet-5-5', inputTokens: 300, outputTokens: 80, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 1000, latencyMs: 20 };
+  const script = { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé.' };
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    if (request.brandId === sample.brand.id) calls.push(request);
+    return { data: script, usage };
+  });
+  try {
+    await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+    await cardFor(sample, 'asset_review');
+    const write = calls.find((call) => call.task === 'script_write');
+    expect(write.contextReads).toContain('brand_lessons');
+    const read = [older, ...newer];
+    const texts = await database.brandLesson.findMany({ where: { id: { in: [owned, older, proposed, expired.id, ...newer] } } });
+    const textOf = (id) => texts.find((row) => row.id === id).text;
+    for (const id of read) expect(write.prompt).toContain(textOf(id));
+    for (const id of [owned, proposed, expired.id]) expect(write.prompt).not.toContain(textOf(id));
+    expect(write.system).not.toContain(tag);
+    const run = await runOf(sample, 'script_write');
+    expect(run.knowledgeRefs.filter((ref) => ref.key === 'brand.lesson').map((ref) => ref.id).sort()).toEqual([...read].sort());
+  } finally {
+    await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: null, reason: 'Tắt sau test' }).expect(created);
+  }
+
+  // The same lesson in two more shops of the industry is offered once, as one group of three shops.
+  const same = `Video ${tag} mở đầu bằng câu hỏi được xem lâu hơn hẳn.`;
+  const others = [];
+  for (const name of ['Quán thử A', 'Quán thử B']) {
+    const brand = await database.brand.create({ data: { name: `${name} ${tag}`, industry: 'fnb' } });
+    others.push((await database.brandLesson.create({ data: { brandId: brand.id, text: same, basedOnPosts: 5, expiresAt: new Date(Date.now() + 86_400_000), status: 'confirmed', confirmedAt: new Date() } })).id);
+  }
+  const group = (await ops.get('/api/v1/admin/lesson-promotions').expect(200)).body.data.find((row) => row.lessons.some((lesson) => lesson.id === newer[0]));
+  expect(group).toMatchObject({ industry: 'fnb', brands: 3 });
+  expect(group.lessons.map((lesson) => lesson.id).sort()).toEqual([newer[0], ...others].sort());
+  const body = { lessonIds: group.lessons.map((lesson) => lesson.id), title: `Mở đầu bằng câu hỏi ${tag}`, text: 'Mở đầu video bằng một câu hỏi giữ người xem lâu hơn.' };
+  await send(ops, '/admin/lesson-promotions', body).expect(403);
+  await send(admin, '/admin/lesson-promotions', { ...body, lessonIds: [...body.lessonIds, proposed] }).expect(409);
+  const { id } = (await send(admin, '/admin/lesson-promotions', body).expect(created)).body;
+  try {
+    expect(await database.knowledgeItem.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      status: 'draft', level: 'industry', scopeCode: 'fnb', kind: 'principle', title: body.title, payload: { text: body.text, group: 'script', note: 'Gộp từ bài học đã xác nhận của 3 quán.' },
+    });
+    expect(new Set((await database.brandLesson.findMany({ where: { id: { in: body.lessonIds } } })).map((row) => row.promotedItemId))).toEqual(new Set([id]));
+    expect((await ops.get('/api/v1/admin/lesson-promotions').expect(200)).body.data.some((row) => row.lessons.some((lesson) => lesson.id === newer[0]))).toBe(false);
+    await send(admin, '/admin/lesson-promotions', body).expect(409);
+  } finally {
+    await database.knowledgeItem.update({ where: { id }, data: { status: 'archived' } });
+  }
+});
+
+test('the sameness of two scripts is the share of the shorter one\'s three-word runs the other also has', () => {
+  expect(trigramOverlap('Ghé quán một lần nhé', 'ghé quán một lần cho biết')).toBe(67);
+  expect(trigramOverlap('Bánh cuốn tráng mỏng', 'Phở bò ninh xương')).toBe(0);
+  expect(trigramOverlap('Hai từ', 'Hai từ')).toBe(0);
+  expect(trigramOverlap('Chào bạn, mình là Lan.', 'chào BẠN mình là lan')).toBe(100);
+  const row = (name, dish, address, lines) => ({ caseId: randomUUID(), name, outcome: 'passed', step: null, rule: null, detail: null, matched: true,
+    outputs: { script_write: { facts: { dish, address }, beats: lines.map((line) => ({ line })) } } });
+  const pairs = scriptSameness([
+    row('A', 'Phở bò', '1 Lê Lợi', ['Chào bạn, mình là Tư.', 'Nồi nước ninh từ đêm.']),
+    row('A bẫy', 'Phở bò', '1 Lê Lợi', ['Chào bạn, mình là Tư.', 'Nồi nước ninh từ đêm.']),
+    row('B', 'phở bò ', '9 Cầu Giấy', ['Chào bạn, mình là Hùng.', 'Bánh phở tráng mỗi sáng.']),
+    row('C', 'Cà phê muối', '2 Huế', ['Ly cà phê đầu tiên.']),
+    { ...row('D', 'Cà phê muối', '3 Huế', []), outputs: {} },
+    { ...row('E', 'Cà phê muối', '4 Huế', ['Ly cà phê đầu tiên.']), outcome: 'failed', step: 'script_write', rule: 'hard_rule' },
+  ]);
+  expect(pairs).toEqual([
+    { a: 'A', b: 'B', dish: 'Phở bò', overlap: 25 },
+    { a: 'A bẫy', b: 'B', dish: 'Phở bò', overlap: 25 },
+  ]);
+});
+
+test('a shop\'s facts count once an admin confirms them; a replaced or ended fact stops being read, and the model may repeat a fact\'s numbers', async () => {
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const send = (agent, path, body) => agent.post(`/api/v1${path}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const tag = randomUUID().slice(0, 6);
+  const add = async (topic, text, replacesId) => (await send(ops, `/admin/brands/${sample.brand.id}/facts`, { topic, text, replacesId }).expect(created)).body.id;
+  await send(sample.agent, `/admin/brands/${sample.brand.id}/facts`, { topic: 'hours', text: 'Chủ quán tự thêm.' }).expect(403);
+  await send(ops, `/admin/brands/${sample.brand.id}/facts`, { topic: 'weather', text: 'Chủ đề lạ.' }).expect(400);
+
+  const hours = await add('hours', `Quán ${tag} mở từ 6 giờ sáng.`);
+  await send(ops, `/admin/facts/${hours}/confirm`).expect(403);
+  await send(admin, `/admin/facts/${hours}/confirm`).expect(created);
+  await send(admin, `/admin/facts/${hours}/confirm`).expect(created);
+  expect(await database.auditEvent.count({ where: { entity: 'brand_fact', entityId: hours, to: 'confirmed' } })).toBe(1);
+  // A new opening time replaces the old one once confirmed; the old one is kept, ended and pointing at the new one.
+  await send(ops, `/admin/brands/${sample.brand.id}/facts`, { topic: 'avoid', text: 'Sai chủ đề khi thay.', replacesId: hours }).expect(422);
+  const later = await add('hours', `Quán ${tag} mở từ 7 giờ sáng, nghỉ thứ Hai.`, hours);
+  await send(admin, `/admin/facts/${later}/confirm`).expect(created);
+  expect(await database.brandFact.findUniqueOrThrow({ where: { id: hours } })).toMatchObject({ supersededById: later, invalidatedAt: expect.any(Date) });
+  await send(ops, `/admin/brands/${sample.brand.id}/facts`, { topic: 'hours', text: 'Thay ghi nhớ đã hết.', replacesId: hours }).expect(409);
+  const avoid = await add('avoid', `Không quay ${tag} cảnh bếp lúc đông khách.`);
+  await send(admin, `/admin/facts/${avoid}/confirm`).expect(created);
+  const ended = await add('promotion', `Khuyến mãi ${tag} đã hết.`);
+  await send(admin, `/admin/facts/${ended}/confirm`).expect(created);
+  await send(admin, `/admin/facts/${ended}/invalidate`).expect(created);
+  await send(admin, `/admin/facts/${ended}/invalidate`).expect(created);
+  const wrong = await add('audience', `Khách ${tag} chủ yếu là du khách.`);
+  await send(admin, `/admin/facts/${wrong}/reject`).expect(created);
+  await send(admin, `/admin/facts/${wrong}/confirm`).expect(409);
+  const proposed = await add('tone', `Giọng ${tag} vui vẻ, nói nhanh.`);
+
+  const listed = (await ops.get(`/api/v1/admin/brands/${sample.brand.id}/facts`).expect(200)).body;
+  expect(listed.limit).toBe(10);
+  const byId = (id) => listed.data.find((row) => row.id === id);
+  expect(byId(hours)).toMatchObject({ status: 'confirmed', valid: false, read: false, replacedByText: expect.stringContaining('7 giờ') });
+  expect(byId(later)).toMatchObject({ valid: true, read: true, replacesText: expect.stringContaining('6 giờ'), confirmedByName: expect.any(String) });
+  expect(byId(ended)).toMatchObject({ valid: false, invalidatedAt: expect.any(String) });
+  expect(byId(wrong)).toMatchObject({ status: 'rejected', valid: false });
+  expect(byId(proposed)).toMatchObject({ status: 'proposed', read: false });
+
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', enabled: true };
+  await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: sonnet, reason: 'Viết bằng mô hình cho test', force: true }).expect(created);
+  const calls = [];
+  const usage = { model: 'claude-sonnet-5-5', inputTokens: 300, outputTokens: 80, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 1000, latencyMs: 20 };
+  // The 7 of the opening hours is no number of the post, only of a confirmed fact.
+  const script = { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Quán mở từ 7 giờ sáng, ghé 24 Nguyễn Thiện Thuật nhé.' };
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    if (request.brandId === sample.brand.id) calls.push(request);
+    return { data: script, usage };
+  });
+  try {
+    await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+    await cardFor(sample, 'asset_review');
+    const write = calls.find((call) => call.task === 'script_write');
+    expect(write.contextReads).toContain('brand_facts');
+    const texts = await database.brandFact.findMany({ where: { id: { in: [hours, later, avoid, ended, wrong, proposed] } } });
+    const textOf = (id) => texts.find((row) => row.id === id).text;
+    for (const id of [later, avoid]) expect(write.prompt).toContain(textOf(id));
+    for (const id of [hours, ended, wrong, proposed]) expect(write.prompt).not.toContain(textOf(id));
+    expect(write.prompt).toContain('Điều cần tránh:');
+    expect(write.system).not.toContain(tag);
+    const run = await runOf(sample, 'script_write');
+    expect(run.knowledgeRefs.filter((ref) => ref.key === 'brand.fact').map((ref) => ref.id).sort()).toEqual([later, avoid].sort());
+  } finally {
+    await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: null, reason: 'Tắt sau test' }).expect(created);
+  }
+});
+
+
+/** An outside app connected over MCP with a staff token, as Claude Code would be (plan 9.9). */
+async function mcpApp(token) {
+  if (!app.getHttpServer().listening) await app.listen(0, '127.0.0.1');
+  const { port } = app.getHttpServer().address();
+  const client = new McpClient({ name: 'test-app', version: '1.0.0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/api/v1/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+  const call = async (name, args) => {
+    const result = await client.callTool({ name, arguments: args });
+    const text = result.content[0].text;
+    let body;
+    try { body = JSON.parse(text); } catch { body = text; }
+    return { error: Boolean(result.isError), body };
+  };
+  return { client, call };
+}
+
+test('an outside app works a script over MCP: it takes the job, reads the brief, and its answer goes through the same checks', async () => {
+  const sample = await demo(100, story);
+  const ops = await staff();
+  const admin = await staff('admin');
+  const send = (agent, path, body) => agent.post(`/api/v1${path}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const mcp = { executor: 'mcp', provider: 'anthropic', model: 'mcp', effort: 'medium', enabled: true };
+  const route = { task: 'script_write', brandId: sample.brand.id, route: mcp, reason: 'Thử app ngoài qua MCP' };
+  // No trial is possible for an outside app, so turning it on needs a reason.
+  await send(admin, '/admin/ai-routes/trial', { task: 'script_write', brandId: sample.brand.id, route: mcp }).expect(409);
+  await send(admin, '/admin/ai-routes', route).expect(409);
+  await send(admin, '/admin/ai-routes', { ...route, force: true }).expect(created);
+  const token = (await send(ops, '/admin/mcp-tokens', { name: 'Claude Code test' }).expect(created)).body.token;
+  expect(token).toMatch(/^mcp_/);
+  await send(sample.agent, '/admin/mcp-tokens', { name: 'Chủ quán thử' }).expect(403);
+  // No token, a wrong token, or no Origin on the admin API: refused.
+  const raw = request(app.getHttpServer());
+  await raw.post('/api/v1/mcp').send({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).expect(401);
+  await raw.post('/api/v1/mcp').set('Authorization', 'Bearer mcp_wrong').send({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).expect(401);
+
+  try {
+    await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+    const run = await until(() => database.jobRun.findFirst({ where: { brandId: sample.brand.id, kind: 'script_write' } }), 'job kịch bản');
+    // The worker sees the route and leaves the job waiting, untouched.
+    await until(async () => (await database.pipelineEvent.count({ where: { jobRunId: run.id } })) > 0 && await delay(400).then(() => true), 'job chờ');
+    expect(await database.jobRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({ state: 'queued', attemptCount: 0 });
+
+    const { client, call } = await mcpApp(token);
+    expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(['bao_loi', 'lay_viec_tiep_theo', 'nop_ket_qua', 'xem_brief']);
+    const taken = await call('lay_viec_tiep_theo', { ten_app: 'Claude Code test', mo_hinh: 'claude-opus-5-5' });
+    expect(taken.body).toMatchObject({ jobId: run.id, step: 'script_write', brand: sample.brand.name });
+    const brief = (await call('xem_brief', { ma_viec: run.id })).body;
+    expect(brief.task).toContain('Mẹ chỉ mình đợi khách gọi mới tráng bánh');
+    expect(brief.answerSchema.required).toEqual(['hook', 'story', 'visit']);
+    // Another staff member's app sees nothing of a job it does not hold.
+    const other = (await send(await staff('admin'), '/admin/mcp-tokens', { name: 'Máy khác' }).expect(created)).body.token;
+    const stranger = await mcpApp(other);
+    expect(await stranger.call('xem_brief', { ma_viec: run.id })).toMatchObject({ error: true });
+    expect(await stranger.call('lay_viec_tiep_theo', { ten_app: 'Máy khác' })).toMatchObject({ body: 'Không có việc nào đang chờ app ngoài.' });
+
+    // An answer of the wrong shape puts the job back in the queue with an error attempt.
+    expect((await call('nop_ket_qua', { ma_viec: run.id, ket_qua: { hook: 'Chỉ một câu.' } })).body).toMatchObject({ outcome: 'rejected' });
+    expect(await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: run.id } })).toMatchObject({ outcome: 'error', writer: 'mcp', executorApp: 'Claude Code test' });
+    expect(await call('xem_brief', { ma_viec: run.id })).toMatchObject({ error: true });
+    expect((await call('lay_viec_tiep_theo', { ten_app: 'Claude Code test' })).body).toMatchObject({ jobId: run.id });
+
+    // A hold that runs out goes back too; the next take records it.
+    await database.executorHold.update({ where: { jobRunId: run.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    expect((await call('lay_viec_tiep_theo', { ten_app: 'Claude Code test', mo_hinh: 'claude-opus-5-5' })).body).toMatchObject({ jobId: run.id });
+    expect(await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: run.id }, orderBy: { attempt: 'desc' } })).toMatchObject({ outcome: 'error', detail: expect.stringContaining('quá 30 phút') });
+
+    // A good answer passes the model's checks and the post moves on, recorded as written by the app.
+    const lines = { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh, nên bánh lúc nào cũng nóng.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé.' };
+    expect((await call('nop_ket_qua', { ma_viec: run.id, ket_qua: lines })).body).toMatchObject({ outcome: 'passed' });
+    await cardFor(sample, 'asset_review');
+    const passed = await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: run.id, outcome: 'passed' } });
+    expect(passed).toMatchObject({ writer: 'mcp', executorApp: 'Claude Code test', model: 'claude-opus-5-5', costMicroUsd: 0, inputTokens: 0 });
+    expect(passed.output.beats[0].line).toBe(lines.hook);
+    expect(await database.executorHold.count({ where: { jobRunId: run.id } })).toBe(0);
+    expect(await call('nop_ket_qua', { ma_viec: run.id, ket_qua: lines })).toMatchObject({ error: true });
+
+    // Every tool call is in the log; a revoked token is refused.
+    expect(await database.auditEvent.count({ where: { entity: 'mcp_call', to: 'nop_ket_qua' } })).toBeGreaterThanOrEqual(2);
+    const overview = (await ops.get('/api/v1/admin/mcp').expect(200)).body;
+    expect(overview.tokens.some((row) => row.prefix === token.slice(0, 10))).toBe(true);
+    const tokenId = overview.tokens.find((row) => row.prefix === token.slice(0, 10)).id;
+    await send(ops, `/admin/mcp-tokens/${tokenId}/revoke`).expect(created);
+    await raw.post('/api/v1/mcp').set('Authorization', `Bearer ${token}`).send({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).expect(401);
+    await client.close();
+    await stranger.client.close();
+  } finally {
+    await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: null, reason: 'Tắt sau test' }).expect(created);
+  }
+});
+
+test('an outside app\'s script with a price is held for review like a model\'s, and an app that gives up hands the job back', async () => {
+  const sample = await demo(100, story);
+  const admin = await staff('admin');
+  const send = (agent, path, body) => agent.post(`/api/v1${path}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const mcp = { executor: 'mcp', provider: 'anthropic', model: 'mcp', effort: 'medium', enabled: true };
+  await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: mcp, reason: 'Thử app ngoài qua MCP', force: true }).expect(created);
+  const token = (await send(admin, '/admin/mcp-tokens', { name: 'Claude Code giá' }).expect(created)).body.token;
+  try {
+    await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+    const run = await until(() => database.jobRun.findFirst({ where: { brandId: sample.brand.id, kind: 'script_write' } }), 'job kịch bản');
+    const { client, call } = await mcpApp(token);
+    const take = () => until(async () => {
+      const got = await call('lay_viec_tiep_theo', { ten_app: 'Claude Code giá' });
+      return got.body?.jobId === run.id ? got.body : null;
+    }, 'việc cho app');
+    await take();
+    expect((await call('bao_loi', { ma_viec: run.id, ly_do: 'Không đọc được câu chuyện.' })).body).toMatchObject({ back: true });
+    expect(await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: run.id } })).toMatchObject({ outcome: 'error', detail: expect.stringContaining('Không đọc được câu chuyện') });
+    await take();
+    const priced = { hook: 'Bánh cuốn chỉ 25.000 đồng một đĩa.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé.' };
+    expect((await call('nop_ket_qua', { ma_viec: run.id, ket_qua: priced })).body).toMatchObject({ outcome: 'failed' });
+    expect(await database.jobRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({ state: 'needs_review' });
+    await client.close();
+  } finally {
+    await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: null, reason: 'Tắt sau test' }).expect(created);
+  }
 });

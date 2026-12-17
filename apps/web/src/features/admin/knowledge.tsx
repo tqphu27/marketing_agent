@@ -6,6 +6,7 @@ import {
   knowledgePayloadSchemas, knowledgeResolvedSchema, knowledgeStatusLabels, questionSetPayloadSchema, rulePayloadSchema,
   scriptTemplatePayloadSchema, templatePlaceholders, evalOutcomeLabels, jobCheckRuleLabels, jobRunKindLabels,
   type ChannelType, type EvalResult, type EvalRun, type KnowledgeRelease, type KnowledgeCatalog, type KnowledgeDetail, type KnowledgeEntry, type KnowledgeIssue, type KnowledgeKind, type KnowledgeLevel, type KnowledgeMerge,
+  knowledgeSlots, samenessLimit, scriptSameness, voiceFieldLabels, voicePayloadSchema,
 } from '@campaign/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Button, Empty, ErrorText, Field, Load, Modal, PageHeader, TabStrip, Table } from '@/components/ui';
@@ -19,7 +20,7 @@ const scopeLabel = (row: { level: KnowledgeLevel; scopeCode: string | null; bran
   `${knowledgeLevelLabels[row.level]}${row.scopeCode ? ` · ${row.scopeCode}` : ''}${row.brandName ? ` · ${row.brandName}` : ''}`;
 
 /** Field errors from the API, with their path, so a long JSON payload can be fixed where it fails. */
-function Issues({ error, issues }: { error?: unknown; issues?: KnowledgeIssue[] }) {
+export function Issues({ error, issues }: { error?: unknown; issues?: KnowledgeIssue[] }) {
   const details = issues ?? (error instanceof ApiFailure && Array.isArray(error.details) ? error.details as KnowledgeIssue[] : []);
   if (!details.length) return <ErrorText error={error} />;
   return <ul className="knowledge-issues" role="alert">{details.map((issue) => <li key={`${issue.path}${issue.message}`}><code>{issue.path}</code> {issue.message}</li>)}</ul>;
@@ -59,6 +60,15 @@ function PayloadView({ kind, payload }: { kind: KnowledgeKind; payload: unknown 
   if (kind === 'rubric') {
     const rubric = knowledgePayloadSchemas.rubric.safeParse(payload).data;
     if (rubric) return <ol className="run-list">{rubric.criteria.map((item) => <li key={item.id}>{item.text} <span className="text-sm text-muted">· {checkers[item.checkedBy]}</span></li>)}</ol>;
+  }
+  if (kind === 'prompt') {
+    const prompt = knowledgePayloadSchemas.prompt.safeParse(payload).data;
+    if (prompt) return <div className="knowledge-payload"><p className="run-caption">{prompt.text}</p>{prompt.note && <p className="text-sm text-muted">{prompt.note}</p>}</div>;
+  }
+  if (kind === 'voice') {
+    const voice = voicePayloadSchema.safeParse(payload).data;
+    if (voice) return <dl className="knowledge-voice">{(Object.keys(voiceFieldLabels) as (keyof typeof voiceFieldLabels)[]).flatMap((field) => voice[field]
+      ? [<div key={field}><dt className="text-muted">{voiceFieldLabels[field]}</dt><dd>{voice[field]}</dd></div>] : [])}</dl>;
   }
   if (kind === 'concept_pattern') {
     const concept = knowledgePayloadSchemas.concept_pattern.safeParse(payload).data;
@@ -168,11 +178,11 @@ const textOf = (row: EvalResult) => {
   const beats = (row.outputs.script_write as { beats?: { line: string }[] } | undefined)?.beats;
   return caption ?? beats?.map((beat) => beat.line).join(' ') ?? row.detail ?? '';
 };
-const changedFrom = (old: EvalResult | undefined, row: EvalResult) =>
+export const changedFrom = (old: EvalResult | undefined, row: EvalResult) =>
   !old || old.matched !== row.matched || old.outcome !== row.outcome || JSON.stringify(old.outputs) !== JSON.stringify(row.outputs);
 
 /** One square per sample post: filled when it came out as expected, outlined red when not, ringed when it changed. */
-function Cells({ label, rows, total, passed, strong, changed, picked, pick }: {
+export function Cells({ label, rows, total, passed, strong, changed, picked, pick }: {
   label: string; rows: EvalResult[]; total: number; passed: number; strong?: boolean; changed: Set<string>; picked: string | null; pick: (id: string) => void;
 }) {
   return <div className="trial-row" data-strong={strong || undefined}>
@@ -184,7 +194,7 @@ function Cells({ label, rows, total, passed, strong, changed, picked, pick }: {
   </div>;
 }
 
-function Side({ title, row }: { title: string; row?: EvalResult }) {
+export function Side({ title, row }: { title: string; row?: EvalResult }) {
   return <div>
     <span className="text-sm text-muted">{title}</span>
     {row ? <>
@@ -192,6 +202,31 @@ function Side({ title, row }: { title: string; row?: EvalResult }) {
       {row.detail && row.outcome !== 'passed' && <p className="text-sm">{row.detail}</p>}
       <p className="text-sm text-muted">{textOf(row)}</p>
     </> : <p className="text-sm text-muted">Bài mẫu này chưa có khi thử bản đang dùng.</p>}
+  </div>;
+}
+
+/**
+ * Two shops selling the same dish (plan 7.3, 4c): how alike their scripts came out, before and after. Shown, not a
+ * brake: a pair at or above the limit is marked.
+ */
+export function Sameness({ baseline, results, label }: { baseline: EvalResult[]; results: EvalResult[]; label: string }) {
+  const before = new Map(scriptSameness(baseline).map((pair) => [`${pair.a}|${pair.b}`, pair.overlap]));
+  const after = scriptSameness(results);
+  if (!after.length && !before.size) return null;
+  const keys = after.length ? after : scriptSameness(baseline);
+  const figure = (value: number | undefined) => value === undefined ? '—'
+    : <span className="mono" data-over={value >= samenessLimit || undefined}>{value}%</span>;
+  return <div className="trial-sameness">
+    <p className="text-sm font-medium">Hai quán cùng món · độ trùng câu chữ</p>
+    <p className="text-sm text-muted">Phần cụm 3 từ của kịch bản ngắn hơn có trong kịch bản kia. Nên dưới {samenessLimit}%.</p>
+    <ul>{keys.map((pair) => {
+      const key = `${pair.a}|${pair.b}`;
+      const next = after.find((row) => `${row.a}|${row.b}` === key)?.overlap;
+      return <li key={key}>
+        <span>{pair.dish}: {pair.a} · {pair.b}</span>
+        <span className="text-sm">Đang dùng {figure(before.get(key))} → {label} {figure(next)}</span>
+      </li>;
+    })}</ul>
   </div>;
 }
 
@@ -220,6 +255,7 @@ function Trial({ detail, isAdmin }: { detail: KnowledgeDetail; isAdmin: boolean 
         <Cells label="Bản đang dùng" rows={run.baseline} total={run.total} passed={run.baselinePassed} changed={changed} picked={picked} pick={setPicked} />
         <Cells label={`Bản nháp v${item.version}`} rows={run.results} total={run.total} passed={run.passed} strong changed={changed} picked={picked} pick={setPicked} />
       </div>
+      <Sameness baseline={run.baseline} results={run.results} label={`Bản nháp v${item.version}`} />
       <p className="trial-legend"><span className="trial-cell" data-matched /> ra đúng mong đợi <span className="trial-cell" data-matched={false} /> sai mong đợi
         <span className="trial-cell" data-matched data-changed /> đổi kết quả · bấm một ô để xem bài đó</p>
       <div className="grid gap-2">
@@ -368,8 +404,10 @@ function Create({ open, setOpen, onCreated }: { open: boolean; setOpen: (open: b
         setKind(next);
         setPayload(pretty(knowledgePayloadExamples[next]));
         setMerge(next === 'rule' ? 'additive' : 'override');
+        // A voice belongs to one shop and is read under one key (plan 7.1).
+        if (next === 'voice') { setLevel('brand'); setKey(knowledgeSlots.brandVoice); if (!title) setTitle('Giọng quán'); }
       }}>{knowledgeKindSchema.options.map((item) => <option key={item} value={item}>{knowledgeKindLabels[item]}</option>)}</select>}</Field>
-      <Field label="Mã" hint="Cùng mã ở tầng hẹp hơn sẽ thay mục ở tầng rộng hơn. Bước Kịch bản đọc story_video.script và story_video.question.">
+      <Field label="Mã" hint="Cùng mã ở tầng hẹp hơn sẽ thay mục ở tầng rộng hơn. Bước Kịch bản đọc story_video.script và story_video.question; giọng quán là brand.voice.">
         {(props) => <input {...props} className="control mono" value={key} maxLength={80} required onChange={(event) => setKey(event.currentTarget.value.trim())} />}</Field>
       <Field label="Tên">{(props) => <input {...props} className="control" value={title} maxLength={160} required onChange={(event) => setTitle(event.currentTarget.value)} />}</Field>
       <MergeSelect value={merge} onChange={setMerge} />

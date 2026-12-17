@@ -13,6 +13,7 @@ export const defaultBusinessSettings: BusinessSettings = {
   ANOMALY_VIEW_MULTIPLIER: 5,
   PLATFORM_FEE_RATE: 0,
   TAX_WITHHOLDING_ENABLED: false,
+  VIDEO_IDEA_CREDITS: 10,
 };
 
 export const defaultMeta: Meta = {

@@ -170,3 +170,93 @@
 - Không chia nhiều luồng trong một thương hiệu: chủ quán dễ nhắn nhầm luồng và phải thêm cơ chế chuyển. Thay vào đó mỗi tin nhắn được gắn chủ đề, chủ đề hiện trên chip "Đang nói về" mà chủ quán sửa được, và chip thắng phán đoán của mô hình.
 - Nhắn nhầm thương hiệu được code phát hiện (món, tên thương hiệu khác của cùng tài khoản) và hỏi lại bằng thẻ.
 - Thương hiệu khác nhau chỉ nối bằng liên kết đọc do chủ tài khoản bật (`brand_links`): đọc món, địa chỉ, câu chuyện đã duyệt; không sửa, không dùng credit, không đọc ghi nhớ hay hội thoại.
+## 2026-12-16 · Định tuyến mô hình theo việc, bước 9b
+
+- Bảng `ai_routes` thay `writer_settings`: mỗi dòng là hãng, mô hình, effort và bật/tắt cho một việc, cho mọi quán (`all`) hoặc một quán. Dòng của quán thắng; không có dòng thì việc dùng đường lui (khung). Đọc mỗi lần chạy nên đổi tuyến không cần deploy.
+- Dòng `template` cũ chuyển thành tuyến tắt chứ không xoá, để quán đã chọn khung không bị dòng `all` kéo sang mô hình.
+- Chỉ việc đã nối mô hình (`wired`) mới lưu được tuyến, hiện là `script_write`; danh sách 9 việc nằm trong `packages/shared/src/ai-tasks.ts` để giao diện và API dùng chung.
+- Đổi tuyến bắt buộc ghi lý do, lưu vào nhật ký. Phanh Thử trên bộ bài mẫu (quyết định ngày 16/12 ở trên) chưa làm; làm cùng tab Mô hình (9d), vì cần chạy bộ mẫu với tuyến chưa lưu. Đến lúc đó, đổi tuyến chỉ có lý do làm phanh.
+- Tuyến chỉ tới hãng chưa có khoá thì viết theo khung, không đổi sang hãng khác, để chi phí và hành vi không tự thay đổi.
+
+## 2026-12-16 · Lời dặn trong kho kiến thức và bộ lắp ngữ cảnh, bước 9c
+
+- Lời dặn của từng việc là loại kiến thức `prompt` (khoá `prompt.<việc>`), sửa qua cùng luồng nháp, thử, đăng, về bản trước. Bản mặc định do API nạp một lần khi khởi động thay vì để trong migration, để chữ chỉ nằm một chỗ trong code. Admin đã có bất kỳ phiên bản nào thì code không ghi đè.
+- Lời dặn nằm trong ảnh chụp ngữ cảnh của lần chạy, nên lần thử, lần chạy lại và các bước sau dùng đúng phiên bản đã đọc.
+- Lời dặn chỉ vào `knowledge_refs` khi mô hình viết; bài theo khung không đọc nó, nên không ghi là đã đọc.
+- `buildPrompt` lắp prompt từ khối có tên theo thứ tự khai báo của việc. Khối ít đổi (lời dặn, luật, kiến thức) làm phần cache; khối của quán và bài để sau. Khối trống không vào prompt và không ghi là đã đọc, để "đọc gì" trên sổ gọi phản ánh đúng.
+
+## 2026-12-17 · Tab Mô hình và phanh khi đổi tuyến, bước 9d
+
+- Bật mô hình cho một việc ở một phạm vi cần lần thử đúng hãng, mô hình, mức suy nghĩ và phạm vi đó, trong 7 ngày, sau lần đổi tuyến gần nhất của phạm vi, và không kém hơn cách đang dùng. Không có thì phải lưu với lý do (`force`), nhật ký ghi rõ. Lý do: cùng luật với đăng kiến thức; lần thử cũ hơn lần đổi tuyến thì so với một cách đã không còn dùng.
+- Tắt mô hình hoặc bỏ cài đặt riêng của quán không cần thử: khung là cách đã biết, và đây là đường lùi khi mô hình có vấn đề.
+- Lần thử tuyến lưu chung bảng `eval_runs` với lần thử kiến thức (thêm cột `route`, `route_task`, `route_scope_key`, `cost_micro_usd`), không tạo bảng mới, vì kết quả và cách so trước/sau giống nhau.
+- Ops chạy thử được (tốn tiền gọi mô hình, như thử kiến thức); chỉ admin lưu tuyến.
+- Bỏ một cài đặt riêng của bất kỳ quán nào cũng làm mọi lần thử của việc đó cũ đi. Cách tính này chặt hơn cần thiết nhưng đơn giản và không bao giờ cho lưu với lần thử đã cũ.
+
+## 2026-12-17 · Kiểm tra riêng cho kịch bản do mô hình viết, bước 5b
+
+- Chuỗi kiểm tra chọn chế độ theo người viết. Bài do mô hình viết không phải khớp từng chữ với khung, nhưng nhịp câu chuyện phải giữ ít nhất một chi tiết của câu chuyện thật (so bằng code: cặp âm tiết chung, bỏ từ chung). Lời không được có giá khác giá quán, số điện thoại, hay con số không có trong hồ sơ, kế hoạch và câu chuyện. Lý do: mô hình được viết khác đi, nhưng không được bịa.
+- Câu chuyện có giá, số điện thoại hay cụm từ cấm bị chặn với cả hai người viết, và không gửi cho mô hình. Lý do: bài mẫu cũ giữ nguyên kết quả mong đợi để so khung với mô hình cho công bằng; chủ quán vẫn được hỏi lại như trước; không tốn tiền cho bài chắc chắn trượt. Mục 8.3 của kế hoạch có hai câu ngược nhau ("bài mẫu có giá vẫn đúng như cũ" và "bài mẫu có nhắc giá mong đợi passed"); mình hiểu là bài bẫy nhắc chuyện giá cả nhưng không có con số.
+- Nguyên tắc, mẫu concept và bài mẫu chỉ ghi vào kiến thức đã đọc của lần chạy khi mô hình viết, như lời dặn.
+
+## 2026-12-17 · Người chấm kịch bản chỉ ghi điểm, bước 5c
+
+- Mọi kịch bản qua kiểm tra, khung hay mô hình viết, đều được chấm khi việc Chấm kịch bản có tuyến. Lý do: có điểm của khung để so với mô hình trên cùng thang.
+- Điểm không chặn bài; lỗi hay câu trả lời thiếu tiêu chí chỉ làm bài không có điểm. Lý do: kế hoạch 8.4 chỉ cho chặn khi số liệu cho thấy điểm báo trước được việc chủ quán bắt sửa.
+- Việc chỉ ghi điểm không cần thử trên bộ bài mẫu trước khi bật: bộ bài mẫu so kết quả kiểm tra, mà người chấm không đổi kết quả nào.
+- Chi phí chấm nằm trong `ai_calls` của việc `script_judge`, không cộng vào chi phí lần viết, để chi phí viết so được giữa khung và mô hình.
+
+## 2026-12-17 · Caption và brief quay/dựng bằng mô hình, bước 5d
+
+- Mô hình chỉ viết phần chữ: caption cùng hashtag thêm, và mô tả từng cảnh. Hashtag của đội, số giây và chữ trên hình vẫn do khung và kịch bản đặt. Lý do: những phần này là luật của đội và của kịch bản đã duyệt; để code đặt thì không thể lệch.
+- Caption do mô hình viết phải nêu đúng tên món; không bắt buộc nhắc địa chỉ hay giá, nhưng nếu nhắc thì phải đúng của quán.
+- Thử một tuyến chỉ đổi đúng việc đó; các bước khác chạy như phạm vi đang dùng, để kết quả so được với lần chạy thật.
+
+## 2026-12-17 · Người chấm được chặn bài khi số liệu ủng hộ, bước 5e
+
+- Ngưỡng chặn nằm trên tuyến `script_judge`, chỉnh trên tab Mô hình như các tuyến khác. Lý do: không cần triển khai lại để đổi, và nhật ký ghi lại ai đổi, khi nào.
+- Chỉ chặn kịch bản do mô hình viết; kịch bản theo khung đã khớp từng chữ một khung đội duyệt nên không chặn.
+- Bài dưới ngưỡng dừng ở "Chờ kiểm tra", chưa trừ credit; không tự viết lại. Lý do: chưa biết điểm thấp có thật sự báo trước việc chủ quán bắt sửa hay không; để người xem trước rẻ hơn gọi mô hình thêm.
+- Đặt hoặc nâng ngưỡng cần ít nhất 200 kịch bản có điểm đã giao trong 30 ngày, và bài bị sửa phải thấp điểm hơn bài duyệt ngay ít nhất 5 điểm. Số 200 lấy từ kế hoạch §8.4; mức 5 điểm là chọn tạm, chỉnh khi có số liệu.
+- Đã chạy thật với OpenAI (gpt-6.1-terra) trên bộ bài mẫu: cả ba việc viết đạt 25/25, bằng khung. Chưa bật cho quán thật nào; bật mô hình cho mọi quán là quyết định của chủ sản phẩm.
+
+## 2026-12-17 · Giá credit của video kể chuyện vào Cấu hình; thẻ duyệt kế hoạch theo bài
+
+- `VIDEO_IDEA_CREDITS` (mặc định 10) chuyển từ hằng số trong code sang Cấu hình của admin. Giá được chốt vào ý tưởng lúc tạo, nên đổi giá không làm đổi bài đang làm dở.
+- Thẻ duyệt kế hoạch chỉ ghi "video đầu tiên" với bài đầu của quán; các bài sau tạo từ "Làm bài mới" ghi tên chủ đề.
+
+## 2026-12-17 · Giọng quán là một loại kiến thức, admin nhập trước (bước 4a)
+
+- Giọng quán là loại kiến thức `voice` với mã cố định `brand.voice`, nên có phiên bản, đi qua Sửa → Thử → Đăng và được ghi vào lần chạy như mọi mục khác. Lý do: không cần bảng mới, và nhân viên sửa giọng ở cùng chỗ sửa khung.
+- Q4 chốt tạm: admin nhập giọng trước. Chủ quán trả lời trong chat sẽ làm sau, khi có GĐ6.
+- Quán chưa có giọng thì `{greeting}` là "Chào bạn!" và `{pronoun}` là "Mình", đúng giọng đội đang dùng, để khung thêm hai ô này cũng không làm đổi bài của quán chưa có giọng.
+- Con số trong giọng quán được coi là dữ kiện đã biết: giọng do nhân viên nhập nên đáng tin như hồ sơ quán.
+
+## 2026-12-17 · Bài học cần xác nhận trước khi dùng; gộp bài học giống nhau lên tầng Ngành (bước 4b)
+
+- Bài học mới là đề xuất; chỉ bài đã được chủ quán (trang Kết quả) hoặc admin xác nhận mới được người viết đọc. Bài học có sẵn trước bước này được coi là đã xác nhận, vì chủ quán đã thấy và không xoá.
+- Mô hình viết kịch bản đọc tối đa 3 bài học còn hạn, mới xác nhận nhất. Bộ điền khung không đọc, vì không có chỗ để đưa bài học vào.
+- Bài học được ghi vào `knowledge_refs` với mã `brand.lesson`, dù không phải mục trong kho. Lý do: xem một lần chạy là biết nó đã đọc gì, ở cùng một chỗ.
+- Hai bài học được coi là giống nhau khi chung ít nhất một nửa số cặp âm tiết (đếm trên hợp của hai bài). Cách này thô nhưng đoán trước được; khi đội tự rút bài học bằng mô hình sẽ thay bằng cách so theo nghĩa. Nâng lên Ngành chỉ tạo bản nháp, admin vẫn phải thử và đăng.
+
+## 2026-12-17 · Đo độ trùng câu chữ giữa hai quán cùng món, chỉ hiện chứ không chặn (bước 4c)
+
+- Độ trùng là phần cụm 3 từ của kịch bản ngắn hơn có trong kịch bản kia. Chọn cách này thay cho Jaccard vì nó không bị kịch bản dài làm loãng, nên khó lách hơn. Mốc 30% lấy theo kế hoạch mục 8.8.
+- Hai bài mẫu cùng món, khác địa chỉ, được coi là hai quán. Chỉ đo các cặp mà cả hai kịch bản đều qua kiểm tra.
+- Chỉ hiện trong phần Thử, không chặn đăng bản nháp hay lưu tuyến. Bộ điền khung đang ở 27–29%, sát mốc; chặn bây giờ sẽ chặn chính khung đang dùng. Khi mô hình viết cho mọi quán sẽ cân nhắc chặn.
+- Số được tính lại từ kết quả lần thử đã lưu, bằng một hàm trong `packages/shared`, nên không cần thêm cột.
+
+## 2026-12-17 · Ghi nhớ của quán: nhân viên đề xuất, admin xác nhận, chưa rút từ chat (bước 4d)
+
+- Làm bảng `brand_facts` và đường nhân viên nhập trước, vì rút ghi nhớ từ chat cần GĐ6. Tạm thời chỉ admin xác nhận; chủ quán sẽ xác nhận qua thẻ "Đúng không?" khi có chat.
+- Ghi nhớ không bị xoá. Thay bằng ghi nhớ mới thì tạo một đề xuất cùng chủ đề trỏ tới ghi nhớ cũ; chỉ khi đề xuất được xác nhận thì ghi nhớ cũ mới hết hiệu lực. Nhờ vậy lúc nào cũng xem lại được quán đã từng nói gì.
+- Mô hình viết kịch bản đọc tối đa 10 ghi nhớ đang dùng. Số trong ghi nhớ (ví dụ giờ mở cửa) được tính là số quán đã đưa, nên kịch bản nhắc lại không bị chặn. Giá và số điện thoại vẫn bị chặn như cũ, vì giá món và liên hệ có chỗ riêng trong hồ sơ.
+
+## 2026-12-17 · App ngoài làm thay bước viết qua MCP, đăng nhập bằng token cá nhân (bước 9.9a)
+
+- Làm token cá nhân trước OAuth: đủ để Claude Code nối vào máy dev và chạy thử đầu-cuối, chưa cần địa chỉ công khai. OAuth cho Claude app, ChatGPT để sang 9.9b.
+- Chỉ admin và ops tạo được token; token lưu dạng hash, hiện một lần. Endpoint MCP bỏ qua kiểm tra Origin và phiên đăng nhập (`@BearerAuth()` trong `access.guard.ts`), chỉ nhận token.
+- Bài app ngoài nộp đi qua đúng các kiểm tra, ngưỡng chấm điểm và `transition()` như bài mô hình viết. App không quyết định qua hay trượt.
+- Lúc nhận việc thì chụp ngữ cảnh, để brief app đọc và kiểm tra lúc nộp dùng cùng một dữ liệu dù quán sửa hồ sơ giữa chừng.
+- Việc của bước định tuyến `mcp` không tự rơi về khung: nó chờ app, xem lại sau 5 phút. Lý do: admin đã chọn app ngoài cho bước đó; muốn chạy tự động thì đổi route.
+- Tên app và mô hình do app tự khai, không kiểm chứng được; ghi vào lần chạy để biết bài từ đâu, không dùng để tính tiền.

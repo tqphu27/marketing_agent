@@ -1253,3 +1253,66 @@ button.trial-cell[aria-pressed=true] { outline: 2px solid var(--text-secondary);
 .own-brand .ai-home { height: calc(100dvh - var(--topbar-h) - 48px - 57px); min-height: 440px; }
 .own-brand-empty { display: grid; gap: 12px; justify-items: start; max-width: 560px; padding-block: 24px; }
 @media (max-width: 1023px) { .own-brand .ai-home { height: calc(100dvh - 65px - 48px - 57px); } }
+
+/* ── Bộ não · tab Mô hình (kế hoạch 9d) ─────────────────────────────────────────────────────── */
+.models-providers { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.models-providers > li { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
+.models-list { display: grid; border-top: 1px solid var(--border); }
+.models-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) 110px 100px; gap: 12px; align-items: center; width: 100%;
+  padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 14px; text-align: left; }
+button.models-row:hover { background: var(--surface-hover, transparent); }
+.models-row[data-head] { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.models-row[data-off] { color: var(--text-secondary); }
+.models-row > .mono { text-align: right; }
+.models-name { font-weight: 600; }
+.models-route { min-width: 0; overflow-wrap: anywhere; }
+.models-current { display: grid; border-top: 1px solid var(--border); }
+.models-current > li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+.models-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 640px) {
+  .models-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .models-row[data-head] { display: none; }
+  .models-route { grid-column: 1 / -1; grid-row: 2; }
+  .models-row > .mono:last-child { grid-column: 2; }
+  .models-form { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ── Bộ não · điểm chấm kịch bản (kế hoạch 5c) ─────────────────────────────────────────────── */
+.judge-marks { display: grid; gap: 0.25rem; margin-top: 0.5rem; }
+.judge-marks li { display: grid; grid-template-columns: 2.5rem 9rem 1fr; gap: 0.5rem; align-items: baseline; border-top: 1px solid var(--border); padding-top: 0.25rem; }
+@media (max-width: 640px) { .judge-marks li { grid-template-columns: 2.5rem 1fr; } .judge-marks li > :last-child { grid-column: 1 / -1; } }
+
+/* ===== Bộ não · ngưỡng chặn của người chấm và tỉ lệ duyệt ngay (kế hoạch 5e) ===== */
+.judge-floor { max-width: 8rem; }
+.quality-rows { display: grid; gap: 0.125rem; }
+
+/* ===== Bộ não · giọng quán (kế hoạch 4a) ===== */
+.knowledge-voice { display: grid; gap: 0.5rem; }
+.knowledge-voice > div { display: grid; grid-template-columns: minmax(8rem, 12rem) 1fr; gap: 0.75rem; }
+@media (max-width: 640px) { .knowledge-voice > div { grid-template-columns: 1fr; gap: 0.125rem; } }
+
+/* ===== Bộ não · bài học của quán và đề xuất nâng lên Ngành (kế hoạch 4b) ===== */
+.lesson-list { display: grid; margin-top: 0.75rem; border-top: 1px solid var(--border); }
+.lesson-list > li { display: grid; gap: 0.375rem; justify-items: start; padding: 0.75rem 0; border-bottom: 1px solid var(--border); }
+.lesson-list > li[data-off] { opacity: 0.6; }
+.lesson-form { display: grid; gap: 0.75rem; margin-top: 1rem; }
+.lesson-form-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.75rem; }
+.lesson-form-row input { max-width: 8rem; }
+
+/* ===== Bộ não · độ trùng câu chữ giữa hai quán cùng món (kế hoạch 4c) ===== */
+.trial-sameness { display: grid; gap: 4px; }
+.trial-sameness ul { display: grid; margin-top: 4px; border-top: 1px solid var(--border); }
+.trial-sameness li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: var(--fs-small); }
+.trial-sameness [data-over] { color: var(--danger); font-weight: 600; }
+
+/* ===== Bộ não · app ngoài qua MCP (kế hoạch 9.9) ===== */
+.mcp-panel .mono { overflow-wrap: anywhere; }
+.mcp-made { display: grid; gap: 4px; margin: 12px 0; padding: 12px; border: 1px solid var(--border); }
+.mcp-name { min-width: 16rem; }
+.mcp-calls { display: grid; margin-top: 4px; border-top: 1px solid var(--border); }
+.mcp-calls li { display: grid; grid-template-columns: auto auto 1fr; gap: 4px 12px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: var(--fs-small); }
+@media (max-width: 639px) {
+  .mcp-name { min-width: 0; }
+  .mcp-calls li { grid-template-columns: 1fr; }
+}
+.mcp-panel .lesson-form-row input { max-width: none; }

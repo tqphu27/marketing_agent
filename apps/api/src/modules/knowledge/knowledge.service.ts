@@ -2,9 +2,9 @@ import { Injectable } from '@nestjs/common';
 import {
   evalRunSchema, knowledgeDetailSchema, knowledgeItemSchema, knowledgeReleaseSchema, knowledgeLevels, knowledgeListSchema, knowledgePayloadSchemas, knowledgeResolvedSchema,
   knowledgeSlots, knowledgeSourceSchema, knowledgeUsedBy, knowledgeLevelLabels, placeholdersIn, questionSetPayloadSchema, rulePayloadSchema,
-  storyTemplatePayloadSchema,
+  factLimit, factTopicLabels, storyTemplatePayloadSchema, voicePayloadSchema,
   type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeIssue, type KnowledgeLevel, type KnowledgeRef, type KnowledgeUpdate,
-  type QuestionSetPayload, type ScriptTemplatePayload,
+  type QuestionSetPayload, type ScriptTemplatePayload, type VoicePayload,
 } from '@campaign/shared';
 import type { EvalRun, KnowledgeItem, Prisma } from '@prisma/client';
 import { Database } from '../../core/database';
@@ -32,12 +32,45 @@ const refOf = (item: KnowledgeItem): KnowledgeRef => ({ id: item.id, key: item.k
 /** What a job reads, resolved once and stored in its context snapshot. */
 export type { BrandScope };
 
+/** Instructions for a model task, by key (`prompt.script_write`), with the version that was read. */
+export type ResolvedPrompts = Record<string, { text: string; ref: KnowledgeRef }>;
+type WritingItem = { text: string; ref: KnowledgeRef };
+
 export type ResolvedKnowledge = {
   template: ScriptTemplatePayload | null;
   question: QuestionSetPayload | null;
   bannedPhrases: string[];
+  /** Every run reads these. */
   refs: KnowledgeRef[];
+  /** Read only when a model writes; their refs join the run's refs then (plan 9c). */
+  prompts: ResolvedPrompts;
+  /** Also read only by the model writer (plan 8.2, 5b). */
+  writing: { principles: WritingItem[]; concepts: WritingItem[]; exemplars: WritingItem[] };
+  /** The criteria the judge marks (plan 8.4, 5c): those of `script_qc` checked by `judge`. */
+  scriptQc: { criteria: { id: string; text: string }[]; ref: KnowledgeRef } | null;
+  /** The shop's voice (plan 7.1, 4a): the template fills `{greeting}` and `{pronoun}` from it, a model reads it all. */
+  voice: { payload: VoicePayload; ref: KnowledgeRef } | null;
+  /** The shop's confirmed lessons still in date, at most three, newest first (plan 7.2, 4b). */
+  lessons: WritingItem[];
+  /** What the team remembers about the shop (plan 7.4, 4d): confirmed facts still valid, newest confirmed first. */
+  memory: WritingItem[];
 };
+
+/** Examples are long; the writer reads at most this many (plan 8.2), the first by key. */
+const exemplarLimit = 2;
+/** A writer reads at most this many of a shop's lessons (plan 7.2). */
+export const lessonLimit = 3;
+/** How a lesson appears among what a run read: it is not a knowledge item, so it has no version history of its own. */
+export const lessonRef = (lesson: { id: string; text: string }): KnowledgeRef => ({
+  id: lesson.id, key: 'brand.lesson', version: 1, level: 'brand', title: lesson.text.length > 80 ? `${lesson.text.slice(0, 79)}…` : lesson.text,
+});
+
+/** How a fact appears among what a run read: like a lesson, not a knowledge item. */
+export const factRef = (fact: { id: string; text: string }): KnowledgeRef => ({
+  id: fact.id, key: 'brand.fact', version: 1, level: 'brand', title: fact.text.length > 80 ? `${fact.text.slice(0, 79)}…` : fact.text,
+});
+/** The facts writers read: confirmed, neither invalidated nor replaced, of the whole shop (not of a campaign). */
+export const readableFacts = (brandId: string) => ({ brandId, scope: 'brand', status: 'confirmed', invalidatedAt: null, supersededById: null });
 
 type Placed = { item: KnowledgeItem; effective: boolean; note: string | null };
 
@@ -112,8 +145,41 @@ export class KnowledgeService {
     const template = templateItem ? storyTemplatePayloadSchema.safeParse(templateItem.payload).data ?? null : null;
     const question = questionItem ? questionSetPayloadSchema.safeParse(questionItem.payload).data ?? null : null;
     const bannedPhrases = [...new Set(rules.flatMap((item) => rulePayloadSchema.safeParse(item.payload).data?.bannedPhrases ?? []))];
-    const used = [template && templateItem, question && questionItem, ...rules].filter((item): item is KnowledgeItem => Boolean(item));
-    return { template, question, bannedPhrases, refs: used.map(refOf) };
+    const voiceItem = slot('voice', knowledgeSlots.brandVoice);
+    const voicePayload = voiceItem ? voicePayloadSchema.safeParse(voiceItem.payload).data : undefined;
+    const voice = voiceItem && voicePayload ? { payload: voicePayload, ref: refOf(voiceItem) } : null;
+    const used = [template && templateItem, question && questionItem, ...rules, voice && voiceItem].filter((item): item is KnowledgeItem => Boolean(item));
+    const prompts: ResolvedPrompts = {};
+    for (const item of effective.filter((row) => row.kind === 'prompt')) {
+      const payload = knowledgePayloadSchemas.prompt.safeParse(item.payload);
+      if (payload.success) prompts[item.key] = { text: payload.data.text, ref: refOf(item) };
+    }
+    const byKey = (kind: KnowledgeItem['kind']) => effective.filter((item) => item.kind === kind).sort((a, b) => a.key.localeCompare(b.key) || rank[a.level] - rank[b.level]);
+    const writing = {
+      principles: byKey('principle').flatMap((item) => {
+        const payload = knowledgePayloadSchemas.principle.safeParse(item.payload).data;
+        return payload?.group === 'script' ? [{ text: payload.text, ref: refOf(item) }] : [];
+      }),
+      concepts: byKey('concept_pattern').flatMap((item) => {
+        const payload = knowledgePayloadSchemas.concept_pattern.safeParse(item.payload).data;
+        return payload ? [{ text: [`${payload.name}: ${payload.description}`, ...(payload.example ? [`Ví dụ: ${payload.example}`] : [])].join('\n'), ref: refOf(item) }] : [];
+      }),
+      exemplars: byKey('exemplar').flatMap((item) => {
+        const payload = knowledgePayloadSchemas.exemplar.safeParse(item.payload).data;
+        return payload ? [{ text: [payload.text, ...(payload.note ? [`Vì sao tốt: ${payload.note}`] : [])].join('\n'), ref: refOf(item) }] : [];
+      }).slice(0, exemplarLimit),
+    };
+    const rubricItem = slot('rubric', knowledgeSlots.scriptQc);
+    const rubric = rubricItem ? knowledgePayloadSchemas.rubric.safeParse(rubricItem.payload).data : undefined;
+    const judged = rubric?.criteria.filter((criterion) => criterion.checkedBy === 'judge').map(({ id, text }) => ({ id, text })) ?? [];
+    const scriptQc = rubricItem && judged.length ? { criteria: judged, ref: refOf(rubricItem) } : null;
+    const lessons = brand.id ? (await db.brandLesson.findMany({
+      where: { brandId: brand.id, status: 'confirmed', expiresAt: { gt: new Date() } }, orderBy: [{ confirmedAt: 'desc' }, { id: 'asc' }], take: lessonLimit,
+    })).map((lesson) => ({ text: lesson.text, ref: lessonRef(lesson) })) : [];
+    const memory = brand.id ? (await db.brandFact.findMany({
+      where: readableFacts(brand.id), orderBy: [{ lastConfirmedAt: 'desc' }, { id: 'asc' }], take: factLimit,
+    })).map((fact) => ({ text: `${factTopicLabels[fact.topic as keyof typeof factTopicLabels] ?? fact.topic}: ${fact.text}`, ref: factRef(fact) })) : [];
+    return { template, question, bannedPhrases, refs: used.map(refOf), prompts, writing, scriptQc, voice, lessons, memory };
   }
 
   async resolved(brandId: string) {
@@ -345,6 +411,11 @@ export class KnowledgeService {
     });
     await this.audit.record(tx, { entity: 'knowledge_item', entityId: item.id, to: 'draft', actorId, reason: `Tạo ${item.key} v1` });
     return item;
+  }
+
+  /** A draft made inside another change, such as promoting lessons (plan 7.2): same checks and audit as `create`. */
+  createDraftIn(tx: Prisma.TransactionClient, input: KnowledgeInput, actorId: string) {
+    return this.createDraft(tx, input, actorId);
   }
 
   create(input: KnowledgeInput, actorId: string) {

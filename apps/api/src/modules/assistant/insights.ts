@@ -1,4 +1,4 @@
-import { Controller, Delete, Get, HttpCode, Injectable, Param, Query, Req } from '@nestjs/common';
+import { Controller, Delete, Get, HttpCode, Injectable, Param, Post, Query, Req } from '@nestjs/common';
 import {
   checkpointHours, contentListQuerySchema, contentListSchema, contentStatuses, contentViewSchema, libraryItemViewSchema, libraryListSchema, libraryQuerySchema,
   planChannels, planItemViewSchema, planWeekSchema, postTypes, resultsQuerySchema, resultsSchema, weekOverviewSchema,
@@ -11,6 +11,7 @@ import { notFound } from '../../core/domain-error';
 import { ZodBody, type AuthenticatedRequest } from '../../core/http';
 import { Roles } from '../auth/access.guard';
 import { BrandsService } from '../brands/brands.service';
+import { LessonService } from '../knowledge/lessons';
 import { MediaService } from './media';
 import { addDays, startOfVnDay, vnDate, weekRange, weekStartOf } from './week';
 
@@ -41,7 +42,9 @@ const engagementOf = (row: ContentMetric | null) => (row ? row.likes + row.comme
 
 @Injectable()
 export class InsightsService {
-  constructor(private readonly database: Database, private readonly brands: BrandsService, private readonly media: MediaService) {}
+  constructor(
+    private readonly database: Database, private readonly brands: BrandsService, private readonly media: MediaService, private readonly lessons: LessonService,
+  ) {}
 
   /** Same rule as the chat: members see their own brands, ops and admin read any (BrandsService.access). */
   private access(user: SessionUser, brandId: string) {
@@ -155,7 +158,7 @@ export class InsightsService {
           return row ? { views: row.views, likes: row.likes, comments: row.comments, shares: row.shares, saves: row.saves, source: row.source } : null;
         }),
       })),
-      lessons: lessons.map((lesson) => ({ id: lesson.id, text: lesson.text, basedOnPosts: lesson.basedOnPosts, expiresAt: lesson.expiresAt.toISOString() })),
+      lessons: lessons.map((lesson) => ({ id: lesson.id, text: lesson.text, basedOnPosts: lesson.basedOnPosts, expiresAt: lesson.expiresAt.toISOString(), status: lesson.status })),
     });
   }
 
@@ -204,6 +207,14 @@ export class InsightsService {
     });
   }
 
+  /** The owner says a proposed lesson is right (plan 7.2): from then on it shapes the shop's posts. */
+  async confirmLesson(id: string, user: SessionUser) {
+    const lesson = await this.database.brandLesson.findUnique({ where: { id }, select: { brandId: true } });
+    if (!lesson) throw notFound();
+    await this.brands.requireMember(user, lesson.brandId);
+    return this.lessons.confirm(id, user);
+  }
+
   /** Spec 8.3: the brand may delete any lesson it disagrees with. */
   async deleteLesson(id: string, user: SessionUser) {
     const lesson = await this.database.brandLesson.findUnique({ where: { id }, select: { brandId: true } });
@@ -245,6 +256,12 @@ export class InsightsController {
   @Get('brands/:id/library')
   library(@Param('id', uuid) id: string, @Query(libraryQuery) query: { kind?: 'video' | 'image' }, @Req() request: AuthenticatedRequest) {
     return this.insights.library(id, request.session.user, query.kind);
+  }
+
+  @Roles('brand_owner', 'brand_member', 'ops', 'admin')
+  @Post('lessons/:id/confirm')
+  confirmLesson(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.insights.confirmLesson(id, request.session.user);
   }
 
   @Roles('brand_owner', 'brand_member', 'ops', 'admin')

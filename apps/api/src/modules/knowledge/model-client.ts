@@ -1,10 +1,6 @@
 /** Injection token, so tests replace the client with one that returns fixed JSON and never calls the model. */
 export const MODEL_CLIENT = Symbol('campaign.modelClient');
 
-/** Plan GĐ5 (Q5, settled 16/12/2026): Claude Opus 5.5 writes, Claude Sonnet 5.5 judges. */
-export const writerModel = 'claude-opus-5-5';
-export const judgeModel = 'claude-sonnet-5-5';
-
 /** Plan section 9.3: the three providers the admin can route a task to. */
 export const modelProviders = ['anthropic', 'openai', 'google'] as const;
 export type ModelProvider = (typeof modelProviders)[number];
@@ -24,6 +20,9 @@ export type ModelRequest = {
   schema: Record<string, unknown>;
   maxTokens: number;
   effort: 'low' | 'medium' | 'high';
+  /** From `buildPrompt`: which instructions and context blocks made this prompt; written to `ai_calls`. */
+  promptVersion?: string;
+  contextReads?: string[];
 };
 
 export type ModelUsage = {

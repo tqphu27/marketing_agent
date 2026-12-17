@@ -1,0 +1,104 @@
+import { Injectable } from '@nestjs/common';
+import { brandFactsSchema, factLimit, type FactInput } from '@campaign/shared';
+import type { Prisma } from '@prisma/client';
+import { Database } from '../../core/database';
+import { notFound } from '../../core/domain-error';
+import { ApiError } from '../../core/http';
+import { AuditService } from '../audit/audit.service';
+import { readableFacts } from './knowledge.service';
+
+/**
+ * What the team remembers about a shop (plan 7.4, 4d). Staff propose facts; an admin confirms or turns them down; a
+ * confirmed fact that stops being true is invalidated or replaced, never deleted. Writers read the confirmed ones.
+ * Proposals from the owner's chat (`fact_extract`) and the owner's own "Đúng không?" card wait for GĐ6.
+ */
+@Injectable()
+export class FactService {
+  constructor(private readonly database: Database, private readonly audit: AuditService) {}
+
+  async list(brandId: string) {
+    if (!await this.database.brand.findUnique({ where: { id: brandId }, select: { id: true } })) throw notFound();
+    const rows = await this.database.brandFact.findMany({ where: { brandId, scope: 'brand' }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], take: 200 });
+    const read = new Set((await this.database.brandFact.findMany({
+      where: readableFacts(brandId), orderBy: [{ lastConfirmedAt: 'desc' }, { id: 'asc' }], take: factLimit, select: { id: true },
+    })).map((row) => row.id));
+    const people = new Set(rows.flatMap((row) => [row.confirmedById, row.createdById]).filter((id): id is string => Boolean(id)));
+    const users = await this.database.user.findMany({ where: { id: { in: [...people] } }, select: { id: true, name: true } });
+    const nameOf = (id: string | null) => users.find((user) => user.id === id)?.name ?? null;
+    const textOf = (id: string | null) => rows.find((row) => row.id === id)?.text ?? null;
+    return brandFactsSchema.parse({
+      limit: factLimit,
+      data: rows.map((row) => ({
+        id: row.id, topic: row.topic, text: row.text, status: row.status,
+        valid: row.status === 'confirmed' && !row.invalidatedAt && !row.supersededById, read: read.has(row.id),
+        invalidatedAt: row.invalidatedAt?.toISOString() ?? null, replacedByText: textOf(row.supersededById), replacesText: textOf(row.replacesId),
+        lastConfirmedAt: row.lastConfirmedAt?.toISOString() ?? null, confirmedByName: nameOf(row.confirmedById), createdByName: nameOf(row.createdById),
+        createdAt: row.createdAt.toISOString(), isDemo: row.isDemo,
+      })),
+    });
+  }
+
+  async create(brandId: string, input: FactInput, actorId: string) {
+    return this.database.$transaction(async (tx) => {
+      if (!await tx.brand.findUnique({ where: { id: brandId }, select: { id: true } })) throw notFound();
+      if (input.replacesId) {
+        const old = await tx.brandFact.findFirst({ where: { id: input.replacesId, ...readableFacts(brandId) } });
+        if (!old) throw new ApiError(409, 'FACT_NOT_VALID', 'Chỉ thay được một ghi nhớ đang dùng của quán này.');
+        if (old.topic !== input.topic) throw new ApiError(422, 'TOPIC_MISMATCH', 'Ghi nhớ thay thế phải cùng chủ đề với ghi nhớ cũ.');
+      }
+      const fact = await tx.brandFact.create({ data: { brandId, topic: input.topic, text: input.text, replacesId: input.replacesId, createdById: actorId } });
+      await this.audit.record(tx, { entity: 'brand_fact', entityId: fact.id, to: 'proposed', actorId, reason: input.replacesId ? 'Đề xuất thay ghi nhớ' : 'Thêm ghi nhớ' });
+      return { id: fact.id };
+    });
+  }
+
+  /**
+   * Confirming makes a proposal count; a fact that replaces another ends the old one in the same step. Done once: a
+   * second call changes nothing. If the old fact ended meanwhile, the new one still counts on its own.
+   */
+  async confirm(id: string, actorId: string) {
+    return this.database.$transaction(async (tx) => {
+      const fact = await this.find(tx, id);
+      const now = new Date();
+      const changed = await tx.brandFact.updateMany({ where: { id, status: 'proposed' }, data: { status: 'confirmed', confirmedById: actorId, lastConfirmedAt: now, validFrom: now } });
+      if (changed.count) {
+        await this.audit.record(tx, { entity: 'brand_fact', entityId: id, from: 'proposed', to: 'confirmed', actorId, reason: 'Xác nhận ghi nhớ' });
+        if (fact.replacesId) {
+          const ended = await tx.brandFact.updateMany({ where: { id: fact.replacesId, ...readableFacts(fact.brandId) }, data: { supersededById: id, invalidatedAt: now } });
+          if (ended.count) await this.audit.record(tx, { entity: 'brand_fact', entityId: fact.replacesId, from: 'confirmed', to: 'superseded', actorId, reason: 'Đã có ghi nhớ thay thế' });
+        }
+      } else if (fact.status !== 'confirmed') {
+        throw new ApiError(409, 'FACT_NOT_OPEN', 'Ghi nhớ này đã bị đánh dấu không đúng.');
+      }
+      return { id, status: 'confirmed' as const };
+    });
+  }
+
+  /** A proposal that is not true. */
+  async reject(id: string, actorId: string) {
+    return this.database.$transaction(async (tx) => {
+      const fact = await this.find(tx, id);
+      const changed = await tx.brandFact.updateMany({ where: { id, status: 'proposed' }, data: { status: 'rejected' } });
+      if (changed.count) await this.audit.record(tx, { entity: 'brand_fact', entityId: id, from: 'proposed', to: 'rejected', actorId, reason: 'Ghi nhớ không đúng' });
+      else if (fact.status !== 'rejected') throw new ApiError(409, 'FACT_NOT_OPEN', 'Chỉ đánh dấu không đúng được ghi nhớ còn là đề xuất.');
+      return { id, status: 'rejected' as const };
+    });
+  }
+
+  /** A confirmed fact that is no longer true: writers stop reading it; it stays in the list. */
+  async invalidate(id: string, actorId: string) {
+    return this.database.$transaction(async (tx) => {
+      const fact = await this.find(tx, id);
+      const changed = await tx.brandFact.updateMany({ where: { id, ...readableFacts(fact.brandId) }, data: { invalidatedAt: new Date() } });
+      if (changed.count) await this.audit.record(tx, { entity: 'brand_fact', entityId: id, from: 'confirmed', to: 'invalidated', actorId, reason: 'Ghi nhớ hết hiệu lực' });
+      else if (!fact.invalidatedAt) throw new ApiError(409, 'FACT_NOT_VALID', 'Chỉ cho hết hiệu lực được ghi nhớ đang dùng.');
+      return { id };
+    });
+  }
+
+  private async find(tx: Prisma.TransactionClient, id: string) {
+    const fact = await tx.brandFact.findUnique({ where: { id } });
+    if (!fact) throw notFound();
+    return fact;
+  }
+}

@@ -6,7 +6,7 @@ import { jobRunKindSchema, jobRunStateSchema, knowledgeRefSchema } from './job-r
  * draft and publish it, and every job records the versions it read.
  */
 export const knowledgeLevelSchema = z.enum(['system', 'industry', 'sub_industry', 'brand']);
-export const knowledgeKindSchema = z.enum(['rule', 'question_set', 'script_template', 'rubric', 'exemplar', 'principle', 'concept_pattern']);
+export const knowledgeKindSchema = z.enum(['rule', 'question_set', 'script_template', 'rubric', 'exemplar', 'principle', 'concept_pattern', 'prompt', 'voice']);
 export const knowledgeStatusSchema = z.enum(['draft', 'published', 'archived']);
 export const knowledgeMergeSchema = z.enum(['override', 'additive', 'locked']);
 export const channelTypeSchema = z.enum(['personal', 'business']);
@@ -22,7 +22,7 @@ export const knowledgeLevelLabels: Record<KnowledgeLevel, string> = {
 };
 export const knowledgeKindLabels: Record<KnowledgeKind, string> = {
   rule: 'Luật', question_set: 'Bộ câu hỏi', script_template: 'Khung kịch bản', rubric: 'Tiêu chí chấm',
-  exemplar: 'Bài mẫu', principle: 'Nguyên tắc', concept_pattern: 'Công thức concept',
+  exemplar: 'Bài mẫu', principle: 'Nguyên tắc', concept_pattern: 'Công thức concept', prompt: 'Lời dặn', voice: 'Giọng quán',
 };
 export const knowledgeStatusLabels: Record<KnowledgeStatus, string> = { draft: 'Bản nháp', published: 'Đang dùng', archived: 'Đã lưu trữ' };
 export const knowledgeMergeLabels: Record<KnowledgeMerge, string> = {
@@ -31,7 +31,11 @@ export const knowledgeMergeLabels: Record<KnowledgeMerge, string> = {
 export const channelTypeLabels: Record<ChannelType, string> = { personal: 'Kênh cá nhân', business: 'Kênh quán' };
 
 /** Keys the video pipeline reads. A key may exist at several levels; the most specific published one wins unless a wider one is locked. */
-export const knowledgeSlots = { storyScript: 'story_video.script', storyQuestion: 'story_video.question' } as const;
+export const knowledgeSlots = {
+  storyScript: 'story_video.script', storyQuestion: 'story_video.question', scriptQc: 'cos.06.script-qc', brandVoice: 'brand.voice',
+} as const;
+/** The instructions a model task reads (plan 9.2): kind `prompt`, key `prompt.<task>`. */
+export const promptKeyOf = (task: string) => `prompt.${task}`;
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const id = z.string().trim().regex(/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/, 'Chỉ dùng chữ thường không dấu, số, dấu chấm, gạch ngang.').max(80);
@@ -40,7 +44,10 @@ const id = z.string().trim().regex(/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/, 'Chỉ dùn
 export const templatePlaceholders = {
   dish: 'Tên món', dish_lower: 'Tên món viết thường', price: 'Giá món', address: 'Địa chỉ chi nhánh',
   persona: 'Người kể', story: 'Câu chuyện chủ quán đã xác nhận', key_message: 'Thông điệp chính',
+  greeting: 'Lời chào của quán', pronoun: 'Quán tự xưng (viết hoa chữ đầu)',
 } as const;
+/** What `{greeting}` and `{pronoun}` become for a shop with no voice yet: the team's own way of speaking. */
+export const defaultVoice = { greeting: 'Chào bạn!', selfPronoun: 'mình' } as const;
 export type TemplatePlaceholder = keyof typeof templatePlaceholders;
 const placeholderPattern = /\{([a-z_]+)\}/g;
 export const placeholdersIn = (value: string) => [...value.matchAll(placeholderPattern)].map((match) => match[1]);
@@ -100,6 +107,27 @@ export const rulePayloadSchema = z.object({
 }).strict();
 export type RulePayload = z.infer<typeof rulePayloadSchema>;
 
+/**
+ * A shop's voice (plan 7.1, 4a), with the fields of the brand-voice table in Content OS module 07. The template fills
+ * `{greeting}` and `{pronoun}` from it; a model writer reads all of it.
+ */
+export const voicePayloadSchema = z.object({
+  selfPronoun: text(20),
+  audiencePronoun: text(20),
+  greeting: text(120),
+  intro: text(300).optional(),
+  language: text(300).optional(),
+  emotion: text(300).optional(),
+  feedback: text(300).optional(),
+  closing: text(300).optional(),
+  length: text(300).optional(),
+}).strict();
+export type VoicePayload = z.infer<typeof voicePayloadSchema>;
+export const voiceFieldLabels: Record<keyof VoicePayload, string> = {
+  selfPronoun: 'Quán tự xưng', audiencePronoun: 'Gọi khách là', greeting: 'Lời chào', intro: 'Cách giới thiệu', language: 'Ngôn ngữ',
+  emotion: 'Cảm xúc', feedback: 'Khi góp ý hay nhắc khách', closing: 'Cách kết', length: 'Độ dài câu',
+};
+
 export const knowledgePayloadSchemas = {
   rule: rulePayloadSchema,
   question_set: questionSetPayloadSchema,
@@ -110,6 +138,8 @@ export const knowledgePayloadSchemas = {
   exemplar: z.object({ text: text(4000), note: text(500).optional() }).strict(),
   principle: z.object({ text: text(1000), note: text(500).optional(), group: z.enum(['mindset', 'strategy', 'script', 'feedback']).optional() }).strict(),
   concept_pattern: z.object({ name: text(160), description: text(1000), example: text(1000).optional() }).strict(),
+  prompt: z.object({ text: text(8000), note: text(500).optional() }).strict(),
+  voice: voicePayloadSchema,
 } satisfies Record<KnowledgeKind, z.ZodType>;
 
 /** A fresh draft of each kind starts from this, so staff see the expected shape. */
@@ -136,6 +166,11 @@ export const knowledgePayloadExamples: Record<KnowledgeKind, unknown> = {
   exemplar: { text: 'Nội dung bài mẫu.', note: 'Vì sao bài này tốt.' },
   principle: { text: 'Một ý chính cho mỗi video.' },
   concept_pattern: { name: 'Tên công thức', description: 'Mô tả cách dựng concept.' },
+  prompt: { text: 'Bạn viết kịch bản video ngắn cho một quán ăn ở Việt Nam.', note: 'Đổi gì so với bản trước.' },
+  voice: {
+    selfPronoun: 'cô', audiencePronoun: 'mấy đứa', greeting: 'Chào mấy đứa!', intro: 'Cô Lan, bán bún chả ở phố cổ hơn hai mươi năm.',
+    language: 'Giọng Hà Nội, câu ngắn, không dùng tiếng lóng.', emotion: 'Ấm áp, hay kể chuyện cũ.', closing: 'Rủ ghé quán ăn thử, không ép.',
+  },
 };
 
 /** Where each piece is read today. Kinds not listed are kept for later steps and read by no job yet. */
@@ -143,6 +178,11 @@ export function knowledgeUsedBy(kind: KnowledgeKind, key: string): string[] {
   if (kind === 'script_template' && key === knowledgeSlots.storyScript) return ['Kế hoạch', 'Kịch bản', 'Caption', 'Brief quay/dựng'];
   if (kind === 'question_set' && key === knowledgeSlots.storyQuestion) return ['Câu hỏi xin câu chuyện'];
   if (kind === 'rule') return ['Kiểm tra kịch bản, caption, brief', 'Kiểm tra câu chuyện chủ quán gửi'];
+  if (kind === 'prompt' && key === promptKeyOf('script_write')) return ['Viết kịch bản (khi dùng mô hình)'];
+  if (kind === 'prompt' && key === promptKeyOf('caption_write')) return ['Viết caption (khi dùng mô hình)'];
+  if (kind === 'prompt' && key === promptKeyOf('edit_spec_write')) return ['Brief quay/dựng (khi dùng mô hình)'];
+  if ((kind === 'prompt' && key === promptKeyOf('script_judge')) || (kind === 'rubric' && key === knowledgeSlots.scriptQc)) return ['Chấm kịch bản'];
+  if (kind === 'voice' && key === knowledgeSlots.brandVoice) return ['Kịch bản (lời chào, cách xưng)', 'Caption (khi dùng mô hình)', 'Chấm kịch bản'];
   return [];
 }
 
@@ -306,3 +346,115 @@ export const knowledgeReleaseSchema = z.object({
   previous: z.object({ id: z.uuid(), version: z.int() }).nullable(),
 });
 export type KnowledgeRelease = z.infer<typeof knowledgeReleaseSchema>;
+
+/**
+ * A shop's lesson as staff see it (plan 7.2, 4b). Writers read only confirmed lessons still in date, at most three.
+ * `promoted`: folded into an industry principle draft with lessons of other shops.
+ */
+export const lessonStatusSchema = z.enum(['proposed', 'confirmed']);
+export const lessonStatusLabels = { proposed: 'Đề xuất', confirmed: 'Đã xác nhận' } as const;
+export const brandLessonSchema = z.object({
+  id: z.uuid(), text: z.string(), basedOnPosts: z.int().nonnegative(), expiresAt: iso, expired: z.boolean(),
+  status: lessonStatusSchema, confirmedAt: iso.nullable(), confirmedByName: z.string().nullable(), promoted: z.boolean(), isDemo: z.boolean(),
+});
+export type BrandLesson = z.infer<typeof brandLessonSchema>;
+export const brandLessonsSchema = z.object({ data: z.array(brandLessonSchema), limit: z.int() });
+export const lessonInputSchema = z.object({
+  text: z.string().trim().min(10, 'Bài học cần ít nhất 10 ký tự.').max(300),
+  basedOnPosts: z.int().min(1).max(1000),
+  days: z.int().min(7).max(180).default(60),
+}).strict();
+export type LessonInput = z.infer<typeof lessonInputSchema>;
+
+/** Lessons alike in at least three shops of one industry: a candidate industry principle (plan 7.2). */
+export const lessonPromotionSchema = z.object({
+  industry: z.string(),
+  lessons: z.array(z.object({ id: z.uuid(), brandId: z.uuid(), brandName: z.string(), text: z.string() })),
+  brands: z.int(),
+});
+export type LessonPromotion = z.infer<typeof lessonPromotionSchema>;
+export const lessonPromotionsSchema = z.object({ data: z.array(lessonPromotionSchema), minBrands: z.int() });
+export const lessonPromoteInputSchema = z.object({
+  lessonIds: z.array(z.uuid()).min(3).max(50),
+  title: text(160),
+  text: text(1000),
+}).strict();
+export type LessonPromoteInput = z.infer<typeof lessonPromoteInputSchema>;
+/** Shops that must share a lesson before it is offered as an industry principle. */
+export const lessonPromotionMinBrands = 3;
+
+/**
+ * How alike two shops' scripts for the same dish are (plan 7.3, 4c): the share of the shorter script's three-word runs
+ * that the other script also has, as a whole percent. Words are lower-cased runs of letters and digits.
+ */
+export const samenessLimit = 30;
+const words = (text: string) => text.normalize('NFC').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+export function trigramOverlap(a: string, b: string) {
+  const runs = (text: string) => {
+    const list = words(text);
+    return new Set(list.slice(2).map((_, index) => list.slice(index, index + 3).join(' ')));
+  };
+  const left = runs(a);
+  const right = runs(b);
+  const shorter = left.size <= right.size ? left : right;
+  const longer = shorter === left ? right : left;
+  if (!shorter.size) return 0;
+  let shared = 0;
+  for (const run of shorter) if (longer.has(run)) shared += 1;
+  return Math.round((shared / shorter.size) * 100);
+}
+
+export const samenessPairSchema = z.object({ a: z.string(), b: z.string(), dish: z.string(), overlap: z.int().min(0).max(100) });
+export type SamenessPair = z.infer<typeof samenessPairSchema>;
+
+/**
+ * Sample posts of the same dish at different addresses are two shops; for every such pair whose scripts both passed
+ * their checks, how alike the scripts are. Highest first.
+ */
+export function scriptSameness(results: EvalResult[]): SamenessPair[] {
+  // A script the checks stopped is still in the outputs; only one that went past its step counts.
+  const written = results.filter((row) => row.step !== 'plan_draft' && row.step !== 'script_write').flatMap((row) => {
+    const beats = (row.outputs.script_write as { beats?: { line?: unknown }[]; facts?: { dish?: unknown; address?: unknown } } | undefined);
+    const lines = beats?.beats?.map((beat) => (typeof beat.line === 'string' ? beat.line : '')).join(' ').trim();
+    const dish = beats?.facts?.dish;
+    const address = beats?.facts?.address;
+    if (!lines || typeof dish !== 'string' || typeof address !== 'string') return [];
+    return [{ name: row.name, text: lines, dish: dish.trim().toLowerCase(), dishName: dish.trim(), address: address.trim().toLowerCase() }];
+  });
+  const pairs: SamenessPair[] = [];
+  for (let i = 0; i < written.length; i += 1) {
+    for (let j = i + 1; j < written.length; j += 1) {
+      const [x, y] = [written[i], written[j]];
+      if (x.dish !== y.dish || x.address === y.address) continue;
+      pairs.push({ a: x.name, b: y.name, dish: x.dishName, overlap: trigramOverlap(x.text, y.text) });
+    }
+  }
+  return pairs.sort((left, right) => right.overlap - left.overlap);
+}
+
+/** What the team remembers about a shop (plan 7.4, 4d): a fixed list of topics. */
+export const factTopicSchema = z.enum(['hours', 'tone', 'avoid', 'audience', 'promotion', 'branch', 'other']);
+export type FactTopic = z.infer<typeof factTopicSchema>;
+export const factTopicLabels: Record<FactTopic, string> = {
+  hours: 'Giờ mở cửa', tone: 'Giọng văn', avoid: 'Điều cần tránh', audience: 'Khách mục tiêu', promotion: 'Khuyến mãi', branch: 'Chi nhánh', other: 'Khác',
+};
+export const factStatusSchema = z.enum(['proposed', 'confirmed', 'rejected']);
+export const factStatusLabels = { proposed: 'Đề xuất', confirmed: 'Đã xác nhận', rejected: 'Không đúng' } as const;
+/** A writer reads at most this many of a shop's confirmed facts, newest confirmed first. */
+export const factLimit = 10;
+export const brandFactSchema = z.object({
+  id: z.uuid(), topic: factTopicSchema, text: z.string(), status: factStatusSchema,
+  /** Confirmed and neither invalidated nor replaced: writers may read it. */
+  valid: z.boolean(), read: z.boolean(),
+  invalidatedAt: iso.nullable(), replacedByText: z.string().nullable(), replacesText: z.string().nullable(),
+  lastConfirmedAt: iso.nullable(), confirmedByName: z.string().nullable(), createdByName: z.string().nullable(), createdAt: iso, isDemo: z.boolean(),
+});
+export type BrandFact = z.infer<typeof brandFactSchema>;
+export const brandFactsSchema = z.object({ data: z.array(brandFactSchema), limit: z.int() });
+export const factInputSchema = z.object({
+  topic: factTopicSchema,
+  text: z.string().trim().min(5, 'Ghi nhớ cần ít nhất 5 ký tự.').max(300),
+  /** A confirmed fact of the same topic that this one replaces once confirmed. */
+  replacesId: z.uuid().nullable().default(null),
+}).strict();
+export type FactInput = z.infer<typeof factInputSchema>;

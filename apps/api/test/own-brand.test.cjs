@@ -147,3 +147,33 @@ test('staff only read a brand they do not belong to; the owner keeps full use an
   await act(owner.agent, plan, 'primary').expect(200);
   expect((await database.actionCard.findUniqueOrThrow({ where: { id: plan.id } })).actedById).toBe(owner.user.id);
 });
+
+test('a video costs what Settings say when it is made, and a later plan card names its topic instead of the first video', async () => {
+  const owner = await ownerBrand();
+  const admin = await signIn('admin');
+  const url = `/brands/${owner.brand.id}`;
+  const body = { ...idea, menuItemId: owner.menu.id, branchId: owner.branch.id };
+  const settings = (await admin.agent.get('/api/v1/admin/settings').expect(200)).body;
+  expect(settings.business.VIDEO_IDEA_CREDITS).toBe(10);
+  const put = (business) => admin.agent.put('/api/v1/admin/settings').set('Origin', config.WEB_ORIGIN).send({ ...settings, business });
+  await put({ ...settings.business, VIDEO_IDEA_CREDITS: 0 }).expect(400);
+  try {
+    await post(owner.agent, `${url}/ideas`, body).expect(201);
+    const first = await pending(owner.brand.id, 'plan_review');
+    expect((await database.chatMessage.findFirstOrThrow({ where: { cardId: first.id } })).text).toContain('video đầu tiên');
+
+    await put({ ...settings.business, VIDEO_IDEA_CREDITS: 15 }).expect(200);
+    const second = { topic: 'Nước chấm pha mỗi sáng', keyMessage: 'Nước chấm pha mới mỗi sáng nên vừa vị.' };
+    await post(owner.agent, `${url}/ideas`, { ...body, ...second }).expect(201);
+    const card = await until(() => database.actionCard.findFirst({ where: { brandId: owner.brand.id, kind: 'plan_review', state: 'pending', id: { not: first.id } } }), 'thẻ kế hoạch thứ hai');
+    const text = (await database.chatMessage.findFirstOrThrow({ where: { cardId: card.id } })).text;
+    expect(text).not.toContain('video đầu tiên');
+    expect(text).toContain(`«${second.topic}»`);
+    expect(card.payload.body.estimateCredits).toBe(15);
+    // The first idea keeps the price it was made with.
+    const ideas = await database.contentIdea.findMany({ where: { brandId: owner.brand.id } });
+    expect(Object.fromEntries(ideas.map((row) => [row.topic, row.credits]))).toEqual({ [idea.topic]: 10, [second.topic]: 15 });
+  } finally {
+    await put(settings.business).expect(200);
+  }
+});

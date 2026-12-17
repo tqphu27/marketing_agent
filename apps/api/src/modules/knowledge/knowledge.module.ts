@@ -2,8 +2,9 @@ import { Body, Controller, Get, Injectable, Module, Param, Patch, Post, Query, R
 import {
   brainOverviewSchema, jobCheckSchema, jobRunKindSchema, knowledgeImportSchema, knowledgeInputSchema, knowledgeLevelSchema, knowledgeLevels,
   knowledgeSectionPublishSchema, knowledgeUpdateSchema, knowledgeUsedBy, evalCaseInputSchema, evalFromAttemptSchema, knowledgePublishSchema,
-  knowledgeRollbackSchema, writerSettingInputSchema,
-  type EvalCaseInput, type WriterSettingInput, type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeLevel, type KnowledgeUpdate,
+  knowledgeRollbackSchema, aiRouteInputSchema, aiRouteTrialInputSchema, routableAiTaskSchema, lessonInputSchema, lessonPromoteInputSchema,
+  factInputSchema, type FactInput, type LessonInput, type LessonPromoteInput,
+  type EvalCaseInput, type AiRouteInput, type AiRouteTrialInput, type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeLevel, type KnowledgeUpdate,
 } from '@campaign/shared';
 import { z } from 'zod';
 import { Database } from '../../core/database';
@@ -15,9 +16,17 @@ import { KnowledgeService } from './knowledge.service';
 import { TrialService } from './trial.service';
 import { MODEL_CLIENT } from './model-client';
 import { ModelGateway } from './model-gateway';
+import { AiRouteService } from './ai-routes';
+import { PromptDefaults } from './prompt-defaults';
+import { ScriptJudgeService } from './script-judge';
 import { VideoWriter } from './video-writer';
+import { LessonService } from './lessons';
+import { FactService } from './facts';
 
 const uuid = new ZodBody(z.uuid());
+const routeTrialQuery = new ZodBody(z.object({
+  task: routableAiTaskSchema, brandId: z.uuid().optional().transform((value) => value ?? null),
+}));
 const listQuery = new ZodBody(z.object({
   level: z.union([knowledgeLevelSchema, z.literal('all')]).default('all'),
   drafts: z.enum(['1', '0']).default('0').transform((value) => value === '1'),
@@ -88,7 +97,7 @@ export class BrainService {
 export class KnowledgeController {
   constructor(
     private readonly knowledge: KnowledgeService, private readonly brain: BrainService, private readonly trials: TrialService,
-    private readonly writer: VideoWriter,
+    private readonly routes: AiRouteService,
   ) {}
 
   @Roles('ops', 'admin')
@@ -191,15 +200,28 @@ export class KnowledgeController {
   }
 
   @Roles('ops', 'admin')
-  @Get('writers')
-  writers() {
-    return this.writer.settings();
+  @Get('ai-routes')
+  aiRoutes() {
+    return this.routes.list();
+  }
+
+  /** Trying a route calls the model on every sample, so it costs money; ops may do it, as with knowledge trials. */
+  @Roles('ops', 'admin')
+  @Post('ai-routes/trial')
+  tryAiRoute(@Body(new ZodBody(aiRouteTrialInputSchema)) body: AiRouteTrialInput, @Req() request: AuthenticatedRequest) {
+    return this.trials.runRoute(body, request.session.user.id);
+  }
+
+  @Roles('ops', 'admin')
+  @Get('ai-routes/trial')
+  latestAiRouteTrial(@Query(routeTrialQuery) query: { task: string; brandId: string | null }) {
+    return this.trials.latestRoute(query.task, query.brandId);
   }
 
   @Roles('admin')
-  @Post('writers')
-  setWriter(@Body(new ZodBody(writerSettingInputSchema)) body: WriterSettingInput, @Req() request: AuthenticatedRequest) {
-    return this.writer.set(body, request.session.user.id);
+  @Post('ai-routes')
+  setAiRoute(@Body(new ZodBody(aiRouteInputSchema)) body: AiRouteInput, @Req() request: AuthenticatedRequest) {
+    return this.routes.set(body, request.session.user.id);
   }
 
   @Roles('admin')
@@ -209,10 +231,83 @@ export class KnowledgeController {
   }
 }
 
+/** A shop's lessons and their promotion to the industry (plan 7.2, 4b). */
+@Controller('admin')
+export class LessonController {
+  constructor(private readonly lessons: LessonService) {}
+
+  @Roles('ops', 'admin')
+  @Get('brands/:brandId/lessons')
+  list(@Param('brandId', uuid) brandId: string) {
+    return this.lessons.list(brandId);
+  }
+
+  @Roles('ops', 'admin')
+  @Post('brands/:brandId/lessons')
+  create(@Param('brandId', uuid) brandId: string, @Body(new ZodBody(lessonInputSchema)) body: LessonInput, @Req() request: AuthenticatedRequest) {
+    return this.lessons.create(brandId, body, request.session.user.id);
+  }
+
+  /** An admin confirms on the shop's behalf; the owner confirms from the results page. */
+  @Roles('admin')
+  @Post('lessons/:id/confirm')
+  confirm(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.lessons.confirm(id, request.session.user);
+  }
+
+  @Roles('ops', 'admin')
+  @Get('lesson-promotions')
+  promotions() {
+    return this.lessons.promotions();
+  }
+
+  @Roles('admin')
+  @Post('lesson-promotions')
+  promote(@Body(new ZodBody(lessonPromoteInputSchema)) body: LessonPromoteInput, @Req() request: AuthenticatedRequest) {
+    return this.lessons.promote(body, request.session.user.id);
+  }
+}
+
+/** What the team remembers about a shop (plan 7.4, 4d): staff propose, an admin confirms, turns down or ends. */
+@Controller('admin')
+export class FactController {
+  constructor(private readonly facts: FactService) {}
+
+  @Roles('ops', 'admin')
+  @Get('brands/:brandId/facts')
+  list(@Param('brandId', uuid) brandId: string) {
+    return this.facts.list(brandId);
+  }
+
+  @Roles('ops', 'admin')
+  @Post('brands/:brandId/facts')
+  create(@Param('brandId', uuid) brandId: string, @Body(new ZodBody(factInputSchema)) body: FactInput, @Req() request: AuthenticatedRequest) {
+    return this.facts.create(brandId, body, request.session.user.id);
+  }
+
+  @Roles('admin')
+  @Post('facts/:id/confirm')
+  confirm(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.facts.confirm(id, request.session.user.id);
+  }
+
+  @Roles('admin')
+  @Post('facts/:id/reject')
+  reject(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.facts.reject(id, request.session.user.id);
+  }
+
+  @Roles('admin')
+  @Post('facts/:id/invalidate')
+  invalidate(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.facts.invalidate(id, request.session.user.id);
+  }
+}
+
 @Module({
   imports: [AuditModule, SettingsModule],
-  controllers: [KnowledgeController],
-  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, { provide: MODEL_CLIENT, useClass: ModelGateway }],
-  exports: [KnowledgeService, TrialService, VideoWriter],
+  controllers: [KnowledgeController, LessonController, FactController],
+  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, AiRouteService, PromptDefaults, ScriptJudgeService, LessonService, FactService, { provide: MODEL_CLIENT, useClass: ModelGateway }],
+  exports: [KnowledgeService, TrialService, VideoWriter, AiRouteService, ScriptJudgeService, LessonService, FactService],
 })
 export class KnowledgeModule {}

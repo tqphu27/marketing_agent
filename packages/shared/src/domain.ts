@@ -78,6 +78,8 @@ export const businessSettingsSchema = z.object({
   ANOMALY_VIEW_MULTIPLIER: z.number().positive(),
   PLATFORM_FEE_RATE: z.number().min(0).max(1).multipleOf(0.000001),
   TAX_WITHHOLDING_ENABLED: z.boolean(),
+  /** Credits one storytelling video costs, fixed on the idea when it is made (later changes leave it). */
+  VIDEO_IDEA_CREDITS: z.int().positive().max(1000),
 });
 
 export const settingsResponseSchema = z.object({

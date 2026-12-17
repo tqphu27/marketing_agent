@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { jobRunStateSchema, type JobRunState } from './job-runs';
+import { scriptQualitySchema } from './ai-tasks';
 import { knowledgeLevelSchema } from './knowledge';
 import { pipelineStepSchema, type PipelineStep, type PipelineWait } from './pipeline';
 
@@ -23,6 +24,11 @@ export type BlueprintStep = {
 const structure = (what: string): BlueprintCheck => ({ rule: 'schema', label: 'Cấu trúc', what, built: true });
 const knowledgeReady: BlueprintCheck = { rule: 'knowledge', label: 'Kiến thức', what: 'Quán phải có khung kịch bản video đang dùng; thiếu thì dừng chờ nhân viên.', built: true };
 const banned: BlueprintCheck = { rule: 'hard_rule', label: 'Cụm từ bị cấm', what: 'Không chứa cụm từ trong các luật đang dùng (ví dụ "ngon nhất", "rẻ nhất").', built: true };
+const judge: BlueprintCheck = {
+  rule: 'judge', label: 'Điểm chấm',
+  what: 'Một mô hình thứ hai chấm kịch bản theo tiêu chí script_qc. Mặc định chỉ ghi điểm. Khi có ngưỡng chặn (chỉ đặt được khi số liệu cho thấy điểm thấp đi cùng việc chủ quán bắt sửa), kịch bản do mô hình viết dưới ngưỡng dừng ở "Chờ kiểm tra", chưa trừ credit.',
+  built: true,
+};
 const tone: BlueprintCheck = { rule: 'tone', label: 'Giọng văn', what: 'Một mô hình thứ hai chấm giọng văn và độ tự nhiên theo tiêu chí trong kho.', built: false };
 const rules: BlueprintRead = { label: 'Luật quảng cáo (cụm từ bị cấm)', source: 'knowledge', knowledgeKind: 'rule' };
 const template: BlueprintRead = { label: 'Khung kịch bản video', source: 'knowledge', knowledgeKey: 'story_video.script' };
@@ -80,9 +86,9 @@ const designed: BlueprintStep[] = [
       knowledgeReady,
       { rule: 'story', label: 'Câu chuyện thật', what: 'Phải có câu chuyện chủ quán đã xác nhận; chưa có thì hỏi, không tự bịa.', built: true },
       structure('Đủ 3 cảnh, thời lượng và tham chiếu chất liệu.'),
-      { rule: 'hard_rule', label: 'Luật cứng', what: 'Đúng khung (hook, tổng thời lượng); đúng thông điệp, người kể và câu chuyện đã xác nhận.', built: true },
-      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Tên món, giá, địa chỉ khớp từng chữ với hồ sơ quán; câu chuyện không chứa giá hay số điện thoại.', built: true },
-      banned, tone,
+      { rule: 'hard_rule', label: 'Luật cứng', what: 'Đúng khung (hook, tổng thời lượng); đúng thông điệp, người kể và câu chuyện đã xác nhận. Bài theo khung khớp từng chữ; bài do mô hình viết thì nhịp câu chuyện phải giữ ít nhất một chi tiết của câu chuyện thật, và không nêu giá khác giá quán hay số điện thoại.', built: true },
+      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Tên món, giá, địa chỉ khớp hồ sơ quán; câu chuyện không chứa giá hay số điện thoại. Bài do mô hình viết: không có con số nào ngoài hồ sơ, kế hoạch và câu chuyện.', built: true },
+      banned, judge,
     ],
     branches: [
       { when: 'Chủ quán duyệt kế hoạch', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
@@ -100,7 +106,7 @@ const designed: BlueprintStep[] = [
     reads: [{ label: 'Kịch bản và đúng phiên bản kiến thức kịch bản đã dùng', source: 'previous' }, template, rules],
     makes: 'Caption có thông điệp và lời mời ghé quán, tối đa 5 hashtag.',
     checks: [knowledgeReady, structure('Caption và hashtag trong giới hạn.'),
-      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Giữ đúng thông điệp, món, giá, địa chỉ như kịch bản.', built: true }, banned, tone],
+      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Theo khung: giữ đúng thông điệp, món, giá, địa chỉ như kịch bản. Do mô hình viết: nêu đúng tên món, giữ hashtag của đội, không giá khác giá quán, không số điện thoại hay con số ngoài hồ sơ, câu chuyện và kịch bản.', built: true }, banned, tone],
     branches: [
       { when: 'Kịch bản qua kiểm tra', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
       { when: 'Qua mọi kiểm tra', then: 'Sang gom bộ khi brief cũng xong', by: 'system', outcome: 'next', moves: [['queued', 'committed']] },
@@ -115,7 +121,7 @@ const designed: BlueprintStep[] = [
     makes: 'Danh sách cảnh quay khớp thời lượng từng cảnh của kịch bản.',
     checks: [knowledgeReady, structure('Đủ cảnh quay.'),
       { rule: 'hard_rule', label: 'Luật cứng', what: 'Thời lượng từng cảnh quay khớp kịch bản.', built: true },
-      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Chữ trên màn hình khớp kịch bản; mô tả cảnh không chứa giá hay liên hệ.', built: true }, banned],
+      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Chữ trên màn hình khớp kịch bản; mô tả cảnh không chứa giá hay liên hệ. Do mô hình viết: không con số ngoài hồ sơ, câu chuyện và kịch bản.', built: true }, banned],
     branches: [
       { when: 'Kịch bản qua kiểm tra', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
       { when: 'Qua mọi kiểm tra', then: 'Sang gom bộ khi caption cũng xong', by: 'system', outcome: 'next', moves: [['queued', 'committed']] },
@@ -164,12 +170,15 @@ export const blueprintKnowledgeSchema = z.object({
 
 export const brainDesignSchema = z.object({
   since: z.iso.datetime({ offset: true }),
+  quality: scriptQualitySchema,
   deadlines: z.object({ storyHours: z.int(), cardHours: z.int() }),
   brandName: z.string().nullable(),
   steps: z.array(z.object({
     step: pipelineStepSchema,
     knowledge: z.array(blueprintKnowledgeSchema),
     runs: z.int(), passed: z.int(),
+    /** Seven days of judge scores on passed scripts (plan 8.4, 5c): how many were scored and their mean, 0–100. */
+    judge: z.object({ scored: z.int(), average: z.int().nullable() }),
     checks: z.array(z.object({ rule: z.string(), outcome: z.string(), count: z.int() })),
     moves: z.array(z.object({ from: z.union([jobRunStateSchema, z.literal('new')]), to: jobRunStateSchema, count: z.int() })),
     events: z.array(z.object({ event: z.string(), count: z.int() })),

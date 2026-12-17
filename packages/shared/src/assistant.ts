@@ -244,7 +244,8 @@ export const resultsSchema = z.object({
     /** One entry per checkpoint in `checkpointHours` order; null when no numbers were entered for it. */
     checkpoints: z.array(snapshotSchema.nullable()).length(4),
   })),
-  lessons: z.array(z.object({ id: z.uuid(), text: z.string(), basedOnPosts: z.int().positive(), expiresAt: z.iso.datetime() })),
+  /** `proposed` lessons wait for the owner (or an admin) to say they are right; only confirmed ones shape later posts. */
+  lessons: z.array(z.object({ id: z.uuid(), text: z.string(), basedOnPosts: z.int().nonnegative(), expiresAt: z.iso.datetime(), status: z.enum(['proposed', 'confirmed']) })),
 });
 export type Results = z.infer<typeof resultsSchema>;
 

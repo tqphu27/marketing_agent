@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { scriptJudgeSchema } from './ai-tasks';
 import { jobRunKindSchema, jobRunStateSchema, knowledgeRefSchema, type JobRunState } from './job-runs';
 
 /**
@@ -159,6 +160,8 @@ export const brainSampleSchema = z.object({
   attempt: z.object({
     id: z.uuid(), jobRunId: z.uuid(), attempt: z.int(), finishedAt: iso, outcome: jobAttemptOutcomeSchema, rule: z.string().nullable(),
     detail: z.string().nullable(), topic: z.string(), brandName: z.string(), input: z.unknown(), output: z.unknown(), refs: z.array(knowledgeRefSchema),
+    /** The judge's marks of a passed script (plan 8.4, 5c); null when it was not judged. */
+    judge: scriptJudgeSchema.nullable(),
   }).nullable(),
 });
 export type BrainSample = z.infer<typeof brainSampleSchema>;
@@ -201,24 +204,7 @@ export const brainTrendSchema = z.object({
 });
 export type BrainTrend = z.infer<typeof brainTrendSchema>;
 
-/**
- * Who writes a step (plan GĐ5): the template filler, or the model. Set for all brands, or for one brand over that. Only
- * the steps listed in `modelWriterStepSchema` have a model writer so far.
- */
-export const writerSchema = z.enum(['template', 'model']);
+/** Who wrote an attempt: the template filler, or a model. Which model writes which task is set in `ai_routes` (ai-tasks.ts). */
+/** `mcp`: an outside app wrote it over MCP (plan 9.9); it is checked like a model's. */
+export const writerSchema = z.enum(['template', 'model', 'mcp']);
 export type Writer = z.infer<typeof writerSchema>;
-export const modelWriterStepSchema = z.enum(['script_write']);
-export type ModelWriterStep = z.infer<typeof modelWriterStepSchema>;
-/** `writer: null` on a brand removes its own setting, so it follows the setting for all brands again. */
-export const writerSettingInputSchema = z.object({
-  step: modelWriterStepSchema, brandId: z.uuid().nullable(), writer: writerSchema.nullable(),
-}).strict().refine((value) => value.brandId !== null || value.writer !== null, { message: 'Cài đặt chung phải chọn một người viết.', path: ['writer'] });
-export type WriterSettingInput = z.infer<typeof writerSettingInputSchema>;
-export const writerSettingSchema = z.object({
-  step: modelWriterStepSchema, brandId: z.uuid().nullable(), brandName: z.string().nullable(), writer: writerSchema,
-  updatedAt: iso, updatedByName: z.string().nullable(),
-});
-export type WriterSetting = z.infer<typeof writerSettingSchema>;
-/** `modelReady` is false when the server has no model key: steps set to the model are then written from the template. */
-export const writerSettingsSchema = z.object({ modelReady: z.boolean(), data: z.array(writerSettingSchema) });
-export type WriterSettings = z.infer<typeof writerSettingsSchema>;

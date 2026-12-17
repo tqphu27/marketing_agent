@@ -18,8 +18,6 @@ import { addDays, vnDate } from './week';
 const uuid = new ZodBody(z.uuid());
 const ideaInput = new ZodBody(newIdeaInputSchema);
 
-/** What one storytelling video costs, as in the seeded sample, until pricing lives in Settings. */
-export const VIDEO_IDEA_CREDITS = 10;
 
 const fieldLabels = { topic: 'Chủ đề', keyMessage: 'Thông điệp chính', story: 'Câu chuyện' } as const;
 
@@ -84,6 +82,7 @@ export class IdeasService {
       }
       if (!menuItemId || !branchId) throw new ApiError(400, 'INVALID_INPUT', 'Chọn món và địa chỉ quán.');
 
+      const { business } = await this.settings.get(tx);
       const ideaId = randomUUID();
       // Each idea keeps its own story; without one, the script step asks the brand for it in a card.
       const materialKey = `idea.${ideaId}`;
@@ -92,7 +91,7 @@ export class IdeasService {
       await tx.contentIdea.create({
         data: {
           id: ideaId, brandId, menuItemId, branchId, topic: input.topic, keyMessage: input.keyMessage, materialKey, scheduledAt,
-          personaName: `${user.name}, ${role === 'brand_owner' ? 'chủ' : 'người của'} ${brand.name}`, credits: VIDEO_IDEA_CREDITS,
+          personaName: `${user.name}, ${role === 'brand_owner' ? 'chủ' : 'người của'} ${brand.name}`, credits: business.VIDEO_IDEA_CREDITS,
         },
       });
       await tx.chatMessage.create({ data: { brandId, role: 'user', authorId: user.id, text: `Làm bài mới: ${input.topic}` } });
