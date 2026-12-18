@@ -82,7 +82,7 @@ Hiện trạng: một người có thể là thành viên nhiều quán (`brand_
 
 ## 7. Chức năng còn lại của bộ não
 
-"Yêu cầu sửa" chỉ lưu ghi chú, chưa có bước viết lại bài (P1) · 6c tóm tắt và nén hội thoại · 6d bộ hội thoại mẫu rồi bật thử trước khi bật chat · 6e `brand_links` và kiến thức kênh cá nhân · rút ghi nhớ từ chat (phần còn lại của 4d) · GĐ7 chiến dịch. Chi tiết ở `docs/ke-hoach-bo-nao.md` mục 10.9 và 12.
+6c tóm tắt và nén hội thoại · 6d bộ hội thoại mẫu rồi bật thử trước khi bật chat · 6e `brand_links` và kiến thức kênh cá nhân · rút ghi nhớ từ chat (phần còn lại của 4d) · GĐ7 chiến dịch. Chi tiết ở `docs/ke-hoach-bo-nao.md` mục 10.9 và 12.
 
 ## 8. Hướng dẫn và tài liệu
 

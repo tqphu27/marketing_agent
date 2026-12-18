@@ -80,6 +80,8 @@ export const businessSettingsSchema = z.object({
   TAX_WITHHOLDING_ENABLED: z.boolean(),
   /** Credits one storytelling video costs, fixed on the idea when it is made (later changes leave it). */
   VIDEO_IDEA_CREDITS: z.int().positive().max(1000),
+  /** Credits one more rewrite of a delivered post costs once the free ones (MAX_REVISIONS) are used. */
+  VIDEO_REVISION_CREDITS: z.int().nonnegative().max(1000),
 });
 
 export const settingsResponseSchema = z.object({

@@ -14,6 +14,7 @@ export const defaultBusinessSettings: BusinessSettings = {
   PLATFORM_FEE_RATE: 0,
   TAX_WITHHOLDING_ENABLED: false,
   VIDEO_IDEA_CREDITS: 10,
+  VIDEO_REVISION_CREDITS: 5,
 };
 
 export const defaultMeta: Meta = {

@@ -121,11 +121,18 @@ function ContentDetail({ item }: { item: ContentView & { brandId: string } }) {
         <div><dt>Tương tác</dt><dd>{number.format(item.engagement ?? 0)}</dd></div>
       </dl>}
       <p className="ai-muted">{item.postedAt ? `Đăng lúc ${dayTime.format(new Date(item.postedAt))}` : `Giờ đăng dự kiến ${dayTime.format(new Date(item.scheduledAt))}`}</p>
+      {item.revising && <p role="status">Đội đang sửa theo yêu cầu: «{item.revising}». Bên dưới là bản hiện tại.</p>}
       {item.script && <section><h3>Kịch bản</h3><ol>{item.script.beats.map((beat) => <li key={beat.section}><strong>{beat.seconds} giây.</strong> {beat.line}</li>)}</ol></section>}
       {item.caption && <section><h3>Caption</h3><p className="ai-caption">{item.caption}</p><p className="ai-muted">{item.hashtags.join(' ')}</p></section>}
       {item.editSpec && <section><h3>Brief quay và dựng</h3><ol>{item.editSpec.shots.map((shot) => <li key={shot.description}><strong>{shot.seconds} giây.</strong> {shot.description} <span className="ai-muted">Chữ trên màn hình «{shot.onScreen}»</span></li>)}</ol></section>}
       {item.checks.length > 0 && <section><h3>Đã kiểm tra</h3><ul className="ai-checks">{item.checks.map((check) => <li key={check}>{check}</li>)}</ul></section>}
       {item.revisionCount > 0 && <p className="ai-muted">Đã sửa {item.revisionCount} lần.</p>}
+      {item.earlier.map((version) => <details key={version.version} className="ai-version">
+        <summary>Bản {version.version} · {dayTime.format(new Date(version.at))}</summary>
+        {version.request && <p className="ai-muted">Bạn đã yêu cầu: «{version.request}»</p>}
+        {version.lines.length > 0 && <ol>{version.lines.map((line, index) => <li key={index}>{line}</li>)}</ol>}
+        <p className="ai-caption">{version.caption}</p>
+      </details>)}
       <div className="ai-detail-actions">
         {item.cardId && <LinkButton href={`/brand?brand=${item.brandId}&card=${item.cardId}`} variant="primary">Mở trong chat</LinkButton>}
         {item.postUrl && <a className="inline-link" href={item.postUrl} target="_blank" rel="noreferrer">Xem bài đã đăng<ExternalLink className="size-3" aria-hidden /></a>}

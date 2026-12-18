@@ -2,7 +2,9 @@ import { copyFile, mkdir, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { showcaseDraftIds } from '@campaign/shared';
 import { PrismaClient, type CampaignStatus, type CreatorTier, type Prisma, type Role, type TaskStatus } from '@prisma/client';
+import { lockBrand } from '../src/modules/assistant/credit-balance';
 import { defaultBusinessSettings, defaultMeta, settingKeys } from '../src/modules/settings/defaults';
+import { demoProfiles, seedProfile } from './seed-profiles';
 
 const demoAccounts: { email: string; name: string; role: Role }[] = [
   { email: 'owner@demo.test', name: 'Minh Anh', role: 'brand_owner' },
@@ -399,7 +401,7 @@ const captions: Record<string, string> = {
   image: 'Một đĩa bánh cuốn đầy đặn cho bữa sáng. Quán mở từ 6:00 đến 13:30 mỗi ngày.',
   slide: 'Thực đơn tuần này của Bếp Lá Mơ: bánh cuốn nóng mỗi sáng, cơm nhà buổi trưa, chè đậu xanh tráng miệng.',
 };
-const hashtags = ['#beplamo', '#banhcuon', '#ansanghanoi', '#comnha'];
+const hashtags = ['#beplamo', '#banhcuon', '#ansangsaigon', '#comnha'];
 const passedChecks = ['Có nhãn quảng cáo', 'Giá khớp menu', 'Giờ mở cửa khớp hồ sơ', 'Không chứa từ cấm'];
 
 /* Demo plans, posts, files and numbers for the brand (groups 20-28). Times are relative to `now`, weeks are Vietnam Mondays. */
@@ -532,11 +534,11 @@ async function seedPlans(tx: Prisma.TransactionClient, brandId: string, now: num
     { id: demoId(25, 3), brandId, text: 'Bài có cảnh tráng bánh nhận nhiều bình luận hỏi giờ mở cửa.', basedOnPosts: 6, expiresAt: new Date(now + 40 * 86_400_000), isDemo: true },
   ] });
 
-  // What the team remembers (plan 7.4): two confirmed, one still a proposal.
+  // What the team remembers (plan 7.4): notes that belong to no field of the profile. Two confirmed, one still a proposal.
   await tx.brandFact.createMany({ data: [
-    { id: demoId(29, 0), brandId, topic: 'hours', text: 'Quán mở từ 6 giờ sáng tới 2 giờ chiều, nghỉ thứ Hai.', status: 'confirmed', lastConfirmedAt: new Date(now - 5 * 86_400_000), isDemo: true },
-    { id: demoId(29, 1), brandId, topic: 'avoid', text: 'Không quay cảnh bếp lúc đông khách, chủ quán ngại.', status: 'confirmed', lastConfirmedAt: new Date(now - 2 * 86_400_000), isDemo: true },
-    { id: demoId(29, 2), brandId, topic: 'audience', text: 'Khách chủ yếu là dân văn phòng quanh khu, ăn sáng trước 8 giờ.', isDemo: true },
+    { id: demoId(29, 0), brandId, topic: 'branch', text: 'Trước quán có chỗ để khoảng mười xe máy.', status: 'confirmed', lastConfirmedAt: new Date(now - 5 * 86_400_000), isDemo: true },
+    { id: demoId(29, 1), brandId, topic: 'tone', text: 'Caption không dùng quá hai biểu tượng cảm xúc.', status: 'confirmed', lastConfirmedAt: new Date(now - 2 * 86_400_000), isDemo: true },
+    { id: demoId(29, 2), brandId, topic: 'promotion', text: 'Khách quen đi nhóm từ bốn người được tặng trà tắc.', isDemo: true },
   ] });
 
   // Library: the clips and photos the shop sent.
@@ -628,6 +630,24 @@ async function seedAssistant(tx: Prisma.TransactionClient, brandId: string, now:
   }
 }
 
+/** Profiles for the demo brands, plus a personal channel so the first owner has two brands to switch between. */
+async function seedProfiles(tx: Prisma.TransactionClient, accounts: Map<string, string>) {
+  const owner = accounts.get('owner@demo.test')!;
+  const personal = demoId(1, 2);
+  await tx.brand.upsert({
+    where: { id: personal }, update: {},
+    create: { id: personal, name: 'Minh Anh kể chuyện bếp', industry: 'creative', channelType: 'personal', members: { create: { userId: owner, role: 'brand_owner' } } },
+  });
+  for (const [brandId, profile, userId] of [
+    ['f7f73a41-6a1a-40ba-b648-c956ee894e0b', demoProfiles.bepLaMo, owner],
+    [demoId(1, 1), demoProfiles.boHien, accounts.get('owner2@demo.test')!],
+    [personal, demoProfiles.minhAnh, owner],
+  ] as const) {
+    await lockBrand(tx, brandId);
+    await seedProfile(tx, brandId, profile, userId);
+  }
+}
+
 async function seed() {
   if (process.env.NODE_ENV === 'production') throw new Error('Seed chỉ dùng để phát triển và kiểm thử.');
   const database = new PrismaClient();
@@ -641,6 +661,7 @@ async function seed() {
         skipDuplicates: true,
       });
       const people = await seedPeople(tx);
+      await seedProfiles(tx, people.accounts);
       const now = Date.now();
       const packages = await seedCampaigns(tx, people, now);
       await seedTasks(tx, people, packages, now);

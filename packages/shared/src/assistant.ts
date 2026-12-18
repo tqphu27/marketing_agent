@@ -316,6 +316,10 @@ export const contentViewSchema = z.object({
   script: videoScriptSchema.nullable().optional(),
   editSpec: videoEditSpecSchema.nullable().optional(),
   revisionCount: z.int().nonnegative(),
+  /** The change being made right now, in the owner's words. */
+  revising: z.string().nullable(),
+  /** Versions before the current one, newest first; `request` is what the owner asked that led to the next one. */
+  earlier: z.array(z.object({ version: z.int(), at: z.iso.datetime(), caption: z.string(), lines: z.array(z.string()), request: z.string().nullable() })),
   media: z.array(mediaViewSchema),
   /** Latest numbers when posted. */
   views: z.int().nonnegative().nullable(),

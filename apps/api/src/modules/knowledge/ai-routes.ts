@@ -27,8 +27,10 @@ type Db = Prisma.TransactionClient | Database;
 export async function scriptQuality(db: Db, brandId: string | null = null) {
   const rows = await db.$queryRaw<{ writer: string; judge_score: number | null; revision_count: number }[]>`
     WITH scripts AS (
+      -- The script as first delivered: a later rewrite has its own score, which says nothing about why it was asked for.
       SELECT DISTINCT ON (r.brand_id, r.idea_id) r.brand_id, r.idea_id, a.writer, a.judge_score FROM job_runs r
-      JOIN job_attempts a ON a.job_run_id = r.id AND a.outcome = 'passed'
+      JOIN plan_items i ON i.idea_id = r.idea_id JOIN contents d ON d.plan_item_id = i.id
+      JOIN job_attempts a ON a.job_run_id = r.id AND a.outcome = 'passed' AND a.finished_at <= d.created_at
       WHERE r.kind = 'script_write' AND r.state = 'committed' AND (${brandId}::uuid IS NULL OR r.brand_id = ${brandId}::uuid)
       ORDER BY r.brand_id, r.idea_id, a.finished_at DESC
     )

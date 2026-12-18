@@ -29,6 +29,14 @@ const judge: BlueprintCheck = {
   what: 'Một mô hình thứ hai chấm kịch bản theo tiêu chí script_qc. Mặc định chỉ ghi điểm. Khi có ngưỡng chặn (chỉ đặt được khi số liệu cho thấy điểm thấp đi cùng việc chủ thương hiệu bắt sửa), kịch bản do mô hình viết dưới ngưỡng dừng ở "Chờ kiểm tra", chưa trừ credit.',
   built: true,
 };
+const revision: BlueprintCheck = {
+  rule: 'revision', label: 'Sửa theo yêu cầu',
+  what: 'Lần sửa theo yêu cầu phải do mô hình hoặc app ngoài viết, vì khung không đọc được yêu cầu. Chưa có mô hình thì dừng ở "Chờ kiểm tra" cho nhân viên.', built: true,
+};
+const revisionFailed: BlueprintBranch = {
+  when: 'Lần sửa trượt kiểm tra lần thứ hai', then: 'Bỏ lần sửa, trả lại bản cũ cho chủ thương hiệu kèm lý do, không tính lượt sửa', by: 'system', outcome: 'stop',
+  moves: [['queued', 'committed']], event: 'revision_stopped',
+};
 const tone: BlueprintCheck = { rule: 'tone', label: 'Giọng văn', what: 'Một mô hình thứ hai chấm giọng văn và độ tự nhiên theo tiêu chí trong kho.', built: false };
 const rules: BlueprintRead = { label: 'Luật quảng cáo (cụm từ bị cấm)', source: 'knowledge', knowledgeKind: 'rule' };
 const template: BlueprintRead = { label: 'Khung kịch bản video', source: 'knowledge', knowledgeKey: 'story_video.script' };
@@ -88,15 +96,16 @@ const designed: BlueprintStep[] = [
       structure('Đủ 3 cảnh, thời lượng và tham chiếu chất liệu.'),
       { rule: 'hard_rule', label: 'Luật cứng', what: 'Đúng khung (hook, tổng thời lượng); đúng thông điệp, người kể và câu chuyện đã xác nhận. Bài theo khung khớp từng chữ; bài do mô hình viết thì nhịp câu chuyện phải giữ ít nhất một chi tiết của câu chuyện thật, và không nêu giá khác giá thương hiệu hay số điện thoại.', built: true },
       { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Tên món, giá, địa chỉ khớp hồ sơ; câu chuyện không chứa giá hay số điện thoại. Bài do mô hình viết: không có con số nào ngoài hồ sơ, kế hoạch và câu chuyện.', built: true },
-      banned, judge,
+      banned, judge, revision,
     ],
     branches: [
       { when: 'Chủ thương hiệu duyệt kế hoạch', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
       { when: 'Chưa có câu chuyện thật', then: 'Gửi thẻ hỏi câu chuyện, chờ chủ thương hiệu', by: 'owner', outcome: 'wait', moves: [['queued', 'waiting_user']], deadline: 'story' },
       { when: 'Chủ thương hiệu kể câu chuyện (đã kiểm giá, liên hệ, cụm từ cấm)', then: 'Viết tiếp đúng bước này', by: 'owner', outcome: 'next', moves: [['waiting_user', 'queued']], event: 'story_answered' },
       { when: 'Chủ thương hiệu dừng bài, hoặc hết hạn chờ', then: 'Dừng bài, không trừ credit', by: 'owner', outcome: 'stop', moves: [['waiting_user', 'cancelled_no_charge']], event: 'story_declined', deadline: 'story' },
+      { when: 'Đang sửa bài mà thiếu câu chuyện và chủ thương hiệu không kể', then: 'Bỏ lần sửa, giữ bản cũ', by: 'owner', outcome: 'stop', moves: [['waiting_user', 'committed']], deadline: 'story' },
       { when: 'Qua mọi kiểm tra', then: 'Viết caption và brief quay/dựng song song', by: 'system', outcome: 'next', moves: [['queued', 'committed']] },
-      failed(), { ...retry, then: 'Viết lại kịch bản; caption và brief cũ bị bỏ để viết lại theo kịch bản mới' },
+      failed(), revisionFailed, { ...retry, then: 'Viết lại kịch bản; caption và brief cũ bị bỏ để viết lại theo kịch bản mới' },
     ],
     people: 'Chủ thương hiệu kể câu chuyện; nhân viên cho chạy lại khi trượt.', gaps: [],
   },
@@ -106,11 +115,11 @@ const designed: BlueprintStep[] = [
     reads: [{ label: 'Kịch bản và đúng phiên bản kiến thức kịch bản đã dùng', source: 'previous' }, template, rules],
     makes: 'Caption có thông điệp và lời mời ghé thăm, tối đa 5 hashtag.',
     checks: [knowledgeReady, structure('Caption và hashtag trong giới hạn.'),
-      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Theo khung: giữ đúng thông điệp, món, giá, địa chỉ như kịch bản. Do mô hình viết: nêu đúng tên món, giữ hashtag của đội, không giá khác giá thương hiệu, không số điện thoại hay con số ngoài hồ sơ, câu chuyện và kịch bản.', built: true }, banned, tone],
+      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Theo khung: giữ đúng thông điệp, món, giá, địa chỉ như kịch bản. Do mô hình viết: nêu đúng tên món, giữ hashtag của đội, không giá khác giá thương hiệu, không số điện thoại hay con số ngoài hồ sơ, câu chuyện và kịch bản.', built: true }, banned, revision, tone],
     branches: [
       { when: 'Kịch bản qua kiểm tra', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
       { when: 'Qua mọi kiểm tra', then: 'Sang gom bộ khi brief cũng xong', by: 'system', outcome: 'next', moves: [['queued', 'committed']] },
-      failed(), retry,
+      failed(), revisionFailed, retry,
     ],
     people: 'Nhân viên cho chạy lại khi trượt.', gaps: [],
   },
@@ -121,11 +130,11 @@ const designed: BlueprintStep[] = [
     makes: 'Danh sách cảnh quay khớp thời lượng từng cảnh của kịch bản.',
     checks: [knowledgeReady, structure('Đủ cảnh quay.'),
       { rule: 'hard_rule', label: 'Luật cứng', what: 'Thời lượng từng cảnh quay khớp kịch bản.', built: true },
-      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Chữ trên màn hình khớp kịch bản; mô tả cảnh không chứa giá hay liên hệ. Do mô hình viết: không con số ngoài hồ sơ, câu chuyện và kịch bản.', built: true }, banned],
+      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Chữ trên màn hình khớp kịch bản; mô tả cảnh không chứa giá hay liên hệ. Do mô hình viết: không con số ngoài hồ sơ, câu chuyện và kịch bản.', built: true }, banned, revision],
     branches: [
       { when: 'Kịch bản qua kiểm tra', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
       { when: 'Qua mọi kiểm tra', then: 'Sang gom bộ khi caption cũng xong', by: 'system', outcome: 'next', moves: [['queued', 'committed']] },
-      failed(), retry,
+      failed(), revisionFailed, retry,
     ],
     people: 'Nhân viên cho chạy lại khi trượt.', gaps: [],
   },
@@ -141,7 +150,8 @@ const designed: BlueprintStep[] = [
       { when: 'Thiếu credit', then: 'Gửi thẻ nạp credit, chờ chủ thương hiệu', by: 'owner', outcome: 'wait', moves: [['committed', 'waiting_credit'], ['queued', 'waiting_credit']], deadline: 'story' },
       { when: 'Chủ thương hiệu nạp thêm credit', then: 'Gom bộ lại', by: 'owner', outcome: 'next', moves: [['waiting_credit', 'queued']] },
       { when: 'Hết hạn chờ nạp', then: 'Dừng bài, không trừ credit', by: 'system', outcome: 'stop', moves: [['waiting_credit', 'cancelled_no_charge']], deadline: 'story' },
-      { when: 'Đủ credit và kiểm tra lại đạt', then: 'Trừ credit, giao bộ nội dung', by: 'system', outcome: 'next', moves: [['queued', 'committed']], event: 'credit_charged' },
+      { when: 'Đang sửa bài mà hết hạn chờ nạp', then: 'Bỏ lần sửa, giữ bản cũ', by: 'system', outcome: 'stop', moves: [['waiting_credit', 'committed']], deadline: 'story' },
+      { when: 'Đủ credit và kiểm tra lại đạt', then: 'Trừ credit, giao bộ nội dung (lần sửa miễn phí thì không trừ)', by: 'system', outcome: 'next', moves: [['queued', 'committed']], event: 'credit_charged' },
     ],
     people: 'Chủ thương hiệu nạp credit; nhân viên xem khi kiểm tra lại không đạt.', gaps: [],
   },
@@ -151,9 +161,10 @@ const designed: BlueprintStep[] = [
     reads: [{ label: 'Thẻ "Duyệt bộ nội dung" và mục Nội dung', source: 'owner' }],
     makes: 'Bộ nội dung được duyệt.',
     checks: [],
-    branches: [{ when: 'Chủ thương hiệu bấm duyệt', then: 'Bộ nội dung sang "Đã duyệt"', by: 'owner', outcome: 'next', moves: [], event: 'bundle_approved' }],
-    people: 'Chủ thương hiệu duyệt trong thẻ chat hoặc mục Nội dung.',
-    gaps: ['Chưa có lượt sửa: chủ thương hiệu chưa yêu cầu sửa được bộ đã giao.'],
+    branches: [{ when: 'Chủ thương hiệu bấm duyệt', then: 'Bộ nội dung sang "Đã duyệt"', by: 'owner', outcome: 'next', moves: [], event: 'bundle_approved' },
+      { when: 'Chủ thương hiệu yêu cầu sửa', then: 'Viết lại kịch bản, caption và brief theo yêu cầu, rồi gửi bản mới để duyệt', by: 'owner', outcome: 'retry', moves: [['committed', 'queued']], event: 'revision_requested' }],
+    people: 'Chủ thương hiệu duyệt hoặc yêu cầu sửa trong thẻ chat.',
+    gaps: ['Bài đã duyệt thì chưa yêu cầu sửa được nữa.'],
   },
 ];
 

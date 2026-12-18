@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { brandFieldLabels, brandFieldQuestion, brandFieldRequired, brandFieldSchema, brandFields, mainItemField, type BrandField } from '@campaign/shared';
+import { brandFieldAdds, brandFieldLabels, brandFieldQuestion, brandFieldRequired, brandFieldSchema, brandFields, mainItemField, type BrandField } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
 import { CONFIG, type Config } from '../../core/config';
 import { Database } from '../../core/database';
@@ -112,10 +112,12 @@ export class ProfileQuestions {
 
   /** An answer waiting for the owner's yes, with its card. */
   async propose(tx: Tx, brandId: string, field: BrandField, text: string, userId: string, messageId?: string) {
+    const current = brandFieldAdds(field) ? null : await tx.brandAnswer.findFirst({ where: { brandId, field, status: 'confirmed' }, select: { text: true } });
     const made = await this.answers.propose(tx, brandId, field, text, 'chat', userId, messageId);
     if (!made.known) {
       await createAssistantCard(tx, brandId, 'fact_review', { title: `Ghi vào hồ sơ: ${brandFieldLabels[field].toLowerCase()}`, body: { answerId: made.id, text } },
-        'Đội ghi điều này vào hồ sơ để làm bài cho đúng, phải không bạn?', this.expiry());
+        // A yes takes the place of what is on file, so the owner sees what that is.
+        current ? `Đội sửa mục này trong hồ sơ, phải không bạn? Đang ghi: «${current.text}»` : 'Đội ghi điều này vào hồ sơ để làm bài cho đúng, phải không bạn?', this.expiry());
     }
     return made;
   }

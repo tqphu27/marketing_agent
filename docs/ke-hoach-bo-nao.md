@@ -528,6 +528,17 @@ Sau GĐ5, theo thứ tự: chat với chủ quán (GĐ6, mục 10), chiến dị
 - **Phanh số liệu:** đặt hoặc nâng ngưỡng cần số liệu của mọi quán trong 30 ngày: ít nhất 200 kịch bản có điểm đã giao, có bài bị chủ quán bắt sửa, và điểm trung bình của bài bị sửa thấp hơn bài duyệt ngay ít nhất 5 điểm. Hạ hoặc bỏ ngưỡng không cần. Chưa đủ thì admin vẫn đặt được, ghi lý do vào nhật ký.
 - **Tỉ lệ duyệt ngay:** bước Kịch bản trên tab Đội agent có dòng "Chủ quán duyệt ngay · 30 ngày" theo người viết (khung hay mô hình) và điểm trung bình của bài duyệt ngay so với bài bị sửa. Đây là thước đo của 5e: tỉ lệ duyệt ngay của mô hình không thấp hơn khung sau 1 tuần.
 - **Còn lại:** bật mô hình cho mọi quán khi chủ sản phẩm quyết định (cần khoá ở môi trường thật); chờ đủ số liệu rồi mới đặt ngưỡng.
+
+### 8.14 Đã làm: viết lại bài theo yêu cầu (18/12/2026)
+
+- **Luồng:** chủ thương hiệu ghi điều muốn sửa trên thẻ duyệt (hoặc nhờ chat ghi sẵn) → bài về "Đang làm" → viết lại kịch bản, caption và brief → gửi bản mới kèm thẻ duyệt mới. Bước nào cũng đọc khối `revision`: yêu cầu và phần tương ứng của bản hiện tại, chỉ đổi điều được yêu cầu.
+- **Phiên bản:** bảng `content_versions` giữ mọi bản đã giao, yêu cầu dẫn tới bản đó và số credit. Màn Nội dung xem lại được bản cũ.
+- **Lượt sửa:** `MAX_REVISIONS` lần miễn phí (2), sau đó `VIDEO_REVISION_CREDITS` mỗi lần (5, admin đổi ở Cấu hình). Giá hiện trên thẻ trước khi bấm, chỉ trừ khi giao bản mới. Thiếu credit lúc bấm thì báo ngay.
+- **Không sửa được:** bản viết lại trượt kiểm tra hai lần (lần hai được báo lỗi của lần một), hoặc giống hệt bản cũ, thì trả lại bản cũ kèm lý do; không tính lượt, không trừ credit.
+- **Cần mô hình:** khung không đọc được yêu cầu. Kịch bản chưa có tuyến mô hình thì lần sửa dừng ở "Chờ kiểm tra" với lỗi `revision`; bật mô hình rồi nhân viên cho chạy lại. Caption, brief chưa có tuyến riêng thì trong lần sửa dùng tuyến của kịch bản.
+- **Chạy thật (OpenAI, `gpt-6.1-terra`, mức thấp, 8 yêu cầu, 2 lượt):** 6 yêu cầu sửa đúng chỗ; 2 yêu cầu trái hồ sơ (giá 25k, món chưa có) được trả lại bản cũ. Khoảng 8–20 giây mỗi lần sửa. Mỗi lượt chạy 8 bài, gồm cả viết lần đầu, hết 0,045–0,061 USD.
+- **Chưa có:** sửa bài đã duyệt; nói rõ vì sao từng yêu cầu không làm được; Claude và Gemini chưa thử.
+
 ---
 
 ## 9. Nền chung cho mọi chỗ dùng mô hình (5a')
@@ -875,12 +886,22 @@ Theo danh sách spec 6.4, thêm vài công cụ đọc. Khoảng 12–15 công c
 | Bước | Việc | Xong khi |
 |---|---|---|
 | 6a | Vòng chat: `chat_reply` qua `ModelGateway`, công cụ đọc và tạo thẻ, `ChatStore`, `chat_tool_calls`, trần token, bộ kiểm câu trả lời | Qua checklist spec về trần token; ca không lộ quán khác đạt 100%; **xong 17/12/2026**: `owner-chat/chat-agent.ts`, `ModelGateway.converse()` (AI SDK cho cả 3 hãng), 7 test với mô hình giả. Chưa gọi thật hãng nào; `ChatStore` riêng để 6c |
-| 6b | Công cụ giao việc (`tao_bai_moi`, `yeu_cau_sua`…), gắn chủ đề cho tin nhắn, nhận chip "Đang nói về", thẻ nhắn nhầm thương hiệu | Ví dụ 10.3 chạy đúng trên quán của admin; ca nhắn nhầm thương hiệu được hỏi lại. **Xong 18/12/2026** với mô hình giả (16 test); chưa chạy thật với hãng nào. Chưa làm vì chưa có dịch vụ để gọi: `tao_ke_hoach`, `sua_ke_hoach`, `dang_bai` |
+| 6b | Công cụ giao việc (`tao_bai_moi`, `yeu_cau_sua`…), gắn chủ đề cho tin nhắn, nhận chip "Đang nói về", thẻ nhắn nhầm thương hiệu | Ví dụ 10.3 chạy đúng trên quán của admin; ca nhắn nhầm thương hiệu được hỏi lại. **Xong 18/12/2026** với mô hình giả (16 test); chạy thật lần đầu cùng ngày (mục 10.10). Chưa làm vì chưa có dịch vụ để gọi: `tao_ke_hoach`, `sua_ke_hoach`, `dang_bai` |
 | 6c | Nén hội thoại, `chat_summaries` | Hội thoại 50 lượt vẫn dưới ngân sách token mỗi lượt |
-| 6d | Bộ hội thoại mẫu, tab chat trên trang Bộ não (lượt nào tách ra việc gì, công cụ nào, chi phí) | Có số đo cho cả chín nhóm |
+| 6d | Bộ hội thoại mẫu, tab chat trên trang Bộ não (lượt nào tách ra việc gì, công cụ nào, chi phí) | Có số đo cho cả chín nhóm. **Có phần đầu 18/12/2026:** 28 tình huống chạy bằng lệnh (mục 10.10); chưa có bảng `chat_eval_cases` và tab chat |
 | 6e | `brand_links` và khối `linked_brand`; nhánh kiến thức kênh cá nhân | Kênh cá nhân được liên kết nhắc đúng món, địa chỉ của quán; kênh không liên kết thì không |
 
 Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
+
+### 10.10 Chạy thử chat với mô hình thật (18/12/2026)
+
+- Lệnh: `npm run chat:trial -w apps/api -- --model openai/gpt-6.1-terra --effort low --budget 1` (thêm `--only "<tên>"` để chạy một phần). Chỉ chạy trên DB test, cần `npm run db:seed:test` trước, tốn tiền thật và không bắt đầu tình huống mới khi đã chạm trần.
+- 28 tình huống ở `apps/api/src/cli/chat-trial-cases.ts`, mỗi tình huống dùng một bản sao của Bếp Lá Mơ. Chấm bằng code: việc nào đã làm, dữ liệu giao cho việc đó, câu phải có và không được có.
+- Chi phí với `gpt-6.1-terra` mức thấp: khoảng 0,002–0,003 USD mỗi lượt, nhờ phần lớn token vào đọc từ bộ nhớ đệm. Thời gian giữa 2–3 giây, chậm nhất khoảng 6 giây.
+- Đã sửa theo kết quả: điều mới về một mục hồ sơ đã có câu trả lời phải viết lại đủ câu (trước đó "nghỉ thứ Hai" sẽ xoá mất giờ mở cửa khi bấm xác nhận), và thẻ cho thấy câu đang ghi; bỏ dấu in đậm vì khung chat hiện chữ trơn.
+- Còn trượt: hỏi lại điều đã nói trước 12 tin gần nhất. Chờ 6c.
+- Thấy thêm: "đội tự lên 2 bài" cho hai bài cùng một góc "Vì sao quán chọn làm món này?", dù hồ sơ đã đầy đủ. Phần chọn góc là code ở `assistant/ideas.ts`, sẽ giải quyết ở `idea_bank`.
+- Chưa thử: Claude, Gemini; kênh cá nhân và dịch vụ; `profile_extract`, `brand_extract`.
 
 ---
 
@@ -1066,3 +1087,8 @@ Còn lại: tóm tắt hội thoại cũ (`chat_summary`) là bước 6c; chưa 
 - Mở link an toàn (`knowledge/link-reader.ts`): chỉ http/https cổng mặc định, chặn địa chỉ nội bộ ở từng lần chuyển hướng và nối đúng địa chỉ đã kiểm, tối đa 2 MB, 12 giây.
 - Thử link thật: website đọc được; Facebook, Instagram chỉ thấy tên và dòng mô tả; TikTok, Google Maps không đọc được và đội nói rõ. Muốn đọc kênh mạng xã hội phải nối tài khoản qua API chính thức, chưa làm.
 - Chưa làm: tự thêm địa chỉ (cần chọn khu vực), suy ra giọng từ bài cũ, đọc menu dạng ảnh hoặc PDF, trang chỉ hiện chữ sau khi chạy JavaScript.
+
+### 14.13 Hồ sơ mẫu trong seed (18/12/2026)
+
+- `apps/api/prisma/seed-profiles.ts` là nguồn chung cho `db:seed` và `db:seed:p0`: Bếp Lá Mơ (đầy đủ, có giọng và chuyện thật), Cà phê Bờ Hiên (một nửa, hai đề xuất chờ xác nhận), Bếp Mộc (các câu cần có), kênh cá nhân "Minh Anh kể chuyện bếp" (không giá, không địa chỉ).
+- Chạy lại thì chỉ ghi mới các câu trả lời mẫu. Câu đã sửa tay, món, chuyện và giọng đang có thì giữ nguyên.

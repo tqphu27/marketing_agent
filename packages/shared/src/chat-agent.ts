@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { brandFields } from './brand-fields';
+import { brandAnswerLimit, brandFields, brandFieldSchema } from './brand-fields';
 
 /**
  * Tools the chat may call (plan 10.4, steps 6a and 6b). Read tools return short JSON. `tao_bai_moi` and `tu_len_bai` hand the team a post
@@ -36,7 +36,8 @@ export const chatToolInputSchemas = {
     ngay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày viết dạng YYYY-MM-DD.').nullable(),
   }).strict(),
   yeu_cau_sua: z.object({ ma: z.uuid(), yeu_cau: z.string().trim().min(3).max(1000), can_cu: canCu }).strict(),
-  de_xuat_ghi_nho: z.object({ loai: chatNoteTopicSchema, noi_dung: z.string().trim().min(2).max(300) }).strict(),
+  de_xuat_ghi_nho: z.object({ loai: chatNoteTopicSchema, noi_dung: z.string().trim().min(2).max(brandAnswerLimit) }).strict()
+    .refine((row) => row.noi_dung.length <= 300 || brandFieldSchema.safeParse(row.loai).success, 'Ghi chú lẻ tối đa 300 ký tự.'),
   hoi_tiep_ho_so: z.object({}).strict(),
 } satisfies Record<ChatToolName, z.ZodType>;
 

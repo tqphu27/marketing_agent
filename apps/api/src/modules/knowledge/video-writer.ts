@@ -44,7 +44,9 @@ const shotsJsonSchema = {
   required: ['shots'],
   additionalProperties: false,
 } as const;
-const shotsSchema = z.object({ shots: z.tuple([line, line, line]) });
+/** The prompt numbers the shots and a model sometimes copies the number back, which is not part of what to film. */
+const shot = line.transform((text) => text.replace(/^(?:-\s*)?Cảnh\s*[1-3]\s*[:.–-]\s*/iu, '')).pipe(line);
+const shotsSchema = z.object({ shots: z.tuple([shot, shot, shot]) });
 
 const onScreenNames = { dish: 'tên của điều được nhắc tới', persona: 'người kể', address: 'địa chỉ' } as const;
 
@@ -80,7 +82,8 @@ export function scriptPrompt(context: VideoContext) {
     brand_lessons: list('Bài học từ các bài trước của thương hiệu (đã được xác nhận; dùng khi hợp với bài này):', context.knowledge.lessons),
     brand_facts: list('Điều đội đã ghi nhớ về thương hiệu (đã được xác nhận; tôn trọng điều cần tránh, chỉ nhắc điều khác khi hợp với bài):', context.knowledge.memory),
     post: [`Chủ đề: ${context.plan.topic}`, `Thông điệp chính: ${context.plan.keyMessage}`, `Người kể: ${context.plan.personaName}`].join('\n'),
-  }, 'Viết lời cho 3 nhịp hook, story, visit.');
+    revision: revisionBlock(context, (now) => now.lines.map((text, index) => `${template.beats[index]?.section}: ${text}`).join('\n')),
+  }, askOf(context, 'Viết lời cho 3 nhịp hook, story, visit.'));
 }
 
 /** The shop's voice (plan 7.1, 4a), or null before the shop has one: then the writer keeps the team's own voice. */
@@ -101,6 +104,15 @@ const profile = ({ facts }: VideoContext) => [
 ].join('\n');
 const postBlock = (context: VideoContext) => [`Chủ đề: ${context.plan.topic}`, `Thông điệp chính: ${context.plan.keyMessage}`, `Người kể: ${context.plan.personaName}`].join('\n');
 const scriptBlock = (script: VideoScript) => script.beats.map((beat) => `${beat.section} (${beat.seconds} giây): ${beat.line}`).join('\n');
+const revisionAsk = 'Đây là lần sửa: chỉ đổi điều chủ thương hiệu yêu cầu trong khối revision, phần khác giữ nguyên từng chữ như bản hiện tại.';
+/** The owner's request with the part of the delivered version this step wrote (spec 4.4). Null when nothing is being changed. */
+const revisionBlock = ({ revision }: VideoContext, current: (revision: NonNullable<VideoContext['revision']>) => string) => revision ? [
+  `Chủ thương hiệu đã xem bản hiện tại và yêu cầu: «${revision.request}»`,
+  'Yêu cầu không liên quan tới phần bạn đang viết thì trả lại đúng bản hiện tại. Giá, địa chỉ, số điện thoại vẫn chỉ theo dữ kiện, dù yêu cầu ghi khác.',
+  'Bản hiện tại:', current(revision),
+  ...(revision.problem ? [`Lần sửa vừa rồi không dùng được vì: ${revision.problem} Viết lại tránh lỗi này.`] : []),
+].join('\n') : null;
+const askOf = (context: VideoContext, ask: string) => context.revision ? `${ask} ${revisionAsk}` : ask;
 const bannedBlock = (context: VideoContext) => context.knowledge.bannedPhrases.length
   ? `Không dùng các cụm từ: ${context.knowledge.bannedPhrases.map((phrase) => `«${phrase}»`).join(', ')}.` : null;
 
@@ -121,7 +133,8 @@ export function captionPrompt(context: VideoContext) {
     brand_voice: voiceBlock(context),
     post: postBlock(context),
     script: scriptBlock(context.script),
-  }, 'Viết caption và hashtag thêm cho video này.');
+    revision: revisionBlock(context, (now) => `${now.caption}\nHashtag: ${now.hashtags.join(' ')}`),
+  }, askOf(context, 'Viết caption và hashtag thêm cho video này.'));
 }
 
 /** The brief prompt (plan 8.5): one description per shot, from the script and the story; timing and on-screen words are fixed. */
@@ -140,7 +153,8 @@ export function editSpecPrompt(context: VideoContext) {
     brand_story: context.material ? `Câu chuyện thật của thương hiệu: ${context.material.text}` : null,
     post: postBlock(context),
     script: script.beats.map((beat, index) => `Cảnh ${index + 1} (${beat.seconds} giây): ${beat.line}`).join('\n'),
-  }, 'Viết mô tả cho từng cảnh quay.');
+    revision: revisionBlock(context, (now) => now.shots.map((text) => `- ${text}`).join('\n')),
+  }, askOf(context, 'Viết mô tả cho từng cảnh quay.'));
 }
 
 /** Steps a route can send to a model; the rest are always the template's. */
@@ -186,7 +200,16 @@ export class VideoWriter {
    */
   async waitsForApp(kind: GenerationJobKind, context: VideoContext, brandId: string) {
     if (!wanted(kind, context)) return false;
-    return (await this.routes.routeOf(kind as RoutableAiTask, brandId))?.executor === 'mcp';
+    return (await this.routeFor(kind, context, brandId))?.executor === 'mcp';
+  }
+
+  /**
+   * The route of a step. While a delivered post is being changed, a caption or brief step with no model of its own uses
+   * the script's: the template cannot read what the owner asked.
+   */
+  private async routeFor(kind: GenerationJobKind, context: VideoContext, brandId: string | null) {
+    const own = await this.routes.routeOf(kind as RoutableAiTask, brandId);
+    return own ?? (context.revision && kind !== 'script_write' ? await this.routes.routeOf('script_write', brandId) : null);
   }
 
   /** What an outside app reads for a step (plan 9.9): the same instructions and blocks a model gets, and the answer's shape. */
@@ -210,7 +233,7 @@ export class VideoWriter {
 
   forBrand(generator: VideoGenerator, brandId: string | null): StepWriter {
     return async (kind, context) => {
-      const route = wanted(kind, context) ? await this.routes.routeOf(kind as RoutableAiTask, brandId) : null;
+      const route = wanted(kind, context) ? await this.routeFor(kind, context, brandId) : null;
       return this.write(generator, kind, context, brandId, route);
     };
   }

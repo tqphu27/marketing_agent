@@ -33,13 +33,13 @@ npm run dev
 
 | Vai trò | Tài khoản |
 | --- | --- |
-| Chủ thương hiệu | `owner@demo.test` |
+| Chủ thương hiệu (Bếp Lá Mơ và kênh cá nhân Minh Anh kể chuyện bếp) | `owner@demo.test` |
 | Thành viên thương hiệu | `member@demo.test` |
 | Người sáng tạo | `creator@demo.test` |
 | Vận hành | `ops@demo.test` |
 | Tài chính | `finance@demo.test` |
 | Quản trị | `admin@demo.test` |
-| Chủ thương hiệu thứ hai | `owner2@demo.test` |
+| Chủ thương hiệu thứ hai (Cà phê Bờ Hiên, hồ sơ mới điền một nửa) | `owner2@demo.test` |
 
 OTP mô phỏng dùng `DEV_OTP_CODE` trong `.env` (mặc định `123456` trong `.env.example`). Nhật ký ghi nhận lần gửi mà không ghi mã xác nhận.
 

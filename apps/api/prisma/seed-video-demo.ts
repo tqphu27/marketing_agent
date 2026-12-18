@@ -14,6 +14,7 @@ import { ScriptJudgeService } from '../src/modules/knowledge/script-judge';
 import { VideoWriter } from '../src/modules/knowledge/video-writer';
 import { SettingsRepository } from '../src/modules/settings/settings.repository';
 import { SettingsService } from '../src/modules/settings/settings.service';
+import { demoProfiles, seedProfile } from './seed-profiles';
 
 const brandId = '62ab75fb-9ebc-4e08-b42a-8c0164d4a381';
 const branchId = '29d95109-0f6b-4ad8-b24a-9d40e1fc89e3';
@@ -25,11 +26,12 @@ async function main() {
   const database = new Database(config);
   const jobs = new JobsService(config);
   const audit = new AuditService(new AuditRepository(database));
-  const knowledge = new KnowledgeService(database, audit, new SettingsService(new SettingsRepository(database)));
+  const settings = new SettingsService(new SettingsRepository(database));
+  const knowledge = new KnowledgeService(database, audit, settings);
   const model = new ModelGateway(config, database);
   const routes = new AiRouteService(database, audit, model);
   const writer = new VideoWriter(routes, model);
-  const workflow = new VideoWorkflow(database, jobs, new VideoGenerator(), audit, knowledge, writer, new ScriptJudgeService(routes, model), config);
+  const workflow = new VideoWorkflow(database, jobs, new VideoGenerator(), audit, knowledge, writer, new ScriptJudgeService(routes, model), settings, config);
   await jobs.onModuleInit();
   try {
     await database.$transaction(async (tx) => {
@@ -40,13 +42,14 @@ async function main() {
         create: { id: brandId, name: 'Bếp Mộc (P0)', industry: 'fnb', members: { create: { userId: owner.id, role: 'brand_owner' } } },
       });
       await tx.branch.upsert({
-        where: { id: branchId }, update: {},
-        create: { id: branchId, brandId, name: 'Bếp Mộc', address: '24 Nguyễn Thiện Thuật, TP. Hồ Chí Minh', areaCode: 'HCM' },
+        where: { id: branchId }, update: { areaCode: 'hcm' },
+        create: { id: branchId, brandId, name: 'Bếp Mộc', address: '24 Nguyễn Thiện Thuật, TP. Hồ Chí Minh', areaCode: 'hcm' },
       });
       const menu = await tx.menuItem.upsert({
         where: { brandId_name: { brandId, name: 'Bánh cuốn nóng' } }, update: {},
         create: { brandId, name: 'Bánh cuốn nóng', priceVnd: 39000 },
       });
+      await seedProfile(tx, brandId, demoProfiles.bepMoc, owner.id);
       await tx.contentIdea.upsert({
         where: { id: ideaId }, update: {},
         create: {

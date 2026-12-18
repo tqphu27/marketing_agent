@@ -287,6 +287,23 @@ test('a message naming another of the owner\'s brands is asked back with a butto
   expect((await ask(sample, text, { keepBrand: true })).text).toBe('Dạ được.');
 });
 
+test('a change to an answer on file shows the owner what it replaces, and bold marks never reach them', async () => {
+  const sample = await shop();
+  await database.brandAnswer.create({ data: { brandId: sample.brand.id, field: 'facts.hours', text: 'Mở 6:00 đến 13:30 mỗi ngày.', status: 'confirmed' } });
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    await tool(req, 'de_xuat_ghi_nho').run({ loai: 'facts.hours', noi_dung: 'Mở 6:00 đến 13:30, nghỉ thứ Hai.' });
+    await expect(tool(req, 'de_xuat_ghi_nho').run({ loai: 'other', noi_dung: 'x'.repeat(301) })).rejects.toThrow(/300/);
+    req.onText('Bạn xác nhận *');
+    req.onText('*trên thẻ** nhé. ');
+    return answer('Bạn xác nhận **trên thẻ** nhé. Cảm ơn bạn.');
+  });
+  const seen = await events(sample, 'quán nghỉ thứ hai nhé');
+  expect(JSON.stringify(seen)).not.toContain('**');
+  expect(seen.filter((event) => event.type === 'text').map((event) => event.delta).join('')).toBe('Bạn xác nhận trên thẻ nhé. Cảm ơn bạn.');
+  const card = await database.chatMessage.findFirstOrThrow({ where: { brandId: sample.brand.id, card: { kind: 'fact_review' } } });
+  expect(card.text).toContain('Đang ghi: «Mở 6:00 đến 13:30 mỗi ngày.»');
+});
+
 test('plan 10.3: one message becomes a post for next week and a note the owner confirms', async () => {
   const sample = await shop();
   const day = inDays(6);

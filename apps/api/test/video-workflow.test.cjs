@@ -452,7 +452,7 @@ test('a move the pipeline does not allow is refused and leaves no trace', async 
   const plan = await runOf(sample, 'plan_draft');
   expect(plan.state).toBe('committed');
   const before = await database.pipelineEvent.count({ where: { ideaId: sample.idea.id } });
-  await expect(database.$transaction((tx) => transition(tx, plan, 'queued'))).rejects.toThrow();
+  await expect(database.$transaction((tx) => transition(tx, plan, 'waiting_user'))).rejects.toThrow();
   // A caller that read a stale state does not move the job and writes nothing.
   expect(await database.$transaction((tx) => transition(tx, { ...plan, state: 'waiting_user' }, 'queued'))).toBe(false);
   expect(await database.pipelineEvent.count({ where: { ideaId: sample.idea.id } })).toBe(before);
@@ -935,6 +935,143 @@ test('a brand routed to a model gets its script from the model, checked like any
   const audit = (text) => database.auditEvent.findFirstOrThrow({ where: { entity: 'ai_route', reason: { contains: text } }, orderBy: { createdAt: 'desc' } });
   expect(await audit(reason)).toMatchObject({ from: null, to: 'anthropic/claude-opus-5-5/medium', reason: expect.stringContaining('lưu khi chưa thử') });
   expect(await audit('Quay về khung')).toMatchObject({ from: 'anthropic/claude-opus-5-5/medium', to: 'inherit' });
+});
+
+/** A delivered post of a brand whose script goes to the fake model, which answers as `reply` says. */
+async function delivered(reply, credits = 100) {
+  const sample = await demo(credits, story);
+  await routeTo(sample, { provider: 'anthropic', model: 'claude-opus-5-5', effort: 'medium' });
+  const usage = { model: 'claude-opus-5-5', inputTokens: 100, outputTokens: 50, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 100, latencyMs: 10 };
+  const calls = [];
+  const first = { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé.' };
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    if (request.brandId !== sample.brand.id) return { data: first, usage };
+    calls.push(request);
+    return { data: request.prompt.includes('<revision>') ? reply(request, calls) : first, usage };
+  });
+  await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+  const card = await cardFor(sample, 'asset_review');
+  return { sample, calls, card, content: await database.content.findFirstOrThrow({ where: { brandId: sample.brand.id } }) };
+}
+const askChange = (sample, card, note) => sample.agent.post(`/api/v1/cards/${card.id}/act`).set('Origin', config.WEB_ORIGIN)
+  .set('Idempotency-Key', randomUUID()).send({ action: 'secondary', note });
+const rewritten = (request) => ({
+  script_write: { hook: 'Nóng hổi từng chiếc một.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé.' },
+  caption_write: { caption: 'Bánh cuốn nóng tráng khi khách gọi.', hashtags: [] },
+  // A copied shot number is dropped, not taken for a fact.
+  edit_spec_write: { shots: ['Cảnh 1: Cận cảnh hơi nóng.', 'Người kể đứng bên bếp.', 'Đĩa bánh trên bàn.'] },
+}[request.task]);
+
+test('a change the owner asks for is written again from the request, kept as a new version, free twice and then charged once', async () => {
+  const { sample, calls, card, content } = await delivered(rewritten);
+  expect(card.payload.body).toMatchObject({ revisionsLeft: 2, revisionCredits: 5 });
+  const note = 'Mở đầu mạnh hơn, caption ngắn lại';
+  // Two clicks on the same card ask once.
+  await Promise.all([askChange(sample, card, note).expect(200), askChange(sample, card, note).expect(200)]);
+  const second = await cardFor(sample, 'asset_review');
+  expect(second.payload).toMatchObject({ context: `Bản sửa lần 1. Bạn đã yêu cầu: «${note}»`, body: { contentId: content.id, caption: 'Bánh cuốn nóng tráng khi khách gọi.', revisionsLeft: 1 } });
+  const changed = await database.content.findUniqueOrThrow({ where: { id: content.id }, include: { versions: { orderBy: { version: 'asc' } } } });
+  expect(changed).toMatchObject({ status: 'review', revisionCount: 1, currentVersionId: changed.versions[1].id });
+  expect(changed.script.beats[0].line).toBe('Nóng hổi từng chiếc một.');
+  expect(changed.editSpec.shots[0].description).toBe('Cận cảnh hơi nóng.');
+  expect(changed.versions.map((row) => [row.version, row.state, row.request, row.caption])).toEqual([[1, 'ready', null, content.caption], [2, 'ready', note, changed.caption]]);
+  expect(changed.versions[1].requestedById).toBe(sample.owner.id);
+  // Each step read the request with its own part of the old version; the caption and brief, with no route, used the script's.
+  const asked = calls.filter((call) => call.prompt.includes('<revision>'));
+  expect(asked.map((call) => call.task).sort()).toEqual(['caption_write', 'edit_spec_write', 'script_write']);
+  for (const call of asked) { expect(call.prompt).toContain(note); expect(call.contextReads).toContain('revision'); expect(call.system).not.toContain(note); }
+  expect(asked.find((call) => call.task === 'caption_write').prompt).toContain(content.caption);
+  expect(await charges(sample)).toHaveLength(1);
+  const [view] = (await sample.agent.get(`/api/v1/brands/${sample.brand.id}/contents`).expect(200)).body.data;
+  expect(view).toMatchObject({ revising: null, revisionCount: 1, earlier: [{ version: 1, caption: content.caption, request: note }] });
+  // Nothing about it looks wrong to the money checks.
+  expect((await app.get(PipelineMonitorService).findings(new Date(Date.now() + 10 * 60_000))).filter((row) => row.ideaId === sample.idea.id).map((row) => row.rule)).toEqual([]);
+
+  // With the free changes used, the card's price applies: too little credit asks for a top-up and changes nothing.
+  await database.actionCard.update({ where: { id: second.id }, data: { payload: { ...second.payload, body: { ...second.payload.body, revisionsLeft: 0, revisionCredits: 95 } } } });
+  const refused = await askChange(sample, second, 'Đổi câu kết').expect(409);
+  expect(refused.body.error.code).toBe('INSUFFICIENT_CREDIT');
+  expect((await database.actionCard.findUniqueOrThrow({ where: { id: second.id } })).state).toBe('pending');
+  await database.actionCard.update({ where: { id: second.id }, data: { payload: { ...second.payload, body: { ...second.payload.body, revisionsLeft: 0, revisionCredits: 5 } } } });
+  fakeModel.complete.mockImplementation(async (request) => ({ data: { ...rewritten(request), ...(request.task === 'script_write' ? { visit: 'Tới 24 Nguyễn Thiện Thuật nhé.' } : {}) }, usage: undefined }));
+  await askChange(sample, second, 'Đổi câu kết').expect(200);
+  expect(await charges(sample)).toHaveLength(1);
+  const third = await cardFor(sample, 'asset_review');
+  const ledger = await charges(sample);
+  expect(ledger.map((row) => row.credits).sort()).toEqual([-10, -5]);
+  expect((await sample.agent.get(`/api/v1/brands/${sample.brand.id}/billing`).expect(200)).body.balance).toBe(85);
+  expect((await app.get(PipelineMonitorService).findings()).filter((row) => row.ideaId === sample.idea.id).map((row) => row.rule)).toEqual([]);
+  await act(sample, third, 'primary').expect(200);
+  expect((await database.content.findUniqueOrThrow({ where: { id: content.id } })).status).toBe('approved');
+});
+
+test('a rewrite that breaks the checks twice, or changes nothing, gives the owner back the version they had', async () => {
+  const bad = await delivered((request) => ({ ...rewritten(request), ...(request.task === 'script_write' ? { hook: 'Hôm nay chỉ 19.000 đồng.' } : {}) }));
+  await askChange(bad.sample, bad.card, 'Ghi giá rẻ hơn').expect(200);
+  const back = await cardFor(bad.sample, 'asset_review');
+  const tries = bad.calls.filter((call) => call.prompt.includes('<revision>'));
+  expect(tries.map((call) => call.task)).toEqual(['script_write', 'script_write']);
+  expect(tries[0].prompt).not.toContain('Lần sửa vừa rồi');
+  expect(tries[1].prompt).toContain('Lần sửa vừa rồi không dùng được vì');
+  const kept = await database.content.findUniqueOrThrow({ where: { id: bad.content.id }, include: { versions: { orderBy: { version: 'asc' } } } });
+  expect(kept).toMatchObject({ status: 'review', revisionCount: 0, caption: bad.content.caption, script: bad.content.script });
+  expect(kept.versions.map((row) => row.state)).toEqual(['ready', 'cancelled']);
+  expect(back.payload.body.revisionsLeft).toBe(2);
+  expect((await runOf(bad.sample, 'script_write')).state).toBe('committed');
+  expect(await charges(bad.sample)).toHaveLength(1);
+
+  // The next request starts over; an answer equal to what they have is not sent as a change.
+  fakeModel.complete.mockImplementation(async (request) => ({ data: {
+    script_write: Object.fromEntries(bad.content.script.beats.map((beat) => [beat.section, beat.line])),
+    caption_write: { caption: bad.content.caption, hashtags: [] },
+    edit_spec_write: { shots: bad.content.editSpec.shots.map((shot) => shot.description) },
+  }[request.task] }));
+  await askChange(bad.sample, back, 'Thêm món chưa có').expect(200);
+  const again = await cardFor(bad.sample, 'asset_review');
+  expect(again.id).not.toBe(back.id);
+  expect((await database.content.findUniqueOrThrow({ where: { id: bad.content.id } }))).toMatchObject({ status: 'review', revisionCount: 0 });
+  expect(await database.contentVersion.count({ where: { contentId: bad.content.id, state: 'cancelled' } })).toBe(2);
+});
+
+test('a paid rewrite whose credit ran out meanwhile waits for a top-up, then gives the old version back, still charging nothing', async () => {
+  const { sample, card, content } = await delivered(rewritten, 15);
+  await database.actionCard.update({ where: { id: card.id }, data: { payload: { ...card.payload, body: { ...card.payload.body, revisionsLeft: 0, revisionCredits: 5 } } } });
+  // Another post takes the last credits while this one is being rewritten.
+  let spent = false;
+  fakeModel.complete.mockImplementation(async (request) => {
+    if (request.brandId === sample.brand.id && !spent) {
+      spent = true;
+      await database.creditLedger.create({ data: { accountId: sample.brand.id, type: 'charge', credits: -5, balanceAfter: 0 } });
+    }
+    return { data: rewritten(request) };
+  });
+  await askChange(sample, card, 'Mở đầu mạnh hơn').expect(200);
+  expect((await cardFor(sample, 'budget_raise')).payload.body).toEqual({ need: 5, have: 0 });
+  const run = await runOf(sample, 'script_write');
+  expect(run.state).toBe('waiting_credit');
+  await database.jobRun.update({ where: { id: run.id }, data: { waitUntil: new Date(Date.now() - 1000) } });
+  await workflow.expireWaits();
+  await cardFor(sample, 'asset_review');
+  expect(await database.content.findUniqueOrThrow({ where: { id: content.id } })).toMatchObject({ status: 'review', revisionCount: 0, caption: content.caption });
+  expect((await runOf(sample, 'script_write')).state).toBe('committed');
+  expect((await database.planItem.findFirstOrThrow({ where: { ideaId: sample.idea.id } })).status).toBe('approved');
+  expect(await charges(sample)).toHaveLength(2);
+});
+
+test('with no model to read the request, the change waits for staff instead of sending the old text back', async () => {
+  const sample = await demo(100, story);
+  await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+  const card = await cardFor(sample, 'asset_review');
+  await askChange(sample, card, 'Vui hơn chút').expect(200);
+  const held = await until(async () => { const run = await runOf(sample, 'script_write'); return run.state === 'needs_review' ? run : null; }, 'lần sửa chờ nhân viên');
+  expect(held.checkResults.at(-1)).toMatchObject({ rule: 'revision' });
+  const [view] = (await sample.agent.get(`/api/v1/brands/${sample.brand.id}/contents`).expect(200)).body.data;
+  expect(view).toMatchObject({ status: 'making', revising: 'Vui hơn chút' });
+  // Once a model is on, staff run it again and the owner gets the new version.
+  await routeTo(sample, { provider: 'anthropic', model: 'claude-opus-5-5', effort: 'medium' });
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => ({ data: rewritten(request) }));
+  await (await staff()).post(`/api/v1/job-runs/${held.id}/retry`).set('Origin', config.WEB_ORIGIN).expect(200);
+  expect((await cardFor(sample, 'asset_review')).payload.context).toContain('Vui hơn chút');
 });
 
 test('an unusable model answer is kept as an error attempt with its cost, and the step stays queued for a retry', async () => {

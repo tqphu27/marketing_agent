@@ -76,6 +76,9 @@ export function replyProblem(text: string, succeeded: ReadonlySet<string>): stri
   return null;
 }
 
+/** The chat shows plain text, so bold marks would reach the owner as asterisks. */
+const plain = (text: string) => text.replace(/\*\*/g, '');
+
 /**
  * Lets the reply through while it is being written, one whole sentence at a time, each checked first (plan 10.7): the
  * owner never reads a sentence the final check would refuse. The final text still passes the full check before it is saved.
@@ -93,7 +96,7 @@ export class ReplyGate {
       return;
     }
     if (this.held) return;
-    this.buffer = this.shown ? this.buffer + delta : (this.buffer + delta).trimStart();
+    this.buffer = plain(this.shown ? this.buffer + delta : (this.buffer + delta).trimStart());
     // A dot counts only before a space, so "35.000đ" is never cut.
     const ends = [...this.buffer.matchAll(/[.!?…](?=\s)|\n/g)];
     const ready = this.buffer.slice(0, ends.length ? ends[ends.length - 1].index + 1 : 0);
@@ -222,6 +225,7 @@ export class ChatAgent {
     let text: string | null = null;
     try {
       const first = await this.model.converse({ ...base, messages });
+      first.text = plain(first.text);
       spent.push(first.usage);
       const problem = replyProblem(first.text, succeeded);
       if (!problem) text = first.text;
@@ -233,6 +237,7 @@ export class ChatAgent {
             role: 'user', text: `(Ghi chú của đội, không phải lời chủ thương hiệu) Câu trả lời trên ${problem}. Viết lại câu trả lời cho tin nhắn trước đó của chủ thương hiệu, đúng lời dặn.`,
           }],
         });
+        second.text = plain(second.text);
         spent.push(second.usage);
         const again = replyProblem(second.text, succeeded);
         if (!again) text = second.text;
@@ -426,7 +431,7 @@ export class ChatAgent {
     }
     const target = waiting.find((item) => item.subject.id === chosen);
     if (!target) throw new ToolRefusal(waiting.length ? `Bài này không có thẻ đang chờ duyệt nên chưa sửa được. Đang chờ duyệt: ${list}.` : 'Không có bài nào đang chờ duyệt nên chưa sửa được.');
-    await this.database.$transaction(async (tx) => {
+    const left = await this.database.$transaction(async (tx) => {
       await lockBrand(tx, turn.brandId);
       const card = await tx.actionCard.findUniqueOrThrow({ where: { id: target.cardId } });
       const payload = card.payload as { body?: Record<string, unknown> };
@@ -434,10 +439,12 @@ export class ChatAgent {
         where: { id: card.id, state: 'pending' }, data: { payload: { ...payload, body: { ...payload.body, draftNote: input.yeu_cau } } as Prisma.InputJsonObject },
       });
       if (!saved.count) throw new ToolRefusal('Thẻ của bài này vừa được xử lý xong nên không ghi thêm được.');
+      const { revisionsLeft, revisionCredits } = payload.body ?? {};
+      return typeof revisionsLeft !== 'number' ? null : revisionsLeft > 0 ? `Còn ${revisionsLeft} lần sửa miễn phí.` : `Hết lượt miễn phí, lần này tốn ${Number(revisionCredits ?? 0)} credit.`;
     });
     outcome.subject = target.subject;
     outcome.action = { type: 'open_card', cardId: target.cardId, label: 'Mở thẻ để gửi yêu cầu' };
-    return { da_ghi_vao_the: true, bai: target.subject.label, tiep_theo: 'Chủ thương hiệu mở thẻ, xem lại rồi bấm gửi. Chưa sửa gì.' };
+    return { da_ghi_vao_the: true, bai: target.subject.label, tiep_theo: 'Chủ thương hiệu mở thẻ, xem lại rồi bấm gửi; lúc đó đội mới viết lại và gửi bản mới. Chưa sửa gì.', ...(left === null ? {} : { luot_sua: left }) };
   }
 
   /** The tools of plan 10.4 for steps 6a and 6b, each logged to `chat_tool_calls`. Inputs are checked with the shared schemas. */
@@ -533,7 +540,7 @@ export class ChatAgent {
       define('tao_bai_moi', 'Giao đội làm một video mới về một món, sản phẩm, dịch vụ hoặc chủ đề có trong hồ sơ. mon: tên đúng như hồ sơ. chu_de và y_chinh viết từ lời chủ thương hiệu, không thêm giá, số điện thoại, địa chỉ hay điều họ chưa nói. ngay: ngày đăng YYYY-MM-DD; họ chỉ nói tuần thì chọn một ngày trong tuần đó, tránh ngày họ nghỉ; không nói gì thì để null. chi_nhanh: chỉ điền khi có nhiều địa chỉ. Mỗi video gọi một lần.', (input) => this.newPost(turn, input)),
       define('tu_len_bai', 'Đội tự đọc hồ sơ, các bài đã làm và chuyện chủ thương hiệu từng kể rồi tự chọn món (hoặc sản phẩm, dịch vụ, chủ đề), góc kể và lên bài. Dùng khi chủ thương hiệu chưa có ý, hoặc nhờ đội tự nghĩ. so_bai: số bài họ muốn, không nói thì 1. mon: chỉ điền khi họ nói rõ món, sản phẩm, dịch vụ hay chủ đề nào. ngay: ngày đăng YYYY-MM-DD, không nói thì null. Mỗi tin nhắn gọi một lần.', (input) => this.autoPosts(turn, input)),
       define('yeu_cau_sua', 'Ghi sẵn điều chủ thương hiệu muốn sửa vào thẻ đang chờ duyệt của một bài. Không sửa gì; chủ thương hiệu mở thẻ và bấm gửi. ma lấy từ khối current_state, subject, xem_ke_hoach hoặc xem_noi_dung; can_cu là nguyên văn chữ chủ thương hiệu dùng để chỉ bài đó.', (input) => this.draftRevision(turn, outcome, input)),
-      define('de_xuat_ghi_nho', `Tạo thẻ "Đúng không?" để chủ thương hiệu xác nhận một điều đúng lâu dài mà họ vừa nói, rồi ghi vào đúng mục hồ sơ. Không dùng cho giá, địa chỉ hay việc chỉ đúng một lần. noi_dung: một câu ngắn, giữ lời họ. loai là mã mục: ${Object.entries(brandFieldLabels).map(([field, label]) => `${field} ${label.toLowerCase()}`).join(', ')}; không thuộc mục nào thì tone giọng văn, promotion khuyến mãi, branch chi nhánh, other khác. Mỗi điều gọi một lần.`, async ({ loai, noi_dung }) => {
+      define('de_xuat_ghi_nho', `Tạo thẻ "Đúng không?" để chủ thương hiệu xác nhận một điều đúng lâu dài mà họ vừa nói, rồi ghi vào đúng mục hồ sơ. Không dùng cho giá, địa chỉ hay việc chỉ đúng một lần. noi_dung: ngắn gọn, giữ lời họ. Mục đã có trong khối brand_answers thì câu mới thay cả câu cũ: viết lại đủ, giữ phần vẫn đúng và sửa phần họ vừa đổi (ví dụ đang ghi "Mở 8:00 đến 20:00 mỗi ngày", họ báo nghỉ Chủ nhật thì ghi "Mở 8:00 đến 20:00, nghỉ Chủ nhật"); riêng facts.avoid và audience.target thì chỉ ghi điều mới. Điều họ không muốn quay hay nhắc tới là facts.avoid. loai là mã mục: ${Object.entries(brandFieldLabels).map(([field, label]) => `${field} ${label.toLowerCase()}`).join(', ')}; không thuộc mục nào thì tone giọng văn, promotion khuyến mãi, branch chi nhánh, other khác. Mỗi điều gọi một lần.`, async ({ loai, noi_dung }) => {
         return this.database.$transaction(async (tx) => {
           await lockBrand(tx, brandId);
           const field = brandFieldSchema.safeParse(loai).data;

@@ -49,11 +49,11 @@ export const aiTasks: readonly AiTask[] = [
   { key: 'plan_draft', label: 'Lên kế hoạch bài', reads: ['rules', 'brand_profile', 'brand_answers', 'brand_facts'], fallback: 'template', wired: false, trial: true, suggested: sonnet },
   {
     key: 'script_write', label: 'Viết kịch bản',
-    reads: ['rules', 'knowledge:script', 'knowledge:principles', 'knowledge:concepts', 'knowledge:exemplars', 'brand_profile', 'brand_answers', 'brand_story', 'brand_voice', 'brand_lessons', 'brand_facts', 'post'],
+    reads: ['rules', 'knowledge:script', 'knowledge:principles', 'knowledge:concepts', 'knowledge:exemplars', 'brand_profile', 'brand_answers', 'brand_story', 'brand_voice', 'brand_lessons', 'brand_facts', 'post', 'revision'],
     fallback: 'template', wired: true, trial: true, suggested: opus,
   },
-  { key: 'caption_write', label: 'Viết caption', reads: ['rules', 'knowledge:caption', 'brand_profile', 'brand_answers', 'brand_story', 'brand_voice', 'post', 'script'], fallback: 'template', wired: true, trial: true, suggested: sonnet },
-  { key: 'edit_spec_write', label: 'Viết hướng dẫn dựng', reads: ['rules', 'knowledge:edit_spec', 'brand_profile', 'brand_answers', 'brand_story', 'post', 'script'], fallback: 'template', wired: true, trial: true, suggested: sonnet },
+  { key: 'caption_write', label: 'Viết caption', reads: ['rules', 'knowledge:caption', 'brand_profile', 'brand_answers', 'brand_story', 'brand_voice', 'post', 'script', 'revision'], fallback: 'template', wired: true, trial: true, suggested: sonnet },
+  { key: 'edit_spec_write', label: 'Viết hướng dẫn dựng', reads: ['rules', 'knowledge:edit_spec', 'brand_profile', 'brand_answers', 'brand_story', 'post', 'script', 'revision'], fallback: 'template', wired: true, trial: true, suggested: sonnet },
   { key: 'script_judge', label: 'Chấm kịch bản', reads: ['rules', 'knowledge:script_qc', 'brand_answers', 'brand_story', 'brand_voice', 'post', 'script'], fallback: 'skip', wired: true, trial: false, suggested: sonnet },
   // Picks the dish and angle when the owner asks for a post without an idea; they still approve the plan on its card.
   { key: 'idea_suggest', label: 'Tự chọn bài mới', reads: ['rules', 'brand_profile', 'brand_answers', 'brand_lessons', 'brand_facts', 'post'], fallback: 'template', wired: true, trial: false, suggested: { ...sonnet, effort: 'low' } },

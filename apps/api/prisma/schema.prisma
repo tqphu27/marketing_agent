@@ -115,6 +115,7 @@ model Brand {
   answers            BrandAnswer[]
   libraryItems       LibraryItem[]
   contentAssets      ContentAsset[]
+  contentVersions    ContentVersion[]
   menuItems          MenuItem[]
   contentIdeas       ContentIdea[]
   brandMaterials     BrandMaterial[]
@@ -831,9 +832,36 @@ model Content {
   planItem         PlanItem         @relation(fields: [planItemId], references: [id], onDelete: Cascade)
   metrics          ContentMetric[]
   assets           ContentAsset[]
+  versions         ContentVersion[]
 
   @@index([brandId, status])
   @@map("contents")
+}
+
+/// Every version of a post the owner was given, and the one being rewritten (spec 4.4). state: making, ready, cancelled.
+model ContentVersion {
+  id            String    @id @default(uuid()) @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  brandId       String    @map("brand_id") @db.Uuid
+  contentId     String    @map("content_id") @db.Uuid
+  version       Int
+  state         String
+  /// What the owner asked to change; null on the first version.
+  request       String?
+  requestedById String?   @map("requested_by_id") @db.Uuid
+  /// What this rewrite costs, as shown on the card when it was asked for; charged when it is delivered.
+  credits       Int       @default(0)
+  caption       String    @default("")
+  hashtags      Json      @default("[]")
+  script        Json?
+  editSpec      Json?     @map("edit_spec")
+  finishedAt    DateTime? @map("finished_at") @db.Timestamptz(3)
+  brand         Brand     @relation(fields: [brandId], references: [id])
+  content       Content   @relation(fields: [contentId], references: [id], onDelete: Cascade)
+
+  @@unique([contentId, version])
+  @@index([brandId])
+  @@map("content_versions")
 }
 
 model MenuItem {

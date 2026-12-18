@@ -49,6 +49,11 @@ export type VideoContext = {
   material: { id: string; text: string } | null;
   script: VideoScript | null;
   knowledge: VideoKnowledge;
+  /** Set while a delivered post is being changed: what the owner asked, the version they have, why the last try failed. */
+  revision?: Revision;
+};
+export type Revision = {
+  request: string; lines: string[]; caption: string; hashtags: string[]; shots: string[]; problem?: string;
 };
 
 const price = (value: number) => `${new Intl.NumberFormat('vi-VN').format(value)} đồng`;
@@ -125,7 +130,7 @@ export class VideoGenerator {
 type Result =
   | { status: 'passed'; output: VideoPlan | VideoScript | VideoCaption | VideoEditSpec }
   | { status: 'needs_input'; rule: 'story'; detail: string }
-  | { status: 'failed'; rule: 'schema' | 'hard_rule' | 'fact_match' | 'knowledge' | 'story' | 'judge'; detail: string };
+  | { status: 'failed'; rule: 'schema' | 'hard_rule' | 'fact_match' | 'knowledge' | 'story' | 'judge' | 'revision'; detail: string };
 
 const invalid = (rule: Extract<Result, { status: 'failed' }>['rule'], detail: string): Result => ({ status: 'failed', rule, detail });
 const pass = (output: Extract<Result, { status: 'passed' }>['output']): Result => ({ status: 'passed', output });
@@ -161,6 +166,10 @@ export async function runVideoStep(write: StepWriter, kind: GenerationJobKind, c
   }
   if (kind === 'script_write' && !context.material) return { result: { status: 'needs_input', rule: 'story', detail: 'Chưa có câu chuyện được xác nhận.' } };
   const written = await write(kind, context);
+  // The template cannot read a request: its answer would be the old text again, sent back as if it were changed.
+  if (context.revision && written.writer === 'template') {
+    return { result: invalid('revision', 'Chưa có mô hình cho bước viết nên chưa sửa theo yêu cầu được. Bật mô hình rồi cho chạy lại.'), generated: written.generated, written };
+  }
   return { result: checkVideoOutput(kind, written.generated, context, written.writer), generated: written.generated, written };
 }
 
@@ -205,6 +214,8 @@ const knownNumbers = (context: VideoContext, use: 'words' | 'shoot') => new Set(
   ...Object.values(context.knowledge.voice?.payload ?? {}).flatMap((value) => numbersIn(String(value))),
   // So are the shop's confirmed facts, such as its opening hours.
   ...(context.knowledge.memory ?? []).flatMap((fact) => numbersIn(fact.text)),
+  // What the owner says in a change they ask for; money and phone numbers are still checked apart.
+  ...numbersIn(context.revision?.request ?? ''),
   // And what its profile says, as far as this step reads it.
   ...answersFor(context.knowledge.answers, use).flatMap((row) => numbersIn(row.text)),
 ]);

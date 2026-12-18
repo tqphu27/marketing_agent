@@ -1808,3 +1808,9 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .ai-found span { display: grid; gap: 1px; font-size: 14px; overflow-wrap: anywhere; }
 .ai-found label:has(input:not(:checked)) span { color: var(--text-muted); }
 .ai-found small { color: var(--text-secondary); font-size: var(--fs-small); }
+
+/* Earlier versions of a post (content detail) */
+.ai-version { border-top: 1px solid var(--border); padding-top: 8px; font-size: var(--fs-small); }
+.ai-version summary { cursor: pointer; }
+.ai-version[open] { display: grid; gap: 6px; }
+.ai-version ol { display: grid; gap: 4px; padding-left: 18px; list-style: decimal; }

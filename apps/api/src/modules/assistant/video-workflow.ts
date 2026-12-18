@@ -1,9 +1,9 @@
 import { withCallScope } from '../knowledge/call-scope';
 import { Inject, Injectable } from '@nestjs/common';
 import {
-  itemKindSchema, knowledgeSlots, videoCaptionSchema, videoEditSpecSchema, videoFactsSchema, videoPlanSchema, videoScriptSchema, type CardKind, type PipelineStep, type VideoPlan, type VideoScript,
+  itemKindSchema, knowledgeSlots, videoCaptionSchema, videoEditSpecSchema, videoFactsSchema, videoPlanSchema, videoScriptSchema, type CardKind, type PipelineStep, type VideoEditSpec, type VideoPlan, type VideoScript,
 } from '@campaign/shared';
-import type { GenerationJobKind, JobRun, Prisma } from '@prisma/client';
+import type { Content, ContentVersion, GenerationJobKind, JobRun, Prisma } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { CONFIG, type Config } from '../../core/config';
 import { Database } from '../../core/database';
@@ -19,7 +19,8 @@ import { bannedPhraseIn } from '../knowledge/text-rules';
 import { ModelWriteError } from '../knowledge/model-client';
 import { ScriptJudgeService } from '../knowledge/script-judge';
 import { VideoWriter } from '../knowledge/video-writer';
-import { checkVideoOutput, hasContactOrPrice, knowledgeRefsFor, questionFor, runVideoStep, templateFor, VideoGenerator, type StepWriter, type VideoContext, type VideoKnowledge } from './video-generation';
+import { SettingsService } from '../settings/settings.service';
+import { checkVideoOutput, hasContactOrPrice, knowledgeRefsFor, questionFor, runVideoStep, templateFor, VideoGenerator, type Revision, type StepWriter, type VideoContext, type VideoKnowledge } from './video-generation';
 import { weekStartOf } from './week';
 
 const hour = 3_600_000;
@@ -27,6 +28,14 @@ const hour = 3_600_000;
 export type AppAnswer = { context: VideoContext; data: unknown; app: { name: string; model: string | null } };
 const vnDay = new Intl.DateTimeFormat('vi-VN', { weekday: 'short', timeZone: 'Asia/Ho_Chi_Minh' });
 const vnTime = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
+
+/** True when a rewrite came back word for word as the version the owner already has. */
+const unchanged = (now: Content, script: VideoScript, caption: string, hashtags: string[], editSpec: VideoEditSpec) => {
+  const lines = (value: VideoScript) => value.beats.map((beat) => beat.line);
+  const shots = (value: VideoEditSpec) => value.shots.map((shot) => shot.description);
+  const before = [lines(videoScriptSchema.parse(now.script)), now.caption, now.hashtags, shots(videoEditSpecSchema.parse(now.editSpec))];
+  return JSON.stringify(before) === JSON.stringify([lines(script), caption, hashtags, shots(editSpec)]);
+};
 
 @Injectable()
 export class VideoWorkflow {
@@ -38,6 +47,7 @@ export class VideoWorkflow {
     private readonly knowledge: KnowledgeService,
     private readonly writer: VideoWriter,
     private readonly judge: ScriptJudgeService,
+    private readonly settings: SettingsService,
     @Inject(CONFIG) private readonly config: Config,
   ) {}
 
@@ -174,8 +184,21 @@ export class VideoWorkflow {
         return 'saved';
       }
       if (result.status === 'failed') {
+        // While a delivered post is being changed the owner has a version that stands: the writer gets one more try, told
+        // what was wrong, and then that version goes back to them. Missing knowledge or no model is for staff to fix.
+        if (context.revision && result.rule !== 'knowledge' && result.rule !== 'revision') {
+          await tx.jobRun.update({ where: { id: run.id }, data: { checkResults } });
+          const pending = await this.pendingVersion(tx, run);
+          if (pending && await tx.jobAttempt.count({ where: { jobRunId: run.id, outcome: 'failed', finishedAt: { gte: pending.createdAt } } }) < 2) {
+            await this.dispatch(tx, run.id);
+          } else {
+            const script = run.kind === 'script_write' ? run : await tx.jobRun.findUniqueOrThrow({ where: { id: run.parentRunId! } });
+            await this.stopRevision(tx, script, { rule: result.rule }, 'Đội đã thử sửa nhưng bản mới chưa khớp với hồ sơ hoặc quy định quảng cáo, nên vẫn giữ bản cũ. Nếu bạn muốn thêm giá, địa chỉ hay thông tin mới, bạn cập nhật ở Hồ sơ rồi gửi lại yêu cầu nhé.');
+          }
+          return 'saved';
+        }
         await transition(tx, run, 'needs_review', { data: { checkResults }, detail: { rule: result.rule } });
-        await this.message(tx, run.brandId, 'Bản nháp cần được kiểm tra thêm trước khi gửi cho bạn. Chưa trừ credit.');
+        await this.message(tx, run.brandId, context.revision ? 'Đội cần thêm thời gian để sửa bài theo ý bạn. Xong sẽ gửi ngay ở đây.' : 'Bản nháp cần được kiểm tra thêm trước khi gửi cho bạn. Chưa trừ credit.');
         return 'saved';
       }
 
@@ -213,7 +236,8 @@ export class VideoWorkflow {
       });
       const snapshot = artifact.contextSnapshot as Partial<VideoContext> & Omit<VideoContext, 'knowledge'>;
       // Snapshots from before 8a have no kind or note.
-      return { ...snapshot, facts: videoFactsSchema.parse(snapshot.facts), knowledge: snapshot.knowledge ?? await this.resolveKnowledge(tx, run.brandId), script: videoScriptSchema.parse(artifact.output) };
+      const revision = snapshot.revision && await this.revisionOf(tx, run);
+      return { ...snapshot, ...(revision ? { revision } : {}), facts: videoFactsSchema.parse(snapshot.facts), knowledge: snapshot.knowledge ?? await this.resolveKnowledge(tx, run.brandId), script: videoScriptSchema.parse(artifact.output) };
     }
 
     const idea = await tx.contentIdea.findFirstOrThrow({ where: { id: run.ideaId, brandId: run.brandId } });
@@ -229,14 +253,105 @@ export class VideoWorkflow {
       : videoPlanSchema.parse((await tx.generationArtifact.findFirstOrThrow({
         where: { jobRunId: run.parentRunId ?? '', jobRun: { brandId: run.brandId, ideaId: run.ideaId, kind: 'plan_draft' } },
       })).output);
+    const revision = run.kind === 'script_write' ? await this.revisionOf(tx, run) : null;
     return {
-      plan, material, script: null,
+      plan, material, script: null, ...(revision ? { revision } : {}),
       facts: {
         menuItemId: menu.id, kind: itemKindSchema.parse(menu.kind), dish: menu.name, note: menu.note, priceVnd: menu.priceVnd,
         branchId: branch?.id ?? null, address: branch?.address ?? null,
       },
       knowledge: pinned ?? await this.resolveKnowledge(tx, run.brandId),
     };
+  }
+
+  /** The version of this post being written right now because the owner asked for a change, if any. */
+  private pendingVersion(tx: Prisma.TransactionClient, run: Pick<JobRun, 'brandId' | 'ideaId'>) {
+    return tx.contentVersion.findFirst({
+      where: { brandId: run.brandId, state: 'making', content: { planItem: { ideaId: run.ideaId } } }, include: { content: true },
+    });
+  }
+
+  /** What a step reads to change a delivered post: the request, the version the owner has, and why this step's last try failed. */
+  private async revisionOf(tx: Prisma.TransactionClient, run: JobRun): Promise<Revision | null> {
+    const pending = await this.pendingVersion(tx, run);
+    if (!pending?.request) return null;
+    const script = videoScriptSchema.parse(pending.content.script);
+    const brief = videoEditSpecSchema.parse(pending.content.editSpec);
+    const last = await tx.jobAttempt.findFirst({ where: { jobRunId: run.id, finishedAt: { gte: pending.createdAt } }, orderBy: { attempt: 'desc' }, select: { outcome: true, detail: true } });
+    return {
+      request: pending.request, lines: script.beats.map((beat) => beat.line), caption: pending.content.caption,
+      hashtags: (pending.content.hashtags as string[]), shots: brief.shots.map((shot) => shot.description),
+      ...(last?.outcome === 'failed' && last.detail ? { problem: last.detail } : {}),
+    };
+  }
+
+  /**
+   * The owner asks for a change on the review card. The delivered version is kept; its script, caption and brief are
+   * written again from the request, and the price shown on the card is charged only when the new version is delivered.
+   */
+  private async requestRevision(tx: Prisma.TransactionClient, run: JobRun, planItemId: string, request: string, credits: number, by: Actor) {
+    const content = await tx.content.findUnique({ where: { planItemId } });
+    if (!content || content.status !== 'review' || run.state !== 'committed') throw new ApiError(409, 'INVALID_STATE', 'Bài này không còn ở bước chờ duyệt nên chưa sửa được.');
+    const { balance } = await nextCreditEntry(tx, run.brandId);
+    if (balance < credits) throw new ApiError(409, 'INSUFFICIENT_CREDIT', `Lần sửa này tốn ${credits} credit, bạn còn ${balance}. Bạn nạp thêm rồi gửi lại yêu cầu nhé.`);
+    const last = await tx.contentVersion.findFirst({ where: { contentId: content.id }, orderBy: { version: 'desc' }, select: { version: true } });
+    // Posts delivered before versions were kept get their first one here, so it is not lost when it is replaced.
+    if (!last) await this.keepVersion(tx, content, 1);
+    const version = (last?.version ?? 1) + 1;
+    await tx.contentVersion.create({
+      data: { brandId: run.brandId, contentId: content.id, version, state: 'making', request, requestedById: by.actorId, credits },
+    });
+    await tx.content.update({ where: { id: content.id }, data: { status: 'drafting' } });
+    await recordEvent(tx, { brandId: run.brandId, ideaId: run.ideaId, step: 'bundle_approval', event: 'revision_requested', run, by, detail: { version, credits } });
+    await this.discardDrafts(tx, run, by, 'Chủ thương hiệu yêu cầu sửa nên bản này được viết lại');
+    await transition(tx, run, 'queued', { by, step: 'bundle_approval', reason: 'Chủ thương hiệu yêu cầu sửa' });
+    await this.dispatch(tx, run.id);
+  }
+
+  private keepVersion(tx: Prisma.TransactionClient, content: Content, version: number) {
+    return tx.contentVersion.create({
+      data: {
+        brandId: content.brandId, contentId: content.id, version, state: 'ready', createdAt: content.createdAt, finishedAt: content.createdAt,
+        caption: content.caption, hashtags: content.hashtags as Prisma.InputJsonArray,
+        ...(content.script ? { script: content.script } : {}), ...(content.editSpec ? { editSpec: content.editSpec } : {}),
+      },
+    });
+  }
+
+  /** Gives up a rewrite: the version the owner already has goes back to them on a new card. Nothing is charged or counted. */
+  private async stopRevision(tx: Prisma.TransactionClient, script: JobRun, detail: Prisma.InputJsonObject, text: string, by?: Actor) {
+    const pending = await this.pendingVersion(tx, script);
+    if (!pending) return;
+    await tx.contentVersion.update({ where: { id: pending.id }, data: { state: 'cancelled', finishedAt: new Date() } });
+    const content = await tx.content.update({ where: { id: pending.contentId }, data: { status: 'review' } });
+    await this.discardDrafts(tx, script, by, 'Dừng lần sửa, giữ bản cũ');
+    if (script.state !== 'committed') await transition(tx, script, 'committed', { by, data: { waitUntil: null }, reason: 'Dừng lần sửa, giữ bản cũ', ...(script.state === 'waiting_credit' ? { step: 'bundle' } : {}) });
+    await recordEvent(tx, { brandId: script.brandId, ideaId: script.ideaId, step: script.kind, event: 'revision_stopped', run: script, by, detail: { ...detail, version: pending.version } });
+    await this.reviewCard(tx, script, content, `${text} Lần này không tính lượt sửa và không trừ credit.`);
+  }
+
+  /** The card that asks the owner to approve a delivered version, with what one more change would cost. */
+  private async reviewCard(tx: Prisma.TransactionClient, run: JobRun, content: Content, text: string, context?: string) {
+    const { business } = await this.settings.get(tx);
+    await createAssistantCard(tx, run.brandId, 'asset_review', {
+      title: 'Duyệt bộ nội dung video', workflowRunId: run.id, ...(context ? { context } : {}),
+      body: {
+        contentId: content.id, caption: content.caption, checks: content.checks as string[],
+        revisionsLeft: Math.max(0, business.MAX_REVISIONS - content.revisionCount), revisionCredits: business.VIDEO_REVISION_CREDITS,
+      },
+    }, text, new Date(Date.now() + this.config.CARD_TTL_HOURS * hour));
+  }
+
+  /** Drops what a script job and the caption and brief written from it produced. Their attempts and events stay. */
+  private async discardDrafts(tx: Prisma.TransactionClient, script: JobRun, by: Actor | undefined, reason: string) {
+    const children = await tx.jobRun.findMany({ where: { parentRunId: script.id } });
+    const ids = children.map((child) => child.id);
+    for (const child of children) {
+      await recordEvent(tx, { brandId: child.brandId, ideaId: child.ideaId, step: child.kind, event: 'discarded', run: child, from: child.state, by, detail: { reason } });
+    }
+    await tx.executorHold.deleteMany({ where: { jobRunId: { in: ids } } });
+    await tx.generationArtifact.deleteMany({ where: { jobRunId: { in: [...ids, script.id] } } });
+    await tx.jobRun.deleteMany({ where: { id: { in: ids } } });
   }
 
   private async savePlan(tx: Prisma.TransactionClient, run: JobRun, draft: VideoPlan) {
@@ -289,6 +404,11 @@ export class VideoWorkflow {
         await lockBrand(tx, brandId);
         const run = await tx.jobRun.findUniqueOrThrow({ where: { id } });
         if (!['waiting_user', 'waiting_credit'].includes(run.state) || !run.waitUntil || run.waitUntil > new Date()) return;
+        if (await this.pendingVersion(tx, run)) {
+          await this.stopRevision(tx, run, { reason: 'Hết hạn chờ' }, run.state === 'waiting_user'
+            ? 'Đội chưa nhận được câu chuyện nên dừng lần sửa và giữ bản cũ.' : 'Đã hết hạn chờ nạp credit nên đội dừng lần sửa và giữ bản cũ.');
+          return;
+        }
         await this.cancel(tx, run, run.state === 'waiting_user' ? 'Hết hạn chờ câu chuyện' : 'Hết hạn chờ nạp credit');
         await this.message(tx, brandId, run.state === 'waiting_user'
           ? 'Bài video này đã dừng vì chưa nhận được câu chuyện của bạn. Chưa trừ credit.'
@@ -323,16 +443,7 @@ export class VideoWorkflow {
     const by: Actor = { actor: 'staff', actorId };
     await recordEvent(tx, { brandId: current.brandId, ideaId: current.ideaId, step: current.kind, event: 'staff_retried', run: current, by });
     if (current.kind === 'script_write') {
-      const children = await tx.jobRun.findMany({ where: { parentRunId: current.id } });
-      const ids = children.map((child) => child.id);
-      for (const child of children) {
-        await recordEvent(tx, {
-          brandId: child.brandId, ideaId: child.ideaId, step: child.kind, event: 'discarded', run: child, from: child.state, by,
-          detail: { reason: 'Kịch bản được viết lại nên bản này không còn dùng' },
-        });
-      }
-      await tx.generationArtifact.deleteMany({ where: { jobRunId: { in: [...ids, current.id] } } });
-      await tx.jobRun.deleteMany({ where: { id: { in: ids } } });
+      await this.discardDrafts(tx, current, by, 'Kịch bản được viết lại nên bản này không còn dùng');
     }
     await transition(tx, current, 'queued', { data: { waitUntil: null }, by, reason: 'Chạy lại sau khi kiểm tra' });
     await this.audit.record(tx, { entity: 'job_run', entityId: current.id, from: 'needs_review', to: 'queued', actorId, reason: 'Chạy lại sau khi kiểm tra' });
@@ -342,6 +453,8 @@ export class VideoWorkflow {
 
   async act(tx: Prisma.TransactionClient, input: {
     runId: string; brandId: string; kind: CardKind; action: 'primary' | 'secondary'; userId: string; answer?: string;
+    /** The change asked for on a review card, and the price that card showed for it. */
+    note?: string; revisionCredits?: number;
   }): Promise<string | undefined> {
     const run = await tx.jobRun.findFirst({ where: { id: input.runId, brandId: input.brandId } });
     if (!run) throw notFound();
@@ -361,6 +474,11 @@ export class VideoWorkflow {
       }
     } else if (input.kind === 'question' && run.kind === 'script_write') {
       const resume = input.action === 'primary';
+      if (!resume && run.state === 'waiting_user' && await this.pendingVersion(tx, run)) {
+        await recordEvent(tx, { ...event, step: run.kind, event: 'story_declined' });
+        await this.stopRevision(tx, run, { reason: 'Chủ thương hiệu không kể câu chuyện' }, 'Đội dừng lần sửa và giữ bản cũ.', by);
+        return 'Được, mình giữ bài như cũ.';
+      }
       const settled = run.state === 'waiting_user' && await transition(tx, run, resume ? 'queued' : 'cancelled_no_charge', {
         when: { waitUntil: { gt: new Date() } }, data: { waitUntil: null }, by,
       });
@@ -389,6 +507,9 @@ export class VideoWorkflow {
     } else if (input.kind === 'asset_review' && input.action === 'primary') {
       const approved = await tx.content.updateMany({ where: { planItemId: item.id, brandId: run.brandId, status: 'review' }, data: { status: 'approved' } });
       if (approved.count) await recordEvent(tx, { ...event, step: 'bundle_approval', event: 'bundle_approved' });
+    } else if (input.kind === 'asset_review' && input.action === 'secondary' && run.kind === 'script_write' && input.note) {
+      await this.requestRevision(tx, run, item.id, input.note, input.revisionCredits ?? 0, by);
+      return 'Đội đã nhận yêu cầu và đang sửa lại bài. Bản mới sẽ được gửi ngay ở đây.';
     }
   }
 
@@ -402,7 +523,8 @@ export class VideoWorkflow {
     const editArtifact = artifacts.find((row) => row.jobRun.kind === 'edit_spec_write');
     if (!scriptArtifact || !captionArtifact || !editArtifact) return;
     const item = await tx.planItem.findFirstOrThrow({ where: { brandId: run.brandId, ideaId: run.ideaId } });
-    if (await tx.content.findUnique({ where: { planItemId: item.id } })) return;
+    const pending = await this.pendingVersion(tx, run);
+    if (!pending && await tx.content.findUnique({ where: { planItemId: item.id } })) return;
 
     const script = videoScriptSchema.parse(scriptArtifact.output);
     // Re-check against current facts but the knowledge the script was written with: publishing a new
@@ -417,34 +539,68 @@ export class VideoWorkflow {
       return;
     }
 
+    const { caption, hashtags } = videoCaptionSchema.parse(captionArtifact.output);
+    const editSpec = videoEditSpecSchema.parse(editArtifact.output);
+    if (pending && unchanged(pending.content, script, caption, hashtags, editSpec)) {
+      await this.stopRevision(tx, run, { reason: 'Bản viết lại giống hệt bản cũ' }, 'Đội chưa sửa được theo yêu cầu này nên giữ bài như cũ. Bạn ghi rõ hơn muốn đổi câu nào, hoặc bổ sung thông tin còn thiếu ở Hồ sơ rồi gửi lại nhé.');
+      return;
+    }
+
+    // A rewrite costs what its card showed; a new post costs what its plan said.
+    const cost = pending ? pending.credits : item.estimateCredits;
     const { balance, createdAt } = await nextCreditEntry(tx, run.brandId);
-    if (balance < item.estimateCredits) {
+    if (balance < cost) {
       // The card lives as long as the run waits, so a waiting bundle always has a way to be released.
       const waitUntil = new Date(Date.now() + this.config.VIDEO_MATERIAL_TTL_HOURS * hour);
-      await transition(tx, run, 'waiting_credit', { step: 'bundle', data: { waitUntil }, detail: { need: item.estimateCredits, have: balance } });
+      await transition(tx, run, 'waiting_credit', { step: 'bundle', data: { waitUntil }, detail: { need: cost, have: balance } });
       await createAssistantCard(tx, run.brandId, 'budget_raise', {
         title: 'Nạp credit để nhận bộ nội dung', workflowRunId: run.id, dueAt: waitUntil.toISOString(),
-        body: { need: item.estimateCredits, have: balance },
+        body: { need: cost, have: balance },
       }, 'Bộ nội dung đã qua kiểm tra. Bạn có thể nạp thêm credit để nhận bài.', waitUntil);
       return;
     }
 
-    const { caption, hashtags } = videoCaptionSchema.parse(captionArtifact.output);
-    const editSpec = videoEditSpecSchema.parse(editArtifact.output);
     const checks = ['Đúng thông điệp và chất liệu đã xác nhận', 'Tên, giá và địa chỉ (nếu có) khớp hồ sơ', 'Cảnh quay và thời lượng khớp kịch bản'];
-    const content = await tx.content.create({
-      data: { brandId: run.brandId, planItemId: item.id, status: 'review', currentVersionId: scriptArtifact.id, script, caption, hashtags, editSpec, checks },
+    if (pending) {
+      await this.deliverRevision(tx, run, pending, { script, caption, hashtags, editSpec, checks }, { balance, createdAt });
+      return;
+    }
+    const made = await tx.content.create({
+      data: { brandId: run.brandId, planItemId: item.id, status: 'review', script, caption, hashtags, editSpec, checks },
     });
+    const { id: currentVersionId } = await this.keepVersion(tx, made, 1);
+    const content = await tx.content.update({ where: { id: made.id }, data: { currentVersionId } });
     await tx.creditLedger.create({
       data: { accountId: run.brandId, type: 'charge', jobId: run.id, credits: -item.estimateCredits, balanceAfter: balance - item.estimateCredits, createdAt, note: 'Kịch bản, caption và brief quay/dựng' },
     });
     await recordEvent(tx, { brandId: run.brandId, ideaId: run.ideaId, step: 'bundle', event: 'credit_charged', run, detail: { credits: item.estimateCredits, contentId: content.id } });
     // Gathered from the last finished caption or edit spec, the script job is already committed; after a top-up it is queued.
     if (run.state !== 'committed') await transition(tx, run, 'committed', { step: 'bundle' });
-    await createAssistantCard(tx, run.brandId, 'asset_review', {
-      title: 'Duyệt bộ nội dung video', workflowRunId: run.id,
-      body: { contentId: content.id, caption, checks, revisionsLeft: 0 },
-    }, 'Kịch bản, caption và brief quay/dựng đã sẵn sàng trong mục Nội dung.', new Date(Date.now() + this.config.CARD_TTL_HOURS * hour));
+    await this.reviewCard(tx, run, content, 'Kịch bản, caption và brief quay/dựng đã sẵn sàng trong mục Nội dung.');
+  }
+
+  private async deliverRevision(
+    tx: Prisma.TransactionClient, run: JobRun, pending: ContentVersion,
+    output: { script: VideoScript; caption: string; hashtags: string[]; editSpec: VideoEditSpec; checks: string[] },
+    credit: { balance: number; createdAt: Date },
+  ) {
+    const { checks, ...text } = output;
+    await tx.contentVersion.update({ where: { id: pending.id }, data: { ...text, state: 'ready', finishedAt: new Date() } });
+    const content = await tx.content.update({
+      where: { id: pending.contentId }, data: { ...text, checks, status: 'review', currentVersionId: pending.id, revisionCount: { increment: 1 } },
+    });
+    if (pending.credits) {
+      // The version, not the job, is what was paid for: the job's own charge is the post's first delivery.
+      await tx.creditLedger.create({
+        data: {
+          accountId: run.brandId, type: 'charge', jobId: pending.id, credits: -pending.credits, balanceAfter: credit.balance - pending.credits, createdAt: credit.createdAt,
+          note: `Sửa bài theo yêu cầu, lần ${content.revisionCount}`,
+        },
+      });
+      await recordEvent(tx, { brandId: run.brandId, ideaId: run.ideaId, step: 'bundle', event: 'credit_charged', run, detail: { credits: pending.credits, contentId: content.id, version: pending.version } });
+    }
+    if (run.state !== 'committed') await transition(tx, run, 'committed', { step: 'bundle' });
+    await this.reviewCard(tx, run, content, 'Đội đã sửa bài theo ý bạn. Bạn xem bản mới nhé.', `Bản sửa lần ${content.revisionCount}. Bạn đã yêu cầu: «${pending.request}»`);
   }
 
   private message(tx: Prisma.TransactionClient, brandId: string, text: string) {

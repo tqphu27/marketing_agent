@@ -1,7 +1,7 @@
 import { Controller, Delete, Get, HttpCode, Injectable, Param, Post, Query, Req } from '@nestjs/common';
 import {
   checkpointHours, contentListQuerySchema, contentListSchema, contentStatuses, contentViewSchema, libraryItemViewSchema, libraryListSchema, libraryQuerySchema,
-  planChannels, planItemViewSchema, planWeekSchema, postTypes, resultsQuerySchema, resultsSchema, weekOverviewSchema,
+  planChannels, planItemViewSchema, planWeekSchema, postTypes, resultsQuerySchema, resultsSchema, weekOverviewSchema, videoScriptSchema,
   type MediaView, type PlanItemView, type SessionUser,
 } from '@campaign/shared';
 import type { Content, ContentMetric, Plan, PlanItem } from '@prisma/client';
@@ -168,7 +168,7 @@ export class InsightsService {
     const [rows, grouped, pending] = await Promise.all([
       this.database.content.findMany({
         where: { brandId, ...(status ? { status: dbStatus(status) } : {}) },
-        include: { planItem: true, metrics: true }, orderBy: { planItem: { scheduledAt: 'desc' } }, take: 120,
+        include: { planItem: true, metrics: true, versions: { where: { state: { in: ['ready', 'making'] } }, orderBy: { version: 'desc' } } }, orderBy: { planItem: { scheduledAt: 'desc' } }, take: 120,
       }),
       this.database.content.groupBy({ by: ['status'], where: { brandId }, _count: { _all: true } }),
       this.database.actionCard.findMany({ where: { brandId, state: 'pending', expiresAt: { gt: new Date() } }, select: { id: true, payload: true } }),
@@ -184,6 +184,13 @@ export class InsightsService {
           scheduledAt: row.planItem.scheduledAt.toISOString(), postedAt: row.postedAt?.toISOString() ?? null, postUrl: row.postUrl,
           caption: row.caption, hashtags: strings(row.hashtags), checks: strings(row.checks), revisionCount: row.revisionCount,
           script: row.script, editSpec: row.editSpec,
+          revising: row.versions.find((version) => version.state === 'making')?.request ?? null,
+          earlier: row.versions.filter((version) => version.state === 'ready' && version.id !== row.currentVersionId).map((version) => ({
+            version: version.version, at: (version.finishedAt ?? version.createdAt).toISOString(), caption: version.caption,
+            lines: videoScriptSchema.safeParse(version.script).data?.beats.map((beat) => beat.line) ?? [],
+            // What the owner asked after reading this version.
+            request: row.versions.filter((later) => later.state === 'ready' && later.version > version.version).at(-1)?.request ?? null,
+          })),
           media: media.get(row.id) ?? [], views: figures?.views ?? null, engagement: figures ? engagementOf(figures) : null, cardId: cardFor.get(row.id) ?? null,
         });
       }),

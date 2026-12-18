@@ -420,3 +420,20 @@
 - Server điều hành mọi việc; ChatGPT, Claude của thương hiệu chỉ để trao đổi, ra yêu cầu hoặc nhận việc viết. Mặc định vẫn chạy trên server để ai cũng dùng được và đội tự lên bài.
 - Làm bộ công cụ riêng theo từng thương hiệu, không mở MCP của admin và ops, vì bộ đó thấy việc của mọi thương hiệu và lộ lời dặn.
 - Đo chi phí mô hình thật trước rồi mới quyết có cho họ tự viết bài không. Chi tiết: `docs/ke-hoach-bo-nao.md` mục 9.10.
+
+## 18/12/2026 · Hồ sơ mẫu và lần chạy thử chat đầu tiên với mô hình thật
+
+- Seed có hồ sơ thương hiệu cho cả loại đầy đủ, điền một nửa và kênh cá nhân, vì chat và bài viết đọc hồ sơ: thử trên thương hiệu trống thì không thấy được chất lượng thật.
+- Chạy lại seed không ghi đè điều người dùng đã sửa.
+- Bộ tình huống chat chấm bằng code, chạy tay trên DB test và có trần tiền; không đưa vào `npm test` vì tốn tiền và kết quả thay đổi theo mô hình.
+- Sửa một mục hồ sơ qua chat phải ghi lại cả câu, và thẻ cho thấy câu cũ, để bấm xác nhận không làm mất điều vẫn đúng.
+- Câu trả lời trong chat là chữ trơn; code tự bỏ dấu in đậm.
+
+## 18/12/2026 · Viết lại bài theo yêu cầu
+
+- Viết lại cả ba phần nhưng dặn giữ nguyên chỗ không được yêu cầu, vì đổi kịch bản thường kéo theo caption và cảnh quay.
+- Hai lần đầu miễn phí, sau đó 5 credit mỗi lần. Mức 5 là tạm đặt, admin đổi ở Cấu hình. Chỉ trừ khi giao bản mới.
+- Không sửa được thì trả lại bản cũ ngay, không tính lượt: chủ thương hiệu không phải chờ nhân viên vì một yêu cầu trái hồ sơ.
+- Điều chủ thương hiệu nói trong yêu cầu (ví dụ năm mở quán) được coi là đúng; riêng giá, địa chỉ, số điện thoại vẫn theo Hồ sơ.
+- Không có mô hình thì chờ nhân viên, không gửi lại bản cũ như thể đã sửa.
+- Điểm chấm dùng để đoán việc chủ bắt sửa là điểm của bản giao lần đầu, không phải bản viết lại.

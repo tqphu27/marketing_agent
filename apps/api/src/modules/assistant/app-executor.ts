@@ -48,7 +48,7 @@ export class AppExecutor {
   async take(holder: AppHolder & { app: string; model: string | null }) {
     await this.releaseExpired();
     const routed = await this.database.aiRoute.findMany({ where: { executor: 'mcp', enabled: true }, select: { task: true } });
-    const kinds = appSteps.filter((kind) => routed.some((route) => route.task === kind));
+    const kinds = appSteps.filter((kind) => routed.some((route) => route.task === kind || route.task === 'script_write'));
     if (!kinds.length) return null;
     const held = new Set((await this.database.executorHold.findMany({ select: { jobRunId: true } })).map((row) => row.jobRunId));
     const runs = await this.database.jobRun.findMany({
@@ -56,7 +56,9 @@ export class AppExecutor {
       select: { id: true, brandId: true, kind: true },
     });
     for (const candidate of runs.filter((row) => !held.has(row.id))) {
-      if ((await this.routes.routeOf(candidate.kind as RoutableAiTask, candidate.brandId))?.executor !== 'mcp') continue;
+      // A caption or brief with no route of its own follows the script's while a post is being changed; waitsForApp settles it.
+      const route = await this.routes.routeOf(candidate.kind as RoutableAiTask, candidate.brandId) ?? await this.routes.routeOf('script_write', candidate.brandId);
+      if (route?.executor !== 'mcp') continue;
       const taken = await this.database.$transaction(async (tx) => {
         await lockBrand(tx, candidate.brandId);
         const run = await tx.jobRun.findUnique({ where: { id: candidate.id }, include: { artifact: { select: { id: true } }, brand: { select: { name: true } } } });

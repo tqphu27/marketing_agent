@@ -78,6 +78,12 @@ const PAGE_SIZE = 50;
 const SYNC_OVERLAP_MS = 5000;
 const FIXED_REPLY = 'Mình đã nhận tin nhắn của bạn. Phần trả lời thông minh đang được hoàn thiện, trong lúc này bạn dùng các thẻ và danh sách việc nhé.';
 
+/** What a review card said the next change costs: nothing while free ones are left. */
+const revisionPrice = (body: unknown) => {
+  const card = cardBodySchemas.asset_review.safeParse(body).data;
+  return card && card.revisionsLeft === 0 ? card.revisionCredits : 0;
+};
+
 type CardWithMessages = CardRow;
 @Injectable()
 export class AssistantService {
@@ -367,6 +373,7 @@ export class AssistantService {
           text = await this.videoWorkflow.act(tx, {
             runId: payload.workflowRunId, brandId: card.brandId, kind, action: input.action, userId: user.id,
             answer: typeof data?.answer === 'string' ? data.answer : undefined,
+            note: input.note, revisionCredits: revisionPrice(payload.body),
           }) ?? text;
         }
         if (kind === 'link_input' && data) await this.links.start(tx, card, data.links as string[], user.id);

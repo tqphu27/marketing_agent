@@ -22,7 +22,7 @@ const settingLabel: Record<keyof BusinessSettings, string> = {
   INVITE_TTL_HOURS: 'Hạn trả lời lời mời (giờ)',
   DEFAULT_ACCEPT_RATE: 'Tỷ lệ nhận dự kiến',
   REMINDER_BEFORE_DUE_HOURS: 'Nhắc trước hạn (giờ)',
-  MAX_REVISIONS: 'Số lần yêu cầu sửa trước khi chuyển vận hành',
+  MAX_REVISIONS: 'Số lần sửa miễn phí mỗi bài',
   REVIEW_SLA_HOURS: 'Hạn duyệt bản nháp (giờ)',
   METRIC_CHECKPOINTS_HOURS: 'Các mốc nộp số liệu (giờ)',
   HOLD_DAYS: 'Số ngày giữ để rà soát',
@@ -32,6 +32,7 @@ const settingLabel: Record<keyof BusinessSettings, string> = {
   PLATFORM_FEE_RATE: 'Tỷ lệ phí nền tảng',
   TAX_WITHHOLDING_ENABLED: 'Bật khấu trừ thuế',
   VIDEO_IDEA_CREDITS: 'Credit cho một video kể chuyện',
+  VIDEO_REVISION_CREDITS: 'Credit cho mỗi lần sửa thêm',
 };
 
 export function AdminSettings() {
