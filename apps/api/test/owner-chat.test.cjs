@@ -6,7 +6,7 @@ const request = require('supertest');
 const { AppModule } = require('../dist/app.module');
 const { CONFIG, loadConfig } = require('../dist/core/config');
 const { Database } = require('../dist/core/database');
-const { CHAT_MODEL, ModelWriteError } = require('../dist/modules/knowledge/model-client');
+const { CHAT_MODEL, MODEL_CLIENT, ModelWriteError } = require('../dist/modules/knowledge/model-client');
 const { capReply, failReply, replyProblem, ReplyGate } = require('../dist/modules/owner-chat/chat-agent');
 const { ownerNamedIt, wrongBrandOf } = require('../dist/modules/owner-chat/owner-words');
 const { setup } = require('../dist/setup');
@@ -109,8 +109,8 @@ test('the model answers from the brand it reads with tools, every tool call is l
   const text = await say(sample, 'Quán mình đang bán gì, còn bao nhiêu credit?');
   expect(text).toBe('Quán Bánh cuốn Lan có Bánh cuốn trứng giá 35.000đ, số dư 120 credit.');
   // The brand is in the system text; the owner's message is the last one; tools never take a brand id.
-  expect(seen.system).toContain('Bánh cuốn Lan');
-  expect(seen.system).toContain('Số dư: 120 credit');
+  expect(seen.context).toContain('Bánh cuốn Lan');
+  expect(seen.context).toContain('Số dư: 120 credit');
   expect(seen.messages.at(-1)).toEqual({ role: 'user', text: 'Quán mình đang bán gì, còn bao nhiêu credit?' });
   expect(seen.tools.every((item) => !JSON.stringify(item.inputSchema).includes('brand'))).toBe(true);
   expect(seen).toMatchObject({ task: 'chat_reply', provider: 'anthropic', model: 'claude-sonnet-5-5', maxSteps: config.CHAT_MAX_TOOL_STEPS });
@@ -296,8 +296,8 @@ test('plan 10.3: one message becomes a post for next week and a note the owner c
     expect(await tool(req, 'tao_bai_moi').run(post)).toEqual({ da_giao_truoc_do: true });
     await expect(tool(req, 'tao_bai_moi').run({ ...post, mon: 'Bún chả' })).rejects.toThrow(/không có «Bún chả»/);
     await expect(tool(req, 'tao_bai_moi').run({ ...post, ngay: inDays(0) })).rejects.toThrow(/sau hôm nay/);
-    expect(await tool(req, 'de_xuat_ghi_nho').run({ loai: 'hours', noi_dung: 'Quán nghỉ thứ Hai' })).toEqual({ da_tao_the: true });
-    expect(await tool(req, 'de_xuat_ghi_nho').run({ loai: 'hours', noi_dung: 'quán nghỉ thứ hai' })).toEqual({ da_co_the_dang_cho: true });
+    expect(await tool(req, 'de_xuat_ghi_nho').run({ loai: 'facts.hours', noi_dung: 'Quán nghỉ thứ Hai' })).toEqual({ da_tao_the: true });
+    expect(await tool(req, 'de_xuat_ghi_nho').run({ loai: 'facts.hours', noi_dung: 'quán nghỉ thứ hai' })).toEqual({ da_co_the_dang_cho: true });
     return answer('Đội nhận rồi, sẽ gửi kế hoạch để bạn duyệt nhé.');
   });
   await say(sample, 'Tuần sau làm cho chị 1 video bánh cuốn, nhấn mạnh là tráng tại chỗ nhé. À quán nghỉ thứ Hai đấy.');
@@ -336,7 +336,7 @@ test('an owner without an idea leaves it to the team, which picks the dish and t
 test('turning a note down rejects it', async () => {
   const sample = await shop();
   jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
-    await tool(req, 'de_xuat_ghi_nho').run({ loai: 'avoid', noi_dung: 'Không nhắc tới giảm giá' });
+    await tool(req, 'de_xuat_ghi_nho').run({ loai: 'facts.avoid', noi_dung: 'Không nhắc tới giảm giá' });
     return answer('Bạn xác nhận giúp mình nhé.');
   });
   await say(sample, 'Đừng nhắc giảm giá');
@@ -360,8 +360,8 @@ test('a newer note for the same place retires the older card; the profile and th
   const at = async (field) => (await sample.agent.get(base).expect(200)).body.fields.find((row) => row.field === field);
 
   await send('put', '/answers/facts.avoid', { text: 'Không quay mặt khách', seenId: null }).expect(200);
-  await note('avoid', 'Không nhắc tới giảm giá');
-  await note('avoid', 'Không quay bếp lúc đông');
+  await note('facts.avoid', 'Không nhắc tới giảm giá');
+  await note('facts.avoid', 'Không quay bếp lúc đông');
   expect((await cards()).map((card) => card.state)).toEqual(['expired', 'pending']);
   const waiting = (await at('facts.avoid')).proposal;
   expect(waiting).toMatchObject({ text: 'Không quay bếp lúc đông', source: 'chat' });
@@ -373,7 +373,7 @@ test('a newer note for the same place retires the older card; the profile and th
 
   // Opening hours are one answer: the new one takes the old one's place.
   await send('put', '/answers/facts.hours', { text: 'Mở cả tuần', seenId: null }).expect(200);
-  await note('hours', 'Nghỉ thứ Hai');
+  await note('facts.hours', 'Nghỉ thứ Hai');
   const card = (await cards()).at(-1);
   await sample.agent.post(`/api/v1/cards/${card.id}/act`).set('Origin', config.WEB_ORIGIN).set('Idempotency-Key', randomUUID()).send({ action: 'primary' }).expect(200);
   expect(await at('facts.hours')).toMatchObject({ answer: { text: 'Nghỉ thứ Hai', source: 'chat' }, proposal: null });
@@ -393,7 +393,7 @@ test('"sửa bài đó" with two posts waiting is asked back; with the chip it g
 
   // The chip wins even when the model picks the other post.
   converse.mockImplementationOnce(async (req) => {
-    expect(req.system).toContain('Nước chấm gia truyền');
+    expect(req.context).toContain('Nước chấm gia truyền');
     await tool(req, 'yeu_cau_sua').run({ ma: first.item.id, yeu_cau: 'Bớt chữ đi', can_cu: 'bài đó' });
     return answer('Mình đã ghi sẵn yêu cầu vào thẻ, bạn mở thẻ rồi bấm gửi nhé.');
   });
@@ -428,4 +428,111 @@ test('the team tags a message only with what the owner named, and a chip from an
   const list = (await sample.agent.get(`/api/v1/brands/${sample.brand.id}/chat/subjects`).expect(200)).body.data;
   expect(list.map((row) => row.id)).toEqual(expect.arrayContaining([item.id, plan.id]));
   await sample.agent.get(`/api/v1/brands/${stranger.brand.id}/chat/subjects`).expect((response) => { if (response.status < 400) throw new Error('Lộ quán khác'); });
+});
+
+/** The brand as it stands on a later day: its greeting is from yesterday. */
+async function nextDay(sample) {
+  await sample.agent.get(`/api/v1/brands/${sample.brand.id}/chat`).expect(200);
+  await database.chatMessage.updateMany({ where: { brandId: sample.brand.id }, data: { createdAt: new Date(Date.now() - 86_400_000) } });
+}
+const questionsOf = (sample) => database.actionCard.findMany({ where: { brandId: sample.brand.id, kind: 'question' }, orderBy: { createdAt: 'asc' } });
+const act = (sample, card, body, status = 200) => sample.agent.post(`/api/v1/cards/${card.id}/act`).set('Origin', config.WEB_ORIGIN).set('Idempotency-Key', randomUUID()).send(body).expect(status);
+const goOn = async (sample) => (await sample.agent.post(`/api/v1/brands/${sample.brand.id}/chat/next-question`).set('Origin', config.WEB_ORIGIN).expect(200)).body.cardId;
+const open = (sample) => sample.agent.get(`/api/v1/brands/${sample.brand.id}/chat`).expect(200);
+
+test('8d: a half-filled profile is asked only for what is empty, one question a day unless the owner goes on', async () => {
+  const sample = await shop({ route: false });
+  for (const field of ['goals.goal', 'usp.products', 'usp.usp', 'audience.target', 'resources.setting']) {
+    await database.brandAnswer.create({ data: { brandId: sample.brand.id, field, text: 'Đã có', source: 'owner', status: 'confirmed', createdById: sample.owner.id } });
+  }
+  await open(sample);
+  await open(sample);
+  expect(await questionsOf(sample)).toHaveLength(0);
+  await nextDay(sample);
+  await Promise.all([open(sample), open(sample)]);
+  let cards = await questionsOf(sample);
+  expect(cards.map((card) => card.payload.body.field)).toEqual(['resources.crew']);
+  // Still waiting: the same card comes back.
+  expect(await goOn(sample)).toBe(cards[0].id);
+
+  await act(sample, cards[0], { action: 'primary', data: { answer: 'x'.repeat(601) } }, 400);
+  await act(sample, cards[0], { action: 'primary', data: { answer: 'Em gái mình quay' } });
+  expect(await database.brandAnswer.findFirstOrThrow({ where: { brandId: sample.brand.id, field: 'resources.crew' } })).toMatchObject({ text: 'Em gái mình quay', status: 'confirmed', source: 'owner' });
+  expect((await open(sample)).body.messages.at(-1)).toMatchObject({ action: { type: 'ask_next' }, text: expect.stringContaining('Còn 2 câu') });
+  expect(await questionsOf(sample)).toHaveLength(1);
+
+  // "Trả lời tiếp" asks at once; a skipped question is not asked again.
+  await goOn(sample);
+  cards = await questionsOf(sample);
+  expect(cards[1].payload.body.field).toBe('resources.cast');
+  await act(sample, cards[1], { action: 'secondary' });
+  await goOn(sample);
+  cards = await questionsOf(sample);
+  expect(cards[2].payload.body.field).toBe('resources.capacity');
+  // Answered in the profile instead: the card has nothing left to ask.
+  await sample.agent.put(`/api/v1/brands/${sample.brand.id}/profile/answers/resources.capacity`).set('Origin', config.WEB_ORIGIN).send({ text: '8 video', seenId: null }).expect(200);
+  expect((await questionsOf(sample))[2].state).toBe('expired');
+  expect(await goOn(sample)).toBeNull();
+
+  const stranger = await shop({ route: false });
+  await stranger.agent.post(`/api/v1/brands/${sample.brand.id}/chat/next-question`).set('Origin', config.WEB_ORIGIN).expect((response) => expect([403, 404]).toContain(response.status));
+});
+
+test('8d: more found in an answer waits for the owner, and only with words they really wrote', async () => {
+  const sample = await shop({ route: false });
+  await database.aiRoute.create({ data: { task: 'profile_extract', scopeKey: sample.brand.id, brandId: sample.brand.id, provider: 'anthropic', model: 'claude-haiku-5-5', effort: 'low', updatedById: sample.owner.id } });
+  const client = app.get(MODEL_CLIENT);
+  jest.spyOn(client, 'readyFor').mockReturnValue(true);
+  const complete = jest.spyOn(client, 'complete').mockResolvedValue({ usage: usage(), data: { found: [
+    { field: 'audience.target', text: 'Dân văn phòng gần quán', quote: 'dân văn phòng gần quán' },
+    { field: 'resources.crew', text: 'Thuê thợ quay', quote: 'thuê thợ quay chuyên nghiệp' },
+    { field: 'goals.goal', text: 'Ghi đè', quote: 'có thêm khách buổi trưa' },
+  ] } });
+  await goOn(sample);
+  const [card] = await questionsOf(sample);
+  expect(card.payload.body.field).toBe('goals.goal');
+  const said = 'Mình muốn có thêm khách buổi trưa, nhất là dân văn phòng gần quán';
+  await act(sample, card, { action: 'primary', data: { answer: said } });
+  const rows = () => database.brandAnswer.findMany({ where: { brandId: sample.brand.id }, orderBy: { createdAt: 'asc' } });
+  for (let tries = 0; tries < 50 && (await rows()).length < 2; tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  expect((await rows()).map((row) => [row.field, row.text, row.status])).toEqual([['goals.goal', said, 'confirmed'], ['audience.target', 'Dân văn phòng gần quán', 'proposed']]);
+  expect(complete.mock.calls[0][0]).toMatchObject({ task: 'profile_extract' });
+  expect(complete.mock.calls[0][0].schema.properties.found.items.properties.field.enum).not.toContain('goals.goal');
+});
+
+test('the chat is told what waits, what was just answered, who writes and when; instructions stay apart', async () => {
+  const sample = await shop();
+  await waitingPost(sample, 'Bánh cuốn nóng');
+  await nextDay(sample);
+  await database.chatMessage.create({ data: { brandId: sample.brand.id, role: 'user', authorId: sample.owner.id, text: 'Mai mình nghỉ nhé', createdAt: new Date(Date.now() - 86_400_000) } });
+  const cardId = await goOn(sample);
+  const seen = [];
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    seen.push(req);
+    if (seen.length === 1) expect(await tool(req, 'hoi_tiep_ho_so').run({})).toEqual({ con_the_chua_tra_loi: true });
+    if (seen.length === 2) {
+      // Answered by typing instead of on the card: it waits for a yes, and the question is withdrawn.
+      expect(await tool(req, 'de_xuat_ghi_nho').run({ loai: 'goals.goal', noi_dung: 'Có thêm khách buổi trưa' })).toEqual({ da_tao_the: true });
+    }
+    return answer('Dạ, mình nhận được rồi.');
+  });
+  await say(sample, 'Có gì cần mình làm không?');
+  const { system, context, messages } = seen[0];
+  expect(system).toContain('phụ trách khách');
+  expect(system).not.toContain('Bánh cuốn Lan');
+  expect(context).toContain('Người đang nhắn: Chị Lan (chủ)');
+  expect(context).toContain('«Bánh cuốn nóng»');
+  expect(context).toContain('chờ chủ thương hiệu duyệt');
+  expect(context).toMatch(/Trả lời: «Mục đích làm kênh»: .+\?/);
+  expect(context).toContain('Hồ sơ còn thiếu:');
+  expect(messages[0].text).toMatch(/^\(Nhắn .+ \d{4}-\d{2}-\d{2}\) Mai mình nghỉ nhé$/);
+  expect(messages.at(-1).text).toBe('Có gì cần mình làm không?');
+  await say(sample, 'Mình muốn có thêm khách buổi trưa');
+  // The instructions are byte for byte the same on every turn, so they stay cached.
+  expect(seen[1].system).toBe(system);
+  expect(await database.actionCard.findUniqueOrThrow({ where: { id: cardId } })).toMatchObject({ state: 'expired' });
+  const note = await database.actionCard.findFirstOrThrow({ where: { brandId: sample.brand.id, kind: 'fact_review' } });
+  await act(sample, note, { action: 'primary' });
+  await say(sample, 'Xong chưa?');
+  expect(seen[2].context).toContain('→ Đã xác nhận');
 });

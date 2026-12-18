@@ -2,9 +2,9 @@
 
 import { SidebarThreads } from '@/components/page-actions';
 import {
-  journeyStages, type AssistantMessage, type ChatMessageAction, type ChatSubjectView, type MyBrand, type AssistantThread, type JourneyStage,
+  journeyStages, nextQuestionSchema, type AssistantMessage, type ChatMessageAction, type ChatSubjectView, type MyBrand, type AssistantThread, type JourneyStage,
 } from '@campaign/shared';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ListChecks, Megaphone, PanelRightClose, Square, Store } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -309,8 +309,16 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
     if (node.scrollTop < 40 && !older.loading && thread.data?.hasOlder) void fetchOlder();
   };
   const canWrite = thread.data?.canWrite ?? false;
+  const askNext = useMutation({
+    mutationFn: async () => nextQuestionSchema.parse(await api(`${path}/next-question`, { method: 'POST' })),
+    onSuccess: async ({ cardId }) => {
+      await Promise.all([path, `/brands/${brandId}/todos`].map((key) => client.invalidateQueries({ queryKey: [key] })));
+      if (cardId) await showCard(cardId);
+    },
+  });
   const onAction = (action: ChatMessageAction, choice: 'open' | 'keep') => {
     if (action.type === 'open_card') { void showCard(action.cardId); return; }
+    if (action.type === 'ask_next') { askNext.mutate(); return; }
     if (choice === 'keep') { void send(action.text, undefined, true); return; }
     try { sessionStorage.setItem(carriedText(action.brandId), action.text); } catch { /* Storage can be disabled: the chat still opens. */ }
     router.push((links?.brand ?? brandHref)(action.brandId));
@@ -353,7 +361,8 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
             return <div key={message.id} className="ai-row" data-role={message.role} data-follows={follows ? '' : undefined}>
               {newDay && <p className="ai-day"><span>{dayLabel.format(new Date(message.createdAt))}</span></p>}
               <Bubble message={message} brandId={brandId} readOnly={!canWrite} showTime={!sameRun(message, messages[index + 1])} first={!follows} />
-              {message.action && canWrite && <MessageAction action={message.action} brandName={thread.data?.brandName ?? ''} latest={index === messages.length - 1 && !draft} onAction={onAction} />}
+              {message.action && canWrite && <MessageAction action={message.action} brandName={thread.data?.brandName ?? ''} latest={index === messages.length - 1 && !draft} pending={askNext.isPending} onAction={onAction} />}
+              {message.action?.type === 'ask_next' && index === messages.length - 1 && <ErrorText error={askNext.error} />}
             </div>;
           })}
           {draft && <>
@@ -397,10 +406,11 @@ function sameRun(a: AssistantMessage | undefined, b: AssistantMessage | undefine
 }
 
 /** The buttons under a message: go to the brand the owner probably meant (or stay), or jump to the card it talks about. */
-function MessageAction({ action, brandName, latest, onAction }: { action: ChatMessageAction; brandName: string; latest: boolean; onAction: (action: ChatMessageAction, choice: 'open' | 'keep') => void }) {
+function MessageAction({ action, brandName, latest, pending, onAction }: { action: ChatMessageAction; brandName: string; latest: boolean; pending: boolean; onAction: (action: ChatMessageAction, choice: 'open' | 'keep') => void }) {
   if (action.type === 'open_card') return <div className="ai-msg-actions"><Button variant="secondary" onClick={() => onAction(action, 'open')}>{action.label}</Button></div>;
   // Only the newest question is still open; an older one has been settled by what came after it.
   if (!latest) return null;
+  if (action.type === 'ask_next') return <div className="ai-msg-actions"><Button variant="secondary" pending={pending} onClick={() => onAction(action, 'open')}>Trả lời tiếp</Button></div>;
   return <div className="ai-msg-actions">
     <Button variant="secondary" onClick={() => onAction(action, 'open')}>Mở {action.brandName}</Button>
     <Button variant="ghost" onClick={() => onAction(action, 'keep')}>Không, nhắn cho {brandName}</Button>

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { factTopicSchema } from './knowledge';
+import { brandFields } from './brand-fields';
 
 /**
  * Tools the chat may call (plan 10.4, steps 6a and 6b). Read tools return short JSON. `tao_bai_moi` and `tu_len_bai` hand the team a post
@@ -8,12 +8,16 @@ import { factTopicSchema } from './knowledge';
  */
 export const chatToolNames = [
   'xem_thuong_hieu', 'xem_ke_hoach', 'xem_noi_dung', 'xem_chi_phi', 'xem_viec_can_lam', 'de_xuat_nap_credit',
-  'gan_chu_de', 'tao_bai_moi', 'tu_len_bai', 'yeu_cau_sua', 'de_xuat_ghi_nho',
+  'gan_chu_de', 'tao_bai_moi', 'tu_len_bai', 'yeu_cau_sua', 'de_xuat_ghi_nho', 'hoi_tiep_ho_so',
 ] as const;
 export type ChatToolName = (typeof chatToolNames)[number];
 
 /** The owner's own words that name a post; checked against what they wrote, so "bài đó" is asked back, not guessed. */
 const canCu = z.string().trim().min(1).max(200);
+
+/** Where something the owner said is kept: a part of the profile, or a loose note for what has no part there. */
+export const chatLooseTopics = ['tone', 'promotion', 'branch', 'other'] as const;
+export const chatNoteTopicSchema = z.enum([...chatLooseTopics, ...brandFields]);
 
 export const chatToolInputSchemas = {
   xem_thuong_hieu: z.object({}).strict(),
@@ -32,7 +36,8 @@ export const chatToolInputSchemas = {
     ngay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày viết dạng YYYY-MM-DD.').nullable(),
   }).strict(),
   yeu_cau_sua: z.object({ ma: z.uuid(), yeu_cau: z.string().trim().min(3).max(1000), can_cu: canCu }).strict(),
-  de_xuat_ghi_nho: z.object({ loai: factTopicSchema, noi_dung: z.string().trim().min(5).max(300) }).strict(),
+  de_xuat_ghi_nho: z.object({ loai: chatNoteTopicSchema, noi_dung: z.string().trim().min(2).max(300) }).strict(),
+  hoi_tiep_ho_so: z.object({}).strict(),
 } satisfies Record<ChatToolName, z.ZodType>;
 
 /** Words the reply must not show the owner (CLAUDE.md: never mention AI, models or internal systems). */

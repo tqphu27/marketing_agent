@@ -95,6 +95,8 @@ export type ChatTool = {
 };
 
 export type ConverseRequest = Omit<ModelRequest, 'prompt' | 'schema'> & {
+  /** What changes by brand and by turn; sent after `system`, which stays byte for byte the same and is cached on its own. */
+  context?: string;
   /** Earlier turns, oldest first, ending with the owner's new message. */
   messages: { role: 'user' | 'assistant'; text: string }[];
   tools: ChatTool[];

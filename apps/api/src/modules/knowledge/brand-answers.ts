@@ -62,6 +62,17 @@ export class BrandAnswerService {
     if (!text) return;
     const { id } = await tx.brandAnswer.create({ data: { brandId, field, text, source: 'owner', status: 'confirmed', confirmedAt: new Date(), confirmedById: userId, createdById: userId } });
     await this.audit.record(tx, { entity: 'brand_answer', entityId: id, to: 'confirmed', actorId: userId, reason: `Trả lời: ${brandFieldLabels[field]}` });
+    await this.closeQuestion(tx, brandId, field);
+  }
+
+  /** The answer to a question the chat asked: their own words, in use at once. */
+  async answer(tx: Tx, brandId: string, field: BrandField, text: string, userId: string) {
+    await this.save(tx, brandId, field, text, (await this.current(tx, brandId, field))?.id ?? null, userId);
+  }
+
+  /** Answered some other way: the chat's card asking the same thing has nothing left to ask. */
+  private closeQuestion(tx: Tx, brandId: string, field: BrandField) {
+    return tx.actionCard.updateMany({ where: { brandId, kind: 'question', state: 'pending', payload: { path: ['body', 'field'], equals: field } }, data: { state: 'expired' } });
   }
 
   /** Answers a member gives while doing something else: kept where the profile has none, never over one on file. */
@@ -83,6 +94,7 @@ export class BrandAnswerService {
     }
     const { id } = await tx.brandAnswer.create({ data: { brandId, field, text, source, createdById: userId, sourceMessageId } });
     await this.audit.record(tx, { entity: 'brand_answer', entityId: id, to: 'proposed', actorId: userId, reason: `Đề xuất: ${brandFieldLabels[field]}` });
+    await this.closeQuestion(tx, brandId, field);
     return { id };
   }
 

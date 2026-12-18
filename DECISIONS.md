@@ -397,3 +397,11 @@
 - Hồ sơ có trang riêng trong menu để sửa kỹ; khung trong chat giữ lại để sửa nhanh. Hai nơi dùng cùng các form.
 - Ở khu `/brand`, sau đăng ký không còn hỏi pháp lý và mã số thuế; phần đó nằm ở Cài đặt, tab Pháp lý (đổi từ "Hồ sơ" để không trùng tên).
 - Giao diện gọi "thương hiệu" thay cho "quán", trừ chỗ nói riêng về quán ăn.
+
+## 18/12/2026 · Chat hỏi dần hồ sơ và ngữ cảnh chat (8d)
+
+- Code chọn câu hỏi, không phải mô hình: mỗi lần một thẻ, mỗi ngày đội tự hỏi tối đa một câu, "Trả lời tiếp" thì hỏi liền. Nhờ vậy chạy được cả khi chưa bật mô hình và không hỏi dồn.
+- Trả lời trên thẻ có hiệu lực ngay vì đó là lời họ cho đúng câu đó. Điều đội suy ra thêm từ câu trả lời hoặc từ chat vẫn chờ xác nhận.
+- Câu đã bỏ qua chỉ còn ở Hồ sơ, chat không hỏi lại.
+- Thẻ đang chờ và thẻ vừa xử lý được kể trong khối tình hình, không qua lịch sử tin nhắn: lịch sử chỉ có chữ, không cho biết thẻ đã bấm gì.
+- Lời dặn cố định tách khỏi dữ liệu thay đổi để dùng được bộ nhớ đệm của nhà cung cấp.

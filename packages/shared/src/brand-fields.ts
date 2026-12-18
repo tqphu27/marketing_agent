@@ -39,9 +39,11 @@ export function brandFieldRequired(field: BrandField, channelType: string) {
 
 const plainQuestions: Partial<Record<BrandField, string>> = {
   'goals.goal': 'Bạn muốn kênh giúp được gì cho mình?', 'usp.usp': 'Bạn khác những nơi tương tự ở điểm nào?', 'audience.target': 'Bạn muốn ai xem bài nhất?',
+  'goals.topic': 'Kênh của bạn nói về chủ đề gì là chính?', 'usp.products': 'Bạn bán sản phẩm hoặc dịch vụ nào là chính?',
+  'resources.cast': 'Ai sẽ lên hình, và họ đã đồng ý chưa?', 'resources.capacity': 'Mỗi tháng bạn quay được mấy buổi, làm được khoảng bao nhiêu video?',
   'resources.crew': 'Ai quay và dựng video?', 'resources.setting': 'Thường quay ở đâu?',
 };
-/** What a form asks when the store has no published question for the field: a plain one for the survey's fields, else the label. */
+/** What a form asks when the store has no published question for the field: a plain one for the needed fields, else the label. */
 export const brandFieldQuestion = (field: BrandField) => plainQuestions[field] ?? brandFieldLabels[field];
 
 /** What the brand mainly sells or talks about; naming the first thing to post about answers it. */

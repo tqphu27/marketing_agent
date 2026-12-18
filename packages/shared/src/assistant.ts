@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { brandFieldSchema } from './brand-fields';
 import { videoEditSpecSchema, videoScriptSchema } from './video';
 
 /** Action cards of the AI marketing team (spec 2.3). Labels live here so API and web always agree. */
@@ -28,7 +29,8 @@ export const cardLabels: Record<CardKind, Labels> = {
 const line = z.string().max(300);
 export const cardBodySchemas = {
   link_input: z.object({}),
-  question: z.object({ question: line, options: z.array(line).max(6).default([]), long: z.boolean().default(false), hint: line.optional() }),
+  /** `field`: the answer goes into that part of the profile. */
+  question: z.object({ field: brandFieldSchema.optional(), question: line, options: z.array(line).max(6).default([]), long: z.boolean().default(false), hint: line.optional() }),
   brand_review: z.object({
     name: line, description: line, topItems: z.array(line).max(5), tone: line, audience: line, banned: z.array(line),
     unconfirmed: z.array(line).default([]),
@@ -88,11 +90,14 @@ export type ChatSubject = z.infer<typeof chatSubjectSchema>;
 export const chatSubjectViewSchema = chatSubjectSchema.extend({ label: z.string() });
 export type ChatSubjectView = z.infer<typeof chatSubjectViewSchema>;
 export const chatSubjectListSchema = z.object({ data: z.array(chatSubjectViewSchema) });
-/** A button under a message: open the brand the owner probably meant, or the card the message talks about. */
+/** A button under a message: ask the next profile question, open the brand the owner probably meant, or the card the message talks about. */
 export const chatMessageActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('open_brand'), brandId: z.uuid(), brandName: z.string(), text: z.string() }),
   z.object({ type: z.literal('open_card'), cardId: z.uuid(), label: z.string() }),
+  z.object({ type: z.literal('ask_next') }),
 ]);
+/** The question card "Trả lời tiếp" opened; null when the profile has nothing left to ask. */
+export const nextQuestionSchema = z.object({ cardId: z.uuid().nullable() });
 export type ChatMessageAction = z.infer<typeof chatMessageActionSchema>;
 export const assistantMessageSchema = z.object({
   id: z.uuid(),

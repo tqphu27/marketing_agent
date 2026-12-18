@@ -1,6 +1,6 @@
 'use client';
 
-import { cardActionDataSchemas, cardBodySchemas, noteRequiredOnSecondary, type ActionCard } from '@campaign/shared';
+import { brandAnswerLimit, cardActionDataSchemas, cardBodySchemas, noteRequiredOnSecondary, type ActionCard } from '@campaign/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Clapperboard, Download, Image as ImageIcon, Layers, Video } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -115,6 +115,8 @@ const metricFields = [['views', 'Lượt xem'], ['likes', 'Thích'], ['comments'
 /** Plain-language summary of what a settled card recorded, shown without opening it. */
 function resultSummary(card: ActionCard): string | null {
   const data = card.result?.data as Record<string, unknown> | null | undefined;
+  // Names the part of the profile, so an answer still makes sense once the question is folded away.
+  if (card.kind === 'question' && card.body.field) return data ? `${card.title}: ${String(data.answer)}` : card.title;
   if (!data) return card.result?.note ?? null;
   switch (card.kind) {
     case 'link_input': return (data.links as string[]).join('\n');
@@ -148,6 +150,11 @@ function Inputs({ card, fields, set, revealed }: { card: ActionCard; fields: Fie
     case 'question': {
       const body = cardBodySchemas.question.safeParse(card.body).data;
       const options = body?.options ?? [];
+      if (body?.field) return <div className="ai-inputs">
+        <textarea className="control ai-note-input" rows={3} maxLength={brandAnswerLimit} value={fields.answer ?? ''} onChange={(e) => set('answer', e.currentTarget.value)}
+          aria-label="Câu trả lời" placeholder="Trả lời ngắn gọn theo cách bạn hay nói" />
+        {body.hint && <p className="ai-muted">{body.hint}</p>}
+      </div>;
       if (body?.long) return <div className="ai-inputs">
         <textarea className="control ai-note-input" rows={5} maxLength={1000} value={fields.answer ?? ''} onChange={(e) => set('answer', e.currentTarget.value)}
           aria-label="Câu trả lời" placeholder="Kể ngắn gọn chuyện đã xảy ra, như đang kể cho khách nghe" />
@@ -229,7 +236,7 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
     return <div className="ai-card" data-state="expired">
       <header><h3>{card.title}</h3></header>
       <div className="ai-card-body"><Body card={card} /></div>
-      <p className="ai-muted">Hết hạn, hỏi lại trong chat.</p>
+      <p className="ai-muted">{card.kind === 'question' && card.body.field ? 'Câu này đã đóng. Bạn xem hoặc trả lời ở Hồ sơ.' : 'Hết hạn, hỏi lại trong chat.'}</p>
     </div>;
   }
   if (readOnly) {

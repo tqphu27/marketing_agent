@@ -877,7 +877,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). **9.9a, 9.9b xong 17/12** (app ngoài qua MCP bằng token cá nhân; OAuth cho ChatGPT, Claude app, đã chạy thật với ChatGPT qua đường hầm). Làm trước 5b |
 | 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | **6a xong 17/12/2026, 6b xong 18/12/2026**; 6c–6e làm sau GĐ8 |
 | 7 | Chiến dịch, ghi nhớ theo chiến dịch, tổng kết thành bài học (mục 11) | 6, 4 | Chưa làm |
-| 8 | Hồ sơ và khai thác thương hiệu: khung hồ sơ theo Content OS và spec, khảo sát khi thêm thương hiệu, bỏ ràng buộc món và địa chỉ (mục 14) | 6b; duyệt module 02 | **8a, 8b, 8c xong 18/12/2026** (mục 14.8–14.10); tiếp theo là 8d |
+| 8 | Hồ sơ và khai thác thương hiệu: khung hồ sơ theo Content OS và spec, khảo sát khi thêm thương hiệu, bỏ ràng buộc món và địa chỉ (mục 14) | 6b; duyệt module 02 | **8a–8d xong 18/12/2026** (mục 14.8–14.11); tiếp theo là 8e |
 
 Mỗi giai đoạn: migration riêng (nếu có), test API, kiểm tra trên trình duyệt ở 1280px và 375px, một mục ngắn trong `DECISIONS.md`.
 
@@ -960,7 +960,7 @@ Cổng:
 | 8a | Bỏ ràng buộc món, giá, địa chỉ (14.5) | Một kênh cá nhân và một dịch vụ không địa chỉ chạy từ ý tới bộ nội dung, bài không nêu giá hay địa chỉ; bài mẫu cũ vẫn đạt. **Xong 18/12/2026** (mục 14.8) |
 | 8b | Trả module 02 về lời chung, gắn `field`; `brand_answers`; Hồ sơ theo 6 phần, mức đầy đủ, chủ thương hiệu sửa giọng; đưa hồ sơ vào khối ngữ cảnh của tự chọn bài, viết, chấm và chat | Sửa một câu trong Hồ sơ thì lần viết sau đọc được; câu chưa xác nhận không được đọc. **Xong 18/12/2026** (mục 14.9) |
 | 8c | "Thêm thương hiệu" có khảo sát, dùng chung cho đăng ký mới và admin; đổi tên gọi (14.6) | Tạo mới tới bài đầu không gặp câu nào hỏi hai lần |
-| 8d | Hỏi tiếp từng câu trong chat; có mô hình thì việc `profile_extract` tách câu trả lời, không có thì lưu nguyên văn vào trường đang hỏi | Hồ sơ điền một nửa thì chỉ hỏi phần trống |
+| 8d | Hỏi tiếp từng câu trong chat; có mô hình thì việc `profile_extract` tách câu trả lời, không có thì lưu nguyên văn vào trường đang hỏi | Hồ sơ điền một nửa thì chỉ hỏi phần trống. **Xong 18/12/2026** (mục 14.11) |
 | 8e | Dán link để tự điền (`brand_extract`): nội dung trang là dữ liệu không đáng tin, chỉ trích thông tin, mọi trường chờ xác nhận | Link thật ra đề xuất; chữ ra lệnh cài trong trang không có tác dụng |
 
 Sau GĐ8: `strategy_draft` và `idea_bank` (báo cáo 8.3), rồi quay lại 6c–6e.
@@ -997,3 +997,26 @@ Mở mọi loại thương hiệu ngay từ 8c, dùng kiến thức tầng Hệ 
 - Đổi tên gọi theo 14.6 ở web, nhãn chung và thông báo của API. Còn giữ "quán" trong lời dặn chat, khung viết và bộ bài mẫu về quán ăn.
 - Câu hỏi dài của Content OS chỉ hiện khi admin duyệt 4 bản nháp module 02; trước đó các câu của khảo sát dùng lời ngắn trong code (`brandFieldQuestion`), câu còn lại hiện nhãn.
 - Admin dùng cùng trang Hồ sơ cho thương hiệu của chính mình, gồm cả kênh cá nhân.
+
+### 14.11 Đã làm 8d và rà ngữ cảnh chat (18/12/2026)
+
+**Hỏi dần trong chat** (`owner-chat/profile-questions.ts`):
+
+- Code chọn câu bắt buộc còn trống theo thứ tự 14.3 và đưa một thẻ `question` có `field`. Trả lời trên thẻ lưu nguyên văn vào hồ sơ, dùng ngay, không cần mô hình.
+- Đội tự hỏi khi chủ thương hiệu mở chat: tối đa một câu mỗi ngày, không hỏi trong ngày đầu, không hỏi khi còn thẻ câu hỏi chưa trả lời (kể cả thẻ xin câu chuyện). Câu đã bỏ qua không hỏi lại; câu để hết hạn hai lần thì đội thôi tự hỏi.
+- Nút "Trả lời tiếp" dưới câu ghi nhận hỏi câu kế tiếp ngay (`POST /brands/:id/chat/next-question`). Điền ở Hồ sơ rồi thì thẻ đang hỏi câu đó tự đóng.
+- Việc mới `profile_extract` (admin bật ở Mô hình & API, mặc định tắt): đọc câu trả lời dài xem có nói luôn mục trống khác không. Code đối chiếu đoạn trích với đúng lời họ viết, tối đa hai điều, mỗi điều chờ họ xác nhận trên thẻ.
+- Có mô hình chat: `de_xuat_ghi_nho` ghi được vào mọi mục hồ sơ (trước chỉ giờ mở cửa, điều tránh, khách), vẫn chờ xác nhận; thêm `hoi_tiep_ho_so`.
+
+**Ngữ cảnh gửi vào mỗi lượt chat**, theo thứ tự từ ít đổi tới hay đổi:
+
+| Khối | Nội dung | Đã sửa gì |
+|---|---|---|
+| `rules` | Lời dặn | Tách khỏi phần còn lại và giống nhau từng chữ ở mọi lượt, nên nhà cung cấp dùng lại được bộ nhớ đệm; trước đây bị gộp với số dư và ngày |
+| `brand_profile` | Tên, ngành, địa chỉ, món | Tên ngành thay cho mã; báo khi còn món chưa liệt kê; số chuyện thật đã kể |
+| `brand_answers`, `brand_facts` | Hồ sơ và ghi nhớ đã xác nhận | Giữ nguyên |
+| `current_state` | Tình hình lúc này | Trước chỉ có ngày, số dư và **số lượng** việc chờ. Nay có giờ, người đang nhắn, giá một video, bài sắp tới kèm mã, việc đội đang xử lý, từng thẻ đang chờ kèm điều nó hỏi, 5 thẻ vừa xử lý kèm câu trả lời, mục hồ sơ còn thiếu |
+| `subject` | Bài hoặc kế hoạch đang chọn | Trạng thái bằng tiếng Việt thay cho mã |
+| Tin nhắn | 12 tin gần nhất | Bỏ dòng chữ của thẻ (đã có ở `current_state`) để không chiếm chỗ lời chủ thương hiệu; tin ngày trước ghi ngày nhắn, để "mai", "tuần sau" không hiểu sai; tin cũ quá dài bị cắt |
+
+Còn lại: tóm tắt hội thoại cũ (`chat_summary`) là bước 6c; chưa có bộ hội thoại mẫu để đo (6d), nên chất lượng trả lời thật chưa được đo bằng mô hình thật.

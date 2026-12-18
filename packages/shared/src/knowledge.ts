@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { jobRunKindSchema, jobRunStateSchema, knowledgeRefSchema } from './job-runs';
-import { brandFieldSchema, type BrandField } from './brand-fields';
+import { brandFieldSchema } from './brand-fields';
 import { itemKindSchema } from './video';
 
 /**
@@ -488,8 +488,7 @@ export type FactTopic = z.infer<typeof factTopicSchema>;
 export const factTopicLabels: Record<FactTopic, string> = {
   hours: 'Giờ mở cửa', tone: 'Giọng văn', avoid: 'Điều cần tránh', audience: 'Khách mục tiêu', promotion: 'Khuyến mãi', branch: 'Chi nhánh', other: 'Khác',
 };
-/** Topics that have their own place in the profile since 8b: new ones are answers there, so each thing is kept once. */
-export const factTopicFields = { hours: 'facts.hours', avoid: 'facts.avoid', audience: 'audience.target' } as const satisfies Partial<Record<FactTopic, BrandField>>;
+/** Hours, things to avoid and the audience have their own place in the profile since 8b, so a new note cannot be about them. */
 export const factInputTopicSchema = factTopicSchema.exclude(['hours', 'avoid', 'audience']);
 export const factStatusSchema = z.enum(['proposed', 'confirmed', 'rejected']);
 export const factStatusLabels = { proposed: 'Đề xuất', confirmed: 'Đã xác nhận', rejected: 'Không đúng' } as const;

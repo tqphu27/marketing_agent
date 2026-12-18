@@ -3,7 +3,7 @@ import {
   actionCardSchema, assistantChatInputSchema, chatMessageActionSchema, chatSubjectListSchema, assistantMessageSchema, assistantThreadSchema, assistantTodoSchema,
   billingSchema, cardActionDataSchemas, cardActionInputSchema, noteRequiredOnSecondary, cardKindSchema, cardLabels, creditEntrySchema, idempotencyKeySchema,
   type ActionCard, type AssistantChatInput, type AssistantMessage, type ChatSubjectView, type SessionUser,
-  type MediaView,
+  brandAnswerLimit, cardBodySchemas, nextQuestionSchema, type MediaView,
 } from '@campaign/shared';
 import type { ActionCard as CardRow, ChatMessage as MessageRow, Prisma } from '@prisma/client';
 import type { Response } from 'express';
@@ -42,6 +42,7 @@ const contentOf = (card: { payload: unknown }) => {
   const id = ((card.payload as { body?: { contentId?: unknown } } | null)?.body ?? {}).contentId;
   return typeof id === 'string' ? id : null;
 };
+import { ProfileQuestions } from '../owner-chat/profile-questions';
 import { InsightsController, InsightsService } from './insights';
 import { BrandProfileController, BrandProfileService } from './brand-profile';
 import { IdeasController, IdeasService } from './ideas';
@@ -84,6 +85,7 @@ export class AssistantService {
     private readonly database: Database, private readonly brands: BrandsService, private readonly media: MediaService,
     private readonly videoWorkflow: VideoWorkflow, @Inject(CONFIG) private readonly config: Config,
     private readonly chatAgent: ChatAgent, private readonly ideas: IdeasService, private readonly facts: FactService, private readonly answers: BrandAnswerService,
+    private readonly questions: ProfileQuestions,
   ) {}
 
   /** Members act on their brand whatever their system role; ops and admin read any other brand (BrandsService.access). */
@@ -161,7 +163,10 @@ export class AssistantService {
    */
   async thread(brandId: string, user: SessionUser, cursor: { after?: Date; before?: Date } = {}) {
     const { member } = await this.access(user, brandId);
-    if (!cursor.after && !cursor.before && member) await this.start(brandId);
+    if (!cursor.after && !cursor.before && member) {
+      await this.start(brandId);
+      await this.questions.askToday(brandId);
+    }
     const syncedAt = new Date();
     const since = cursor.after ? new Date(cursor.after.getTime() - SYNC_OVERLAP_MS) : undefined;
     const rows = since
@@ -269,6 +274,12 @@ export class AssistantService {
     response.end();
   }
 
+  /** "Trả lời tiếp": the next profile question, or the one still waiting. */
+  async nextQuestion(brandId: string, user: SessionUser) {
+    await this.brands.requireMember(user, brandId);
+    return nextQuestionSchema.parse({ cardId: (await this.questions.next(brandId))?.cardId ?? null });
+  }
+
   /** Primary buttons carry what their card asks for; some secondary buttons need a note. */
   private validate(kind: ActionCard['kind'], input: z.infer<typeof cardActionInputSchema>) {
     if (input.action === 'secondary') {
@@ -320,8 +331,12 @@ export class AssistantService {
     if (card.state === 'pending') {
       const data = this.validate(kind, input);
       const payload = card.payload as CardPayload;
-      await this.database.$transaction(async (tx) => {
-        if (payload.workflowRunId || kind === 'budget_raise' || kind === 'fact_review') await lockBrand(tx, card.brandId);
+      // A profile question: the answer goes straight into that part of the profile, in their own words.
+      const asked = kind === 'question' ? cardBodySchemas.question.safeParse(payload.body).data : undefined;
+      const answered = asked?.field && input.action === 'primary' ? { field: asked.field, question: asked.question, text: String(data?.answer ?? '') } : null;
+      if (answered && answered.text.length > brandAnswerLimit) throw new ApiError(400, 'INVALID_INPUT', `Bạn viết gọn trong ${brandAnswerLimit} ký tự giúp mình nhé.`);
+      const settledNow = await this.database.$transaction(async (tx) => {
+        if (payload.workflowRunId || kind === 'budget_raise' || kind === 'fact_review' || kind === 'link_input' || asked?.field) await lockBrand(tx, card.brandId);
         const now = new Date();
         const won = await tx.actionCard.updateMany({
           where: { id: cardId, state: 'pending', expiresAt: { gt: now } },
@@ -330,7 +345,7 @@ export class AssistantService {
             result: { action: input.action, note: input.note ?? null, data: data as Prisma.InputJsonObject | null },
           },
         });
-        if (!won.count) return;
+        if (!won.count) return false;
         let text = acknowledgements[kind]?.[input.action] ?? `${cardLabels[kind].done[input.action]}.`;
         if (kind === 'budget_raise' && input.action === 'primary' && data) {
           const balance = await this.topUp(tx, card.brandId, Number(data.credits));
@@ -351,8 +366,17 @@ export class AssistantService {
             answer: typeof data?.answer === 'string' ? data.answer : undefined,
           }) ?? text;
         }
-        await tx.chatMessage.create({ data: { brandId: card.brandId, role: 'assistant', text, ...await subjectColumns(tx, card.brandId, payload) } });
+        if (answered) await this.answers.answer(tx, card.brandId, answered.field, answered.text, user.id);
+        // After a profile question or the first card, the owner may go on at their own pace.
+        const left = asked?.field || kind === 'link_input' ? (await this.questions.askable(tx, card.brandId)).open.length : 0;
+        if (answered) text = left ? `Mình đã ghi vào hồ sơ. Còn ${left} câu nữa, bạn trả lời tiếp lúc nào cũng được.` : 'Mình đã ghi vào hồ sơ. Vậy là đủ điều đội cần biết, cảm ơn bạn.';
+        await tx.chatMessage.create({ data: {
+          brandId: card.brandId, role: 'assistant', text, ...await subjectColumns(tx, card.brandId, payload), ...(left ? { action: { type: 'ask_next' } } : {}),
+        } });
+        return true;
       });
+      // Not waited for: the answer is saved, and anything more found in it arrives as its own card.
+      if (answered && settledNow) void this.questions.readMore(card.brandId, answered.question, answered.text, user.id);
     }
     const settled = await this.database.actionCard.findUniqueOrThrow({ where: { id: cardId } });
     if (settled.state === 'expired' || (settled.state === 'pending' && settled.expiresAt <= new Date())) {
@@ -379,6 +403,13 @@ class AssistantController {
     let closed = false;
     response.on('close', () => { closed = true; });
     await this.assistant.chat(id, body, request.session.user, response, () => closed);
+  }
+
+  @Roles('brand_owner', 'brand_member', 'ops', 'admin')
+  @Post('brands/:id/chat/next-question')
+  @HttpCode(200)
+  nextQuestion(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.assistant.nextQuestion(id, request.session.user);
   }
 
   @Roles('brand_owner', 'brand_member', 'ops', 'admin')

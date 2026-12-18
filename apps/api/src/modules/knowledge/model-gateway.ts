@@ -218,8 +218,11 @@ export class ModelGateway implements ModelClient, ChatModel {
         onError: () => undefined,
         allowSystemInMessages: true,
         messages: [
-          // The stable part is cached on Anthropic; OpenAI and Gemini cache a repeated prefix on their own.
-          { role: 'system', content: request.system, providerOptions: { anthropic: { cacheControl: { type: 'ephemeral' } } } },
+          // Cached on Anthropic in two parts: the instructions for every turn, the brand's state for the steps of this one.
+          // OpenAI and Gemini cache a repeated prefix on their own.
+          ...[request.system, request.context].filter((text): text is string => Boolean(text)).map((content) => ({
+            role: 'system' as const, content, providerOptions: { anthropic: { cacheControl: { type: 'ephemeral' as const } } },
+          })),
           ...request.messages.map((message) => ({ role: message.role, content: message.text })),
         ],
         tools,
