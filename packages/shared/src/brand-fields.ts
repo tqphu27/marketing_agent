@@ -46,6 +46,15 @@ const plainQuestions: Partial<Record<BrandField, string>> = {
 /** What a form asks when the store has no published question for the field: a plain one for the needed fields, else the label. */
 export const brandFieldQuestion = (field: BrandField) => plainQuestions[field] ?? brandFieldLabels[field];
 
+/**
+ * What a web page may fill in. Left out: what a page cannot know (the goal, the filming resources, the market), the links
+ * themselves, and what to avoid, because that one tells writers what to do and a page must not.
+ */
+export const linkFields = [
+  'facts.intro', 'facts.hours', 'facts.phone', 'goals.topic', 'goals.work', 'goals.journey', 'goals.image',
+  'usp.products', 'usp.usp', 'usp.praise', 'usp.people', 'usp.stance', 'audience.target', 'audience.secondary',
+] as const satisfies readonly BrandField[];
+
 /** What the brand mainly sells or talks about; naming the first thing to post about answers it. */
 export const mainItemField = (channelType: string): BrandField => channelType === 'personal' ? 'goals.topic' : 'usp.products';
 /** Asked together with a new post while they are empty (plan 14.3): without them a post could be anybody's. */

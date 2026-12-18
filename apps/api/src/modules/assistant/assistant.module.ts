@@ -45,6 +45,7 @@ const contentOf = (card: { payload: unknown }) => {
 import { ProfileQuestions } from '../owner-chat/profile-questions';
 import { InsightsController, InsightsService } from './insights';
 import { BrandProfileController, BrandProfileService } from './brand-profile';
+import { LinkProfileService } from './link-profile';
 import { IdeasController, IdeasService } from './ideas';
 
 const uuid = new ZodBody(z.uuid());
@@ -58,7 +59,7 @@ const number = new Intl.NumberFormat('vi-VN');
 
 /** What the team says after a card is settled. Plain statements of what was recorded, no promises of steps not built yet. */
 const acknowledgements: Partial<Record<ActionCard['kind'], Partial<Record<'primary' | 'secondary', string>>>> = {
-  link_input: { primary: 'Mình đã nhận link.', secondary: 'Được, mình sẽ hỏi bạn từng bước.' },
+  link_input: { primary: 'Đội đang đọc link của bạn. Xong sẽ gửi ngay ở đây những điều tìm được để bạn xem lại.', secondary: 'Được, mình sẽ hỏi bạn từng bước.' },
   question: { primary: 'Mình đã ghi lại câu trả lời.', secondary: 'Mình bỏ qua câu này.' },
   brand_review: { primary: 'Hồ sơ đã được xác nhận.', secondary: 'Mình đã ghi lại phần bạn muốn sửa trong hồ sơ.' },
   plan_review: { primary: 'Kế hoạch đã được duyệt.', secondary: 'Mình đã ghi lại phần bạn muốn chỉnh trong kế hoạch.' },
@@ -69,6 +70,7 @@ const acknowledgements: Partial<Record<ActionCard['kind'], Partial<Record<'prima
   budget_raise: { secondary: 'Được, kế hoạch sẽ chờ đến khi bạn nạp thêm.' },
   weekly_report: { secondary: 'Được, để sau nhé.' },
   fact_review: { primary: 'Cảm ơn bạn, đội sẽ nhớ điều này khi làm bài.', secondary: 'Được, đội bỏ điều này.' },
+  link_review: { secondary: 'Được, đội bỏ hết những điều đó.' },
 };
 
 /** Placeholder until the model loop exists (spec 9.1 step 2): fixed text so the interface can be exercised. */
@@ -85,7 +87,7 @@ export class AssistantService {
     private readonly database: Database, private readonly brands: BrandsService, private readonly media: MediaService,
     private readonly videoWorkflow: VideoWorkflow, @Inject(CONFIG) private readonly config: Config,
     private readonly chatAgent: ChatAgent, private readonly ideas: IdeasService, private readonly facts: FactService, private readonly answers: BrandAnswerService,
-    private readonly questions: ProfileQuestions,
+    private readonly questions: ProfileQuestions, private readonly links: LinkProfileService,
   ) {}
 
   /** Members act on their brand whatever their system role; ops and admin read any other brand (BrandsService.access). */
@@ -191,6 +193,7 @@ export class AssistantService {
     const done = new Set(progressCards.filter((card) => card.state === 'confirmed' && (card.result as { action?: string } | null)?.action === 'primary').map((card) => card.kind));
     // A generated plan already has a prepared brand brief, even when the sample skips onboarding.
     if (progressCards.some((card) => card.kind === 'plan_review' && (card.payload as CardPayload).workflowRunId)) done.add('brand_review');
+    if (done.has('link_review')) done.add('brand_review');
     return assistantThreadSchema.parse({
       brandId, brandName: brand.name, balance, stage: stageOf(done), canWrite: member,
       messages: page.map((row) => this.toMessage(row, user.id, names, media, subjects)),
@@ -336,7 +339,7 @@ export class AssistantService {
       const answered = asked?.field && input.action === 'primary' ? { field: asked.field, question: asked.question, text: String(data?.answer ?? '') } : null;
       if (answered && answered.text.length > brandAnswerLimit) throw new ApiError(400, 'INVALID_INPUT', `Bạn viết gọn trong ${brandAnswerLimit} ký tự giúp mình nhé.`);
       const settledNow = await this.database.$transaction(async (tx) => {
-        if (payload.workflowRunId || kind === 'budget_raise' || kind === 'fact_review' || kind === 'link_input' || asked?.field) await lockBrand(tx, card.brandId);
+        if (payload.workflowRunId || kind === 'budget_raise' || kind === 'fact_review' || kind === 'link_input' || kind === 'link_review' || asked?.field) await lockBrand(tx, card.brandId);
         const now = new Date();
         const won = await tx.actionCard.updateMany({
           where: { id: cardId, state: 'pending', expiresAt: { gt: now } },
@@ -366,9 +369,12 @@ export class AssistantService {
             answer: typeof data?.answer === 'string' ? data.answer : undefined,
           }) ?? text;
         }
+        if (kind === 'link_input' && data) await this.links.start(tx, card, data.links as string[], user.id);
+        if (kind === 'link_review') text = await this.links.settle(tx, card, (data?.keep as string[] | undefined) ?? [], user.id) ?? text;
         if (answered) await this.answers.answer(tx, card.brandId, answered.field, answered.text, user.id);
         // After a profile question or the first card, the owner may go on at their own pace.
-        const left = asked?.field || kind === 'link_input' ? (await this.questions.askable(tx, card.brandId)).open.length : 0;
+        // While the links are being read their answers may be among the questions, so those wait for the result.
+        const left = asked?.field || kind === 'link_review' || (kind === 'link_input' && input.action === 'secondary') ? (await this.questions.askable(tx, card.brandId)).open.length : 0;
         if (answered) text = left ? `Mình đã ghi vào hồ sơ. Còn ${left} câu nữa, bạn trả lời tiếp lúc nào cũng được.` : 'Mình đã ghi vào hồ sơ. Vậy là đủ điều đội cần biết, cảm ơn bạn.';
         await tx.chatMessage.create({ data: {
           brandId: card.brandId, role: 'assistant', text, ...await subjectColumns(tx, card.brandId, payload), ...(left ? { action: { type: 'ask_next' } } : {}),
@@ -449,7 +455,7 @@ class AssistantController {
 class AssistantWorker implements OnApplicationBootstrap {
   constructor(
     private readonly assistant: AssistantService, private readonly jobs: JobsService, private readonly videoWorkflow: VideoWorkflow,
-    private readonly monitor: PipelineMonitorService,
+    private readonly monitor: PipelineMonitorService, private readonly links: LinkProfileService,
   ) {}
 
   async onApplicationBootstrap() {
@@ -459,10 +465,11 @@ class AssistantWorker implements OnApplicationBootstrap {
     });
     await this.jobs.schedule(queues.cardExpire, '* * * * *');
     await this.jobs.listen<{ jobRunId: string }>(queues.videoWorkflow, ({ jobRunId }) => this.videoWorkflow.run(jobRunId));
+    await this.jobs.listen<{ cardId: string }>(queues.brandExtract, ({ cardId }) => this.links.run(cardId));
     await this.jobs.listen(queues.pipelineSweep, () => this.monitor.sweep());
     await this.jobs.schedule(queues.pipelineSweep, '* * * * *');
   }
 }
 
-@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, BrandProfileController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, AppExecutor], exports: [AppExecutor] })
+@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, BrandProfileController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, AppExecutor], exports: [AppExecutor] })
 export class AssistantModule {}

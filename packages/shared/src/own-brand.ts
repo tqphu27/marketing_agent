@@ -132,6 +132,8 @@ export const profileVoiceInputSchema = z.object({ payload: voicePayloadSchema, v
 export type ProfileVoiceInput = z.infer<typeof profileVoiceInputSchema>;
 
 export const brandProfileSchema = z.object({
+  /** The team is reading links a member pasted; what it finds shows up as proposals. */
+  readingLinks: z.boolean(),
   canEdit: z.boolean(), name: z.string(), channelType: channelTypeSchema, industry: z.string(), subIndustry: z.string().nullable(), version: z.int(),
   dishes: z.array(profileDishSchema), addresses: z.array(profileAddressSchema), stories: z.array(profileStorySchema),
   fields: z.array(profileFieldSchema), voice: z.object({ version: z.int(), payload: voicePayloadSchema }).nullable(),

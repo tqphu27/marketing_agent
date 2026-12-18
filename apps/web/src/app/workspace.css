@@ -1364,7 +1364,7 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 @media (max-width: 1023px) { .chat-inbox { grid-template-columns: 208px minmax(0, 1fr); gap: 12px; } }
 @media (max-width: 639px) {
   .chat-inbox { grid-template-columns: minmax(0, 1fr); border-top: 0; height: auto; min-height: 0; }
-  .chat-inbox:not([data-open]) .ai-home { display: none; }
+  .chat-inbox:not([data-open], [data-single]) .ai-home { display: none; }
   .chat-inbox[data-open] .chat-threads { display: none; }
   .chat-inbox .ai-home { height: calc(100dvh - 65px - 24px - var(--tabbar-h, 0px) - env(safe-area-inset-bottom) - 12px); }
   .chat-threads { border: 0; border-radius: 0; background: none; }
@@ -1795,3 +1795,16 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .brand-filter .brand-filter-button:hover, .brand-filter .brand-filter-button[aria-expanded=true] { border-color: var(--accent); background: var(--hover); }
 .brand-filter .brand-filter-button[data-on] { border-color: var(--accent); background: var(--accent); color: var(--bg); }
 .brand-filter .brand-filter-button[data-on]:hover { opacity: .86; }
+
+/* Hồ sơ từ link: the "Điền từ link" row, and the card where the owner ticks what is right. */
+.profile-link { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.profile-link p { flex: 1 1 200px; }
+.ai-found { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; list-style: none; }
+.ai-found legend { margin-bottom: 8px; }
+.ai-found label { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: start; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.ai-found label:hover { background: var(--hover); }
+.ai-found label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ai-found input { width: 16px; height: 16px; margin-top: 3px; accent-color: var(--accent); }
+.ai-found span { display: grid; gap: 1px; font-size: 14px; overflow-wrap: anywhere; }
+.ai-found label:has(input:not(:checked)) span { color: var(--text-muted); }
+.ai-found small { color: var(--text-secondary); font-size: var(--fs-small); }

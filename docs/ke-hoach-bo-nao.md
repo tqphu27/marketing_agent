@@ -877,7 +877,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). **9.9a, 9.9b xong 17/12** (app ngoài qua MCP bằng token cá nhân; OAuth cho ChatGPT, Claude app, đã chạy thật với ChatGPT qua đường hầm). Làm trước 5b |
 | 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | **6a xong 17/12/2026, 6b xong 18/12/2026**; 6c–6e làm sau GĐ8 |
 | 7 | Chiến dịch, ghi nhớ theo chiến dịch, tổng kết thành bài học (mục 11) | 6, 4 | Chưa làm |
-| 8 | Hồ sơ và khai thác thương hiệu: khung hồ sơ theo Content OS và spec, khảo sát khi thêm thương hiệu, bỏ ràng buộc món và địa chỉ (mục 14) | 6b; duyệt module 02 | **8a–8d xong 18/12/2026** (mục 14.8–14.11); tiếp theo là 8e |
+| 8 | Hồ sơ và khai thác thương hiệu: khung hồ sơ theo Content OS và spec, khảo sát khi thêm thương hiệu, bỏ ràng buộc món và địa chỉ (mục 14) | 6b; duyệt module 02 | **Xong 18/12/2026** (mục 14.8–14.12) |
 
 Mỗi giai đoạn: migration riêng (nếu có), test API, kiểm tra trên trình duyệt ở 1280px và 375px, một mục ngắn trong `DECISIONS.md`.
 
@@ -961,7 +961,7 @@ Cổng:
 | 8b | Trả module 02 về lời chung, gắn `field`; `brand_answers`; Hồ sơ theo 6 phần, mức đầy đủ, chủ thương hiệu sửa giọng; đưa hồ sơ vào khối ngữ cảnh của tự chọn bài, viết, chấm và chat | Sửa một câu trong Hồ sơ thì lần viết sau đọc được; câu chưa xác nhận không được đọc. **Xong 18/12/2026** (mục 14.9) |
 | 8c | "Thêm thương hiệu" có khảo sát, dùng chung cho đăng ký mới và admin; đổi tên gọi (14.6) | Tạo mới tới bài đầu không gặp câu nào hỏi hai lần |
 | 8d | Hỏi tiếp từng câu trong chat; có mô hình thì việc `profile_extract` tách câu trả lời, không có thì lưu nguyên văn vào trường đang hỏi | Hồ sơ điền một nửa thì chỉ hỏi phần trống. **Xong 18/12/2026** (mục 14.11) |
-| 8e | Dán link để tự điền (`brand_extract`): nội dung trang là dữ liệu không đáng tin, chỉ trích thông tin, mọi trường chờ xác nhận | Link thật ra đề xuất; chữ ra lệnh cài trong trang không có tác dụng |
+| 8e | Dán link để tự điền (`brand_extract`): nội dung trang là dữ liệu không đáng tin, chỉ trích thông tin, mọi trường chờ xác nhận | Link thật ra đề xuất; chữ ra lệnh cài trong trang không có tác dụng. **Xong 18/12/2026** (mục 14.12); chưa chạy với mô hình thật |
 
 Sau GĐ8: `strategy_draft` và `idea_bank` (báo cáo 8.3), rồi quay lại 6c–6e.
 
@@ -1020,3 +1020,14 @@ Mở mọi loại thương hiệu ngay từ 8c, dùng kiến thức tầng Hệ 
 | Tin nhắn | 12 tin gần nhất | Bỏ dòng chữ của thẻ (đã có ở `current_state`) để không chiếm chỗ lời chủ thương hiệu; tin ngày trước ghi ngày nhắn, để "mai", "tuần sau" không hiểu sai; tin cũ quá dài bị cắt |
 
 Còn lại: tóm tắt hội thoại cũ (`chat_summary`) là bước 6c; chưa có bộ hội thoại mẫu để đo (6d), nên chất lượng trả lời thật chưa được đo bằng mô hình thật.
+
+### 14.12 Đã làm 8e (18/12/2026)
+
+- Hai chỗ dán link: thẻ đầu tiên trong chat và nút "Điền từ link" ở Hồ sơ (`POST /brands/:id/profile/links`). Tối đa 5 link một lần, 5 lần mỗi ngày. Link họ dán lưu luôn vào mục "Link trang, kênh".
+- Việc nền `assistant.brand_extract` mở trang rồi gom mọi điều tìm được vào **một** thẻ `link_review`, mỗi điều một ô tích. Chỉ điều được tích mới vào hồ sơ. Thẻ hết hạn thì các câu vẫn chờ xác nhận trong Hồ sơ, còn món và sản phẩm thì không giữ.
+- Không cần mô hình vẫn đọc được lời giới thiệu, điện thoại, giờ mở cửa, sản phẩm kèm giá mà trang khai cho máy tìm kiếm. Admin bật việc `brand_extract` ở Mô hình & API thì đọc thêm phần chữ của trang.
+- Trang là dữ liệu không đáng tin: mô hình chỉ điền được các mục trong `linkFields` (không có "Điều cần tránh", mục đích, nguồn lực quay); mỗi điều phải trích đúng chữ có trên trang, số và giá phải nằm trong đoạn trích, không nhận link.
+- Không thay điều họ đã trả lời. Họ tự trả lời trong lúc thẻ chờ thì giữ lời của họ.
+- Mở link an toàn (`knowledge/link-reader.ts`): chỉ http/https cổng mặc định, chặn địa chỉ nội bộ ở từng lần chuyển hướng và nối đúng địa chỉ đã kiểm, tối đa 2 MB, 12 giây.
+- Thử link thật: website đọc được; Facebook, Instagram chỉ thấy tên và dòng mô tả; TikTok, Google Maps không đọc được và đội nói rõ. Muốn đọc kênh mạng xã hội phải nối tài khoản qua API chính thức, chưa làm.
+- Chưa làm: tự thêm địa chỉ (cần chọn khu vực), suy ra giọng từ bài cũ, đọc menu dạng ảnh hoặc PDF, trang chỉ hiện chữ sau khi chạy JavaScript.

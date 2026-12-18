@@ -13,6 +13,8 @@ import { MediaThumb, MediaViewer } from './media';
 const number = new Intl.NumberFormat('vi-VN');
 
 
+type Found = { id: string; label: string; text: string };
+
 function Body({ card }: { card: ActionCard }) {
   const parsed = cardBodySchemas[card.kind].safeParse(card.body);
   if (!parsed.success) return null;
@@ -20,6 +22,9 @@ function Body({ card }: { card: ActionCard }) {
   switch (card.kind) {
     case 'question': return <p>{data.question}</p>;
     case 'fact_review': return <p>{data.text}</p>;
+    case 'link_input': return data.reading ? <p className="ai-muted" role="status">Đội đang đọc link…</p> : null;
+    // A waiting card lists them with ticks instead.
+    case 'link_review': return <ul className="ai-found">{(data.found as Found[]).map((row) => <li key={row.id}><span><small>{row.label}</small>{row.text}</span></li>)}</ul>;
     case 'brand_review': return <dl className="ai-facts">
       <dt>Thương hiệu</dt><dd>{data.name}<span>{data.description}</span></dd>
       <dt>Món chính</dt><dd>{data.topItems.join(', ')}</dd>
@@ -120,6 +125,10 @@ function resultSummary(card: ActionCard): string | null {
   if (!data) return card.result?.note ?? null;
   switch (card.kind) {
     case 'link_input': return (data.links as string[]).join('\n');
+    case 'link_review': {
+      const kept = ((card.body.found ?? []) as Found[]).filter((row) => (data.keep as string[]).includes(row.id));
+      return `Đã chọn: ${kept.map((row) => row.text).join('; ')}`;
+    }
     case 'question': return String(data.answer);
     case 'metrics_request': return `${metricFields.map(([key, label]) => `${number.format(Number(data[key] ?? 0))} ${label.toLowerCase()}`).join(' · ')} · Khách nhập`;
     case 'publish_pack': return data.postUrl ? String(data.postUrl) : 'Chưa có link bài';
@@ -134,6 +143,7 @@ type Fields = Record<string, string>;
 function primaryData(card: ActionCard, fields: Fields) {
   switch (card.kind) {
     case 'link_input': return { links: (fields.links ?? '').split(/\s+/).map((link) => link.trim()).filter(Boolean) };
+    case 'link_review': return { keep: ((card.body.found ?? []) as Found[]).filter((row) => !fields[`drop:${row.id}`]).map((row) => row.id) };
     case 'question': return { answer: fields.answer ?? '' };
     case 'metrics_request': return Object.fromEntries(metricFields.map(([key]) => [key, fields[key] === undefined || fields[key] === '' ? (key === 'views' ? '' : 0) : fields[key]]));
     case 'publish_pack': return { postUrl: fields.postUrl?.trim() || null };
@@ -147,6 +157,15 @@ function Inputs({ card, fields, set, revealed }: { card: ActionCard; fields: Fie
   switch (card.kind) {
     case 'link_input': return <textarea className="control ai-note-input" rows={3} value={fields.links ?? ''} onChange={(e) => set('links', e.currentTarget.value)}
       aria-label="Link trang" placeholder="Dán tối đa 5 link (Facebook, Instagram, TikTok, Google Maps, website), mỗi link một dòng" />;
+    case 'link_review': {
+      const body = cardBodySchemas.link_review.safeParse(card.body).data;
+      return <fieldset className="ai-found"><legend className="ai-muted">Đọc từ {body?.hosts.join(', ')}</legend>
+        {body?.found.map((row) => <label key={row.id}>
+          <input type="checkbox" checked={!fields[`drop:${row.id}`]} onChange={(e) => set(`drop:${row.id}`, e.currentTarget.checked ? '' : '1')} />
+          <span><small>{row.label}</small>{row.text}</span>
+        </label>)}
+      </fieldset>;
+    }
     case 'question': {
       const body = cardBodySchemas.question.safeParse(card.body).data;
       const options = body?.options ?? [];
@@ -227,6 +246,7 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
         {card.confirmedAt && <time dateTime={card.confirmedAt}>{dateTime(card.confirmedAt)}</time>}
       </button>
       {summary && <p className="ai-card-summary">{summary}</p>}
+      {card.kind === 'link_input' && !open && <Body card={card} />}
       {card.result.note && card.result.data && <p className="ai-card-summary">Ghi chú: {card.result.note}</p>}
       {open && <div className="ai-card-body"><h3>{card.title}</h3><Body card={card} /></div>}
     </div>;
@@ -236,7 +256,8 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
     return <div className="ai-card" data-state="expired">
       <header><h3>{card.title}</h3></header>
       <div className="ai-card-body"><Body card={card} /></div>
-      <p className="ai-muted">{card.kind === 'question' && card.body.field ? 'Câu này đã đóng. Bạn xem hoặc trả lời ở Hồ sơ.' : 'Hết hạn, hỏi lại trong chat.'}</p>
+      <p className="ai-muted">{card.kind === 'question' && card.body.field ? 'Câu này đã đóng. Bạn xem hoặc trả lời ở Hồ sơ.'
+        : card.kind === 'link_review' ? 'Thẻ đã đóng. Những điều chờ xác nhận vẫn còn ở Hồ sơ.' : 'Hết hạn, hỏi lại trong chat.'}</p>
     </div>;
   }
   if (readOnly) {
@@ -268,7 +289,7 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
   return <div className="ai-card" data-state="pending">
     <header><h3>{card.title}</h3>{card.dueAt && <DueChip at={card.dueAt} />}</header>
     {card.context && <p className="ai-muted">{card.context}</p>}
-    <div className="ai-card-body"><Body card={card} />
+    <div className="ai-card-body">{card.kind !== 'link_review' && <Body card={card} />}
       <Inputs card={card} fields={fields} set={set} revealed={revealed} />
       {asking && <textarea className="control ai-note-input" rows={2} value={note} onChange={(e) => { setInvalid(null); setNote(e.currentTarget.value); }}
         aria-label="Bạn muốn sửa gì" placeholder="Bạn muốn sửa gì?" autoFocus={!draftNote} />}

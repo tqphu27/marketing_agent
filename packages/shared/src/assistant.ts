@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import { brandFieldSchema } from './brand-fields';
-import { videoEditSpecSchema, videoScriptSchema } from './video';
+import { itemKindSchema, videoEditSpecSchema, videoScriptSchema } from './video';
 
 /** Action cards of the AI marketing team (spec 2.3). Labels live here so API and web always agree. */
 export const cardKinds = [
   'link_input', 'question', 'brand_review', 'plan_review', 'asset_request',
-  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report', 'fact_review',
+  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report', 'fact_review', 'link_review',
 ] as const;
 export const cardKindSchema = z.enum(cardKinds);
 export type CardKind = z.infer<typeof cardKindSchema>;
@@ -24,11 +24,13 @@ export const cardLabels: Record<CardKind, Labels> = {
   budget_raise: { primary: 'Nạp thêm', secondary: 'Để sau', todo: 'Nạp thêm', done: { primary: 'Đã nạp thêm', secondary: 'Để sau' } },
   weekly_report: { primary: 'Lập kế hoạch tuần sau', secondary: 'Để sau', todo: 'Xem', done: { primary: 'Đã lập kế hoạch tuần sau', secondary: 'Để sau' } },
   fact_review: { primary: 'Đúng', secondary: 'Không đúng', todo: 'Xác nhận', done: { primary: 'Đã xác nhận', secondary: 'Không đúng' } },
+  link_review: { primary: 'Lưu vào hồ sơ', secondary: 'Bỏ hết', todo: 'Xem điều đội tìm được', done: { primary: 'Đã lưu vào hồ sơ', secondary: 'Đã bỏ' } },
 };
 
 const line = z.string().max(300);
 export const cardBodySchemas = {
-  link_input: z.object({}),
+  /** `reading`: the team is still opening the links. */
+  link_input: z.object({ reading: z.boolean().default(false) }),
   /** `field`: the answer goes into that part of the profile. */
   question: z.object({ field: brandFieldSchema.optional(), question: line, options: z.array(line).max(6).default([]), long: z.boolean().default(false), hint: line.optional() }),
   brand_review: z.object({
@@ -47,6 +49,14 @@ export const cardBodySchemas = {
   weekly_report: z.object({ headline: line, views: z.number(), engagement: z.number(), credits: z.number(), suggestion: line, series: z.array(z.object({ label: z.string(), views: z.number() })).optional() }),
   /** A loose note (`factId`) or an answer for the profile (`answerId`). */
   fact_review: z.object({ factId: z.uuid().optional(), answerId: z.uuid().optional(), text: line }),
+  /** What the pasted links say. `id` is the waiting answer's id, or the row's own for an `item` to put on the list. */
+  link_review: z.object({
+    hosts: z.array(line).max(5),
+    found: z.array(z.object({
+      id: z.uuid(), label: line, text: line,
+      item: z.object({ name: z.string().min(1).max(120), kind: itemKindSchema, priceVnd: z.int().positive().nullable() }).optional(),
+    })).min(1).max(30),
+  }),
 } as const;
 
 /** A video or photo shown in the page: a signed file link plus, for videos, the poster frame. */
@@ -154,9 +164,12 @@ const number = z.coerce.number({ error: 'Nhập số.' }).int('Nhập số nguy�
 const blank = (value: unknown) => value === '' || value === null || value === undefined;
 const requiredCount = z.preprocess((value) => (blank(value) ? Number.NaN : value), number);
 const optionalCount = z.preprocess((value) => (blank(value) ? 0 : value), number);
+export const linksInputSchema = z.object({ links: z.array(httpsUrl).min(1, 'Dán ít nhất một link.').max(5, 'Tối đa 5 link.') });
+export type LinksInput = z.infer<typeof linksInputSchema>;
 /** What the primary button of each card must carry (spec 2.3). Kinds missing here carry nothing. */
 export const cardActionDataSchemas = {
-  link_input: z.object({ links: z.array(httpsUrl).min(1, 'Dán ít nhất một link.').max(5, 'Tối đa 5 link.') }),
+  link_input: linksInputSchema,
+  link_review: z.object({ keep: z.array(z.uuid()).min(1, 'Chọn ít nhất một điều, hoặc bấm Bỏ hết.').max(30) }),
   question: z.object({ answer: z.string().trim().min(1, 'Chọn hoặc nhập câu trả lời.').max(1000, 'Tối đa 1.000 ký tự.') }),
   metrics_request: z.object({ views: requiredCount, likes: optionalCount, comments: optionalCount, shares: optionalCount, saves: optionalCount }),
   publish_pack: z.object({ postUrl: httpsUrl.nullable().default(null) }),

@@ -1,13 +1,13 @@
 'use client';
 
 import {
-  brandAnswerLimit, brandFieldGroupOf, brandFieldLabels, brandProfileSchema, profileAnswerInputSchema, profilePartLabels, profileParts, profileProgress, profileVoiceInputSchema, channelTypeSchema, itemKindLabels, itemKinds, itemKindSchema, profileAddressInputSchema, profileBasicsInputSchema, profileDishInputSchema, profileStoryInputSchema, subIndustryLabels, usualItemKind,
+  brandAnswerLimit, brandFieldGroupOf, brandFieldLabels, brandProfileSchema, linksInputSchema, profileAnswerInputSchema, profilePartLabels, profileParts, profileProgress, profileVoiceInputSchema, channelTypeSchema, itemKindLabels, itemKinds, itemKindSchema, profileAddressInputSchema, profileBasicsInputSchema, profileDishInputSchema, profileStoryInputSchema, subIndustryLabels, usualItemKind,
   type BrandFieldGroup, type BrandProfile, type ItemKind, type ProfileField, type ProfilePart, type VoicePayload, type ProfileAddress, type ProfileDish, type ProfileStory,
 } from '@campaign/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Link as LinkIcon, Plus } from 'lucide-react';
 import Link from 'next/link';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { z } from 'zod';
 import { useMedia } from '@/components/page-actions';
 import { Button, ErrorText, Field, Load, Modal, MoneyInput, TabStrip } from '@/components/ui';
@@ -55,6 +55,13 @@ function ProfileBody({ brandId, view: chosen, setView, page = false }: { brandId
   const wide = useMedia('(min-width: 1024px)');
   const query = useApi(path, brandProfileSchema);
   const data = query.data;
+  const { refetch } = query;
+  // What the links say arrives by itself.
+  useEffect(() => {
+    if (!data?.readingLinks) return;
+    const timer = setInterval(() => void refetch(), 3000);
+    return () => clearInterval(timer);
+  }, [data?.readingLinks, refetch]);
   const split = page && wide;
   const view = split && chosen === 'overview' ? 'basics' : chosen;
   const on = (rows: { archived: boolean }[]) => rows.filter((row) => !row.archived).length;
@@ -63,7 +70,7 @@ function ProfileBody({ brandId, view: chosen, setView, page = false }: { brandId
   const answers = (group: BrandFieldGroup) => data && <Answers brandId={brandId} rows={data.fields.filter((row) => brandFieldGroupOf(row.field) === group)} />;
   return <div className={page ? 'profile-panel profile-page' : 'profile-panel'} data-split={split || undefined}>
     <Load loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>
-      {data && (split || !part) && <Overview profile={data} current={split ? part : null} open={(next) => setView(firstView[next])} />}
+      {data && (split || !part) && <Overview brandId={brandId} profile={data} current={split ? part : null} open={(next) => setView(firstView[next])} />}
       {data && part && <section className="profile-open" aria-label={profilePartLabels[part]}>
         <div className="profile-part-head">
           {!split && <Button variant="ghost" onClick={() => setView('overview')}><ChevronLeft className="size-4" aria-hidden />Tất cả</Button>}
@@ -89,7 +96,7 @@ function ProfileBody({ brandId, view: chosen, setView, page = false }: { brandId
 }
 
 /** The six parts with how much of each is filled in; one button leads to the first that still misses something needed. */
-function Overview({ profile, current, open }: { profile: BrandProfile; current: ProfilePart | null; open: (part: ProfilePart) => void }) {
+function Overview({ brandId, profile, current, open }: { brandId: string; profile: BrandProfile; current: ProfilePart | null; open: (part: ProfilePart) => void }) {
   const progress = profileProgress(profile);
   const missing = profileParts.reduce((sum, part) => sum + progress[part].missing, 0);
   const next = profileParts.find((part) => progress[part].missing > 0);
@@ -99,6 +106,7 @@ function Overview({ profile, current, open }: { profile: BrandProfile; current: 
       <p>Còn {missing} câu quan trọng chưa trả lời. Trả lời rồi bài sẽ sát với bạn hơn.</p>
       <Button variant={current ? 'secondary' : 'primary'} onClick={() => open(next)}>Điền tiếp</Button>
     </div> : <p className="text-sm text-muted">Đội đã có đủ những điều quan trọng. Bạn sửa phần nào cũng được, lúc nào cũng được.</p>}
+    {profile.canEdit && <LinkFill brandId={brandId} reading={profile.readingLinks} />}
     <ul>{profileParts.map((part) => {
       const { done, total } = progress[part];
       const asks = waiting.filter((row) => brandFieldGroupOf(row.field) === part).length;
@@ -108,6 +116,31 @@ function Overview({ profile, current, open }: { profile: BrandProfile; current: 
       </button></li>;
     })}</ul>
   </div>;
+}
+
+/** "Điền từ link": the team reads the brand's own pages; everything it finds waits for a yes, here and on a card in the chat. */
+function LinkFill({ brandId, reading }: { brandId: string; reading: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [text, setText] = useState('');
+  const [error, setError] = useState<string>();
+  const send = useProfileChange(brandId, () => { setOpen(false); setText(''); setSent(true); });
+  if (reading) return <p className="text-sm text-muted" role="status">Đội đang đọc link của bạn. Bạn cứ làm việc khác, xong đội sẽ báo trong trò chuyện.</p>;
+  if (!open) return <div className="profile-link">
+    <Button variant="secondary" onClick={() => setOpen(true)}><LinkIcon className="size-4" aria-hidden />Điền từ link</Button>
+    <p className="text-sm text-muted" role="status">{sent ? 'Đội đọc xong rồi. Kết quả ở trong trò chuyện.' : 'Có sẵn website hay trang bán hàng? Đội đọc giúp rồi để bạn chọn điều đúng.'}</p>
+  </div>;
+  return <form className="profile-form" noValidate onSubmit={(event) => {
+    event.preventDefault();
+    const checked = linksInputSchema.safeParse({ links: text.split(/\s+/).filter(Boolean) });
+    if (!checked.success) { setError(checked.error.issues[0]?.message); return; }
+    setError(undefined);
+    send.mutate({ path: '/links', method: 'POST', body: checked.data });
+  }}>
+    <Field label="Link trang của bạn" hint="Tối đa 5 link, mỗi link một dòng. Website thường đọc được nhiều nhất; Facebook, Instagram, TikTok hay bắt đăng nhập nên có thể không đọc được." error={error}>{(props) =>
+      <textarea {...props} className="control" rows={3} value={text} autoFocus placeholder="https://" onChange={(e) => setText(e.currentTarget.value)} />}</Field>
+    <FormActions submit="Đọc link" pending={send.isPending} close={() => setOpen(false)} error={send.error} />
+  </form>;
 }
 
 /** Questions of one part: answered, still empty, and those that may stay empty. One form is open at a time. */
@@ -287,9 +320,9 @@ function Remove({ what, word, confirm, pending, onRemove }: { what: string; word
 
 const postCount = (posts: number) => posts ? ` · ${posts} bài` : '';
 
-function FormActions({ pending, close, error }: { pending: boolean; close: () => void; error: unknown }) {
+function FormActions({ pending, close, error, submit }: { pending: boolean; close: () => void; error: unknown; /** A form beside the screen's own main button says its action in a quieter one. */ submit?: string }) {
   return <><ErrorText error={error} /><div className="profile-actions">
-    <Button variant="ghost" disabled={pending} onClick={close}>Huỷ</Button><Button type="submit" variant="primary" pending={pending}>Lưu</Button>
+    <Button variant="ghost" disabled={pending} onClick={close}>Huỷ</Button><Button type="submit" variant={submit ? 'secondary' : 'primary'} pending={pending}>{submit ?? 'Lưu'}</Button>
   </div></>;
 }
 

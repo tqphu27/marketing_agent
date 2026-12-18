@@ -18,9 +18,10 @@ export const queues = {
   campaignCancel: 'tasks.campaign_cancelled',
   cardExpire: 'assistant.card_expire',
   videoWorkflow: 'assistant.video_workflow',
+  brandExtract: 'assistant.brand_extract',
   pipelineSweep: 'assistant.pipeline_sweep',
 } as const;
-const coreQueues = new Set<string>([queues.notification, queues.cleanup, queues.cardExpire, queues.videoWorkflow, queues.pipelineSweep]);
+const coreQueues = new Set<string>([queues.notification, queues.cleanup, queues.cardExpire, queues.videoWorkflow, queues.brandExtract, queues.pipelineSweep]);
 type Queue = (typeof queues)[keyof typeof queues];
 
 @Injectable()

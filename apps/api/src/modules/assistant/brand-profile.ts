@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Injectable, Param, Post, Put, Req } from '@nestjs/common';
 import {
   brandFieldQuestion, brandFieldOptional, brandFieldRequired, brandFields, brandFieldSchema, brandProfileSchema, mainItemField, profileAddressInputSchema, profileAnswerInputSchema, profileVoiceInputSchema, profileBasicsInputSchema, profileDishInputSchema, profileStoryInputSchema, subIndustryLabels,
-  type BrandField, type ProfileAddressInput, type ProfileAnswerInput, type ProfileVoiceInput, type ProfileBasicsInput, type ProfileDishInput, type ProfileStoryInput, type SessionUser,
+  linksInputSchema, type BrandField, type LinksInput, type ProfileAddressInput, type ProfileAnswerInput, type ProfileVoiceInput, type ProfileBasicsInput, type ProfileDishInput, type ProfileStoryInput, type SessionUser,
 } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
@@ -16,6 +16,7 @@ import { BrandAnswerService } from '../knowledge/brand-answers';
 import { bannedPhraseIn, hasContactOrPrice } from '../knowledge/text-rules';
 import { SettingsService } from '../settings/settings.service';
 import { lockBrand } from './credit-balance';
+import { foldName, LinkProfileService, readingCard } from './link-profile';
 
 type Tx = Prisma.TransactionClient;
 
@@ -28,7 +29,7 @@ export class BrandProfileService {
   constructor(
     private readonly database: Database, private readonly brands: BrandsService,
     private readonly settings: SettingsService, private readonly knowledge: KnowledgeService,
-    private readonly answers: BrandAnswerService,
+    private readonly answers: BrandAnswerService, private readonly links: LinkProfileService,
   ) {}
 
   async get(brandId: string, user: SessionUser) {
@@ -55,7 +56,7 @@ export class BrandProfileService {
     const at = (field: BrandField, status: string) => rows.find((row) => row.field === field && row.status === status) ?? null;
     const topics = new Map(brand.contentIdeas.map((idea) => [idea.materialKey, idea.topic]));
     return brandProfileSchema.parse({
-      canEdit, name: brand.name, channelType: brand.channelType, industry: brand.industry, subIndustry: brand.subIndustry, version: brand.version,
+      readingLinks: Boolean(await readingCard(db, brandId)), canEdit, name: brand.name, channelType: brand.channelType, industry: brand.industry, subIndustry: brand.subIndustry, version: brand.version,
       dishes: brand.menuItems.map(({ _count, archivedAt, ...row }) => ({ ...row, posts: _count.ideas, archived: archivedAt !== null })),
       addresses: brand.branches.map(({ _count, archivedAt, ...row }) => ({ ...row, posts: _count.contentIdeas, archived: archivedAt !== null })),
       stories: brand.brandMaterials.map((row) => ({ id: row.id, text: row.text, usedFor: topics.get(row.key) ?? null })),
@@ -110,12 +111,15 @@ export class BrandProfileService {
     });
   }
 
+  /** "Điền từ link": the same job as the chat's first card; what it finds waits on a card and in the profile. */
+  readLinks(brandId: string, input: LinksInput, user: SessionUser) {
+    return this.change(brandId, user, (tx) => this.links.request(tx, brandId, input.links, user.id));
+  }
+
   private async putDish(tx: Tx, brandId: string, input: ProfileDishInput, id?: string) {
     if (id && !await tx.menuItem.findFirst({ where: { id, brandId, archivedAt: null }, select: { id: true } })) throw notFound('Không tìm thấy mục này trong hồ sơ.');
-    // Compared here: the database does not fold the case of accented Vietnamese letters ("ƯỚT" and "ướt").
-    const fold = (name: string) => name.normalize('NFC').toLocaleLowerCase('vi-VN');
     const menu = await tx.menuItem.findMany({ where: { brandId }, select: { id: true, name: true, archivedAt: true } });
-    const same = menu.find((row) => row.id !== id && fold(row.name) === fold(input.name));
+    const same = menu.find((row) => row.id !== id && foldName(row.name) === foldName(input.name));
     if (same && (id || !same.archivedAt)) {
       throw ruleViolation('DISH_EXISTS', same.archivedAt ? `«${same.name}» đang ở mục ngừng dùng. Bạn dùng lại hoặc đặt tên khác.` : `Hồ sơ đã có «${same.name}».`);
     }
@@ -219,6 +223,11 @@ export class BrandProfileController {
   @Post('dishes')
   addDish(@Param('id', uuid) id: string, @Body(dishBody) body: ProfileDishInput, @Req() request: AuthenticatedRequest) {
     return this.profile.saveDish(id, body, request.session.user);
+  }
+
+  @Post('links')
+  readLinks(@Param('id', uuid) id: string, @Body(new ZodBody(linksInputSchema)) body: LinksInput, @Req() request: AuthenticatedRequest) {
+    return this.profile.readLinks(id, body, request.session.user);
   }
 
   @Post('main-item')

@@ -405,3 +405,12 @@
 - Câu đã bỏ qua chỉ còn ở Hồ sơ, chat không hỏi lại.
 - Thẻ đang chờ và thẻ vừa xử lý được kể trong khối tình hình, không qua lịch sử tin nhắn: lịch sử chỉ có chữ, không cho biết thẻ đã bấm gì.
 - Lời dặn cố định tách khỏi dữ liệu thay đổi để dùng được bộ nhớ đệm của nhà cung cấp.
+
+## 18/12/2026 · Điền hồ sơ từ link (8e)
+
+- Kết quả gom vào một thẻ có ô tích (`link_review`) thay cho `brand_review` trong spec: họ chọn từng điều, không phải nhận cả gói hay gõ lại lời sửa. Bấm lưu thẻ này cũng tính là xong chặng Hồ sơ.
+- Trang không được điền "Điều cần tránh": mục đó ra lệnh cho khâu viết, nên chỉ chủ thương hiệu nói được.
+- Đọc phần dữ liệu trang khai sẵn bằng code, chạy được khi chưa bật mô hình. Mô hình chỉ thêm điều trích đúng chữ trên trang.
+- Không vượt đăng nhập của Facebook, Instagram, TikTok, Google Maps. Không đọc được thì nói rõ và mời trả lời vài câu.
+- Điều đọc từ link không bao giờ thay câu họ đã trả lời.
+- Sửa kèm: trên điện thoại, chủ chỉ có một thương hiệu mở Trò chuyện thấy màn trống; giờ vào thẳng khung chat.
