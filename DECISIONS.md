@@ -414,3 +414,9 @@
 - Không vượt đăng nhập của Facebook, Instagram, TikTok, Google Maps. Không đọc được thì nói rõ và mời trả lời vài câu.
 - Điều đọc từ link không bao giờ thay câu họ đã trả lời.
 - Sửa kèm: trên điện thoại, chủ chỉ có một thương hiệu mở Trò chuyện thấy màn trống; giờ vào thẳng khung chat.
+
+## 18/12/2026 · MCP cho thương hiệu: hướng làm (chưa làm)
+
+- Server điều hành mọi việc; ChatGPT, Claude của thương hiệu chỉ để trao đổi, ra yêu cầu hoặc nhận việc viết. Mặc định vẫn chạy trên server để ai cũng dùng được và đội tự lên bài.
+- Làm bộ công cụ riêng theo từng thương hiệu, không mở MCP của admin và ops, vì bộ đó thấy việc của mọi thương hiệu và lộ lời dặn.
+- Đo chi phí mô hình thật trước rồi mới quyết có cho họ tự viết bài không. Chi tiết: `docs/ke-hoach-bo-nao.md` mục 9.10.

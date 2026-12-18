@@ -733,6 +733,38 @@ Mỗi agent làm việc (lên kế hoạch, viết kịch bản, caption, edit s
 3. ChatGPT, Claude app: cần địa chỉ https công khai. Mở đường hầm tới một proxy chỉ cho qua `/.well-known/oauth-*`, `/.well-known/openid-configuration`, `/api/v1/oauth/register`, `/api/v1/oauth/token`, `/api/v1/mcp`, rồi chạy API với `MCP_PUBLIC_URL=<địa chỉ đường hầm>`. Nếu máy có `~/.cloudflared/config.yml` thì chạy cloudflared với `--config` trỏ tới một file rỗng, không thì ingress của file đó đè lên. Trong ChatGPT: chatgpt.com/plugins → Add custom MCP server → URL `<địa chỉ>/api/v1/mcp`, xác thực OAuth; bấm "Cho phép" trên trang mở ra.
 4. Địa chỉ đường hầm đổi mỗi lần mở; đổi thì phải thêm lại máy chủ trong ChatGPT.
 
+### 9.10 MCP cho thương hiệu (lên kế hoạch 18/12/2026, chưa làm)
+
+**Chia vai, không đổi dù làm tới bước nào:** server điều hành, app ngoài chỉ là chỗ trò chuyện hoặc người viết.
+
+| Bên | Giữ việc gì |
+|---|---|
+| Server | Dữ liệu; tạo việc, xếp lượt, chuyển bước, hẹn giờ; kiểm tra bài; credit; ghi nhận duyệt; việc tự động; dựng video (chưa làm) |
+| App ngoài, vai trao đổi | Hỏi tình hình, ra yêu cầu. Server nhận, tạo việc rồi tự chạy tiếp |
+| App ngoài, vai viết | Nhận việc, viết kịch bản, caption, brief quay dựng, nộp lại để server kiểm tra. Không tạo file video |
+
+**Vì sao làm:** tiền gọi mô hình cho phần trò chuyện và viết tính vào gói ChatGPT hoặc Claude của họ. Tải server gần như không giảm. App ngoài chỉ chạy khi họ mở lên, nên phần tự lên bài vẫn ở server.
+
+**Vì sao không mở MCP của 9.9 cho họ:** `lay_viec_tiep_theo` lấy việc của mọi thương hiệu, và brief chứa lời dặn cùng kiến thức trong kho.
+
+| Bước | Việc | Xong khi |
+|---|---|---|
+| 9.10a | Mặc định vẫn chạy trên server. Bật mô hình thật, đo chi phí chat và viết của mỗi thương hiệu trong một tháng bằng `ai_calls` | Có số tiền mỗi thương hiệu mỗi tháng, tách chat và viết |
+| 9.10b | Thương hiệu nối ChatGPT, Claude để trao đổi và giao việc | Giao một bài từ app ngoài thì thẻ duyệt hiện trong app của mình; token của thương hiệu A không đọc được gì của B |
+| 9.10c | Tuỳ chọn từng thương hiệu: tự viết bài của mình bằng app ngoài | Chỉ nhận được việc của mình; brief rút gọn; bỏ dở thì việc về hàng đợi |
+
+**9.10b:**
+
+- Bộ công cụ và quyền riêng, tách khỏi MCP của admin và ops. Mỗi kết nối gắn đúng một thương hiệu, chọn ở trang cho phép; chỉ thành viên thương hiệu đó cho phép được. Rời thương hiệu thì kết nối hết hiệu lực.
+- Dùng lại OAuth của 9.9b và các công cụ của chat: xem kế hoạch, bài, kết quả, số dư; giao bài mới; ghi sẵn yêu cầu sửa; đề xuất điều ghi vào hồ sơ.
+- Nạp credit, duyệt kế hoạch, duyệt bài, xác nhận hồ sơ: chỉ bấm được trong app của mình. Công cụ chỉ tạo thẻ.
+- Server lưu từng yêu cầu qua công cụ và kết quả, hiện chung trong đoạn chat của thương hiệu, ghi rõ gửi từ app nào. Những câu họ chỉ nói với ChatGPT hoặc Claude thì server không thấy và không đòi app chép lại.
+- Trên giao diện chỉ có mục "Kết nối ứng dụng" trong Cài đặt. Các chỗ khác vẫn giữ luật không nhắc AI (Q12).
+
+**9.10c, chỉ làm nếu số đo ở 9.10a cho thấy đáng:** họ xem được brief nên lộ một phần cách viết; chất lượng tuỳ mô hình của họ; bài đó tính ít credit hơn (mức giảm: Q13).
+
+**Thứ tự:** sau khi chat trong app chạy ổn với mô hình thật, vì dùng chung công cụ. Trước khi làm phải kiểm lại gói ChatGPT và Claude nào cho nối app ngoài, và có địa chỉ công khai cố định.
+
 ---
 
 ## 10. Giai đoạn 6: chat với chủ quán bằng mô hình
@@ -876,6 +908,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9), **5b xong 17/12/2026** (mục 8.10, chưa chạy với mô hình thật), **5c đã dựng 17/12/2026** (mục 8.11, chờ số liệu 2 tuần), **5d xong 17/12/2026** (mục 8.12), **5e đã dựng 17/12/2026** (mục 8.13, chờ bật mô hình cho mọi quán và đủ số liệu để đặt ngưỡng) |
 | 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). **9.9a, 9.9b xong 17/12** (app ngoài qua MCP bằng token cá nhân; OAuth cho ChatGPT, Claude app, đã chạy thật với ChatGPT qua đường hầm). Làm trước 5b |
 | 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | **6a xong 17/12/2026, 6b xong 18/12/2026**; 6c–6e làm sau GĐ8 |
+| 9.10 | MCP cho thương hiệu: trao đổi, giao việc, và tuỳ chọn tự viết bằng ChatGPT, Claude của họ (mục 9.10) | Chat chạy ổn với mô hình thật; Q12, Q13 | Chưa làm |
 | 7 | Chiến dịch, ghi nhớ theo chiến dịch, tổng kết thành bài học (mục 11) | 6, 4 | Chưa làm |
 | 8 | Hồ sơ và khai thác thương hiệu: khung hồ sơ theo Content OS và spec, khảo sát khi thêm thương hiệu, bỏ ràng buộc món và địa chỉ (mục 14) | 6b; duyệt module 02 | **Xong 18/12/2026** (mục 14.8–14.12) |
 
@@ -894,6 +927,8 @@ Mỗi giai đoạn: migration riêng (nếu có), test API, kiểm tra trên tr�
 - **Q9** (GĐ6): chat chuyển sang vùng bộ não (vòng chat, công cụ, bộ lắp ngữ cảnh, `ChatStore`; giao diện chat vẫn ở vùng khác). Cần sửa danh sách vùng trong `CLAUDE.md`, chủ dự án đồng ý trước.
 - **Q10** (GĐ6, để sau theo chủ dự án 16/12/2026): quy tắc "không nhắc AI với chủ quán" và nghĩa vụ minh bạch của Luật Trí tuệ nhân tạo số 134/2025/QH15 (hiệu lực 1/3/2026). Xem mục cuối của `reports/Quản lý ngữ cảnh chat AI.md`. Bất kể quyết định nào, chat không bao giờ tự nhận là người thật.
 - **Q11** (GĐ8): 5 câu khảo sát đầu và danh sách trường bắt buộc ở mục 14.3 là đề xuất của đội dựng, vì tài liệu không chỉ rõ. Người viết Content OS xem lại khi duyệt module 02.
+- **Q12** (9.10b): đồng ý cho mục "Kết nối ứng dụng" trong Cài đặt nhắc tên ChatGPT, Claude không? Đề xuất: có, và chỉ ở mục đó.
+- **Q13** (9.10c): bài do họ tự viết bằng app ngoài giảm bao nhiêu credit? Chờ số đo ở 9.10a.
 
 ---
 

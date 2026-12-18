@@ -96,5 +96,6 @@ Danh sách đầy đủ trước khi chạy thật (bảo mật, kho file, sao l
 - Màn Hồ sơ (**xong 18/12**, nút ở đầu khung chat, dùng chung cho chủ quán và Thương hiệu của tôi): 6 phần theo Content OS: dữ kiện (tên, ngành, món, địa chỉ, liên hệ), mong muốn và chuyện thật, điểm khác biệt, nguồn lực quay, người xem, giọng. **Còn**: nhân viên chưa có màn xem hồ sơ của quán khác (API đã cho đọc); chọn theo luật chưa dùng chuyện thật nhập sẵn, chỉ mô hình mới dùng.
 - Vòng lặp chat có mô hình thật, tool, trần token: đã lên kế hoạch ở vùng bộ não (mục 8 ở trên), chờ chủ dự án đồng ý chuyển vùng (Q9).
 - Gắn mô hình cho các bước viết, chấm theo `script_qc`: vùng bộ não đang làm (giai đoạn 5, mục 6 ở trên).
+- MCP cho thương hiệu nối ChatGPT, Claude để trao đổi và giao việc: đã lên kế hoạch, chưa làm (kế hoạch bộ não 9.10). MCP hiện có chỉ cho admin và ops.
 - Tải và dựng video, ảnh và slide.
 - Yêu cầu sửa tạo phiên bản mới và tính lượt sửa.
