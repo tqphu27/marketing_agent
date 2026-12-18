@@ -142,7 +142,7 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
       </> : <p className="text-sm text-muted">Chưa thử cài đặt này. Mỗi bài mẫu gọi mô hình một lần nên lần thử có tốn phí.</p>}
     </section>}
 
-    {route.enabled && !task.trial && <p className="text-sm text-muted">Việc này không viết bài nên lưu không cần thử trên bộ bài mẫu. Điểm hiện ở bước Kịch bản trên tab Đội agent.</p>}
+    {route.enabled && !task.trial && <p className="text-sm text-muted">Việc này không viết bài nên lưu không cần thử trên bộ bài mẫu.{task.key === 'script_judge' && ' Điểm hiện ở bước Kịch bản trên tab Đội agent.'}</p>}
 
     {judging && <section className="grid gap-2">
       <h3 className="text-sm font-semibold">Chặn bài điểm thấp</h3>

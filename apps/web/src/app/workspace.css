@@ -1265,7 +1265,7 @@ button.trial-cell[aria-pressed=true] { outline: 2px solid var(--text-secondary);
 .new-post-form { display: grid; gap: 14px; }
 .new-post-pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 @media (min-width: 640px) { .new-post-pair { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); } }
-.new-post-actions { display: flex; justify-content: flex-end; }
+.new-post-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .own-brand-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--border); }
 .own-brand-pick { min-width: 0; flex: 1; max-width: 360px; }
 .own-brand .ai-home { height: calc(100dvh - var(--topbar-h) - 48px - 57px); min-height: 440px; }
@@ -1697,3 +1697,28 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 }
 .chat-thread { position: relative; }
 .chat-thread[aria-current=true] .chat-thread-text small { color: var(--text-secondary); }
+
+/* ===== Trò chuyện: chip "Đang nói về" và nút dưới tin nhắn (6b, 18/12/2026) ===== */
+.ai-subject { position: relative; display: flex; align-items: center; min-width: 0; }
+.ai-subject-item { min-width: 0; max-width: 100%; }
+.ai-subject-chip { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 340px; }
+.ai-subject-chip > span { flex: none; }
+.ai-subject-chip strong { overflow: hidden; font-weight: var(--fw-strong); text-overflow: ellipsis; white-space: nowrap; }
+.ai-subject-chip[data-clear] { padding-inline-end: 30px; }
+.ai-subject-clear { position: absolute; inset-inline-end: 4px; display: grid; width: 24px; height: 24px; place-items: center; border-radius: 50%; color: var(--text-secondary); }
+.ai-subject-clear:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.ai-subject-list { position: absolute; inset-block-end: calc(100% + 8px); inset-inline-start: 0; z-index: 20; width: min(340px, calc(100vw - 48px)); max-height: 280px; overflow-y: auto; padding: 6px;
+  border: 1px solid var(--glass-border); border-radius: 16px; background: var(--bg); box-shadow: 0 12px 32px rgb(0 0 0 / .14); }
+.ai-subject-list ul { list-style: none; }
+.ai-subject-list li button { display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: 10px; text-align: start; font-size: var(--fs-small); }
+.ai-subject-list li button:hover { background: var(--hover); }
+.ai-subject-list li button[aria-pressed=true] { background: var(--selected-bg); font-weight: var(--fw-strong); }
+.ai-subject-list li small { flex: none; color: var(--text-muted); font-weight: var(--fw-regular, 400); }
+.ai-subject-list p { padding: 8px 10px; }
+.ai-msg-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding-inline-start: 32px; }
+@media (max-width: 639px) { .ai-msg-actions { padding-inline-start: 0; } .ai-subject-chip { max-width: calc(100vw - 48px); } }
+
+/* ── Làm bài mới ─────────────────────────────────────────────────────────────── */
+/* Solid: this form is long and scrolls over the chat, whose text would show through glass. */
+.dialog-panel:has(.new-post-form) { background: var(--surface); }
+.new-post-place { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; font-size: 13px; }

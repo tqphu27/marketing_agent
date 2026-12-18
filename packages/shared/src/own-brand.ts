@@ -50,4 +50,15 @@ export const newIdeaInputSchema = z.object({
   .refine((input) => !input.story || input.story.length >= 20, { path: ['story'], message: 'Câu chuyện cần ít nhất 20 ký tự, hoặc để trống.' });
 export type NewIdeaInput = z.infer<typeof newIdeaInputSchema>;
 
+/**
+ * "Lên bài giúp mình": the team reads the brand's profile and past posts, then picks the dish, the angle and the message
+ * itself. The dish or address is sent only when the brand has none yet.
+ */
+export const autoIdeaInputSchema = z.object({ newDish: newIdeaInputSchema.shape.newDish, newBranch: newIdeaInputSchema.shape.newBranch });
+export type AutoIdeaInput = z.infer<typeof autoIdeaInputSchema>;
+export const ideaSuggestionSchema = z.object({ topic: newIdeaInputSchema.shape.topic, keyMessage: newIdeaInputSchema.shape.keyMessage });
+export type IdeaSuggestion = z.infer<typeof ideaSuggestionSchema>;
+
 export const newIdeaResponseSchema = z.object({ ideaId: z.uuid(), scheduledAt: z.iso.datetime() });
+export const autoIdeaResponseSchema = newIdeaResponseSchema.extend({ dish: z.string(), topic: z.string() });
+export type AutoIdeaResponse = z.infer<typeof autoIdeaResponseSchema>;

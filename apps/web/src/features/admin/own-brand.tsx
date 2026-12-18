@@ -31,7 +31,7 @@ export function OwnBrand({ brandId, focusCard }: { brandId?: string; focusCard?:
           action={<NewBrand variant="ghost" onCreated={(brand) => router.push(path(brand.id))} />} />
         <Conversation key={current.id} brandId={current.id} focusCard={current.id === brandId ? focusCard : undefined}
           onBack={() => router.push('/admin/my-brand')}
-          links={{ card: (cardId) => path(current.id, cardId), all: null, staff: false, pages: false } satisfies TodoLinks} />
+          links={{ brand: (id) => path(id), card: (cardId) => path(current.id, cardId), all: null, staff: false, pages: false } satisfies TodoLinks} />
       </div>
     </div> : <section className="own-brand-empty">
       <h1>Quán của tôi</h1>

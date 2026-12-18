@@ -85,7 +85,8 @@ export class ChatAdminService {
       this.database.aiCall.groupBy({ by: ['jobRunId'], where: { ...where, jobRunId: { not: null } }, _count: { _all: true }, _sum: { costMicroUsd: true }, _max: { createdAt: true }, orderBy: { _max: { createdAt: 'desc' } }, take: 50 }),
       this.database.aiCall.groupBy({ by: ['chatMessageId'], where: { ...where, chatMessageId: { not: null } }, _count: { _all: true }, _sum: { costMicroUsd: true }, _max: { createdAt: true }, orderBy: { _max: { createdAt: 'desc' } }, take: 50 }),
       this.database.chatToolCall.findMany({ where, orderBy: { createdAt: 'desc' }, take: 50 }),
-      this.database.chatReplyBlock.findMany({ where, orderBy: { createdAt: 'desc' }, take: 50 }),
+      // Both tries of a turn can land on the same millisecond; the final one came last.
+      this.database.chatReplyBlock.findMany({ where, orderBy: [{ createdAt: 'desc' }, { final: 'desc' }], take: 50 }),
     ]);
     const [runs, messages] = await Promise.all([
       this.database.jobRun.findMany({ where: { id: { in: byJob.map((row) => row.jobRunId as string) } }, select: { id: true, kind: true, idea: { select: { topic: true } } } }),

@@ -1,0 +1,96 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ideaSuggestionSchema, promptKeyOf, type IdeaSuggestion } from '@campaign/shared';
+import { z } from 'zod';
+import { Database } from '../../core/database';
+import { AiRouteService } from './ai-routes';
+import { buildPrompt } from './context-builder';
+import type { ResolvedKnowledge } from './knowledge.service';
+import { MODEL_CLIENT, type ModelClient } from './model-client';
+
+const ideasJsonSchema = {
+  type: 'object',
+  properties: {
+    ideas: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          dish: { type: 'integer', description: 'Số của món trong danh sách món.' },
+          topic: { type: 'string', description: 'Chủ đề của video, một câu ngắn, dưới 100 ký tự.' },
+          keyMessage: { type: 'string', description: 'Một câu khách cần nhớ sau khi xem, dưới 150 ký tự.' },
+          story: { type: 'integer', description: 'Số của chuyện đã kể dùng cho bài này; 0 nếu không có chuyện hợp.' },
+        },
+        required: ['dish', 'topic', 'keyMessage', 'story'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['ideas'],
+  additionalProperties: false,
+} as const;
+const answerSchema = z.object({ ideas: z.array(z.unknown()) });
+const pickSchema = ideaSuggestionSchema.extend({ dish: z.int(), story: z.int() });
+
+/** What the team knows about a brand when it picks the next post by itself. Dishes and stories are answered by position. */
+export type BrandHistory = {
+  brand: { id: string; name: string; channelType: string; industry: string };
+  dishes: string[];
+  /** Newest first. */
+  posts: { topic: string; dish: string; day: string; views: number | null }[];
+  stories: { text: string; dish: string | null; used: boolean }[];
+};
+/** `story` is null when no story told before fits: the owner is then asked for one, as for any post. */
+export type PickedIdea = IdeaSuggestion & { dish: number; story: number | null };
+
+/** Asking for a post costs the shop nothing yet, so the calls are capped: past this many in 24 hours it gets the templates. */
+export const suggestCallsPerDay = 20;
+/** Someone is waiting on the button: past this they get the templates. */
+const waitMs = 30_000;
+
+/** The next post picked by the model, best first, when an admin routed `idea_suggest`; null means pick by rule. */
+@Injectable()
+export class IdeaSuggester {
+  private readonly logger = new Logger('IdeaSuggester');
+
+  constructor(
+    private readonly database: Database, private readonly routes: AiRouteService,
+    @Inject(MODEL_CLIENT) private readonly client: ModelClient,
+  ) {}
+
+  async pick({ brand, dishes, posts, stories }: BrandHistory, knowledge: ResolvedKnowledge): Promise<PickedIdea[] | null> {
+    const route = await this.routes.routeOf('idea_suggest', brand.id);
+    if (!route || !this.client.readyFor(route.provider)) return null;
+    const calls = await this.database.aiCall.count({ where: { task: 'idea_suggest', brandId: brand.id, createdAt: { gt: new Date(Date.now() - 24 * 3_600_000) } } });
+    if (calls >= suggestCallsPerDay) return null;
+    const list = (title: string, rows: string[]) => (rows.length ? [title, ...rows.map((row) => `- ${row}`)].join('\n') : null);
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const built = buildPrompt('idea_suggest', knowledge.prompts[promptKeyOf('idea_suggest')], {
+        brand_profile: [
+          `${brand.channelType === 'personal' ? 'Kênh cá nhân' : 'Quán'}: ${brand.name} (ngành ${brand.industry})`,
+          `Món:\n${dishes.map((dish, index) => `${index + 1}. ${dish}`).join('\n')}`,
+          stories.length ? `Chuyện đã kể:\n${stories.map((row, index) => `${index + 1}. ${row.dish ? `(về ${row.dish}${row.used ? ', đã dùng' : ''}) ` : ''}${row.text}`).join('\n')}` : null,
+        ].filter(Boolean).join('\n\n'),
+        brand_lessons: list('Bài học từ các bài trước:', knowledge.lessons.map((row) => row.text)),
+        brand_facts: list('Điều đã xác nhận:', knowledge.memory.map((row) => row.text)),
+        post: list('Các bài đã làm, mới nhất trước:', posts.map((row) => `${row.day}, ${row.dish}: ${row.topic}${row.views === null ? '' : ` (${row.views} lượt xem)`}`)) ?? 'Chưa làm bài nào.',
+      }, 'Chọn bài tiếp theo: đúng 3 phương án, tốt nhất đứng đầu.');
+      const call = this.client.complete({
+        task: 'idea_suggest', brandId: brand.id, provider: route.provider, model: route.model, system: built.system, prompt: built.prompt,
+        schema: ideasJsonSchema, maxTokens: 4_000, effort: route.effort, promptVersion: built.promptVersion, contextReads: built.reads,
+      });
+      const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('Quá thời gian chờ.')), waitMs); });
+      const parsed = answerSchema.parse((await Promise.race([call, late])).data);
+      return parsed.ideas.flatMap((raw) => {
+        const row = pickSchema.safeParse(raw).data;
+        if (!row || !dishes[row.dish - 1]) return [];
+        return [{ topic: row.topic, keyMessage: row.keyMessage, dish: row.dish - 1, story: stories[row.story - 1] ? row.story - 1 : null }];
+      });
+    } catch (error) {
+      this.logger.warn(`Không tự chọn được bài mới: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}

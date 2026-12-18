@@ -1,20 +1,24 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
-  cardLabels, cardKindSchema, chatBannedWords, chatDoneClaims, chatToolInputSchemas, chatToolNames, promptKeyOf,
-  type ChatToolName,
+  addressableCardKinds, cardLabels, cardKindSchema, chatBannedWords, chatDoneClaims, chatToolInputSchemas, chatToolNames, promptKeyOf,
+  type ChatMessageAction, type ChatSubjectView, type ChatToolName, type AutoIdeaResponse, type NewIdeaInput, type SessionUser,
 } from '@campaign/shared';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { CONFIG, type Config } from '../../core/config';
 import { Database } from '../../core/database';
+import { ApiError } from '../../core/http';
 import { createAssistantCard } from '../assistant/assistant-cards';
 import { lockBrand, nextCreditEntry } from '../assistant/credit-balance';
-import { vnDate, weekStartOf } from '../assistant/week';
+import { addDays, vnDate, weekStartOf } from '../assistant/week';
 import { AiRouteService } from '../knowledge/ai-routes';
 import { withCallScope } from '../knowledge/call-scope';
 import { buildPrompt } from '../knowledge/context-builder';
+import { FactService } from '../knowledge/facts';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { CHAT_MODEL, ModelWriteError, type ChatModel, type ChatTool, type ConverseReply } from '../knowledge/model-client';
+import { findSubject, postOfCard } from './chat-subject';
+import { ownerNamedIt, ownerSaid, pickByName, wrongBrandOf } from './owner-words';
 
 /** Spec 6.5: what the owner reads once the brand's chat tokens for the day are spent. */
 export const capReply = 'Hôm nay đã hết lượt trò chuyện, bạn vẫn dùng được các nút trong danh sách việc.';
@@ -26,8 +30,32 @@ const recentTurns = 12;
 const uuidPattern = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
 const money = (value: number) => `${value.toLocaleString('vi-VN')}đ`;
 
-export type ChatTurn = { brandId: string; userId: string; messageId: string; text: string };
-export type ChatAnswer = { text: string; by: 'model' | 'cap' | 'fallback' };
+/** How far ahead the owner can ask for a post, and how many one message can ask for. */
+const maxDaysAhead = 60;
+const maxPostsPerMessage = 3;
+const weekdays = ['Chủ nhật', 'thứ Hai', 'thứ Ba', 'thứ Tư', 'thứ Năm', 'thứ Sáu', 'thứ Bảy'];
+const weekdayOf = (date: string) => weekdays[new Date(`${date}T00:00:00Z`).getUTCDay()];
+const mondayOf = (date: string) => new Date(`${date}T00:00:00Z`);
+
+export type ChatTurn = {
+  brandId: string; user: SessionUser; messageId: string; text: string;
+  /** The "Đang nói về" chip sent with the message, already checked to be this brand's. */
+  subject: ChatSubjectView | null;
+  /** The owner already said this message is for this brand. */
+  keepBrand: boolean;
+  /** "Làm bài mới", handed in by the assistant module, which owns that service. */
+  createPost: (input: NewIdeaInput, day?: string) => Promise<{ ideaId: string; scheduledAt: string }>;
+  /** "Lên bài giúp mình": the team picks the dish (unless given) and the idea. */
+  createAutoPost: (options: { menuItemId?: string; day?: string }) => Promise<AutoIdeaResponse>;
+};
+export type ChatAnswer = { text: string; by: 'model' | 'cap' | 'fallback' | 'wrong_brand'; subject: ChatSubjectView | null; action: ChatMessageAction | null };
+/** The reply as the owner sees it grow; `reset` drops what was shown. */
+export type ChatEmit = (event: { type: 'text'; delta: string } | { type: 'reset' }) => void;
+/** What the turn's tools decided besides the text. */
+type Outcome = { succeeded: Set<string>; subject: ChatSubjectView | null; action: ChatMessageAction | null; ownerMessages: string[] };
+
+/** A tool saying no for a reason the model should act on (ask back, point elsewhere); logged as refused, not as an error. */
+class ToolRefusal extends Error {}
 
 /**
  * The reply's own check before it is saved (plan 10.7): no banned words, no tool names or ids, no claim that something
@@ -39,13 +67,59 @@ export function replyProblem(text: string, succeeded: ReadonlySet<string>): stri
   const tool = chatToolNames.find((name) => text.includes(name));
   if (tool) return `nhắc tên hàm ${tool}`;
   if (uuidPattern.test(text)) return 'để lộ mã nội bộ';
-  const claim = chatDoneClaims.find((item) => item.pattern.test(text) && (item.tool === null || !succeeded.has(item.tool)));
+  const claim = chatDoneClaims.find((item) => item.pattern.test(text) && !item.tools.some((name) => succeeded.has(name)));
   if (claim) return 'khẳng định một việc chưa xảy ra';
   return null;
 }
 
 /**
- * The owner's chat with a model (plan section 10, step 6a): reads the brand, answers, and may only create cards. Without
+ * Lets the reply through while it is being written, one whole sentence at a time, each checked first (plan 10.7): the
+ * owner never reads a sentence the final check would refuse. The final text still passes the full check before it is saved.
+ */
+export class ReplyGate {
+  private shown = '';
+  private buffer = '';
+  private held = false;
+
+  constructor(private readonly emit: ChatEmit, private readonly succeeded: ReadonlySet<string>) {}
+
+  push(delta: string | null) {
+    if (delta === null) {
+      this.reset();
+      return;
+    }
+    if (this.held) return;
+    this.buffer = this.shown ? this.buffer + delta : (this.buffer + delta).trimStart();
+    // A dot counts only before a space, so "35.000đ" is never cut.
+    const ends = [...this.buffer.matchAll(/[.!?…](?=\s)|\n/g)];
+    const ready = this.buffer.slice(0, ends.length ? ends[ends.length - 1].index + 1 : 0);
+    if (ready.length <= this.shown.length) return;
+    if (replyProblem(ready, this.succeeded)) {
+      this.held = true;
+      return;
+    }
+    this.emit({ type: 'text', delta: ready.slice(this.shown.length) });
+    this.shown = ready;
+  }
+
+  finish(text: string) {
+    if (!text.startsWith(this.shown)) this.reset();
+    const rest = text.slice(this.shown.length);
+    if (rest) this.emit({ type: 'text', delta: rest });
+    this.shown = text;
+  }
+
+  private reset() {
+    if (this.shown) this.emit({ type: 'reset' });
+    this.shown = '';
+    this.buffer = '';
+    this.held = false;
+  }
+}
+
+/**
+ * The owner's chat with a model (plan section 10, steps 6a and 6b): reads the brand, answers, hands posts to the team and
+ * prepares cards. A message that seems meant for another of the owner's brands is asked back by code, model or not. Without
  * a route for `chat_reply`, or without the provider's key, it answers nothing and the caller sends the fixed reply.
  */
 @Injectable()
@@ -56,16 +130,37 @@ export class ChatAgent {
     private readonly database: Database,
     private readonly routes: AiRouteService,
     private readonly knowledge: KnowledgeService,
+    private readonly facts: FactService,
     @Inject(CHAT_MODEL) private readonly model: ChatModel,
     @Inject(CONFIG) private readonly config: Config,
   ) {}
 
   /** Null when the chat is not on for this brand; the caller keeps its fixed reply. */
-  answer(turn: ChatTurn): Promise<ChatAnswer | null> {
-    return withCallScope({ chatMessageId: turn.messageId }, () => this.reply(turn));
+  async answer(turn: ChatTurn, emit: ChatEmit = () => undefined): Promise<ChatAnswer | null> {
+    const asked = turn.keepBrand ? null : await this.askWhichBrand(turn);
+    if (asked) {
+      emit({ type: 'text', delta: asked.text });
+      return asked;
+    }
+    return withCallScope({ chatMessageId: turn.messageId }, () => this.reply(turn, emit));
   }
 
-  private async reply(turn: ChatTurn): Promise<ChatAnswer | null> {
+  /** Compares the message with the names and dishes of the owner's other brands (plan 10.2). Nothing is done with it yet. */
+  private async askWhichBrand(turn: ChatTurn): Promise<ChatAnswer | null> {
+    const brands = (await this.database.brand.findMany({
+      where: { members: { some: { userId: turn.user.id } } }, orderBy: { createdAt: 'asc' },
+      select: { id: true, name: true, menuItems: { select: { name: true }, take: 200 } },
+    })).map((brand) => ({ id: brand.id, name: brand.name, dishes: brand.menuItems.map((item) => item.name) }));
+    const current = brands.find((brand) => brand.id === turn.brandId);
+    if (!current || brands.length < 2) return null;
+    const other = wrongBrandOf(turn.text, current, brands.filter((brand) => brand.id !== turn.brandId));
+    return other && {
+      text: `Bạn muốn nhắn cho ${other.name}? Đây là đoạn chat của ${current.name}, nên mình chưa làm gì với tin này.`,
+      by: 'wrong_brand', subject: null, action: { type: 'open_brand', brandId: other.id, brandName: other.name, text: turn.text },
+    };
+  }
+
+  private async reply(turn: ChatTurn, emit: ChatEmit): Promise<ChatAnswer | null> {
     const route = await this.routes.routeOf('chat_reply', turn.brandId);
     if (!route || route.executor !== 'api' || !this.model.readyFor(route.provider)) return null;
     const day = new Date(`${vnDate(new Date())}T00:00:00Z`);
@@ -73,27 +168,40 @@ export class ChatAgent {
       this.database.chatUsageDaily.findUnique({ where: { brandId_day: { brandId: turn.brandId, day } } }),
       this.limitFor(turn.brandId),
     ]);
-    if (used && used.inputTokens + used.outputTokens + used.cacheTokens >= limit.dailyTokenCap) return { text: capReply, by: 'cap' };
+    if (used && used.inputTokens + used.outputTokens + used.cacheTokens >= limit.dailyTokenCap) {
+      emit({ type: 'text', delta: capReply });
+      return { text: capReply, by: 'cap', subject: turn.subject, action: null };
+    }
 
     const resolved = await this.knowledge.resolveFor(this.database, turn.brandId, videoStream);
     const built = buildPrompt('chat_reply', resolved.prompts[promptKeyOf('chat_reply')], {
       brand_profile: await this.profileText(turn.brandId),
       brand_facts: resolved.memory.length ? ['Điều đội đã ghi nhớ về quán (đã xác nhận):', ...resolved.memory.map((item) => `- ${item.text}`)].join('\n') : null,
       current_state: await this.stateText(turn.brandId),
+      subject: turn.subject && await this.subjectText(turn.brandId, turn.subject),
     }, '');
     const history = await this.database.chatMessage.findMany({
       where: { brandId: turn.brandId, role: { in: ['user', 'assistant'] }, createdAt: { lte: new Date() } },
-      orderBy: { createdAt: 'desc' }, take: recentTurns, select: { id: true, role: true, text: true },
+      orderBy: { createdAt: 'desc' }, take: recentTurns, select: { id: true, role: true, text: true, action: true },
     });
-    const messages = history.reverse().filter((row) => row.text.trim()).map((row) => ({ role: row.role as 'user' | 'assistant', text: row.text }));
+    history.reverse();
+    // A message asked back as meant for another brand, and the asking, are not part of this brand's conversation.
+    const stray = new Set(history.flatMap((row, index) => (row.action as ChatMessageAction | null)?.type !== 'open_brand' ? []
+      : [row.id, history.slice(0, index).reverse().find((item) => item.role === 'user')?.id]));
+    const messages = history.filter((row) => row.text.trim() && !stray.has(row.id)).map((row) => ({ role: row.role as 'user' | 'assistant', text: row.text }));
+    // Providers expect the owner to speak first; a brand's thread opens with the team's greeting.
+    while (messages[0]?.role === 'assistant') messages.shift();
     if (!messages.some((row) => row.role === 'user')) messages.push({ role: 'user', text: turn.text });
 
-    const succeeded = new Set<string>();
-    const tools = this.tools(turn, succeeded);
+    const outcome: Outcome = { succeeded: new Set(), subject: turn.subject, action: null, ownerMessages: messages.filter((row) => row.role === 'user').map((row) => row.text) };
+    const { succeeded } = outcome;
+    const tools = this.tools(turn, outcome);
+    const gate = new ReplyGate(emit, succeeded);
     const base = {
       task: 'chat_reply', brandId: turn.brandId, provider: route.provider, model: route.model, effort: route.effort,
       system: [built.system, built.prompt].filter(Boolean).join('\n\n'), maxTokens: 4_000, maxSteps: limit.maxToolSteps,
       promptVersion: built.promptVersion, contextReads: built.reads, tools,
+      onText: (delta: string | null) => gate.push(delta),
     };
     const spent: ConverseReply['usage'][] = [];
     let text: string | null = null;
@@ -120,7 +228,8 @@ export class ChatAgent {
       this.logger.warn(`Chat của quán ${turn.brandId} không trả lời được: ${error instanceof Error ? error.message : String(error)}`);
     }
     await this.recordUsage(turn.brandId, day, spent);
-    return text ? { text, by: 'model' } : { text: failReply, by: 'fallback' };
+    gate.finish(text ?? failReply);
+    return { text: text ?? failReply, by: text ? 'model' : 'fallback', subject: outcome.subject, action: outcome.action };
   }
 
   /** The limits that apply to a brand: its own row, else the row for all brands, else the server's defaults. */
@@ -193,15 +302,141 @@ export class ChatAgent {
       this.database.actionCard.count({ where: { brandId, state: 'pending', expiresAt: { gt: new Date() } } }),
     ]);
     return [
-      `Hôm nay: ${vnDate(new Date())}`,
+      `Hôm nay: ${weekdayOf(vnDate(new Date()))}, ${vnDate(new Date())}`,
       `Số dư: ${credit.balance} credit`,
       plan ? `Kế hoạch tuần này: ${plan._count.items} bài, trạng thái ${plan.status}` : 'Kế hoạch tuần này: chưa có',
       `Việc đang chờ chủ quán: ${waiting}`,
     ].join('\n');
   }
 
-  /** The tools of plan 10.4 for step 6a, each logged to `chat_tool_calls`. Inputs are checked with the shared schemas. */
-  private tools(turn: ChatTurn, succeeded: Set<string>): ChatTool[] {
+  /** The chip's post or plan, spelled out so "bài này" has one meaning. */
+  private async subjectText(brandId: string, subject: ChatSubjectView) {
+    const head = 'Chủ quán đã chọn đang nói về (hiểu "bài này", "bài đó", "kế hoạch này" là mục này):';
+    if (subject.type === 'plan') {
+      const plan = await this.database.plan.findFirst({ where: { id: subject.id, brandId }, select: { weekStart: true, status: true, _count: { select: { items: true } } } });
+      return plan && `${head}\nKế hoạch tuần bắt đầu ${plan.weekStart.toISOString().slice(0, 10)}, ${plan._count.items} bài, trạng thái ${plan.status}. Mã: ${subject.id}`;
+    }
+    const post = await this.database.planItem.findFirst({
+      where: { id: subject.id, brandId }, select: { topic: true, scheduledAt: true, channel: true, type: true, status: true, content: { select: { status: true, caption: true } } },
+    });
+    return post && [
+      head, `Bài «${post.topic}», ${post.type} cho ${post.channel}, hẹn ${weekdayOf(vnDate(post.scheduledAt))} ${vnDate(post.scheduledAt)}, trạng thái ${post.content?.status ?? post.status}. Mã: ${subject.id}`,
+      ...(post.content?.caption ? [`Caption: ${post.content.caption.slice(0, 600)}`] : []),
+    ].join('\n');
+  }
+
+  /** Posts with a card waiting for the owner to approve or ask for changes, oldest first. */
+  private async waitingPosts(brandId: string) {
+    const cards = await this.database.actionCard.findMany({
+      where: { brandId, state: 'pending', kind: { in: [...addressableCardKinds] }, expiresAt: { gt: new Date() } }, orderBy: { createdAt: 'asc' }, take: 20, select: { id: true, payload: true },
+    });
+    const posts: { cardId: string; subject: ChatSubjectView }[] = [];
+    for (const card of cards) {
+      const id = await postOfCard(this.database, brandId, card.payload);
+      const subject = id && await findSubject(this.database, brandId, { type: 'post', id });
+      if (subject) posts.push({ cardId: card.id, subject });
+    }
+    return posts;
+  }
+
+  /** One week of the plan, by its Monday. */
+  private planOf(brandId: string, weekStart: string) {
+    return this.database.plan.findUnique({
+      where: { brandId_weekStart: { brandId, weekStart: mondayOf(weekStart) } },
+      select: { id: true, status: true, estimateCredits: true, items: { orderBy: { scheduledAt: 'asc' }, select: { id: true, scheduledAt: true, channel: true, type: true, topic: true, status: true } } },
+    });
+  }
+
+  private checkPostDay(day: string | null) {
+    const today = vnDate(new Date());
+    if (day && (Number.isNaN(Date.parse(day)) || day <= today || day > addDays(today, maxDaysAhead))) {
+      throw new ToolRefusal(`Ngày đăng phải sau hôm nay (${today}) và trong ${maxDaysAhead} ngày tới.`);
+    }
+  }
+
+  private async dishNamed(brandId: string, name: string) {
+    const dishes = await this.database.menuItem.findMany({ where: { brandId }, orderBy: { name: 'asc' }, take: 200, select: { id: true, name: true } });
+    const dish = pickByName(name, dishes, (item) => item.name);
+    if (dish) return dish;
+    throw new ToolRefusal(dishes.length
+      ? `Hồ sơ quán không có món «${name}». Các món đang có: ${dishes.slice(0, 20).map((item) => item.name).join(', ')}. Hỏi chủ quán muốn làm món nào; món mới thì thêm ở nút "Làm bài mới".`
+      : 'Hồ sơ quán chưa có món nào. Mời chủ quán bấm "Làm bài mới" để nhập tên món và giá.');
+  }
+
+  /** The owner has no idea and leaves it to the team: one to three posts, each with a dish and topic the team picks. */
+  private async autoPosts(turn: ChatTurn, input: z.infer<(typeof chatToolInputSchemas)['tu_len_bai']>) {
+    this.checkPostDay(input.ngay);
+    // One successful call per message, so a message sent again after a dropped connection does not ask twice.
+    if (await this.database.chatToolCall.count({ where: { brandId: turn.brandId, messageId: turn.messageId, tool: 'tu_len_bai', status: 'ok' } })) return { da_giao_truoc_do: true };
+    const menuItemId = input.mon ? (await this.dishNamed(turn.brandId, input.mon)).id : undefined;
+    const made: AutoIdeaResponse[] = [];
+    try {
+      for (let index = 0; index < input.so_bai; index += 1) made.push(await turn.createAutoPost({ menuItemId, day: index === 0 ? input.ngay ?? undefined : undefined }));
+    } catch (error) {
+      if (!made.length) throw error instanceof ApiError ? new ToolRefusal(`${error.message} Mời chủ quán bấm "Làm bài mới" để thêm.`) : error;
+      this.logger.warn(`Chỉ tự lên được ${made.length}/${input.so_bai} bài cho quán ${turn.brandId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return {
+      da_nhan: made.length, tiep_theo: 'Đội lập kế hoạch rồi gửi thẻ để chủ quán duyệt. Chưa trừ credit.',
+      bai: made.map((post) => { const day = vnDate(new Date(post.scheduledAt)); return { mon: post.dish, chu_de: post.topic, ngay_dang: `${weekdayOf(day)} ${day}` }; }),
+    };
+  }
+
+  /** "Làm bài mới" from the chat: same checks and same service as the form; what the chat cannot know is asked back. */
+  private async newPost(turn: ChatTurn, input: z.infer<(typeof chatToolInputSchemas)['tao_bai_moi']>) {
+    const { brandId } = turn;
+    this.checkPostDay(input.ngay);
+    // Counted from the log, so a message sent again after a dropped connection does not ask for the same post twice.
+    const done = await this.database.chatToolCall.findMany({ where: { brandId, messageId: turn.messageId, tool: 'tao_bai_moi', status: 'ok' }, select: { input: true } });
+    const same = (row: { input: unknown }) => {
+      const before = row.input as Partial<typeof input>;
+      return before.mon === input.mon && (before.ngay ?? null) === input.ngay;
+    };
+    if (done.some(same)) return { da_giao_truoc_do: true };
+    if (done.length >= maxPostsPerMessage) throw new ToolRefusal(`Mỗi tin nhắn giao tối đa ${maxPostsPerMessage} bài. Hỏi chủ quán muốn làm bài nào trước.`);
+
+    const dish = await this.dishNamed(brandId, input.mon);
+    const branches = await this.database.branch.findMany({ where: { brandId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, name: true, address: true } });
+    const branch = branches.length === 1 ? branches[0]
+      : input.chi_nhanh ? pickByName(input.chi_nhanh, branches, (item) => item.name) ?? pickByName(input.chi_nhanh, branches, (item) => item.address) : null;
+    if (!branch) {
+      throw new ToolRefusal(branches.length
+        ? `Quán có nhiều địa chỉ: ${branches.map((item) => `${item.name} (${item.address})`).join('; ')}. Hỏi chủ quán bài này cho địa chỉ nào.`
+        : 'Hồ sơ quán chưa có địa chỉ. Mời chủ quán bấm "Làm bài mới" để nhập địa chỉ.');
+    }
+    const made = await turn.createPost({ menuItemId: dish.id, branchId: branch.id, topic: input.chu_de, keyMessage: input.y_chinh, story: undefined }, input.ngay ?? undefined);
+    const day = vnDate(new Date(made.scheduledAt));
+    return { da_nhan: true, mon: dish.name, ngay_dang: `${weekdayOf(day)} ${day}`, tiep_theo: 'Đội lập kế hoạch rồi gửi thẻ để chủ quán duyệt. Chưa trừ credit.' };
+  }
+
+  /** Writes the change the owner asked for into the post's waiting card; only their tap on that card sends it. */
+  private async draftRevision(turn: ChatTurn, outcome: Outcome, input: z.infer<(typeof chatToolInputSchemas)['yeu_cau_sua']>) {
+    const waiting = await this.waitingPosts(turn.brandId);
+    const list = waiting.map((item) => `«${item.subject.label}» (mã ${item.subject.id})`).join('; ');
+    // The chip wins over the model's pick; without one, two open posts and "bài đó" mean asking.
+    const chosen = turn.subject?.type === 'post' ? turn.subject.id : input.ma;
+    if (turn.subject?.type !== 'post' && waiting.length > 1 && !ownerNamedIt(input.can_cu, outcome.ownerMessages)) {
+      throw new ToolRefusal(`Chủ quán chưa nói rõ bài nào. Đang chờ duyệt: ${list}. Hỏi lại bạn ấy muốn sửa bài nào, đừng tự chọn.`);
+    }
+    const target = waiting.find((item) => item.subject.id === chosen);
+    if (!target) throw new ToolRefusal(waiting.length ? `Bài này không có thẻ đang chờ duyệt nên chưa sửa được. Đang chờ duyệt: ${list}.` : 'Không có bài nào đang chờ duyệt nên chưa sửa được.');
+    await this.database.$transaction(async (tx) => {
+      await lockBrand(tx, turn.brandId);
+      const card = await tx.actionCard.findUniqueOrThrow({ where: { id: target.cardId } });
+      const payload = card.payload as { body?: Record<string, unknown> };
+      const saved = await tx.actionCard.updateMany({
+        where: { id: card.id, state: 'pending' }, data: { payload: { ...payload, body: { ...payload.body, draftNote: input.yeu_cau } } as Prisma.InputJsonObject },
+      });
+      if (!saved.count) throw new ToolRefusal('Thẻ của bài này vừa được xử lý xong nên không ghi thêm được.');
+    });
+    outcome.subject = target.subject;
+    outcome.action = { type: 'open_card', cardId: target.cardId, label: 'Mở thẻ để gửi yêu cầu' };
+    return { da_ghi_vao_the: true, bai: target.subject.label, tiep_theo: 'Chủ quán mở thẻ, xem lại rồi bấm gửi. Chưa sửa gì.' };
+  }
+
+  /** The tools of plan 10.4 for steps 6a and 6b, each logged to `chat_tool_calls`. Inputs are checked with the shared schemas. */
+  private tools(turn: ChatTurn, outcome: Outcome): ChatTool[] {
+    const { succeeded } = outcome;
     const brandId = turn.brandId;
     const define = <T extends ChatToolName>(name: T, description: string, run: (input: z.infer<(typeof chatToolInputSchemas)[T]>) => Promise<unknown>): ChatTool => ({
       name, description,
@@ -211,7 +446,7 @@ export class ChatAgent {
         const parsed = chatToolInputSchemas[name].safeParse(raw ?? {});
         const log = (status: 'ok' | 'refused' | 'error', result: unknown) => this.database.chatToolCall.create({
           data: {
-            brandId, userId: turn.userId, messageId: turn.messageId, tool: name, status, latencyMs: Date.now() - started,
+            brandId, userId: turn.user.id, messageId: turn.messageId, tool: name, status, latencyMs: Date.now() - started,
             input: (raw ?? {}) as Prisma.InputJsonValue, result: result === undefined ? Prisma.JsonNull : result as Prisma.InputJsonValue,
           },
         });
@@ -225,7 +460,7 @@ export class ChatAgent {
           succeeded.add(name);
           return result;
         } catch (error) {
-          await log('error', { loi: error instanceof Error ? error.message : String(error) });
+          await log(error instanceof ToolRefusal ? 'refused' : 'error', { loi: error instanceof Error ? error.message : String(error) });
           throw error;
         }
       },
@@ -233,25 +468,23 @@ export class ChatAgent {
 
     return [
       define('xem_thuong_hieu', 'Đọc hồ sơ của quán đang chat: tên, ngành, chi nhánh và địa chỉ, món và giá.', () => this.profile(brandId)),
-      define('xem_ke_hoach', 'Đọc kế hoạch đăng bài tuần này của quán: từng bài với ngày, kênh, chủ đề, trạng thái.', async () => {
-        const plan = await this.database.plan.findUnique({
-          where: { brandId_weekStart: { brandId, weekStart: new Date(`${weekStartOf(new Date())}T00:00:00Z`) } },
-          select: { status: true, estimateCredits: true, items: { orderBy: { scheduledAt: 'asc' }, select: { scheduledAt: true, channel: true, type: true, topic: true, status: true } } },
-        });
+      define('xem_ke_hoach', 'Đọc kế hoạch đăng bài tuần này hoặc tuần sau của quán: từng bài với mã, ngày, kênh, chủ đề, trạng thái. Mã chỉ để gọi hàm khác, không nói với chủ quán.', async ({ tuan }) => {
+        const monday = weekStartOf(new Date());
+        const plan = await this.planOf(brandId, tuan === 'tuan_sau' ? addDays(monday, 7) : monday);
         if (!plan) return { co_ke_hoach: false };
         return {
-          co_ke_hoach: true, trang_thai: plan.status, uoc_tinh_credit: plan.estimateCredits,
-          bai: plan.items.map((item) => ({ ngay: vnDate(item.scheduledAt), kenh: item.channel, loai: item.type, chu_de: item.topic, trang_thai: item.status })),
+          co_ke_hoach: true, ma: plan.id, trang_thai: plan.status, uoc_tinh_credit: plan.estimateCredits,
+          bai: plan.items.map((item) => ({ ma: item.id, ngay: vnDate(item.scheduledAt), kenh: item.channel, loai: item.type, chu_de: item.topic, trang_thai: item.status })),
         };
       }),
-      define('xem_noi_dung', 'Đọc tối đa 10 bài gần nhất của quán: chủ đề, trạng thái, đoạn đầu caption, ngày đăng. Lọc được theo chờ duyệt hoặc đã đăng.', async ({ trang_thai }) => {
+      define('xem_noi_dung', 'Đọc tối đa 10 bài gần nhất của quán: mã (chỉ để gọi hàm khác), chủ đề, trạng thái, đoạn đầu caption, ngày đăng. Lọc được theo chờ duyệt hoặc đã đăng.', async ({ trang_thai }) => {
         const status = trang_thai === 'cho_duyet' ? 'review' : trang_thai === 'da_dang' ? 'posted' : undefined;
         const rows = await this.database.content.findMany({
           where: { brandId, ...(status ? { status } : {}) }, orderBy: { createdAt: 'desc' }, take: 10,
-          select: { status: true, caption: true, postedAt: true, revisionCount: true, planItem: { select: { topic: true, scheduledAt: true } } },
+          select: { status: true, caption: true, postedAt: true, revisionCount: true, planItem: { select: { id: true, topic: true, scheduledAt: true } } },
         });
         return rows.map((row) => ({
-          chu_de: row.planItem.topic, ngay_hen: vnDate(row.planItem.scheduledAt), trang_thai: row.status, so_lan_sua: row.revisionCount,
+          ma: row.planItem.id, chu_de: row.planItem.topic, ngay_hen: vnDate(row.planItem.scheduledAt), trang_thai: row.status, so_lan_sua: row.revisionCount,
           caption: row.caption.slice(0, 160), ngay_dang: row.postedAt ? vnDate(row.postedAt) : null,
         }));
       }),
@@ -281,6 +514,30 @@ export class ChatAgent {
             title: 'Nạp thêm credit', context: ly_do, dueAt: expiresAt.toISOString(), body: { need: balance + so_credit, have: balance },
           }, `Bạn có thể nạp thêm khoảng ${so_credit} credit ở thẻ này khi tiện.`, expiresAt);
           return { da_tao_the: true, so_credit_goi_y: so_credit };
+        });
+      }),
+      define('gan_chu_de', 'Gắn tin nhắn này với một bài hoặc một kế hoạch khi chủ quán nói rõ. ma lấy từ xem_ke_hoach hoặc xem_noi_dung; can_cu là nguyên văn chữ chủ quán dùng để chỉ nó. Không gắn khi họ nói chung chung.', async ({ loai, ma, can_cu }) => {
+        if (turn.subject) return { giu_chu_de_chu_quan_chon: turn.subject.label };
+        if (!(loai === 'bai' ? ownerNamedIt(can_cu, outcome.ownerMessages) : ownerSaid(can_cu, outcome.ownerMessages))) throw new ToolRefusal('Chủ quán chưa nói rõ bài hay kế hoạch nào. Cần thì hỏi lại.');
+        const subject = await findSubject(this.database, brandId, { type: loai === 'bai' ? 'post' : 'plan', id: ma });
+        if (!subject) throw new ToolRefusal('Không tìm thấy bài hoặc kế hoạch này.');
+        outcome.subject = subject;
+        return { da_gan: subject.label };
+      }),
+      define('tao_bai_moi', 'Giao đội làm một video mới về một món có trong hồ sơ. mon: tên món đúng như hồ sơ. chu_de và y_chinh viết từ lời chủ quán, không thêm giá, số điện thoại, địa chỉ hay điều họ chưa nói. ngay: ngày đăng YYYY-MM-DD; họ chỉ nói tuần thì chọn một ngày trong tuần đó, tránh ngày quán nghỉ; không nói gì thì để null. chi_nhanh: chỉ điền khi quán có nhiều địa chỉ. Mỗi video gọi một lần.', (input) => this.newPost(turn, input)),
+      define('tu_len_bai', 'Đội tự đọc hồ sơ, các bài đã làm và chuyện chủ quán từng kể rồi tự chọn món, góc kể và lên bài. Dùng khi chủ quán chưa có ý, hoặc nhờ đội tự nghĩ. so_bai: số bài họ muốn, không nói thì 1. mon: chỉ điền khi họ nói rõ món. ngay: ngày đăng YYYY-MM-DD, không nói thì null. Mỗi tin nhắn gọi một lần.', (input) => this.autoPosts(turn, input)),
+      define('yeu_cau_sua', 'Ghi sẵn điều chủ quán muốn sửa vào thẻ đang chờ duyệt của một bài. Không sửa gì; chủ quán mở thẻ và bấm gửi. ma lấy từ xem_ke_hoach, xem_noi_dung hoặc khối subject; can_cu là nguyên văn chữ chủ quán dùng để chỉ bài đó.', (input) => this.draftRevision(turn, outcome, input)),
+      define('de_xuat_ghi_nho', 'Tạo thẻ "Đúng không?" để chủ quán xác nhận một điều đúng lâu dài về quán mà họ vừa nói. Không dùng cho giá món, địa chỉ hay việc chỉ đúng một lần. noi_dung là một câu ngắn. loai: hours giờ mở cửa và ngày nghỉ, tone giọng văn, avoid điều cần tránh, audience khách, promotion khuyến mãi, branch chi nhánh, other khác.', async ({ loai, noi_dung }) => {
+        return this.database.$transaction(async (tx) => {
+          await lockBrand(tx, brandId);
+          const known = await tx.brandFact.findFirst({
+            where: { brandId, text: { equals: noi_dung, mode: 'insensitive' }, invalidatedAt: null, status: { in: ['proposed', 'confirmed'] } }, select: { status: true },
+          });
+          if (known) return known.status === 'confirmed' ? { da_nho_tu_truoc: true } : { da_co_the_dang_cho: true };
+          const fact = await this.facts.create(brandId, { topic: loai, text: noi_dung, replacesId: null }, turn.user.id, tx, turn.messageId);
+          await createAssistantCard(tx, brandId, 'fact_review', { title: 'Điều đội ghi nhớ về quán', body: { factId: fact.id, text: noi_dung } },
+            'Đội ghi lại điều này để nhớ khi làm bài, đúng không bạn?', new Date(Date.now() + this.config.CARD_TTL_HOURS * 3_600_000));
+          return { da_tao_the: true };
         });
       }),
     ];

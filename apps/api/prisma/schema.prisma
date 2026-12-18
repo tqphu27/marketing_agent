@@ -728,6 +728,11 @@ model ChatMessage {
   cardId    String?     @map("card_id") @db.Uuid
   authorId  String?     @map("author_id") @db.Uuid
   clientId  String?     @map("client_id")
+  /// What the message is about: post (plan_items.id) | plan (plans.id); campaign comes with GĐ7. An id only, no relation (plan 10.5).
+  subjectType String?   @map("subject_type")
+  subjectId String?     @map("subject_id") @db.Uuid
+  /// A button under the message: {type: open_brand | open_card, ...}
+  action    Json?
   tokens    Int         @default(0)
   isDemo    Boolean     @default(false) @map("is_demo")
   brand     Brand       @relation(fields: [brandId], references: [id])

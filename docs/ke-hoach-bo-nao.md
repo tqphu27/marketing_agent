@@ -791,7 +791,7 @@ Theo danh sách spec 6.4, thêm vài công cụ đọc. Khoảng 12–15 công c
 | Nhóm | Công cụ | Ghi chú |
 |---|---|---|
 | Đọc | `xem_thuong_hieu`, `xem_ke_hoach`, `xem_noi_dung`, `xem_cau_chuyen(key)`, `xem_so_lieu`, `xem_chi_phi`, `tim_trong_hoi_thoai(câu hỏi)` | trả JSON gọn, có phân trang |
-| Giao việc | `tao_bai_moi`, `tao_ke_hoach`, `sua_ke_hoach`, `yeu_cau_sua`, `dang_bai` | dùng lại dịch vụ đã có (`assistant/ideas.ts`, kế hoạch, job) |
+| Giao việc | `tao_bai_moi`, `tu_len_bai`, `tao_ke_hoach`, `sua_ke_hoach`, `yeu_cau_sua`, `dang_bai` | dùng lại dịch vụ đã có (`assistant/ideas.ts`, kế hoạch, job) |
 | Tạo thẻ | `duyet_ke_hoach`, `duyet_noi_dung`, `tang_ngan_sach`, `doi_che_do`, `de_xuat_ghi_nho`, `de_xuat_sua_ho_so`, `tao_ho_so_tu_link` | chỉ tạo thẻ, không thực hiện |
 
 - `brand_id` và người dùng lấy từ phiên đăng nhập, không bao giờ là tham số của công cụ. Mọi truy vấn lọc theo `brand_id`. Công cụ lọc theo vai trò thành viên.
@@ -843,7 +843,7 @@ Theo danh sách spec 6.4, thêm vài công cụ đọc. Khoảng 12–15 công c
 | Bước | Việc | Xong khi |
 |---|---|---|
 | 6a | Vòng chat: `chat_reply` qua `ModelGateway`, công cụ đọc và tạo thẻ, `ChatStore`, `chat_tool_calls`, trần token, bộ kiểm câu trả lời | Qua checklist spec về trần token; ca không lộ quán khác đạt 100%; **xong 17/12/2026**: `owner-chat/chat-agent.ts`, `ModelGateway.converse()` (AI SDK cho cả 3 hãng), 7 test với mô hình giả. Chưa gọi thật hãng nào; `ChatStore` riêng để 6c |
-| 6b | Công cụ giao việc (`tao_bai_moi`, `yeu_cau_sua`…), gắn chủ đề cho tin nhắn, nhận chip "Đang nói về", thẻ nhắn nhầm thương hiệu | Ví dụ 10.3 chạy đúng trên quán của admin; ca nhắn nhầm thương hiệu được hỏi lại |
+| 6b | Công cụ giao việc (`tao_bai_moi`, `yeu_cau_sua`…), gắn chủ đề cho tin nhắn, nhận chip "Đang nói về", thẻ nhắn nhầm thương hiệu | Ví dụ 10.3 chạy đúng trên quán của admin; ca nhắn nhầm thương hiệu được hỏi lại. **Xong 18/12/2026** với mô hình giả (16 test); chưa chạy thật với hãng nào. Chưa làm vì chưa có dịch vụ để gọi: `tao_ke_hoach`, `sua_ke_hoach`, `dang_bai` |
 | 6c | Nén hội thoại, `chat_summaries` | Hội thoại 50 lượt vẫn dưới ngân sách token mỗi lượt |
 | 6d | Bộ hội thoại mẫu, tab chat trên trang Bộ não (lượt nào tách ra việc gì, công cụ nào, chi phí) | Có số đo cho cả chín nhóm |
 | 6e | `brand_links` và khối `linked_brand`; nhánh kiến thức kênh cá nhân | Kênh cá nhân được liên kết nhắc đúng món, địa chỉ của quán; kênh không liên kết thì không |

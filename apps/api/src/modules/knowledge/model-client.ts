@@ -99,6 +99,8 @@ export type ConverseRequest = Omit<ModelRequest, 'prompt' | 'schema'> & {
   messages: { role: 'user' | 'assistant'; text: string }[];
   tools: ChatTool[];
   maxSteps: number;
+  /** The reply as it is written. `null` starts a new step: text before it was not the final answer. */
+  onText?: (delta: string | null) => void;
 };
 
 export type ConverseReply = { text: string; usage: ModelUsage; toolCalls: { name: string; ok: boolean }[] };

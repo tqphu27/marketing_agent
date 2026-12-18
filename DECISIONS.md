@@ -337,3 +337,21 @@
 - Bảng (`Table`) cuộn bên trong khung, đầu bảng dính, bộ lọc phía trên đứng yên; quá 25 dòng thì tự chia trang. Thêm `Pagination` dùng chung cho cả danh sách phân trang ở API; `Pager` cũ chỉ còn gọi lại nó.
 - Mục đang chọn ở menu và danh sách đoạn chat dùng nền xám rõ, chữ đậm và vạch nhỏ bên trái; nền trắng có bóng trước đây gần trùng màu thanh bên nên khó nhìn.
 - Nút thu gọn thanh bên: khi đã thu gọn hiện logo, rê chuột mới hiện biểu tượng mở.
+
+## 18/12/2026 · Chat giao việc, chip "Đang nói về", hỏi lại khi nhắn nhầm thương hiệu (6b)
+
+- Chat giao được bài mới (`tao_bai_moi`) qua đúng dịch vụ "Làm bài mới", chọn được ngày đăng trong 60 ngày, tối đa 3 bài một tin nhắn. Chưa trừ credit; chủ quán vẫn duyệt kế hoạch trên thẻ. Món hoặc địa chỉ chưa có trong hồ sơ thì hỏi lại, không tự thêm. Không nhận câu chuyện qua hàm này, vì câu chuyện được coi là đã xác nhận nên phải do chủ quán tự viết trong thẻ.
+- `yeu_cau_sua` chỉ ghi sẵn điều cần sửa vào thẻ đang chờ; chủ quán mở thẻ và bấm gửi. `de_xuat_ghi_nho` tạo thẻ mới loại `fact_review` ("Đúng" / "Không đúng"); bấm thẻ mới đổi trạng thái ghi nhớ.
+- Chủ đề lưu ở `chat_messages.subject_type`, `subject_id` (`post` là `plan_items.id`, `plan` là `plans.id`). Chip gửi kèm tin nhắn thắng phán đoán của mô hình. Chip tự đi theo điều vừa nói hoặc thẻ vừa bấm, không theo thẻ tự đến, và hết hiệu lực sau 6 giờ.
+- Câu mơ hồ do code chặn: hàm phải kèm nguyên văn chữ chủ quán dùng để chỉ bài; "bài đó" khi có hai bài đang chờ thì bị từ chối và đội hỏi lại.
+- Nhắn nhầm thương hiệu do code phát hiện (tên thương hiệu khác của cùng tài khoản, hoặc món chỉ thương hiệu đó có), chạy cả khi chưa bật mô hình. Là nút dưới tin nhắn (`chat_messages.action`), không phải thẻ việc, để không lẫn vào "Cần bạn làm". Tin hỏi lại không được đưa vào ngữ cảnh của quán đang mở.
+- Câu trả lời hiện dần theo từng câu, mỗi câu qua bộ kiểm trước khi hiện. Bấm Dừng hoặc mất mạng thì câu trả lời vẫn được lưu đủ, vì có thể đã giao việc.
+- Lời dặn mặc định đổi thì tự lên phiên bản mới, nếu chưa ai sửa lời dặn đó; đã có người sửa thì giữ nguyên.
+
+## 18/12/2026 · "Làm bài mới": đội tự chọn và lên bài, chủ quán không phải nghĩ hay chọn ý
+
+- Mặc định chủ quán chỉ bấm "Lên bài giúp mình". Đội đọc hồ sơ, các bài đã làm kèm lượt xem, bài học và ghi nhớ đã xác nhận, chuyện từng kể, rồi tự chọn món, góc và thông điệp (`POST /brands/:id/ideas/auto`). Chủ quán vẫn duyệt kế hoạch trên thẻ; chưa trừ credit. Thay cho bản chọn một trong ba ý tưởng, vì người chưa có ý cũng không muốn chọn.
+- Chỉ hỏi món hoặc địa chỉ khi hồ sơ chưa có, hỏi một lần. "Mình có ý riêng" vẫn còn, là nút phụ. Quán nhiều địa chỉ thì lấy địa chỉ ít bài nhất. Mỗi bài tự chọn lấy một ngày chưa có bài.
+- Việc `idea_suggest` ("Tự chọn bài mới") chọn được mô hình ở trang Bộ não, mặc định tắt. Khi tắt, lỗi, quá 30 giây, hoặc quá 20 lần gọi mỗi thương hiệu trong 24 giờ: chọn theo luật (món chưa có bài, rồi món lâu chưa làm) với góc có sẵn trong `idea-templates.ts`, không khẳng định gì về quán.
+- Mô hình được dùng lại một chuyện chủ quán từng kể nếu hợp; khi đó bước kịch bản không hỏi nữa. Không có chuyện hợp thì vẫn hỏi bằng thẻ, vì không được bịa chuyện. Chọn theo luật thì không dùng lại chuyện, vì kịch bản mẫu chép nguyên văn chuyện nên hai video sẽ giống nhau.
+- Chat có hàm `tu_len_bai` cho người nhắn "chưa có ý, đội tự lên bài": 1–3 bài một tin nhắn, mỗi tin một lần.

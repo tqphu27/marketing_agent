@@ -3,7 +3,7 @@
 import { cardActionDataSchemas, cardBodySchemas, noteRequiredOnSecondary, type ActionCard } from '@campaign/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Clapperboard, Download, Image as ImageIcon, Layers, Video } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, ErrorText } from '@/components/ui';
 import { api } from '@/lib/api';
 import { dateTime } from '@/lib/format';
@@ -19,6 +19,7 @@ function Body({ card }: { card: ActionCard }) {
   const data = parsed.data as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- validated per kind above
   switch (card.kind) {
     case 'question': return <p>{data.question}</p>;
+    case 'fact_review': return <p>{data.text}</p>;
     case 'brand_review': return <dl className="ai-facts">
       <dt>Quán</dt><dd>{data.name}<span>{data.description}</span></dd>
       <dt>Món chính</dt><dd>{data.topItems.join(', ')}</dd>
@@ -197,6 +198,9 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
   const [revealed, setRevealed] = useState(false);
   const [open, setOpen] = useState(false);
   const [invalid, setInvalid] = useState<string | null>(null);
+  // What the owner asked to change in the chat is already written in; they read it over and send it from here.
+  const draftNote = typeof card.body.draftNote === 'string' ? card.body.draftNote : null;
+  useEffect(() => { if (draftNote) { setNote(draftNote); setAsking(true); } }, [draftNote]);
   const act = useMutation({
     mutationFn: (input: { action: 'primary' | 'secondary'; data?: unknown }) => api(`/cards/${card.id}/act`, {
       method: 'POST', key: key.current, body: { action: input.action, note: note.trim() || undefined, data: input.data },
@@ -260,7 +264,7 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
     <div className="ai-card-body"><Body card={card} />
       <Inputs card={card} fields={fields} set={set} revealed={revealed} />
       {asking && <textarea className="control ai-note-input" rows={2} value={note} onChange={(e) => { setInvalid(null); setNote(e.currentTarget.value); }}
-        aria-label="Bạn muốn sửa gì" placeholder="Bạn muốn sửa gì?" autoFocus />}
+        aria-label="Bạn muốn sửa gì" placeholder="Bạn muốn sửa gì?" autoFocus={!draftNote} />}
     </div>
     {invalid && <p className="ai-failed" role="alert">{invalid}</p>}
     <ErrorText error={act.error} />

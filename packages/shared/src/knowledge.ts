@@ -182,6 +182,7 @@ export function knowledgeUsedBy(kind: KnowledgeKind, key: string): string[] {
   if (kind === 'prompt' && key === promptKeyOf('caption_write')) return ['Viết caption (khi dùng mô hình)'];
   if (kind === 'prompt' && key === promptKeyOf('edit_spec_write')) return ['Brief quay/dựng (khi dùng mô hình)'];
   if ((kind === 'prompt' && key === promptKeyOf('script_judge')) || (kind === 'rubric' && key === knowledgeSlots.scriptQc)) return ['Chấm kịch bản'];
+  if (kind === 'prompt' && key === promptKeyOf('idea_suggest')) return ['Tự chọn bài mới (khi dùng mô hình)'];
   if (kind === 'voice' && key === knowledgeSlots.brandVoice) return ['Kịch bản (lời chào, cách xưng)', 'Caption (khi dùng mô hình)', 'Chấm kịch bản'];
   return [];
 }

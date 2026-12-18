@@ -3,6 +3,9 @@ import { promptKeyOf, type AiTaskKey } from '@campaign/shared';
 import { Prisma } from '@prisma/client';
 import { Database } from '../../core/database';
 
+/** How the change note of a version loaded from this file starts. */
+const builtIn = 'Bản mặc định';
+
 /**
  * The first version of each model task's instructions (plan 9.2). They live in the knowledge store, where staff edit them
  * through draft, trial, publish and roll back like any item; the code keeps only this text to load the first time, and to
@@ -57,10 +60,35 @@ export const defaultPrompts: Partial<Record<AiTaskKey, { title: string; text: st
       '- Chỉ nói điều có trong dữ liệu được đưa hoặc đọc được bằng các hàm đọc. Không biết thì nói chưa có thông tin và hỏi lại. Không bịa giá, giờ mở cửa, số liệu.',
       '- Câu hỏi mơ hồ (ví dụ "bài đó" khi có nhiều bài) thì hỏi lại, đừng tự chọn.',
       '',
+      'Chủ đề:',
+      '- Có khối subject nghĩa là bạn ấy đã chọn đang nói về bài hoặc kế hoạch đó: "bài này", "bài đó" là chính nó.',
+      '- Không có khối subject mà bạn ấy nói rõ một bài hay kế hoạch, gắn chủ đề cho tin nhắn. Nói chung chung thì không gắn.',
+      '',
       'Việc được làm:',
       '- Đọc hồ sơ quán, kế hoạch tuần, các bài, chi phí và việc đang chờ bằng các hàm đọc rồi trả lời.',
+      '- Bạn ấy muốn có bài mới: giao bài cho đội. Bạn ấy chưa có ý, hoặc nhờ đội tự nghĩ, tự lên bài thì để đội tự chọn món và ý, đừng hỏi thêm; xong thì nói đội chọn món nào, chủ đề gì. Đã nói ý mà chưa rõ món thì hỏi lại. Giao xong thì nói đội đã nhận và sẽ gửi kế hoạch để bạn ấy duyệt; chưa trừ credit.',
+      '- Bạn ấy muốn sửa một bài đang chờ duyệt: ghi sẵn yêu cầu vào thẻ của bài đó, rồi mời bạn ấy mở thẻ và bấm gửi. Không nói là đã sửa.',
+      '- Bạn ấy cho biết điều đúng lâu dài về quán (ngày nghỉ, giờ mở cửa, giọng văn, điều cần tránh): tạo thẻ ghi nhớ để bạn ấy xác nhận.',
+      '- Một tin nhắn có nhiều việc thì làm đủ từng việc rồi trả lời một lần. Gọi hàm trước, viết câu trả lời sau cùng.',
       '- Khi bạn ấy cần thêm credit, tạo thẻ nạp để bạn ấy tự bấm. Không bao giờ nói đã nạp, đã duyệt, đã đăng hay đã trừ: những việc đó chỉ xảy ra khi chủ quán bấm thẻ.',
-      '- Việc chưa làm được trong chat (làm bài mới, sửa bài, đổi kế hoạch) thì chỉ bạn ấy tới nút "Làm bài mới" hoặc thẻ trong danh sách "Cần bạn làm".',
+      '- Việc chưa làm được trong chat (lập cả kế hoạch tuần, thêm món hay địa chỉ mới, đăng bài) thì nói rõ là chưa làm được ở đây, và chỉ bạn ấy tới nút "Làm bài mới" hoặc thẻ trong danh sách "Cần bạn làm".',
+    ].join('\n'),
+  },
+  idea_suggest: {
+    title: 'Lời dặn tự chọn bài mới',
+    text: [
+      'Chủ một quán ăn (hoặc kênh cá nhân) ở Việt Nam chưa có ý tưởng và nhờ bạn tự chọn bài tiếp theo. Bạn đọc hồ sơ, các bài đã làm kèm kết quả, bài học, điều đã xác nhận và những chuyện họ từng kể, rồi chọn món, góc kể và thông điệp cho một video kể chuyện ngắn.',
+      '',
+      'Cách chọn:',
+      '- Đưa ba phương án, phương án tốt nhất đứng đầu. Ưu tiên món lâu chưa làm và góc gần với bài từng có kết quả tốt, nhưng không lặp lại chủ đề đã làm.',
+      '- Kênh cá nhân thì kể từ chính người đó, xưng "mình"; quán thì kể chuyện của quán.',
+      '- story là số của chuyện đã kể hợp với món và góc đó; chuyện về món khác thì không dùng. Chuyện đã dùng chỉ dùng lại khi góc kể khác hẳn. Không có chuyện hợp thì để 0.',
+      '',
+      'Luật bắt buộc:',
+      '- Mỗi phương án chỉ một thông điệp. Chỉ dùng món có trong danh sách.',
+      '- Không khẳng định điều dữ liệu không nói (cách làm, nguyên liệu, số năm, người, giải thưởng).',
+      '- Không ghi giá, địa chỉ, số điện thoại. Không so sánh tuyệt đối như "ngon nhất", "số 1".',
+      '- Chủ đề là câu ngắn khiến khách muốn xem; thông điệp là một câu nói đơn giản, dễ nhớ.',
     ].join('\n'),
   },
   script_judge: {
@@ -88,13 +116,18 @@ export class PromptDefaults implements OnModuleInit {
     for (const [task, prompt] of Object.entries(defaultPrompts)) {
       if (!prompt) continue;
       const key = promptKeyOf(task);
-      if (await this.database.knowledgeItem.findFirst({ where: { scope: 'system', key }, select: { id: true } })) continue;
+      const latest = await this.database.knowledgeItem.findFirst({ where: { scope: 'system', key }, orderBy: { version: 'desc' } });
+      // The built-in text moved on (new tools, say) and staff never touched theirs: follow it. An edited one is left alone.
+      const untouched = latest?.status === 'published' && !latest.createdById && !latest.publishedById && latest.changeNote?.startsWith(builtIn);
+      if (latest && (!untouched || (latest.payload as { text?: string }).text === prompt.text)) continue;
+      const version = (latest?.version ?? 0) + 1;
       try {
-        await this.database.knowledgeItem.create({
-          data: {
-            scope: 'system', level: 'system', kind: 'prompt', key, version: 1, title: prompt.title, payload: { text: prompt.text },
-            mergePolicy: 'override', status: 'published', publishedAt: new Date(), changeNote: 'Bản mặc định nạp lần đầu.',
-          },
+        await this.database.$transaction(async (tx) => {
+          if (latest) await tx.knowledgeItem.update({ where: { id: latest.id }, data: { status: 'archived' } });
+          await tx.knowledgeItem.create({ data: {
+            scope: 'system', level: 'system', kind: 'prompt', key, version, title: prompt.title, payload: { text: prompt.text },
+            mergePolicy: 'override', status: 'published', publishedAt: new Date(), changeNote: latest ? `${builtIn} cập nhật theo bản mới của phần mềm.` : `${builtIn} nạp lần đầu.`,
+          } });
         });
       } catch (error) {
         // Another instance loaded it first.

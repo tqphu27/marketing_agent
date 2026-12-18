@@ -8,6 +8,7 @@ const { AppModule } = require('../dist/app.module');
 const { CONFIG, loadConfig } = require('../dist/core/config');
 const { Database } = require('../dist/core/database');
 const { setup } = require('../dist/setup');
+const { MODEL_CLIENT } = require('../dist/modules/knowledge/model-client');
 
 jest.setTimeout(40_000);
 
@@ -30,7 +31,11 @@ beforeAll(async () => {
   database = app.get(Database);
 });
 
-afterAll(async () => { await app?.close(); });
+afterAll(async () => {
+  // Posts these tests start without waiting for them would hold up the next file: the worker takes one job every two seconds.
+  if (database) await database.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.video_workflow' AND state = 'created'`;
+  await app?.close();
+});
 
 async function until(read, label) {
   const deadline = Date.now() + 18_000;
@@ -175,5 +180,76 @@ test('a video costs what Settings say when it is made, and a later plan card nam
     expect(Object.fromEntries(ideas.map((row) => [row.topic, row.credits]))).toEqual({ [idea.topic]: 10, [second.topic]: 15 });
   } finally {
     await put(settings.business).expect(200);
+  }
+});
+
+test('"Lên bài giúp mình" needs no input: the team takes a dish not posted yet, a new topic and its own day each time', async () => {
+  const owner = await ownerBrand();
+  const url = `/brands/${owner.brand.id}/ideas/auto`;
+  const combo = await database.menuItem.create({ data: { brandId: owner.brand.id, name: 'Combo 99k', priceVnd: 99_000 } });
+  const first = (await post(owner.agent, url, {}).expect(201)).body;
+  const second = (await post(owner.agent, url, {}).expect(201)).body;
+  const third = (await post(owner.agent, url, {}).expect(201)).body;
+  expect(new Set([first.dish, second.dish])).toEqual(new Set([owner.menu.name, combo.name]));
+  // Both dishes have a post now, so the one posted longest ago comes back with another topic.
+  expect(third.dish).toBe(first.dish);
+  expect(new Set([first.topic, second.topic, third.topic]).size).toBe(3);
+  // A topic may not hold a price, even when the dish's name does.
+  expect([first.topic, second.topic, third.topic].join()).not.toContain('99k');
+  expect(new Set([first, second, third].map((row) => row.scheduledAt)).size).toBe(3);
+  const rows = await database.chatMessage.findMany({ where: { brandId: owner.brand.id, OR: [{ text: 'Lên bài giúp mình' }, { text: { startsWith: 'Mình chọn món' } }] }, orderBy: { createdAt: 'asc' }, take: 2 });
+  expect(rows.map((row) => row.role)).toEqual(['user', 'assistant']);
+  expect(rows[1].text).toContain(first.topic);
+  expect(await pending(owner.brand.id, 'plan_review')).toBeTruthy();
+
+  const admin = await signIn('admin');
+  await post(admin.agent, url, {}).expect(403);
+});
+
+test('a brand without a dish or address is asked for them once, then never again', async () => {
+  const owner = await signIn('brand_owner');
+  const brand = await database.brand.create({ data: { name: 'Kênh Mới', industry: 'fnb', channelType: 'personal', members: { create: { userId: owner.user.id, role: 'brand_owner' } } } });
+  const url = `/brands/${brand.id}/ideas/auto`;
+  expect((await post(owner.agent, url, {})).body.error.code).toBe('DISH_NEEDED');
+  const newDish = { name: 'Chè bưởi', priceVnd: 25_000 };
+  expect((await post(owner.agent, url, { newDish })).body.error.code).toBe('BRANCH_NEEDED');
+  const meta = (await owner.agent.get('/api/v1/meta').expect(200)).body;
+  const made = (await post(owner.agent, url, { newDish, newBranch: { address: '12 Hàng Bông', areaCode: meta.areas[0].id } }).expect(201)).body;
+  expect(made.dish).toBe('Chè bưởi');
+  await post(owner.agent, url, {}).expect(201);
+});
+
+test('with a model routed it picks from the history and may reuse a told story; bad picks fall back and calls are capped', async () => {
+  const owner = await ownerBrand();
+  const { id: brandId } = owner.brand;
+  const url = `/brands/${brandId}/ideas/auto`;
+  await post(owner.agent, `/brands/${brandId}/ideas`, { menuItemId: owner.menu.id, branchId: owner.branch.id, ...idea, story }).expect(201);
+  const told = await database.brandMaterial.findFirstOrThrow({ where: { brandId, text: story } });
+  const at = (await database.brandMaterial.findMany({ where: { brandId }, orderBy: { key: 'asc' } })).findIndex((row) => row.key === told.key) + 1;
+  const client = app.get(MODEL_CLIENT);
+  const good = { topic: 'Buổi sáng ở bếp bánh cuốn', keyMessage: 'Bếp bánh cuốn bắt đầu ngày mới cùng khách quen.' };
+  await database.aiRoute.create({ data: { task: 'idea_suggest', scopeKey: brandId, brandId, provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', updatedById: owner.user.id } });
+  jest.spyOn(client, 'readyFor').mockReturnValue(true);
+  const complete = jest.spyOn(client, 'complete').mockResolvedValue({ data: { ideas: [
+    { dish: 1, topic: 'Bánh cuốn ngon nhất phố', keyMessage: 'Không đâu ngon bằng quán mình.', story: 0 }, { dish: 99, ...good, story: 0 }, { dish: 1, ...good, story: at },
+  ] }, usage: {} });
+  const auto = async () => (await post(owner.agent, url, {}).expect(201)).body;
+  try {
+    const made = await auto();
+    expect(made.topic).toBe(good.topic);
+    expect((await database.contentIdea.findUniqueOrThrow({ where: { id: made.ideaId } })).materialKey).toBe(told.key);
+    const [call] = complete.mock.calls.map(([input]) => input).filter((input) => input.task === 'idea_suggest');
+    expect(call.prompt).toContain(idea.topic);
+    expect(call.prompt).toContain(story);
+
+    complete.mockRejectedValueOnce(new Error('Lỗi hãng'));
+    expect((await auto()).topic).not.toBe(good.topic);
+
+    await database.aiCall.createMany({ data: Array.from({ length: 20 }, () => ({ task: 'idea_suggest', brandId, provider: 'anthropic', model: 'claude-sonnet-5-5', status: 'ok' })) });
+    complete.mockClear();
+    await auto();
+    expect(complete.mock.calls.filter(([input]) => input.task === 'idea_suggest')).toHaveLength(0);
+  } finally {
+    jest.restoreAllMocks();
   }
 });

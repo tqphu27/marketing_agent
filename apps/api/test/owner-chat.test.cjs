@@ -7,7 +7,8 @@ const { AppModule } = require('../dist/app.module');
 const { CONFIG, loadConfig } = require('../dist/core/config');
 const { Database } = require('../dist/core/database');
 const { CHAT_MODEL, ModelWriteError } = require('../dist/modules/knowledge/model-client');
-const { capReply, failReply, replyProblem } = require('../dist/modules/owner-chat/chat-agent');
+const { capReply, failReply, replyProblem, ReplyGate } = require('../dist/modules/owner-chat/chat-agent');
+const { ownerNamedIt, wrongBrandOf } = require('../dist/modules/owner-chat/owner-words');
 const { setup } = require('../dist/setup');
 
 jest.setTimeout(30_000);
@@ -36,7 +37,11 @@ beforeAll(async () => {
 });
 
 afterEach(() => jest.restoreAllMocks());
-afterAll(async () => { await app?.close(); });
+afterAll(async () => {
+  // Posts these tests start without waiting for them would hold up the next file: the worker takes one job every two seconds.
+  if (database) await database.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.video_workflow' AND state = 'created'`;
+  await app?.close();
+});
 
 async function shop({ route = true, credits = 120 } = {}) {
   const email = `${randomUUID()}@owner-chat.test`;
@@ -52,10 +57,24 @@ async function shop({ route = true, credits = 120 } = {}) {
   return { brand, owner, agent };
 }
 
-async function say(sample, text) {
-  const response = await sample.agent.post(`/api/v1/brands/${sample.brand.id}/chat`).set('Origin', config.WEB_ORIGIN).send({ text }).expect(200);
-  const events = response.text.trim().split('\n\n').map((raw) => JSON.parse(raw.replace(/^data: /, '')));
-  return events.find((event) => event.type === 'done').message.text;
+async function events(sample, text, extra = {}) {
+  const response = await sample.agent.post(`/api/v1/brands/${sample.brand.id}/chat`).set('Origin', config.WEB_ORIGIN).send({ text, ...extra }).expect(200);
+  return response.text.trim().split('\n\n').map((raw) => JSON.parse(raw.replace(/^data: /, '')));
+}
+const ask = async (sample, text, extra) => (await events(sample, text, extra)).find((event) => event.type === 'done').message;
+const say = async (sample, text) => (await ask(sample, text)).text;
+const answer = (text) => ({ text, usage: usage(10), toolCalls: [] });
+const inDays = (days) => new Date(Date.now() + days * 86_400_000 + 7 * 3_600_000).toISOString().slice(0, 10);
+
+/** A post waiting for the owner's approval, as the content line leaves it: plan item, content and card. */
+async function waitingPost(sample, topic) {
+  const brandId = sample.brand.id;
+  const weekStart = new Date('2026-12-14T00:00:00Z');
+  const plan = await database.plan.upsert({ where: { brandId_weekStart: { brandId, weekStart } }, update: {}, create: { brandId, weekStart, status: 'review' } });
+  const item = await database.planItem.create({ data: { brandId, planId: plan.id, type: 'video', channel: 'tiktok', topic, scheduledAt: new Date(Date.now() + 86_400_000), status: 'approved' } });
+  const content = await database.content.create({ data: { brandId, planItemId: item.id, status: 'review', caption: `Caption ${topic}` } });
+  const card = await database.actionCard.create({ data: { brandId, kind: 'asset_review', expiresAt: new Date(Date.now() + 86_400_000), payload: { title: 'Duyệt', body: { contentId: content.id, caption: 'x', checks: [], revisionsLeft: 1 } } } });
+  return { plan, item, content, card };
 }
 
 const tool = (request, name) => request.tools.find((item) => item.name === name);
@@ -204,7 +223,7 @@ test('a brand\'s usage shows blocked replies and what the chat looked up, and re
   const sample = await shop();
   const ops = await staff('ops');
   jest.spyOn(fakeChat, 'converse')
-    .mockImplementationOnce(async (req) => { await tool(req, 'xem_ke_hoach').run({}); return { text: 'Mình là agent.', usage: usage(), toolCalls: [] }; })
+    .mockImplementationOnce(async (req) => { await tool(req, 'xem_ke_hoach').run({ tuan: null }); return { text: 'Mình là agent.', usage: usage(), toolCalls: [] }; })
     .mockResolvedValueOnce({ text: 'Vẫn là agent.', usage: usage(), toolCalls: [] });
   expect(await say(sample, 'Tuần này có gì?')).toBe(failReply);
 
@@ -217,4 +236,161 @@ test('a brand\'s usage shows blocked replies and what the chat looked up, and re
   expect((await ops.agent.get('/api/v1/admin/ai-usage').expect(200)).body.brands.find((row) => row.brandId === sample.brand.id).blockedReplies).toBe(2);
   // The owner cannot read the admin view.
   await sample.agent.get(`/api/v1/admin/ai-usage/brands/${sample.brand.id}`).expect(403);
+});
+
+test('code spots a message meant for another brand, without mistaking ordinary words for names', () => {
+  const lan = { id: '1', name: 'Bánh cuốn Lan', dishes: ['Bánh cuốn trứng', 'Chả quế'] };
+  const pho = { id: '2', name: 'Phở Thìn', dishes: ['Phở bò tái', 'Bánh cuốn', 'Trà'] };
+  const mai = { id: '3', name: 'Mai', dishes: [] };
+  const of = (text, current = lan) => wrongBrandOf(text, current, [lan, pho, mai].filter((item) => item !== current))?.name ?? null;
+  expect(of('Làm video cho Phở Thìn nhé')).toBe('Phở Thìn');
+  expect(of('lam video pho bo tai nhe')).toBe('Phở Thìn');
+  expect(of('Video phở bò tái cho Bánh cuốn Lan')).toBeNull();
+  // Both sell a kind of bánh cuốn; "trả" is not "Trà"; "ngày mai" is not the channel Mai, "kênh Mai" is.
+  expect(of('Tuần sau làm video bánh cuốn')).toBeNull();
+  expect(of('Khách trả lời chưa, mai đăng bài nhé')).toBeNull();
+  expect(of('Đăng lên kênh Mai giúp chị')).toBe('Mai');
+  // A personal channel without a menu may talk about any dish.
+  expect(of('Kể chuyện phở bò tái', mai)).toBeNull();
+
+  expect(ownerNamedIt('bài đó', ['Sửa bài đó cho chị'])).toBe(false);
+  expect(ownerNamedIt('bai do', ['sua bai do cho chi'])).toBe(false);
+  expect(ownerNamedIt('bài chả quế', ['Sửa bài chả quế cho chị'])).toBe(true);
+  expect(ownerNamedIt('bài chả quế', ['Sửa bài đó cho chị'])).toBe(false);
+});
+
+test('the reply is shown sentence by sentence, and a sentence that breaks the rules is never shown', () => {
+  const seen = [];
+  const gate = new ReplyGate((event) => seen.push(event.type === 'reset' ? 'RESET' : event.delta), new Set());
+  for (const delta of ['Món này 35', '.000đ ', 'bạn nhé. Mình', ' đã nạp', ' credit rồi. Xong.']) gate.push(delta);
+  expect(seen).toEqual(['Món này 35.000đ bạn nhé.']);
+  gate.push(null);
+  gate.push('Bạn bấm thẻ nhé. Cảm');
+  gate.finish('Bạn bấm thẻ nhé. Cảm ơn.');
+  expect(seen).toEqual(['Món này 35.000đ bạn nhé.', 'RESET', 'Bạn bấm thẻ nhé.', ' Cảm ơn.']);
+});
+
+test('a message naming another of the owner\'s brands is asked back with a button, and can still be kept', async () => {
+  const sample = await shop();
+  const other = await database.brand.create({ data: { name: 'Phở Gia Truyền Hà', industry: 'fnb', members: { create: { userId: sample.owner.id, role: 'brand_owner' } } } });
+  // Somebody else's brand with the same dish must never be named.
+  await database.brand.create({ data: { name: 'Quán Người Lạ', industry: 'fnb' } });
+  const converse = jest.spyOn(fakeChat, 'converse').mockResolvedValue(answer('Dạ được.'));
+  const text = 'Làm cho Phở Gia Truyền Hà một video';
+  const reply = await ask(sample, text);
+  expect(reply.text).toContain('Bạn muốn nhắn cho Phở Gia Truyền Hà?');
+  expect(reply.action).toEqual({ type: 'open_brand', brandId: other.id, brandName: 'Phở Gia Truyền Hà', text });
+  expect(await say(sample, 'Làm cho Quán Người Lạ một video')).toBe('Dạ được.');
+  expect(converse).toHaveBeenCalledTimes(1);
+  // The stray message and the question are not part of what the team reads for this brand.
+  expect(converse.mock.calls[0][0].messages.map((row) => row.text)).toEqual(['Làm cho Quán Người Lạ một video']);
+  expect((await ask(sample, text, { keepBrand: true })).text).toBe('Dạ được.');
+});
+
+test('plan 10.3: one message becomes a post for next week and a note the owner confirms', async () => {
+  const sample = await shop();
+  const day = inDays(6);
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    const post = { mon: 'bánh cuốn trứng', chu_de: 'Bánh cuốn tráng tại chỗ', y_chinh: 'Bánh cuốn tráng tại chỗ, ăn nóng', ngay: day, chi_nhanh: null };
+    expect(await tool(req, 'tao_bai_moi').run(post)).toMatchObject({ da_nhan: true, mon: 'Bánh cuốn trứng' });
+    expect(await tool(req, 'tao_bai_moi').run(post)).toEqual({ da_giao_truoc_do: true });
+    await expect(tool(req, 'tao_bai_moi').run({ ...post, mon: 'Bún chả' })).rejects.toThrow(/không có món/);
+    await expect(tool(req, 'tao_bai_moi').run({ ...post, ngay: inDays(0) })).rejects.toThrow(/sau hôm nay/);
+    expect(await tool(req, 'de_xuat_ghi_nho').run({ loai: 'hours', noi_dung: 'Quán nghỉ thứ Hai' })).toEqual({ da_tao_the: true });
+    expect(await tool(req, 'de_xuat_ghi_nho').run({ loai: 'hours', noi_dung: 'quán nghỉ thứ hai' })).toEqual({ da_co_the_dang_cho: true });
+    return answer('Đội nhận rồi, sẽ gửi kế hoạch để bạn duyệt nhé.');
+  });
+  await say(sample, 'Tuần sau làm cho chị 1 video bánh cuốn, nhấn mạnh là tráng tại chỗ nhé. À quán nghỉ thứ Hai đấy.');
+
+  const ideas = await database.contentIdea.findMany({ where: { brandId: sample.brand.id }, include: { jobs: true } });
+  expect(ideas).toHaveLength(1);
+  expect(new Date(ideas[0].scheduledAt.getTime() + 7 * 3_600_000).toISOString().slice(0, 10)).toBe(day);
+  expect(ideas[0].jobs.map((job) => [job.kind, job.state])).toEqual([['plan_draft', 'queued']]);
+  // Nothing is charged, and the owner's own message is the only one of theirs in the thread.
+  expect(await database.creditLedger.count({ where: { accountId: sample.brand.id } })).toBe(1);
+  expect(await database.chatMessage.count({ where: { brandId: sample.brand.id, role: 'user' } })).toBe(1);
+
+  const fact = await database.brandFact.findFirstOrThrow({ where: { brandId: sample.brand.id } });
+  expect(fact).toMatchObject({ status: 'proposed', topic: 'hours', sourceMessageId: expect.any(String) });
+  const card = await database.actionCard.findFirstOrThrow({ where: { brandId: sample.brand.id, kind: 'fact_review' } });
+  await sample.agent.post(`/api/v1/cards/${card.id}/act`).set('Origin', config.WEB_ORIGIN).set('Idempotency-Key', randomUUID()).send({ action: 'primary' }).expect(200);
+  expect(await database.brandFact.findUniqueOrThrow({ where: { id: fact.id } })).toMatchObject({ status: 'confirmed', confirmedById: sample.owner.id });
+});
+
+test('an owner without an idea leaves it to the team, which picks the dish and topic, once per message', async () => {
+  const sample = await shop();
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    const result = await tool(req, 'tu_len_bai').run({ so_bai: 2, mon: null, ngay: null });
+    expect(result.da_nhan).toBe(2);
+    expect(new Set(result.bai.map((row) => row.chu_de)).size).toBe(2);
+    expect(await tool(req, 'tu_len_bai').run({ so_bai: 2, mon: null, ngay: null })).toEqual({ da_giao_truoc_do: true });
+    await expect(tool(req, 'tu_len_bai').run({ so_bai: 4, mon: null, ngay: null })).rejects.toThrow(/không hợp lệ/);
+    return answer('Đội đã lên 2 bài, sẽ gửi kế hoạch để bạn duyệt nhé.');
+  });
+  expect(await say(sample, 'Mình chưa có ý gì, đội tự lên 2 bài giúp mình')).toContain('Đội đã lên 2 bài');
+  expect(await database.contentIdea.count({ where: { brandId: sample.brand.id } })).toBe(2);
+  expect(await database.chatMessage.count({ where: { brandId: sample.brand.id, role: 'user' } })).toBe(1);
+});
+
+test('turning a note down rejects it', async () => {
+  const sample = await shop();
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    await tool(req, 'de_xuat_ghi_nho').run({ loai: 'avoid', noi_dung: 'Không nhắc tới giảm giá' });
+    return answer('Bạn xác nhận giúp mình nhé.');
+  });
+  await say(sample, 'Đừng nhắc giảm giá');
+  const card = await database.actionCard.findFirstOrThrow({ where: { brandId: sample.brand.id, kind: 'fact_review' } });
+  await sample.agent.post(`/api/v1/cards/${card.id}/act`).set('Origin', config.WEB_ORIGIN).set('Idempotency-Key', randomUUID()).send({ action: 'secondary' }).expect(200);
+  expect(await database.brandFact.findFirstOrThrow({ where: { brandId: sample.brand.id } })).toMatchObject({ status: 'rejected' });
+});
+
+test('"sửa bài đó" with two posts waiting is asked back; with the chip it goes into that post\'s card', async () => {
+  const sample = await shop();
+  const [first, second] = [await waitingPost(sample, 'Chả quế nhà làm'), await waitingPost(sample, 'Nước chấm gia truyền')];
+  const converse = jest.spyOn(fakeChat, 'converse').mockImplementationOnce(async (req) => {
+    const run = tool(req, 'yeu_cau_sua').run({ ma: first.item.id, yeu_cau: 'Bớt chữ đi', can_cu: 'bài đó' });
+    await expect(run).rejects.toThrow(/chưa nói rõ bài nào.*Chả quế nhà làm.*Nước chấm gia truyền/);
+    return answer('Bạn muốn sửa bài Chả quế nhà làm hay bài Nước chấm gia truyền?');
+  });
+  const asked = await ask(sample, 'Sửa bài đó bớt chữ đi');
+  expect(asked).toMatchObject({ subject: null, action: null });
+  expect((await database.chatToolCall.findFirstOrThrow({ where: { brandId: sample.brand.id } })).status).toBe('refused');
+
+  // The chip wins even when the model picks the other post.
+  converse.mockImplementationOnce(async (req) => {
+    expect(req.system).toContain('Nước chấm gia truyền');
+    await tool(req, 'yeu_cau_sua').run({ ma: first.item.id, yeu_cau: 'Bớt chữ đi', can_cu: 'bài đó' });
+    return answer('Mình đã ghi sẵn yêu cầu vào thẻ, bạn mở thẻ rồi bấm gửi nhé.');
+  });
+  const subject = { type: 'post', id: second.item.id };
+  const reply = await ask(sample, 'Sửa bài đó bớt chữ đi', { subject });
+  expect(reply.subject).toEqual({ ...subject, label: 'Nước chấm gia truyền' });
+  expect(reply.action).toMatchObject({ type: 'open_card', cardId: second.card.id });
+  const cards = await database.actionCard.findMany({ where: { brandId: sample.brand.id, kind: 'asset_review' }, orderBy: { createdAt: 'asc' } });
+  expect(cards.map((card) => [card.state, card.payload.body.draftNote ?? null])).toEqual([['pending', null], ['pending', 'Bớt chữ đi']]);
+
+  // Both sides of the turn keep the subject, and settling the card keeps it too.
+  await sample.agent.post(`/api/v1/cards/${second.card.id}/act`).set('Origin', config.WEB_ORIGIN).set('Idempotency-Key', randomUUID()).send({ action: 'secondary', note: 'Bớt chữ đi' }).expect(200);
+  const thread = (await sample.agent.get(`/api/v1/brands/${sample.brand.id}/chat`).expect(200)).body;
+  expect(thread.messages.slice(-3).map((row) => row.subject?.id)).toEqual([second.item.id, second.item.id, second.item.id]);
+});
+
+test('the team tags a message only with what the owner named, and a chip from another brand is refused', async () => {
+  const [sample, stranger] = [await shop(), await shop()];
+  const { item, plan } = await waitingPost(sample, 'Chả quế nhà làm');
+  const theirs = await waitingPost(stranger, 'Bài của quán khác');
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    await expect(tool(req, 'gan_chu_de').run({ loai: 'bai', ma: item.id, can_cu: 'bài đó' })).rejects.toThrow(/chưa nói rõ/);
+    await expect(tool(req, 'gan_chu_de').run({ loai: 'bai', ma: theirs.item.id, can_cu: 'bài chả quế' })).rejects.toThrow(/Không tìm thấy/);
+    await tool(req, 'gan_chu_de').run({ loai: 'bai', ma: item.id, can_cu: 'bài chả quế' });
+    return answer('Bài chả quế đang chờ bạn duyệt.');
+  });
+  expect((await ask(sample, 'Xem bài chả quế tới đâu rồi')).subject).toMatchObject({ id: item.id });
+  expect(await database.chatMessage.findFirstOrThrow({ where: { brandId: sample.brand.id, role: 'user' } })).toMatchObject({ subjectType: 'post', subjectId: item.id });
+
+  const send = (subject) => sample.agent.post(`/api/v1/brands/${sample.brand.id}/chat`).set('Origin', config.WEB_ORIGIN).send({ text: 'Chào', subject });
+  await send({ type: 'post', id: theirs.item.id }).expect(400);
+  const list = (await sample.agent.get(`/api/v1/brands/${sample.brand.id}/chat/subjects`).expect(200)).body.data;
+  expect(list.map((row) => row.id)).toEqual(expect.arrayContaining([item.id, plan.id]));
+  await sample.agent.get(`/api/v1/brands/${stranger.brand.id}/chat/subjects`).expect((response) => { if (response.status < 400) throw new Error('Lộ quán khác'); });
 });

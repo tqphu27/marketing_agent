@@ -1,6 +1,6 @@
 'use client';
 
-import { ideaOptionsSchema, newIdeaInputSchema, newIdeaResponseSchema, type IdeaOptions } from '@campaign/shared';
+import { autoIdeaInputSchema, autoIdeaResponseSchema, ideaOptionsSchema, newIdeaInputSchema, newIdeaResponseSchema, type IdeaOptions } from '@campaign/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
@@ -10,12 +10,12 @@ import { useApi, useMeta } from '@/lib/use-api';
 
 const NEW = 'new';
 const price = new Intl.NumberFormat('vi-VN');
-type Errors = Partial<Record<'menuItemId' | 'dishName' | 'priceVnd' | 'branchId' | 'address' | 'areaCode' | 'topic' | 'keyMessage' | 'story', string>>;
+type Errors = Partial<Record<'menuItemId' | 'dishName' | 'priceVnd' | 'branchId' | 'address' | 'areaCode' | 'keyMessage', string>>;
 
-/** "Làm bài mới" in the chat: any member of the brand asks the team for one storytelling video. */
+/** "Làm bài mới" in the chat: the team picks and starts a post by itself, or makes the one the member has in mind. */
 export function NewPostButton({ brandId, disabled }: { brandId: string; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
-  return <Modal open={open} setOpen={setOpen} title="Làm bài mới" description="Một video kể chuyện về một món của quán. Mình lập kế hoạch rồi gửi bạn duyệt trong chat."
+  return <Modal open={open} setOpen={setOpen} title="Làm bài mới" description="Mình lập kế hoạch rồi gửi bạn duyệt trong chat. Chưa trừ credit."
     trigger={<Button variant="secondary" className="ai-new-post" disabled={disabled}><Plus className="size-4" aria-hidden />Làm bài mới</Button>}>
     {open && <NewPostForm brandId={brandId} onDone={() => setOpen(false)} />}
   </Modal>;
@@ -37,32 +37,39 @@ function Form({ brandId, options, onDone }: { brandId: string; options: IdeaOpti
   const [branch, setBranch] = useState(options.branches[0]?.id ?? NEW);
   const [address, setAddress] = useState('');
   const [areaCode, setAreaCode] = useState('');
-  const [topic, setTopic] = useState('');
-  const [keyMessage, setKeyMessage] = useState('');
-  const [story, setStory] = useState('');
+  const [placing, setPlacing] = useState(options.branches.length !== 1);
+  // Off: the team reads the profile and past posts and picks everything; only a missing dish or address is asked for.
+  const [owning, setOwning] = useState(false);
+  const [own, setOwn] = useState('');
   const [errors, setErrors] = useState<Errors>({});
   const create = useMutation({
-    mutationFn: (body: unknown) => api(`/brands/${brandId}/ideas`, { method: 'POST', body, schema: newIdeaResponseSchema }),
+    mutationFn: (body: unknown) => (owning
+      ? api(`/brands/${brandId}/ideas`, { method: 'POST', body, schema: newIdeaResponseSchema })
+      : api(`/brands/${brandId}/ideas/auto`, { method: 'POST', body, schema: autoIdeaResponseSchema })),
     onSuccess: async () => {
       await Promise.all(['chat', 'todos', 'week', 'idea-options'].map((part) => client.invalidateQueries({ queryKey: [`/brands/${brandId}/${part}`] })));
       onDone();
     },
   });
 
+  const noDish = !options.menuItems.length;
+  const noBranch = !options.branches.length;
   const submit = () => {
-    const body = {
-      ...(menu === NEW ? { newDish: { name: dishName, priceVnd } } : { menuItemId: menu }),
-      ...(branch === NEW ? { newBranch: { address, areaCode } } : { branchId: branch }),
-      topic, keyMessage, story,
-    };
-    const checked = newIdeaInputSchema.safeParse(body);
+    const newDish = { name: dishName, priceVnd };
+    const newBranch = { address, areaCode };
+    const checked = owning
+      ? newIdeaInputSchema.safeParse({
+        ...(menu === NEW ? { newDish } : { menuItemId: menu }), ...(branch === NEW ? { newBranch } : { branchId: branch }), topic: own, keyMessage: own,
+      })
+      : autoIdeaInputSchema.safeParse({ ...(noDish ? { newDish } : {}), ...(noBranch ? { newBranch } : {}) });
     if (!checked.success) {
       const next: Errors = {};
       for (const issue of checked.error.issues) {
         const [first, second] = issue.path;
         const name = first === 'newDish' ? (second === 'name' ? 'dishName' : 'priceVnd') : first === 'newBranch' ? second : first;
-        if (typeof name === 'string' && !(name in next)) next[name as keyof Errors] = issue.message;
+        if (typeof name === 'string' && name !== 'topic' && !(name in next)) next[name as keyof Errors] = issue.message;
       }
+      if (next.keyMessage) next.keyMessage = 'Viết ít nhất 10 ký tự.';
       setErrors(next);
       return;
     }
@@ -72,20 +79,23 @@ function Form({ brandId, options, onDone }: { brandId: string; options: IdeaOpti
   const clear = (name: keyof Errors) => setErrors((current) => ({ ...current, [name]: undefined }));
 
   return <form className="new-post-form" noValidate onSubmit={(event) => { event.preventDefault(); submit(); }}>
-    {options.menuItems.length > 0 && <Field label="Món" error={errors.menuItemId}>{(props) => <select {...props} className="control" value={menu} onChange={(e) => { setMenu(e.currentTarget.value); clear('menuItemId'); }}>
+    {!owning && <p className="text-sm">Bạn không cần nghĩ ý. Mình đọc hồ sơ, các bài đã làm và chuyện bạn từng kể, rồi tự chọn món, chọn góc và lên bài cho bạn.</p>}
+    {!owning && (noDish || noBranch) && <p className="text-sm text-muted">Mình chỉ cần thêm thông tin dưới đây, những lần sau không phải nhập lại.</p>}
+    {owning && !noDish && <Field label="Món" error={errors.menuItemId}>{(props) => <select {...props} className="control" value={menu} onChange={(e) => { setMenu(e.currentTarget.value); clear('menuItemId'); }}>
       {options.menuItems.map((item) => <option key={item.id} value={item.id}>{item.name} · {price.format(item.priceVnd)} đ</option>)}
       <option value={NEW}>Món khác…</option>
     </select>}</Field>}
-    {menu === NEW && <div className="new-post-pair">
+    {(owning ? menu === NEW : noDish) && <div className="new-post-pair">
       <Field label={options.menuItems.length ? 'Tên món' : 'Món'} error={errors.dishName}>{(props) => <input {...props} className="control" value={dishName} maxLength={120}
         onChange={(e) => { setDishName(e.currentTarget.value); clear('dishName'); }} />}</Field>
       <Field label="Giá" error={errors.priceVnd}>{(props) => <MoneyInput {...props} value={priceVnd} onChange={(value) => { setPriceVnd(value); clear('priceVnd'); }} />}</Field>
     </div>}
-    {options.branches.length > 0 && <Field label="Địa chỉ quán" error={errors.branchId}>{(props) => <select {...props} className="control" value={branch} onChange={(e) => { setBranch(e.currentTarget.value); clear('branchId'); }}>
+    {owning && !placing && <p className="new-post-place">Địa chỉ: {options.branches[0]?.address} <Button variant="ghost" onClick={() => setPlacing(true)}>Đổi</Button></p>}
+    {owning && placing && !noBranch && <Field label="Địa chỉ quán" error={errors.branchId}>{(props) => <select {...props} className="control" value={branch} onChange={(e) => { setBranch(e.currentTarget.value); clear('branchId'); }}>
       {options.branches.map((item) => <option key={item.id} value={item.id}>{item.address}</option>)}
       <option value={NEW}>Địa chỉ khác…</option>
     </select>}</Field>}
-    {branch === NEW && <div className="new-post-pair">
+    {(owning ? branch === NEW : noBranch) && <div className="new-post-pair">
       <Field label={options.branches.length ? 'Địa chỉ' : 'Địa chỉ quán'} error={errors.address}>{(props) => <input {...props} className="control" value={address} maxLength={500} autoComplete="street-address"
         onChange={(e) => { setAddress(e.currentTarget.value); clear('address'); }} />}</Field>
       <Field label="Khu vực" error={errors.areaCode}>{(props) => <select {...props} className="control" value={areaCode} onChange={(e) => { setAreaCode(e.currentTarget.value); clear('areaCode'); }}>
@@ -93,14 +103,13 @@ function Form({ brandId, options, onDone }: { brandId: string; options: IdeaOpti
         {meta.data?.areas.map((area) => <option key={area.id} value={area.id}>{area.label}</option>)}
       </select>}</Field>
     </div>}
-    <Field label="Chủ đề" hint="Ví dụ: Vì sao quán tráng bánh theo mẻ nhỏ?" error={errors.topic}>{(props) => <input {...props} className="control" value={topic} maxLength={200}
-      onChange={(e) => { setTopic(e.currentTarget.value); clear('topic'); }} />}</Field>
-    <Field label="Thông điệp chính" hint="Một câu khách cần nhớ sau khi xem." error={errors.keyMessage}>{(props) => <input {...props} className="control" value={keyMessage} maxLength={300}
-      onChange={(e) => { setKeyMessage(e.currentTarget.value); clear('keyMessage'); }} />}</Field>
-    <Field label="Câu chuyện (không bắt buộc)" hint="Một chuyện thật của quán. Để trống thì mình sẽ hỏi bạn sau khi duyệt kế hoạch." error={errors.story}>
-      {(props) => <textarea {...props} className="control" rows={4} value={story} maxLength={2000} onChange={(e) => { setStory(e.currentTarget.value); clear('story'); }} />}
-    </Field>
+    {owning && <Field label="Bạn muốn nhấn mạnh gì?" hint="Một câu là đủ. Không cần ghi giá hay địa chỉ." error={errors.keyMessage}>{(props) => <textarea {...props} className="control" rows={2} value={own} maxLength={200}
+      onChange={(e) => { setOwn(e.currentTarget.value); clear('keyMessage'); }} />}</Field>}
+    <p className="text-sm text-muted">Nếu chưa có chuyện thật nào hợp với bài, mình sẽ hỏi bạn một câu sau khi bạn duyệt kế hoạch.</p>
     <ErrorText error={create.error} />
-    <div className="new-post-actions"><Button type="submit" variant="primary" pending={create.isPending}>Gửi cho đội</Button></div>
+    <div className="new-post-actions">
+      <Button variant="ghost" disabled={create.isPending} onClick={() => { setOwning(!owning); setErrors({}); create.reset(); }}>{owning ? 'Để đội tự chọn' : 'Mình có ý riêng'}</Button>
+      <Button type="submit" variant="primary" pending={create.isPending}>{owning ? 'Gửi cho đội' : 'Lên bài giúp mình'}</Button>
+    </div>
   </form>;
 }

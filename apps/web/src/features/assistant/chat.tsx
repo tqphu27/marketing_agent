@@ -2,7 +2,7 @@
 
 import { SidebarThreads } from '@/components/page-actions';
 import {
-  journeyStages, type AssistantMessage, type MyBrand, type AssistantThread, type JourneyStage,
+  journeyStages, type AssistantMessage, type ChatMessageAction, type ChatSubjectView, type MyBrand, type AssistantThread, type JourneyStage,
 } from '@campaign/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ListChecks, Megaphone, PanelRightClose, Square } from 'lucide-react';
@@ -17,6 +17,7 @@ import { DueChip, groupByDue, useMinute } from './due';
 import { WeekSummary } from './insights';
 import { streamChat } from './stream';
 import { NewPostButton } from './new-post';
+import { currentSubject, SubjectChip } from './subject';
 import { loadOlder, syncThread } from './thread-sync';
 import { brandInitials, brandKind, useMyBrands } from '@/features/brand/brand-switch';
 import { useTodoPreview } from './use-todos';
@@ -78,8 +79,9 @@ const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(-2).m
  * `pages`: whether the brand screens under /brand are open to this viewer (defaults to !staff); staff using a brand of
  * their own stay in the admin area, so links to those screens are hidden.
  */
-export type TodoLinks = { card: (cardId: string) => string; all: string | null; staff: boolean; pages?: boolean };
-const brandLinks: TodoLinks = { card: (cardId) => `/brand?card=${cardId}`, all: '/brand/todos', staff: false };
+export type TodoLinks = { card: (cardId: string) => string; all: string | null; staff: boolean; pages?: boolean; brand?: (brandId: string) => string };
+const brandHref = (id: string) => `/brand?brand=${id}`;
+const brandLinks: TodoLinks = { brand: brandHref, card: (cardId) => `/brand?card=${cardId}`, all: '/brand/todos', staff: false };
 
 export function TodoPanel({ brandId, links = brandLinks, balance, onClose, hidden, onNavigate }: { brandId: string; links?: TodoLinks; balance?: number; onClose?: () => void; hidden?: boolean; onNavigate?: () => void }) {
   const todos = useTodoPreview(brandId);
@@ -116,7 +118,7 @@ export function TodoPanel({ brandId, links = brandLinks, balance, onClose, hidde
   </aside>;
 }
 
-type Draft = { user: AssistantMessage | null; text: string; waiting: boolean; failed: string | null; sent: string; clientId: string };
+type Draft = { user: AssistantMessage | null; text: string; waiting: boolean; failed: string | null; sent: string; clientId: string; subject: ChatSubjectView | null; keepBrand: boolean };
 
 /**
  * The owner's chat: one conversation per brand. With several brands a list of conversations sits on the left, like a
@@ -143,6 +145,8 @@ export function AssistantHome({ focusCard, brand }: { focusCard?: string; brand?
 }
 
 const LAST_CHAT = 'campaign-last-chat';
+/** Text carried to another brand's chat when the owner wrote it in the wrong one. Kept in the tab, never in the address. */
+const carriedText = (brandId: string) => `campaign-chat-draft:${brandId}`;
 const OVERVIEW_PREF = 'campaign-chat-overview';
 
 /** The list of conversations, one per brand, beside the open one. `action` sits at the list's head (e.g. add a brand). */
@@ -184,6 +188,18 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   }, [client, path]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [text, setText] = useState('');
+  // undefined: follow the conversation; null: the owner took the chip off for the next message.
+  const [picked, setPicked] = useState<ChatSubjectView | null | undefined>(undefined);
+  const router = useRouter();
+  useEffect(() => {
+    try {
+      const carried = sessionStorage.getItem(carriedText(brandId));
+      if (!carried) return;
+      sessionStorage.removeItem(carriedText(brandId));
+      setText(carried);
+      box.current?.focus();
+    } catch { /* Storage can be disabled. */ }
+  }, [brandId]);
   const [away, setAway] = useState(false);
   // Overview (week, credit, cards waiting) opens under the header from one button, like an app's info menu; no docked side panel.
   // Wide screens: the overview is a column beside the chat, shown unless the owner hid it (remembered).
@@ -212,6 +228,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   const messages = thread.data?.messages ?? [];
   const stage = thread.data?.stage ?? 'profile';
   const streaming = Boolean(draft?.waiting);
+  const subject = picked === undefined ? currentSubject(messages) : picked;
 
   const toBottom = useCallback((smooth = false) => {
     const node = scroller.current;
@@ -226,19 +243,20 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
     }
     if (!away) toBottom();
   }, [messages.length, draft?.text, draft?.user, away, toBottom]);
+  const showCard = async (cardId: string, cancelled: () => boolean = () => false) => {
+    // The card may sit further back than the newest page: load older pages until it shows (bounded).
+    for (let page = 0; page < 10 && !cancelled() && !document.getElementById(`card-${cardId}`); page += 1) {
+      if (!await fetchOlder()) break;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    if (cancelled()) return;
+    setAway(true);
+    document.getElementById(`card-${cardId}`)?.scrollIntoView({ block: 'center' });
+  };
   useEffect(() => {
     if (!focusCard || !thread.data) return;
     let cancelled = false;
-    (async () => {
-      // A card from the todo list may sit further back than the newest page: load older pages until it shows (bounded).
-      for (let page = 0; page < 10 && !cancelled && !document.getElementById(`card-${focusCard}`); page += 1) {
-        if (!await fetchOlder()) break;
-        await new Promise((resolve) => requestAnimationFrame(resolve));
-      }
-      if (cancelled) return;
-      setAway(true);
-      document.getElementById(`card-${focusCard}`)?.scrollIntoView({ block: 'center' });
-    })();
+    void showCard(focusCard, () => cancelled);
     return () => { cancelled = true; };
   }, [focusCard, Boolean(thread.data)]); // eslint-disable-line react-hooks/exhaustive-deps -- run once per focus target, not on every poll
   useLayoutEffect(() => {
@@ -249,24 +267,27 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   }, [text]);
 
   /** A retry passes the failed draft's clientId so the server reuses the stored message instead of storing it twice. */
-  async function send(body: string, retryOf?: string) {
+  async function send(body: string, retryOf?: Draft, keepBrand = retryOf?.keepBrand ?? false) {
     const value = body.trim();
     if (!value || streaming) return;
-    const clientId = retryOf ?? crypto.randomUUID();
+    const clientId = retryOf?.clientId ?? crypto.randomUUID();
+    const about = retryOf ? retryOf.subject : subject;
     controller.current = new AbortController();
     setText('');
     setAway(false);
-    setDraft({ user: null, text: '', waiting: true, failed: null, sent: value, clientId });
+    setDraft({ user: null, text: '', waiting: true, failed: null, sent: value, clientId, subject: about, keepBrand });
     const buffered = reducedMotion();
     let reply = '';
     try {
-      await streamChat(brandId, value, clientId, {
+      await streamChat(brandId, { text: value, clientId, subject: about && { type: about.type, id: about.id }, ...(keepBrand ? { keepBrand } : {}) }, {
         onUser: (message) => setDraft((current) => current && { ...current, user: message }),
         onText: (delta) => { reply += delta; if (!buffered) setDraft((current) => current && { ...current, text: reply }); },
+        onReset: () => { reply = ''; if (!buffered) setDraft((current) => current && { ...current, text: '' }); },
         onDone: () => { if (buffered) setDraft((current) => current && { ...current, text: reply }); },
       }, controller.current.signal);
-      await client.invalidateQueries({ queryKey: [path] });
+      await Promise.all([path, `${path}/subjects`, `/brands/${brandId}/todos`].map((key) => client.invalidateQueries({ queryKey: [key] })));
       setDraft(null);
+      setPicked(undefined);
     } catch (error) {
       if (controller.current?.signal.aborted) { await client.invalidateQueries({ queryKey: [path] }); setDraft(null); return; }
       setDraft((current) => current && { ...current, waiting: false, failed: error instanceof Error ? error.message : 'Không gửi được. Thử lại.' });
@@ -280,6 +301,12 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
     if (node.scrollTop < 40 && !older.loading && thread.data?.hasOlder) void fetchOlder();
   };
   const canWrite = thread.data?.canWrite ?? false;
+  const onAction = (action: ChatMessageAction, choice: 'open' | 'keep') => {
+    if (action.type === 'open_card') { void showCard(action.cardId); return; }
+    if (choice === 'keep') { void send(action.text, undefined, true); return; }
+    try { sessionStorage.setItem(carriedText(action.brandId), action.text); } catch { /* Storage can be disabled: the chat still opens. */ }
+    router.push((links?.brand ?? brandHref)(action.brandId));
+  };
 
   return <div className="ai-home" data-panel="closed" data-docked={wide && docked ? '' : undefined}>
     <section className="ai-chat" aria-label="Trò chuyện">
@@ -316,6 +343,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
             return <div key={message.id} className="ai-row" data-role={message.role} data-follows={follows ? '' : undefined}>
               {newDay && <p className="ai-day"><span>{dayLabel.format(new Date(message.createdAt))}</span></p>}
               <Bubble message={message} brandId={brandId} readOnly={!canWrite} showTime={!sameRun(message, messages[index + 1])} first={!follows} />
+              {message.action && canWrite && <MessageAction action={message.action} brandName={thread.data?.brandName ?? ''} latest={index === messages.length - 1 && !draft} onAction={onAction} />}
             </div>;
           })}
           {draft && <>
@@ -324,18 +352,18 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
             {draft.waiting && <div className="ai-msg" data-role="assistant">
               {draft.text ? <p>{draft.text}</p> : <p className="ai-progress">Đang soạn câu trả lời<span className="ai-bar" aria-hidden /></p>}
             </div>}
-            {draft.failed && <p className="ai-failed" role="alert">{draft.failed} <button type="button" className="inline-link" onClick={() => void send(draft.sent, draft.clientId)}>Thử lại</button></p>}
+            {draft.failed && <p className="ai-failed" role="alert">{draft.failed} <button type="button" className="inline-link" onClick={() => void send(draft.sent, draft)}>Thử lại</button></p>}
           </>}
         </Load>
         </div>
       </div>
       {away && <button type="button" className="ai-jump ui-button ui-secondary" onClick={() => { setAway(false); toBottom(true); }}><ArrowDown className="size-4" aria-hidden />Xuống mới nhất</button>}
       {canWrite ? <div className="ai-compose"><div className="ai-thread">
-        <ul className="ai-chips" aria-label="Gợi ý nhanh"><li><NewPostButton brandId={brandId} disabled={streaming} /></li>{chips[stage].slice(0, 3).map((chip) => <li key={chip}>
+        <ul className="ai-chips" aria-label="Gợi ý nhanh"><li className="ai-subject-item"><SubjectChip brandId={brandId} value={subject} onChange={setPicked} disabled={streaming} /></li><li><NewPostButton brandId={brandId} disabled={streaming} /></li>{chips[stage].slice(0, 3).map((chip) => <li key={chip}>
           <button type="button" className="ai-chip" disabled={streaming} onClick={() => void send(chip)}>{chip}</button>
         </li>)}</ul>
         <form className="ai-composer" onSubmit={(event) => { event.preventDefault(); if (!text.trim()) { box.current?.focus(); return; } void send(text); }}>
-          <textarea ref={box} className="ai-composer-input" rows={1} value={text} aria-label="Nội dung tin nhắn" placeholder="Nhắn cho đội marketing của bạn"
+          <textarea ref={box} className="ai-composer-input" rows={1} value={text} aria-label="Nội dung tin nhắn" placeholder={thread.data ? `Nhắn cho đội của ${thread.data.brandName}` : 'Nhắn cho đội'}
             onChange={(e) => setText(e.currentTarget.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(text); } }} />
           {streaming
@@ -355,6 +383,17 @@ const RUN_MS = 5 * 60_000;
 function sameRun(a: AssistantMessage | undefined, b: AssistantMessage | undefined) {
   if (!a || !b || a.role !== b.role || a.author !== b.author || dayKey(a.createdAt) !== dayKey(b.createdAt)) return false;
   return Math.abs(new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()) <= RUN_MS;
+}
+
+/** The buttons under a message: go to the brand the owner probably meant (or stay), or jump to the card it talks about. */
+function MessageAction({ action, brandName, latest, onAction }: { action: ChatMessageAction; brandName: string; latest: boolean; onAction: (action: ChatMessageAction, choice: 'open' | 'keep') => void }) {
+  if (action.type === 'open_card') return <div className="ai-msg-actions"><Button variant="secondary" onClick={() => onAction(action, 'open')}>{action.label}</Button></div>;
+  // Only the newest question is still open; an older one has been settled by what came after it.
+  if (!latest) return null;
+  return <div className="ai-msg-actions">
+    <Button variant="secondary" onClick={() => onAction(action, 'open')}>Mở {action.brandName}</Button>
+    <Button variant="ghost" onClick={() => onAction(action, 'keep')}>Không, nhắn cho {brandName}</Button>
+  </div>;
 }
 
 function Bubble({ message, brandId, readOnly, showTime, first = true }: { message: AssistantMessage; brandId: string; readOnly: boolean; showTime: boolean; first?: boolean }) {

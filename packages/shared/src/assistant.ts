@@ -4,7 +4,7 @@ import { videoEditSpecSchema, videoScriptSchema } from './video';
 /** Action cards of the AI marketing team (spec 2.3). Labels live here so API and web always agree. */
 export const cardKinds = [
   'link_input', 'question', 'brand_review', 'plan_review', 'asset_request',
-  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report',
+  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report', 'fact_review',
 ] as const;
 export const cardKindSchema = z.enum(cardKinds);
 export type CardKind = z.infer<typeof cardKindSchema>;
@@ -22,6 +22,7 @@ export const cardLabels: Record<CardKind, Labels> = {
   metrics_request: { primary: 'Gửi số liệu', secondary: 'Không có số', todo: 'Nhập số', done: { primary: 'Đã gửi số liệu', secondary: 'Không có số' } },
   budget_raise: { primary: 'Nạp thêm', secondary: 'Để sau', todo: 'Nạp thêm', done: { primary: 'Đã nạp thêm', secondary: 'Để sau' } },
   weekly_report: { primary: 'Lập kế hoạch tuần sau', secondary: 'Để sau', todo: 'Xem', done: { primary: 'Đã lập kế hoạch tuần sau', secondary: 'Để sau' } },
+  fact_review: { primary: 'Đúng', secondary: 'Không đúng', todo: 'Xác nhận', done: { primary: 'Đã xác nhận', secondary: 'Không đúng' } },
 };
 
 const line = z.string().max(300);
@@ -42,6 +43,7 @@ export const cardBodySchemas = {
   metrics_request: z.object({}),
   budget_raise: z.object({ need: z.number().int().nonnegative(), have: z.number().int().nonnegative() }),
   weekly_report: z.object({ headline: line, views: z.number(), engagement: z.number(), credits: z.number(), suggestion: line, series: z.array(z.object({ label: z.string(), views: z.number() })).optional() }),
+  fact_review: z.object({ factId: z.uuid(), text: line }),
 } as const;
 
 /** A video or photo shown in the page: a signed file link plus, for videos, the poster frame. */
@@ -75,6 +77,22 @@ export const actionCardSchema = z.object({
   /** Files of the post the card is about (asset_review, publish_pack, metrics_request). */
   media: z.array(mediaViewSchema).optional(),
 });
+/**
+ * What a message is about (plan 10.2): one planned post (`plan_items.id`) or one week's plan (`plans.id`). Campaigns join
+ * in GĐ7. The owner sees it as the "Đang nói về" chip.
+ */
+export const chatSubjectTypeSchema = z.enum(['post', 'plan']);
+export const chatSubjectSchema = z.object({ type: chatSubjectTypeSchema, id: z.uuid() });
+export type ChatSubject = z.infer<typeof chatSubjectSchema>;
+export const chatSubjectViewSchema = chatSubjectSchema.extend({ label: z.string() });
+export type ChatSubjectView = z.infer<typeof chatSubjectViewSchema>;
+export const chatSubjectListSchema = z.object({ data: z.array(chatSubjectViewSchema) });
+/** A button under a message: open the brand the owner probably meant, or the card the message talks about. */
+export const chatMessageActionSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('open_brand'), brandId: z.uuid(), brandName: z.string(), text: z.string() }),
+  z.object({ type: z.literal('open_card'), cardId: z.uuid(), label: z.string() }),
+]);
+export type ChatMessageAction = z.infer<typeof chatMessageActionSchema>;
 export const assistantMessageSchema = z.object({
   id: z.uuid(),
   role: z.enum(['user', 'assistant']),
@@ -84,6 +102,8 @@ export const assistantMessageSchema = z.object({
   mine: z.boolean(),
   createdAt: z.iso.datetime(),
   card: actionCardSchema.nullable(),
+  subject: chatSubjectViewSchema.nullable(),
+  action: chatMessageActionSchema.nullable(),
 });
 export const journeyStages = ['profile', 'plan', 'content', 'publish', 'results'] as const;
 export const assistantThreadSchema = z.object({
@@ -109,7 +129,14 @@ export const assistantTodoSchema = z.object({
   actionLabel: z.string(),
 });
 /** clientId lets a retry after a dropped stream reuse the stored message instead of sending it twice. */
-export const assistantChatInputSchema = z.object({ text: z.string().trim().min(1, 'Nhập nội dung tin nhắn.').max(2000), clientId: z.uuid().optional() });
+export const assistantChatInputSchema = z.object({
+  text: z.string().trim().min(1, 'Nhập nội dung tin nhắn.').max(2000), clientId: z.uuid().optional(),
+  /** The "Đang nói về" chip as the owner saw it when sending; it wins over what the team would guess. */
+  subject: chatSubjectSchema.nullish(),
+  /** The owner was asked "Bạn muốn nhắn cho …?" and said no: this message is for this brand. */
+  keepBrand: z.boolean().optional(),
+});
+export type AssistantChatInput = z.infer<typeof assistantChatInputSchema>;
 export const creditEntrySchema = z.object({
   id: z.uuid(), type: z.enum(['topup', 'hold', 'charge', 'release', 'refund']), credits: z.number().int(), balanceAfter: z.number().int(),
   note: z.string().nullable(), createdAt: z.iso.datetime(),
@@ -136,10 +163,14 @@ export const cardActionInputSchema = z.object({
   note: z.string().trim().max(1000).optional(),
   data: z.record(z.string(), z.unknown()).optional(),
 });
+/** Cards a change can be written into from the chat: they wait on one post and take a note. */
+export const addressableCardKinds = ['plan_review', 'asset_review'] as const satisfies readonly CardKind[];
 /** One server-sent event of POST /brands/:id/chat. */
 export const assistantEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('user'), message: assistantMessageSchema }),
   z.object({ type: z.literal('text'), delta: z.string() }),
+  /** Drop the text shown so far: the reply is being written again. */
+  z.object({ type: z.literal('reset') }),
   z.object({ type: z.literal('done'), message: assistantMessageSchema }),
   z.object({ type: z.literal('error'), message: z.string() }),
 ]);

@@ -192,10 +192,8 @@ export class ModelGateway implements ModelClient, ChatModel {
     if (!apiKey) throw new ModelWriteError(`Máy chủ chưa có khoá cho ${request.provider}.`);
     this.chatSdk ??= loadChatSdk();
     const { sdk, anthropic } = await this.chatSdk;
-    const { generateText, isStepCount, jsonSchema, tool } = sdk.ai;
-    const model = request.provider === 'anthropic' ? anthropic.createAnthropic({ apiKey })(request.model)
-      : request.provider === 'openai' ? sdk.openai.createOpenAI({ apiKey }).responses(request.model)
-        : sdk.google.createGoogle({ apiKey })(request.model);
+    const { streamText, isStepCount, jsonSchema, tool } = sdk.ai;
+    const model = this.chatModelOf({ sdk, anthropic }, apiKey, request);
     const toolCalls: ConverseReply['toolCalls'] = [];
     const tools = Object.fromEntries(request.tools.map((item) => [item.name, tool({
       description: item.description,
@@ -214,8 +212,10 @@ export class ModelGateway implements ModelClient, ChatModel {
     const started = Date.now();
     const base = { task: request.task, brandId: request.brandId, provider: request.provider, promptVersion: request.promptVersion, contextReads: request.contextReads };
     try {
-      const result = await generateText({
+      const stream = streamText({
         model,
+        // Reported through the stream's error part below; the default would also print it.
+        onError: () => undefined,
         allowSystemInMessages: true,
         messages: [
           // The stable part is cached on Anthropic; OpenAI and Gemini cache a repeated prefix on their own.
@@ -229,6 +229,13 @@ export class ModelGateway implements ModelClient, ChatModel {
         abortSignal: AbortSignal.timeout(timeoutMs),
         providerOptions: providerOptionsOf(request),
       });
+      for await (const part of stream.fullStream) {
+        if (part.type === 'start-step') request.onText?.(null);
+        else if (part.type === 'text-delta') request.onText?.(part.text);
+        else if (part.type === 'error') throw part.error instanceof Error ? part.error : new Error(String(part.error));
+        else if (part.type === 'abort') throw new Error('Quá thời gian chờ mô hình.');
+      }
+      const result = { totalUsage: await stream.totalUsage, response: await stream.response, finishReason: await stream.finishReason, text: await stream.text };
       const tokens = tokensOf(result.totalUsage);
       const modelId = result.response.modelId || request.model;
       const cost = costMicroUsd(modelId, tokens, await this.priceTable());
@@ -245,6 +252,13 @@ export class ModelGateway implements ModelClient, ChatModel {
       await this.log({ ...base, model: request.model } as ModelRequest, { model: request.model, tokens: noTokens, failure: detail }, 0, Date.now() - started);
       throw new ModelWriteError(`Gọi mô hình không thành công: ${detail}`);
     }
+  }
+
+  /** Apart so a check can swap in the SDK's mock model. */
+  protected chatModelOf({ sdk, anthropic }: Awaited<ReturnType<typeof loadChatSdk>>, apiKey: string, request: Pick<ConverseRequest, 'provider' | 'model'>): Parameters<AiSdk['ai']['streamText']>[0]['model'] {
+    if (request.provider === 'anthropic') return anthropic.createAnthropic({ apiKey })(request.model);
+    if (request.provider === 'openai') return sdk.openai.createOpenAI({ apiKey }).responses(request.model);
+    return sdk.google.createGoogle({ apiKey })(request.model);
   }
 
   /** Prices from the database, read at most once a minute; the built-in table when the database has none. */

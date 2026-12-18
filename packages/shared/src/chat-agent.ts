@@ -1,21 +1,38 @@
 import { z } from 'zod';
+import { factTopicSchema } from './knowledge';
 
 /**
- * Tools the chat may call (plan 10.4, step 6a). Read tools return short JSON; the one write tool only creates a card the
- * owner taps. Brand and user always come from the session, never from a tool's input.
+ * Tools the chat may call (plan 10.4, steps 6a and 6b). Read tools return short JSON. `tao_bai_moi` and `tu_len_bai` hand the team a post
+ * (nothing is charged, and the owner approves its plan on a card); the rest only prepare cards the owner taps. Brand and
+ * user always come from the session, never from a tool's input; a `ma` is looked up inside the brand.
  */
 export const chatToolNames = [
   'xem_thuong_hieu', 'xem_ke_hoach', 'xem_noi_dung', 'xem_chi_phi', 'xem_viec_can_lam', 'de_xuat_nap_credit',
+  'gan_chu_de', 'tao_bai_moi', 'tu_len_bai', 'yeu_cau_sua', 'de_xuat_ghi_nho',
 ] as const;
 export type ChatToolName = (typeof chatToolNames)[number];
 
+/** The owner's own words that name a post; checked against what they wrote, so "bài đó" is asked back, not guessed. */
+const canCu = z.string().trim().min(1).max(200);
+
 export const chatToolInputSchemas = {
   xem_thuong_hieu: z.object({}).strict(),
-  xem_ke_hoach: z.object({}).strict(),
+  xem_ke_hoach: z.object({ tuan: z.enum(['tuan_nay', 'tuan_sau']).nullable() }).strict(),
   xem_noi_dung: z.object({ trang_thai: z.enum(['tat_ca', 'cho_duyet', 'da_dang']).nullable() }).strict(),
   xem_chi_phi: z.object({}).strict(),
   xem_viec_can_lam: z.object({}).strict(),
   de_xuat_nap_credit: z.object({ so_credit: z.int().min(50).max(5000), ly_do: z.string().trim().min(3).max(200) }).strict(),
+  gan_chu_de: z.object({ loai: z.enum(['bai', 'ke_hoach']), ma: z.uuid(), can_cu: canCu }).strict(),
+  tao_bai_moi: z.object({
+    mon: z.string().trim().min(1).max(120), chu_de: z.string().trim().min(5).max(200), y_chinh: z.string().trim().min(10).max(300),
+    ngay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày viết dạng YYYY-MM-DD.').nullable(), chi_nhanh: z.string().trim().max(500).nullable(),
+  }).strict(),
+  tu_len_bai: z.object({
+    so_bai: z.int().min(1).max(3), mon: z.string().trim().min(1).max(120).nullable(),
+    ngay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày viết dạng YYYY-MM-DD.').nullable(),
+  }).strict(),
+  yeu_cau_sua: z.object({ ma: z.uuid(), yeu_cau: z.string().trim().min(3).max(1000), can_cu: canCu }).strict(),
+  de_xuat_ghi_nho: z.object({ loai: factTopicSchema, noi_dung: z.string().trim().min(5).max(300) }).strict(),
 } satisfies Record<ChatToolName, z.ZodType>;
 
 /** Words the reply must not show the owner (CLAUDE.md: never mention AI, models or internal systems). */
@@ -26,11 +43,14 @@ export const chatBannedWords = [
 
 /**
  * The team claiming it did something only the owner can do (approve, top up, post), or a card it did not make in this
- * turn. Each claim names the tool that must have succeeded in the same turn; null means it can never be claimed.
+ * turn. Each claim names the tools of which one must have succeeded in the same turn; none means it can never be claimed.
  */
-export const chatDoneClaims: readonly { pattern: RegExp; tool: ChatToolName | null }[] = [
-  { pattern: /(mình|đội|bên mình)( vừa| đã)* (nạp|duyệt|đăng|trừ)\b/i, tool: null },
-  { pattern: /(mình|đội|bên mình)( vừa| đã)* (gửi|tạo|làm) (thẻ|yêu cầu) nạp/i, tool: 'de_xuat_nap_credit' },
+export const chatDoneClaims: readonly { pattern: RegExp; tools: readonly ChatToolName[] }[] = [
+  { pattern: /(mình|đội|bên mình)( vừa| đã)* (nạp|duyệt|đăng|trừ)\b/i, tools: [] },
+  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (sửa|viết lại) (xong|bài|video|clip|caption|kịch bản)/i, tools: [] },
+  { pattern: /(mình|đội|bên mình)( vừa| đã)* (gửi|tạo|làm) (thẻ|yêu cầu) nạp/i, tools: ['de_xuat_nap_credit'] },
+  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (giao|xếp|lên|tạo|thêm) (thêm )?(\d+ )?(bài|video|clip)/i, tools: ['tao_bai_moi', 'tu_len_bai'] },
+  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (ghi lại|ghi sẵn|ghi nhớ|ghi chú|lưu)/i, tools: ['de_xuat_ghi_nho', 'yeu_cau_sua'] },
 ];
 
 const iso = z.iso.datetime();

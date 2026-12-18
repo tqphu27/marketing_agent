@@ -1,8 +1,8 @@
-import { Body, Controller, Get, Headers, HttpCode, Inject, Injectable, Module, type OnApplicationBootstrap, Param, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Inject, Injectable, Logger, Module, type OnApplicationBootstrap, Param, Post, Query, Req, Res } from '@nestjs/common';
 import {
-  actionCardSchema, assistantChatInputSchema, assistantMessageSchema, assistantThreadSchema, assistantTodoSchema,
+  actionCardSchema, assistantChatInputSchema, chatMessageActionSchema, chatSubjectListSchema, assistantMessageSchema, assistantThreadSchema, assistantTodoSchema,
   billingSchema, cardActionDataSchemas, cardActionInputSchema, noteRequiredOnSecondary, cardKindSchema, cardLabels, creditEntrySchema, idempotencyKeySchema,
-  type ActionCard, type AssistantMessage, type SessionUser,
+  type ActionCard, type AssistantChatInput, type AssistantMessage, type ChatSubjectView, type SessionUser,
   type MediaView,
 } from '@campaign/shared';
 import type { ActionCard as CardRow, ChatMessage as MessageRow, Prisma } from '@prisma/client';
@@ -21,6 +21,8 @@ import { AuditModule } from '../audit/audit.module';
 import { FilesModule } from '../files/files.module';
 import { OwnerChatModule } from '../owner-chat/owner-chat.module';
 import { ChatAgent } from '../owner-chat/chat-agent';
+import { findSubject, openSubjects, subjectColumns, subjectOfRow, subjectViews } from '../owner-chat/chat-subject';
+import { FactService } from '../knowledge/facts';
 import { KnowledgeModule } from '../knowledge/knowledge.module';
 import { SettingsModule } from '../settings/settings.module';
 import { BrandOverviewController, BrandOverviewService } from './brand-overview';
@@ -63,6 +65,7 @@ const acknowledgements: Partial<Record<ActionCard['kind'], Partial<Record<'prima
   metrics_request: { primary: 'Mình đã lưu số liệu bạn nhập.', secondary: 'Không sao, mốc này sẽ không tính vào báo cáo.' },
   budget_raise: { secondary: 'Được, kế hoạch sẽ chờ đến khi bạn nạp thêm.' },
   weekly_report: { secondary: 'Được, để sau nhé.' },
+  fact_review: { primary: 'Cảm ơn bạn, đội sẽ nhớ điều này khi làm bài.', secondary: 'Được, đội bỏ điều này.' },
 };
 
 /** Placeholder until the model loop exists (spec 9.1 step 2): fixed text so the interface can be exercised. */
@@ -73,10 +76,12 @@ const FIXED_REPLY = 'Mình đã nhận tin nhắn của bạn. Phần trả lờ
 type CardWithMessages = CardRow;
 @Injectable()
 export class AssistantService {
+  private readonly logger = new Logger('AssistantService');
+
   constructor(
     private readonly database: Database, private readonly brands: BrandsService, private readonly media: MediaService,
     private readonly videoWorkflow: VideoWorkflow, @Inject(CONFIG) private readonly config: Config,
-    private readonly chatAgent: ChatAgent,
+    private readonly chatAgent: ChatAgent, private readonly ideas: IdeasService, private readonly facts: FactService,
   ) {}
 
   /** Members act on their brand whatever their system role; ops and admin read any other brand (BrandsService.access). */
@@ -100,11 +105,12 @@ export class AssistantService {
     });
   }
 
-  private toMessage(row: MessageRow & { card: CardRow | null }, viewerId: string, names: Map<string, string>, media: Map<string, MediaView[]> = new Map()): AssistantMessage {
+  private toMessage(row: MessageRow & { card: CardRow | null }, viewerId: string, names: Map<string, string>, media: Map<string, MediaView[]> = new Map(), subjects: Map<string, ChatSubjectView> = new Map()): AssistantMessage {
     return assistantMessageSchema.parse({
       id: row.id, role: row.role, text: row.text, createdAt: row.createdAt.toISOString(),
       author: row.authorId ? names.get(row.authorId) ?? null : null, mine: row.authorId === viewerId,
       card: row.card ? this.toCard(row.card, names, media) : null,
+      subject: subjects.get(row.subjectId ?? '') ?? null, action: chatMessageActionSchema.safeParse(row.action).data ?? null,
     });
   }
 
@@ -164,7 +170,7 @@ export class AssistantService {
     const hasOlder = !since && rows.length > PAGE_SIZE;
     const page = hasOlder ? rows.slice(1) : rows;
     const cards = since ? await this.database.actionCard.findMany({ where: { brandId, updatedAt: { gt: since } } }) : [];
-    const [names, progressCards, brand, balance, media] = await Promise.all([
+    const [names, progressCards, brand, balance, media, subjects] = await Promise.all([
       this.names([...page.flatMap((row) => [row.authorId, row.card?.actedById]), ...cards.map((card) => card.actedById)]),
       this.database.actionCard.findMany({
         where: { brandId, OR: [{ state: 'confirmed' }, { kind: 'plan_review', state: 'pending', expiresAt: { gt: new Date() } }] },
@@ -173,13 +179,14 @@ export class AssistantService {
       this.database.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true } }),
       this.balance(brandId),
       this.media.forContents([...page.map((row) => (row.card ? contentOf(row.card) : null)), ...cards.map(contentOf)]),
+      subjectViews(this.database, brandId, page.map(subjectOfRow)),
     ]);
     const done = new Set(progressCards.filter((card) => card.state === 'confirmed' && (card.result as { action?: string } | null)?.action === 'primary').map((card) => card.kind));
     // A generated plan already has a prepared brand brief, even when the sample skips onboarding.
     if (progressCards.some((card) => card.kind === 'plan_review' && (card.payload as CardPayload).workflowRunId)) done.add('brand_review');
     return assistantThreadSchema.parse({
       brandId, brandName: brand.name, balance, stage: stageOf(done), canWrite: member,
-      messages: page.map((row) => this.toMessage(row, user.id, names, media)),
+      messages: page.map((row) => this.toMessage(row, user.id, names, media, subjects)),
       cards: cards.map((card) => this.toCard(card, names, media)),
       syncedAt: syncedAt.toISOString(), hasOlder,
     });
@@ -200,42 +207,63 @@ export class AssistantService {
     return { data: items.slice(0, limit), total: items.length };
   }
 
-  /** Stores the user's message first so a dropped connection never loses it, then streams the fixed reply. */
-  async chat(brandId: string, input: { text: string; clientId?: string }, user: SessionUser, response: Response, aborted: () => boolean) {
+  /** What the owner can pick for the "Đang nói về" chip. */
+  async subjects(brandId: string, user: SessionUser) {
+    await this.access(user, brandId);
+    return chatSubjectListSchema.parse({ data: await openSubjects(this.database, brandId) });
+  }
+
+  /** Stores the user's message first so a dropped connection never loses it, then streams the reply. */
+  async chat(brandId: string, input: AssistantChatInput, user: SessionUser, response: Response, aborted: () => boolean) {
     await this.brands.requireMember(user, brandId);
     await this.start(brandId);
     const { text, clientId } = input;
+    const chip = input.subject ? await findSubject(this.database, brandId, input.subject) : null;
+    if (input.subject && !chip) throw new ApiError(400, 'INVALID_SUBJECT', 'Bài hoặc kế hoạch đang chọn không còn nữa. Bỏ chọn rồi gửi lại nhé.');
     const names = new Map([[user.id, user.name]]);
     const replyKey = clientId ? `${clientId}:reply` : undefined;
     const existing = clientId ? await this.database.chatMessage.findUnique({ where: { brandId_clientId: { brandId, clientId } }, include: { card: true } }) : null;
     const userRow = existing ?? await this.database.chatMessage.upsert({
       where: { brandId_clientId: { brandId, clientId: clientId ?? randomUUID() } }, update: {},
-      create: { brandId, role: 'user', text, authorId: user.id, clientId }, include: { card: true },
+      create: { brandId, role: 'user', text, authorId: user.id, clientId, subjectType: chip?.type, subjectId: chip?.id }, include: { card: true },
     });
+    const known = (subject: ChatSubjectView | null | undefined) => new Map(subject ? [[subject.id, subject]] : []);
     const earlier = replyKey ? await this.database.chatMessage.findUnique({ where: { brandId_clientId: { brandId, clientId: replyKey } }, include: { card: true } }) : null;
-    const send = (event: object) => response.write(`data: ${JSON.stringify(event)}\n\n`);
+    const send = (event: object) => { if (!aborted()) response.write(`data: ${JSON.stringify(event)}\n\n`); };
     response.status(200).set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     response.flushHeaders();
-    send({ type: 'user', message: this.toMessage(userRow, user.id, names) });
+    send({ type: 'user', message: this.toMessage(userRow, user.id, names, undefined, known(chip)) });
     if (earlier) {
-      send({ type: 'done', message: this.toMessage(earlier, user.id, names) });
+      send({ type: 'done', message: this.toMessage(earlier, user.id, names, undefined, known(chip)) });
       response.end();
       return;
     }
-    // The model's answer when the chat is on for this brand (plan 10, step 6a), else the fixed reply. Cards a tool made
-    // are already saved as their own messages; the client picks them up with the conversation.
-    const answer = await this.chatAgent.answer({ brandId, userId: user.id, messageId: userRow.id, text }).catch(() => null);
-    let sent = '';
-    for (const word of (answer?.text ?? FIXED_REPLY).split(/(?<= )/)) {
-      if (aborted()) break;
-      sent += word;
-      send({ type: 'text', delta: word });
-      if (!answer) await new Promise((resolve) => setTimeout(resolve, 30));
+    // The model's answer when the chat is on for this brand (plan 10), shown as it is written; else the fixed reply. Cards
+    // a tool made are already saved as their own messages; the client picks them up with the conversation.
+    const answer = await this.chatAgent.answer({
+      brandId, user, messageId: userRow.id, text, subject: chip, keepBrand: input.keepBrand ?? false,
+      createPost: (idea, day) => this.ideas.create(brandId, idea, user, { day, fromChat: true }),
+      createAutoPost: (options) => this.ideas.createAuto(brandId, {}, user, { ...options, fromChat: true }),
+    }, send).catch((error: unknown) => {
+      this.logger.error(`Chat của quán ${brandId} lỗi: ${error instanceof Error ? error.message : String(error)}`);
+      send({ type: 'reset' });
+      return null;
+    });
+    if (!answer) {
+      for (const word of FIXED_REPLY.split(/(?<= )/)) {
+        if (aborted()) break;
+        send({ type: 'text', delta: word });
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      }
     }
-    if (sent) {
-      const reply = await this.database.chatMessage.create({ data: { brandId, role: 'assistant', text: sent, clientId: replyKey }, include: { card: true } });
-      send({ type: 'done', message: this.toMessage(reply, user.id, names) });
-    }
+    // Saved whole even when the owner stopped or lost the connection: the reply may tell about work already handed over.
+    const subject = answer ? answer.subject : chip;
+    const about = { subjectType: subject?.type ?? null, subjectId: subject?.id ?? null };
+    if (subject && subject.id !== chip?.id) await this.database.chatMessage.update({ where: { id: userRow.id }, data: about });
+    const reply = await this.database.chatMessage.create({
+      data: { brandId, role: 'assistant', text: answer?.text ?? FIXED_REPLY, clientId: replyKey, ...about, ...(answer?.action ? { action: answer.action } : {}) }, include: { card: true },
+    });
+    send({ type: 'done', message: this.toMessage(reply, user.id, names, undefined, known(subject)) });
     response.end();
   }
 
@@ -291,7 +319,7 @@ export class AssistantService {
       const data = this.validate(kind, input);
       const payload = card.payload as CardPayload;
       await this.database.$transaction(async (tx) => {
-        if (payload.workflowRunId || kind === 'budget_raise') await lockBrand(tx, card.brandId);
+        if (payload.workflowRunId || kind === 'budget_raise' || kind === 'fact_review') await lockBrand(tx, card.brandId);
         const now = new Date();
         const won = await tx.actionCard.updateMany({
           where: { id: cardId, state: 'pending', expiresAt: { gt: now } },
@@ -308,7 +336,8 @@ export class AssistantService {
           text = `Đã nạp ${number.format(Number(data.credits))} credit (giả lập, không thu tiền). Số dư mới: ${number.format(balance)} credit.`;
         }
         // Cards made for a planned post carry its contentId: settling them updates the post and its numbers (spec 8.1, 8.2).
-        const link = (payload.body ?? {}) as { contentId?: string; checkpointHours?: number };
+        const link = (payload.body ?? {}) as { contentId?: string; checkpointHours?: number; factId?: string };
+        if (kind === 'fact_review' && link.factId) await this.facts.answer(tx, card.brandId, link.factId, input.action === 'primary', user.id);
         if (input.action === 'primary' && link.contentId && data) {
           if (kind === 'publish_pack') await this.recordPost(tx, card.brandId, link.contentId, (data.postUrl as string | null) ?? null);
           if (kind === 'metrics_request') await this.recordMetrics(tx, card.brandId, link.contentId, link.checkpointHours ?? 24, data);
@@ -319,7 +348,7 @@ export class AssistantService {
             answer: typeof data?.answer === 'string' ? data.answer : undefined,
           }) ?? text;
         }
-        await tx.chatMessage.create({ data: { brandId: card.brandId, role: 'assistant', text } });
+        await tx.chatMessage.create({ data: { brandId: card.brandId, role: 'assistant', text, ...await subjectColumns(tx, card.brandId, payload) } });
       });
     }
     const settled = await this.database.actionCard.findUniqueOrThrow({ where: { id: cardId } });
@@ -343,10 +372,16 @@ class AssistantController {
   @Roles('brand_owner', 'brand_member', 'ops', 'admin')
   @Post('brands/:id/chat')
   @HttpCode(200)
-  async chat(@Param('id', uuid) id: string, @Body(chatInput) body: { text: string; clientId?: string }, @Req() request: AuthenticatedRequest, @Res() response: Response) {
+  async chat(@Param('id', uuid) id: string, @Body(chatInput) body: AssistantChatInput, @Req() request: AuthenticatedRequest, @Res() response: Response) {
     let closed = false;
     response.on('close', () => { closed = true; });
     await this.assistant.chat(id, body, request.session.user, response, () => closed);
+  }
+
+  @Roles('brand_owner', 'brand_member', 'ops', 'admin')
+  @Get('brands/:id/chat/subjects')
+  subjects(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.assistant.subjects(id, request.session.user);
   }
 
   @Roles('brand_owner', 'brand_member', 'ops', 'admin')

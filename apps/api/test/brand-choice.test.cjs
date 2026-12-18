@@ -32,8 +32,10 @@ async function owner(...names) {
   const email = `${randomUUID()}@brand-choice.test`;
   const user = await database.user.create({ data: { name: 'Chủ quán', email, role: 'brand_owner' } });
   const brands = [];
-  for (const name of names) {
-    brands.push(await database.brand.create({ data: { name, industry: 'fnb', members: { create: { userId: user.id, role: 'brand_owner' } } } }));
+  for (const [index, name] of names.entries()) {
+    // Brands are listed by when the member joined; two made in the same millisecond would come in any order.
+    const createdAt = new Date(Date.now() + index * 1000);
+    brands.push(await database.brand.create({ data: { name, industry: 'fnb', members: { create: { userId: user.id, role: 'brand_owner', createdAt } } } }));
   }
   const agent = request.agent(app.getHttpAdapter().getInstance());
   await agent.post('/api/v1/auth/otp/request').set('Origin', config.WEB_ORIGIN).send({ identifier: email }).expect(200);

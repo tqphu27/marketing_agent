@@ -10,7 +10,7 @@ import { readableFacts } from './knowledge.service';
 /**
  * What the team remembers about a shop (plan 7.4, 4d). Staff propose facts; an admin confirms or turns them down; a
  * confirmed fact that stops being true is invalidated or replaced, never deleted. Writers read the confirmed ones.
- * Proposals from the owner's chat (`fact_extract`) and the owner's own "Đúng không?" card wait for GĐ6.
+ * In the chat the team proposes one with a "Đúng không?" card, and the owner's tap confirms it or turns it down (6b).
  */
 @Injectable()
 export class FactService {
@@ -38,15 +38,15 @@ export class FactService {
     });
   }
 
-  async create(brandId: string, input: FactInput, actorId: string) {
-    return this.database.$transaction(async (tx) => {
+  async create(brandId: string, input: FactInput, actorId: string, joined?: Prisma.TransactionClient, sourceMessageId?: string) {
+    return this.within(joined, async (tx) => {
       if (!await tx.brand.findUnique({ where: { id: brandId }, select: { id: true } })) throw notFound();
       if (input.replacesId) {
         const old = await tx.brandFact.findFirst({ where: { id: input.replacesId, ...readableFacts(brandId) } });
         if (!old) throw new ApiError(409, 'FACT_NOT_VALID', 'Chỉ thay được một ghi nhớ đang dùng của quán này.');
         if (old.topic !== input.topic) throw new ApiError(422, 'TOPIC_MISMATCH', 'Ghi nhớ thay thế phải cùng chủ đề với ghi nhớ cũ.');
       }
-      const fact = await tx.brandFact.create({ data: { brandId, topic: input.topic, text: input.text, replacesId: input.replacesId, createdById: actorId } });
+      const fact = await tx.brandFact.create({ data: { brandId, topic: input.topic, text: input.text, replacesId: input.replacesId, createdById: actorId, sourceMessageId } });
       await this.audit.record(tx, { entity: 'brand_fact', entityId: fact.id, to: 'proposed', actorId, reason: input.replacesId ? 'Đề xuất thay ghi nhớ' : 'Thêm ghi nhớ' });
       return { id: fact.id };
     });
@@ -56,8 +56,8 @@ export class FactService {
    * Confirming makes a proposal count; a fact that replaces another ends the old one in the same step. Done once: a
    * second call changes nothing. If the old fact ended meanwhile, the new one still counts on its own.
    */
-  async confirm(id: string, actorId: string) {
-    return this.database.$transaction(async (tx) => {
+  async confirm(id: string, actorId: string, joined?: Prisma.TransactionClient) {
+    return this.within(joined, async (tx) => {
       const fact = await this.find(tx, id);
       const now = new Date();
       const changed = await tx.brandFact.updateMany({ where: { id, status: 'proposed' }, data: { status: 'confirmed', confirmedById: actorId, lastConfirmedAt: now, validFrom: now } });
@@ -75,8 +75,8 @@ export class FactService {
   }
 
   /** A proposal that is not true. */
-  async reject(id: string, actorId: string) {
-    return this.database.$transaction(async (tx) => {
+  async reject(id: string, actorId: string, joined?: Prisma.TransactionClient) {
+    return this.within(joined, async (tx) => {
       const fact = await this.find(tx, id);
       const changed = await tx.brandFact.updateMany({ where: { id, status: 'proposed' }, data: { status: 'rejected' } });
       if (changed.count) await this.audit.record(tx, { entity: 'brand_fact', entityId: id, from: 'proposed', to: 'rejected', actorId, reason: 'Ghi nhớ không đúng' });
@@ -86,14 +86,27 @@ export class FactService {
   }
 
   /** A confirmed fact that is no longer true: writers stop reading it; it stays in the list. */
-  async invalidate(id: string, actorId: string) {
-    return this.database.$transaction(async (tx) => {
+  async invalidate(id: string, actorId: string, joined?: Prisma.TransactionClient) {
+    return this.within(joined, async (tx) => {
       const fact = await this.find(tx, id);
       const changed = await tx.brandFact.updateMany({ where: { id, ...readableFacts(fact.brandId) }, data: { invalidatedAt: new Date() } });
       if (changed.count) await this.audit.record(tx, { entity: 'brand_fact', entityId: id, from: 'confirmed', to: 'invalidated', actorId, reason: 'Ghi nhớ hết hiệu lực' });
       else if (!fact.invalidatedAt) throw new ApiError(409, 'FACT_NOT_VALID', 'Chỉ cho hết hiệu lực được ghi nhớ đang dùng.');
       return { id };
     });
+  }
+
+  /** The owner's answer on a "Đúng không?" card. Staff may have settled the fact first; the owner's word still decides. */
+  async answer(tx: Prisma.TransactionClient, brandId: string, id: string, right: boolean, userId: string) {
+    const fact = await tx.brandFact.findFirst({ where: { id, brandId }, select: { status: true, invalidatedAt: true } });
+    if (!fact) throw notFound();
+    if (fact.status === 'proposed') await (right ? this.confirm(id, userId, tx) : this.reject(id, userId, tx));
+    else if (!right && fact.status === 'confirmed' && !fact.invalidatedAt) await this.invalidate(id, userId, tx);
+  }
+
+  /** Inside the caller's transaction when there is one (the owner's card settles with the fact), else in its own. */
+  private within<T>(joined: Prisma.TransactionClient | undefined, work: (tx: Prisma.TransactionClient) => Promise<T>) {
+    return joined ? work(joined) : this.database.$transaction(work);
   }
 
   private async find(tx: Prisma.TransactionClient, id: string) {
