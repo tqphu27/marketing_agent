@@ -32,7 +32,7 @@ export function useBrandChoice(enabled: boolean) {
 
 export const brandInitials = (name: string) =>
   name.trim().split(/\s+/).filter((part) => /\p{L}|\p{N}/u.test(part[0] ?? '')).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || '·';
-export const brandKind = (brand: Pick<MyBrand, 'channelType'>) => brand.channelType === 'personal' ? 'Kênh cá nhân' : 'Quán';
+export const brandKind = (brand: Pick<MyBrand, 'channelType'>) => brand.channelType === 'personal' ? 'Kênh cá nhân' : 'Doanh nghiệp';
 
 /**
  * Which brands a screen shows: all of them by default, or the one in `?brand=`. `tagged` is true when items from
@@ -99,7 +99,7 @@ export function BrandFilterMenu({ brands, value, onChange, allowAll = true }: Fi
   ];
   const pick = (id: string | null) => { setOpen(false); if (id !== (current?.id ?? null)) onChange(id); };
   return <div className="brand-filter" ref={box}>
-    <button type="button" className="brand-filter-button" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <button type="button" className="brand-filter-button" data-on={current ? '' : undefined} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)}>
       <span className="truncate">{current?.name ?? 'Tất cả thương hiệu'}</span><ChevronDown className="size-4 shrink-0" aria-hidden />
     </button>
     {open && <ul className="brand-filter-menu" role="listbox" aria-label="Lọc theo thương hiệu">

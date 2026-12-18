@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Injectable, Param, Post, Put, Req } from '@nestjs/common';
 import {
-  brandFieldLabels, brandFieldOptional, brandFieldRequired, brandFields, brandFieldSchema, brandProfileSchema, profileAddressInputSchema, profileAnswerInputSchema, profileVoiceInputSchema, profileBasicsInputSchema, profileDishInputSchema, profileStoryInputSchema, subIndustryLabels,
+  brandFieldQuestion, brandFieldOptional, brandFieldRequired, brandFields, brandFieldSchema, brandProfileSchema, mainItemField, profileAddressInputSchema, profileAnswerInputSchema, profileVoiceInputSchema, profileBasicsInputSchema, profileDishInputSchema, profileStoryInputSchema, subIndustryLabels,
   type BrandField, type ProfileAddressInput, type ProfileAnswerInput, type ProfileVoiceInput, type ProfileBasicsInput, type ProfileDishInput, type ProfileStoryInput, type SessionUser,
 } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
@@ -62,7 +62,7 @@ export class BrandProfileService {
       fields: brandFields.map((field) => {
         const asked = questions.get(field);
         return {
-          field, question: asked?.text ?? brandFieldLabels[field], hint: asked?.hint ?? null,
+          field, question: asked?.text ?? brandFieldQuestion(field), hint: asked?.hint ?? null,
           required: asked?.required ?? brandFieldRequired(field, brand.channelType), optional: brandFieldOptional(field, brand.channelType),
           answer: at(field, 'confirmed'), proposal: at(field, 'proposed'),
         };
@@ -98,20 +98,31 @@ export class BrandProfileService {
   }
 
   saveDish(brandId: string, input: ProfileDishInput, user: SessionUser, id?: string) {
+    return this.change(brandId, user, (tx) => this.putDish(tx, brandId, input, id));
+  }
+
+  /** The survey's "what do you sell or talk about": the first thing to post about, and the profile's answer to the same question. */
+  saveMainItem(brandId: string, input: ProfileDishInput, user: SessionUser) {
     return this.change(brandId, user, async (tx) => {
-      if (id && !await tx.menuItem.findFirst({ where: { id, brandId, archivedAt: null }, select: { id: true } })) throw notFound('Không tìm thấy mục này trong hồ sơ.');
-      // Compared here: the database does not fold the case of accented Vietnamese letters ("ƯỚT" and "ướt").
-      const fold = (name: string) => name.normalize('NFC').toLocaleLowerCase('vi-VN');
-      const menu = await tx.menuItem.findMany({ where: { brandId }, select: { id: true, name: true, archivedAt: true } });
-      const same = menu.find((row) => row.id !== id && fold(row.name) === fold(input.name));
-      if (same && (id || !same.archivedAt)) {
-        throw ruleViolation('DISH_EXISTS', same.archivedAt ? `«${same.name}» đang ở mục ngừng dùng. Bạn dùng lại hoặc đặt tên khác.` : `Hồ sơ đã có «${same.name}».`);
-      }
-      // Adding a dish no longer sold puts the old one back, so its posts stay attached to it.
-      const target = id ?? same?.id;
-      if (target) await tx.menuItem.update({ where: { id: target }, data: { ...input, archivedAt: null } });
-      else await tx.menuItem.create({ data: { brandId, ...input } });
+      await this.putDish(tx, brandId, input);
+      const { channelType } = await tx.brand.findUniqueOrThrow({ where: { id: brandId }, select: { channelType: true } });
+      await this.answers.fill(tx, brandId, [{ field: mainItemField(channelType), text: input.name }], user.id);
     });
+  }
+
+  private async putDish(tx: Tx, brandId: string, input: ProfileDishInput, id?: string) {
+    if (id && !await tx.menuItem.findFirst({ where: { id, brandId, archivedAt: null }, select: { id: true } })) throw notFound('Không tìm thấy mục này trong hồ sơ.');
+    // Compared here: the database does not fold the case of accented Vietnamese letters ("ƯỚT" and "ướt").
+    const fold = (name: string) => name.normalize('NFC').toLocaleLowerCase('vi-VN');
+    const menu = await tx.menuItem.findMany({ where: { brandId }, select: { id: true, name: true, archivedAt: true } });
+    const same = menu.find((row) => row.id !== id && fold(row.name) === fold(input.name));
+    if (same && (id || !same.archivedAt)) {
+      throw ruleViolation('DISH_EXISTS', same.archivedAt ? `«${same.name}» đang ở mục ngừng dùng. Bạn dùng lại hoặc đặt tên khác.` : `Hồ sơ đã có «${same.name}».`);
+    }
+    // Adding a dish no longer sold puts the old one back, so its posts stay attached to it.
+    const target = id ?? same?.id;
+    if (target) await tx.menuItem.update({ where: { id: target }, data: { ...input, archivedAt: null } });
+    else await tx.menuItem.create({ data: { brandId, ...input } });
   }
 
   removeDish(brandId: string, id: string, user: SessionUser) {
@@ -157,7 +168,7 @@ export class BrandProfileService {
   /** Same rules as the story card: scripts quote stories word for word, so a price or contact in one would fail every post. */
   saveStory(brandId: string, { text }: ProfileStoryInput, user: SessionUser, id?: string) {
     return this.change(brandId, user, async (tx) => {
-      if (hasContactOrPrice(text)) throw new ApiError(400, 'INVALID_INPUT', 'Bạn chỉ cần kể chuyện, không ghi giá, số điện thoại hay địa chỉ. Mình sẽ tự thêm thông tin đúng từ hồ sơ quán.');
+      if (hasContactOrPrice(text)) throw new ApiError(400, 'INVALID_INPUT', 'Bạn chỉ cần kể chuyện, không ghi giá, số điện thoại hay địa chỉ. Mình sẽ tự thêm thông tin đúng từ hồ sơ.');
       const banned = bannedPhraseIn(text, (await this.knowledge.resolveFor(tx, brandId, videoStream)).bannedPhrases);
       if (banned) throw new ApiError(400, 'INVALID_INPUT', `Bạn kể lại giúp mình, tránh cụm «${banned}» vì quảng cáo không được so sánh tuyệt đối khi chưa có bằng chứng.`);
       if (!id) { await tx.brandMaterial.create({ data: { brandId, key: `story.${randomUUID()}`, text, confirmedById: user.id } }); return; }
@@ -208,6 +219,11 @@ export class BrandProfileController {
   @Post('dishes')
   addDish(@Param('id', uuid) id: string, @Body(dishBody) body: ProfileDishInput, @Req() request: AuthenticatedRequest) {
     return this.profile.saveDish(id, body, request.session.user);
+  }
+
+  @Post('main-item')
+  addMainItem(@Param('id', uuid) id: string, @Body(dishBody) body: ProfileDishInput, @Req() request: AuthenticatedRequest) {
+    return this.profile.saveMainItem(id, body, request.session.user);
   }
 
   @Put('dishes/:itemId')

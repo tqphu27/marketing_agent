@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Prisma, type Brand } from '@prisma/client';
 import {
-  brandMemberSchema, brandResponseSchema, myBrandSchema, type SessionUser, branchResponseSchema, verificationItemSchema, type BrandInput, type BranchInput,
+  brandMemberSchema, brandResponseSchema, myBrandSchema, type SessionUser, branchResponseSchema, verificationItemSchema, type BrandInput, type BranchInput, type MyBrandCreate,
 } from '@campaign/shared';
 import { conflict, notFound, ruleViolation } from '../../core/domain-error';
 import { ApiError } from '../../core/http';
@@ -52,7 +52,7 @@ export class BrandsService {
   /** Writes on a brand: members only. Staff reading another brand get 403, not a silent 404, since they can see it. */
   async requireMember(user: Pick<SessionUser, 'id' | 'role'>, brandId: string, tx?: Prisma.TransactionClient) {
     const access = await this.access(user, brandId, tx);
-    if (!access.member) throw new ApiError(403, 'NOT_BRAND_MEMBER', 'Bạn chỉ xem được quán này, không thao tác thay quán.');
+    if (!access.member) throw new ApiError(403, 'NOT_BRAND_MEMBER', 'Bạn chỉ xem được thương hiệu này, không thao tác thay họ.');
     return access;
   }
 
@@ -65,10 +65,10 @@ export class BrandsService {
     }));
   }
 
-  /** Staff open a brand of their own through the same path as signup: they become its owner member. */
-  async createOwn(userId: string, name: string) {
+  /** Owners and staff add a brand of their own through the same path as signup: they become its owner member. */
+  async createOwn(userId: string, input: MyBrandCreate) {
     return this.repository.transaction(async (tx) => {
-      const brand = await this.createForOwner(tx, userId, name);
+      const brand = await this.createForOwner(tx, userId, input.name, input);
       return myBrandSchema.parse({ id: brand.id, name: brand.name, role: 'brand_owner', channelType: brand.channelType, pendingCount: 0 });
     });
   }
@@ -79,9 +79,10 @@ export class BrandsService {
     return branch;
   }
 
-  async createForOwner(tx: Prisma.TransactionClient, userId: string, name: string) {
+  async createForOwner(tx: Prisma.TransactionClient, userId: string, name: string, kind: Partial<Pick<MyBrandCreate, 'channelType' | 'industry'>> = {}) {
     const { meta } = await this.settings.get(tx);
-    return this.repository.createForOwner(tx, userId, name, meta.industries[0].id);
+    if (kind.industry && !meta.industries.some((row) => row.id === kind.industry)) throw ruleViolation('UNKNOWN_INDUSTRY', 'Chọn lại ngành.');
+    return this.repository.createForOwner(tx, userId, { name, industry: kind.industry ?? meta.industries[0].id, channelType: kind.channelType ?? 'business' });
   }
 
   async get(userId: string) {

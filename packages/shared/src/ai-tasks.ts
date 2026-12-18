@@ -58,7 +58,7 @@ export const aiTasks: readonly AiTask[] = [
   // Picks the dish and angle when the owner asks for a post without an idea; they still approve the plan on its card.
   { key: 'idea_suggest', label: 'Tự chọn bài mới', reads: ['rules', 'brand_profile', 'brand_answers', 'brand_lessons', 'brand_facts', 'post'], fallback: 'template', wired: true, trial: false, suggested: { ...sonnet, effort: 'low' } },
   // No sample conversations yet (plan 10.8, step 6d): turning the chat on needs a reason until they exist.
-  { key: 'chat_reply', label: 'Trả lời chủ quán', reads: ['rules', 'tools', 'brand_profile', 'brand_answers', 'brand_facts', 'current_state', 'chat_summary', 'subject'], fallback: 'fixed_reply', wired: true, trial: false, suggested: sonnet },
+  { key: 'chat_reply', label: 'Trả lời chủ thương hiệu', reads: ['rules', 'tools', 'brand_profile', 'brand_answers', 'brand_facts', 'current_state', 'chat_summary', 'subject'], fallback: 'fixed_reply', wired: true, trial: false, suggested: sonnet },
   { key: 'chat_compact', label: 'Tóm tắt hội thoại', reads: ['chat_summary'], fallback: 'skip', wired: false, trial: true, suggested: cheap },
   { key: 'fact_extract', label: 'Rút ghi nhớ', reads: ['brand_facts'], fallback: 'skip', wired: false, trial: true, suggested: cheap },
   { key: 'campaign_recap', label: 'Tổng kết chiến dịch', reads: ['brand_profile', 'brand_lessons'], fallback: 'skip', wired: false, trial: true, suggested: sonnet },
@@ -111,7 +111,7 @@ export const aiRouteInputSchema = z.object({
 }).strict().refine((value) => value.blockBelow === null || (value.task === 'script_judge' && value.route?.enabled), {
   path: ['blockBelow'], message: 'Chỉ đặt ngưỡng chặn cho việc Chấm kịch bản đang dùng mô hình.',
 }).refine((value) => !['chat_reply', 'idea_suggest'].includes(value.task) || value.route?.executor !== 'mcp', {
-  path: ['route', 'executor'], message: 'Trả lời chủ quán phải trả lời ngay, không chạy qua app ngoài.',
+  path: ['route', 'executor'], message: 'Trả lời chủ thương hiệu phải trả lời ngay, không chạy qua app ngoài.',
 });
 export type AiRouteInput = z.infer<typeof aiRouteInputSchema>;
 
@@ -201,8 +201,8 @@ export const judgeEvidenceGap = 5;
 export function judgeEvidence(quality: ScriptQuality): { ok: boolean; reason: string } {
   const { clean, revised } = quality.judged;
   const scored = clean.count + revised.count;
-  if (scored < judgeEvidenceMin) return { ok: false, reason: `Mới có ${scored}/${judgeEvidenceMin} kịch bản có điểm đã giao cho chủ quán trong 30 ngày.` };
-  if (!revised.count || clean.average === null || revised.average === null) return { ok: false, reason: 'Chưa có kịch bản có điểm bị chủ quán bắt sửa để so.' };
+  if (scored < judgeEvidenceMin) return { ok: false, reason: `Mới có ${scored}/${judgeEvidenceMin} kịch bản có điểm đã giao cho chủ thương hiệu trong 30 ngày.` };
+  if (!revised.count || clean.average === null || revised.average === null) return { ok: false, reason: 'Chưa có kịch bản có điểm bị chủ thương hiệu bắt sửa để so.' };
   if (clean.average - revised.average < judgeEvidenceGap) {
     return { ok: false, reason: `Bài bị sửa được ${revised.average}/100, bài duyệt ngay ${clean.average}/100: chênh dưới ${judgeEvidenceGap} điểm, điểm chưa báo trước được việc sửa.` };
   }

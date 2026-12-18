@@ -217,7 +217,7 @@ export function Sameness({ baseline, results, label }: { baseline: EvalResult[];
   const figure = (value: number | undefined) => value === undefined ? '—'
     : <span className="mono" data-over={value >= samenessLimit || undefined}>{value}%</span>;
   return <div className="trial-sameness">
-    <p className="text-sm font-medium">Hai quán cùng món · độ trùng câu chữ</p>
+    <p className="text-sm font-medium">Hai thương hiệu cùng món · độ trùng câu chữ</p>
     <p className="text-sm text-muted">Phần cụm 3 từ của kịch bản ngắn hơn có trong kịch bản kia. Nên dưới {samenessLimit}%.</p>
     <ul>{keys.map((pair) => {
       const key = `${pair.a}|${pair.b}`;
@@ -267,7 +267,7 @@ function Trial({ detail, isAdmin }: { detail: KnowledgeDetail; isAdmin: boolean 
           <Side title={`Sau · bản nháp v${item.version}`} row={row} />
         </div>)}
       </div>
-      <p className="text-sm text-muted">Áp cho {run.impact.brands} quán · {run.impact.openRuns} bài đang làm dở vẫn dùng bản cũ · thử lúc {dateTime(run.at)}{run.byName ? ` bởi ${run.byName}` : ''}</p>
+      <p className="text-sm text-muted">Áp cho {run.impact.brands} thương hiệu · {run.impact.openRuns} bài đang làm dở vẫn dùng bản cũ · thử lúc {dateTime(run.at)}{run.byName ? ` bởi ${run.byName}` : ''}</p>
     </>}
     <div className="trial-actions">
       {runButton}
@@ -405,9 +405,9 @@ function Create({ open, setOpen, onCreated }: { open: boolean; setOpen: (open: b
         setPayload(pretty(knowledgePayloadExamples[next]));
         setMerge(next === 'rule' ? 'additive' : 'override');
         // A voice belongs to one shop and is read under one key (plan 7.1).
-        if (next === 'voice') { setLevel('brand'); setKey(knowledgeSlots.brandVoice); if (!title) setTitle('Giọng quán'); }
+        if (next === 'voice') { setLevel('brand'); setKey(knowledgeSlots.brandVoice); if (!title) setTitle('Giọng thương hiệu'); }
       }}>{knowledgeKindSchema.options.map((item) => <option key={item} value={item}>{knowledgeKindLabels[item]}</option>)}</select>}</Field>
-      <Field label="Mã" hint="Cùng mã ở tầng hẹp hơn sẽ thay mục ở tầng rộng hơn. Bước Kịch bản đọc story_video.script và story_video.question; giọng quán là brand.voice.">
+      <Field label="Mã" hint="Cùng mã ở tầng hẹp hơn sẽ thay mục ở tầng rộng hơn. Bước Kịch bản đọc story_video.script và story_video.question; giọng thương hiệu là brand.voice.">
         {(props) => <input {...props} className="control mono" value={key} maxLength={80} required onChange={(event) => setKey(event.currentTarget.value.trim())} />}</Field>
       <Field label="Tên">{(props) => <input {...props} className="control" value={title} maxLength={160} required onChange={(event) => setTitle(event.currentTarget.value)} />}</Field>
       <MergeSelect value={merge} onChange={setMerge} />
@@ -449,7 +449,7 @@ function Resolved() {
   const chosen = brandId || brands.data?.data[0]?.id || '';
   const resolved = useApi(`/admin/knowledge/resolve/${chosen}`, knowledgeResolvedSchema, Boolean(chosen));
   return <div className="grid gap-4">
-    <div className="max-w-sm"><Field label="Thương hiệu" hint="Các bước làm bài của quán này đọc đúng danh sách dưới đây.">{(props) => <select {...props} className="control" value={chosen} onChange={(event) => setBrandId(event.currentTarget.value)}>
+    <div className="max-w-sm"><Field label="Thương hiệu" hint="Các bước làm bài của thương hiệu này đọc đúng danh sách dưới đây.">{(props) => <select {...props} className="control" value={chosen} onChange={(event) => setBrandId(event.currentTarget.value)}>
       {brands.data?.data.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}
     </select>}</Field></div>
     <Load loading={resolved.isLoading} error={resolved.error} retry={() => void resolved.refetch()}>
@@ -572,11 +572,11 @@ export function KnowledgeStudio() {
       { id: 'all', label: 'Tất cả', count: counts?.all },
       ...knowledgeLevelSchema.options.map((level) => ({ id: level, label: knowledgeLevelLabels[level], count: counts?.[level] })),
       { id: 'drafts', label: 'Bản nháp', count: counts?.drafts },
-      { id: 'resolve', label: 'Theo quán' },
+      { id: 'resolve', label: 'Theo thương hiệu' },
       { id: 'sources', label: 'Theo tài liệu' },
     ]} />
     {view !== 'resolve' && <div className="mb-4 flex flex-wrap items-end gap-3">
-      {view !== 'sources' && <div className="w-full max-w-sm"><Field label="Tìm">{(props) => <input {...props} className="control" type="search" placeholder="Tên, mã, ngành hoặc quán" value={typed} onChange={(event) => setTyped(event.currentTarget.value)} />}</Field></div>}
+      {view !== 'sources' && <div className="w-full max-w-sm"><Field label="Tìm">{(props) => <input {...props} className="control" type="search" placeholder="Tên, mã, ngành hoặc thương hiệu" value={typed} onChange={(event) => setTyped(event.currentTarget.value)} />}</Field></div>}
       <div className="w-56"><Field label="Mảng">{(props) => <select {...props} className="control" value={stream} onChange={(event) => setStream(event.currentTarget.value)}>
         <option value="">Tất cả mảng</option>
         {list.data?.catalog.streams.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}

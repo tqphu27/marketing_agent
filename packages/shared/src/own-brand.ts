@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { brandAnswerLimit, brandAnswerSourceSchema, brandFieldGroupOf, brandFieldGroups, brandFieldSchema } from './brand-fields';
+import { brandAnswerLimit, brandAnswerSourceSchema, brandFieldGroupOf, brandFieldGroups, brandFieldSchema, postFields } from './brand-fields';
 import { channelTypeSchema, voicePayloadSchema } from './knowledge';
 import { itemKindSchema, type ItemKind } from './video';
 
@@ -19,7 +19,11 @@ export const myBrandSchema = z.object({
 export type MyBrand = z.infer<typeof myBrandSchema>;
 export const myBrandListSchema = z.object({ data: z.array(myBrandSchema) });
 
-export const myBrandCreateSchema = z.object({ name: z.string().trim().min(1, 'Nhập tên quán.').max(120) });
+export const myBrandCreateSchema = z.object({
+  name: z.string().trim().min(1, 'Nhập tên thương hiệu.').max(120),
+  channelType: channelTypeSchema.default('business'), industry: z.string().trim().min(1, 'Chọn ngành.').max(80).optional(),
+});
+export type MyBrandCreate = z.infer<typeof myBrandCreateSchema>;
 
 /** What a brand most likely adds next, so a form starts on the right kind; every kind stays open to every brand. */
 export const usualItemKind = (channelType: string, industry: string): ItemKind =>
@@ -30,6 +34,8 @@ export const ideaOptionsSchema = z.object({
   usualKind: itemKindSchema,
   menuItems: z.array(z.object({ id: z.uuid(), name: z.string(), kind: itemKindSchema, priceVnd: z.int().nullable() })),
   branches: z.array(z.object({ id: z.uuid(), name: z.string(), address: z.string() })),
+  /** Profile questions still empty that the form asks along the way; leaving them empty does not stop the post. */
+  ask: z.array(z.object({ field: z.enum(postFields), question: z.string(), hint: z.string().nullable() })),
 });
 export type IdeaOptions = z.infer<typeof ideaOptionsSchema>;
 
@@ -42,6 +48,9 @@ const itemInputSchema = z.object({
   priceVnd: z.int('Giá là số nguyên, tính bằng đồng.').min(1000, 'Giá tối thiểu 1.000 đồng, hoặc để trống.').max(100_000_000, 'Giá quá lớn.').nullable().default(null),
   note: z.string().trim().max(300, 'Tối đa 300 ký tự.').nullable().default(null).transform((value) => value || null),
 }).transform((item) => (item.kind === 'topic' ? { ...item, priceVnd: null } : item));
+
+/** Profile answers typed in the new-post form. One already on file is left as it is. */
+const postAnswers = z.array(z.object({ field: z.enum(postFields), text: text(1, brandAnswerLimit, 'Nhập câu trả lời.') })).max(postFields.length).optional();
 
 /**
  * A new post the brand asks for. What it is about is picked from the brand's list or typed in. So is the address, which
@@ -58,6 +67,7 @@ export const newIdeaInputSchema = z.object({
   topic: text(5, 200, 'Chủ đề cần ít nhất 5 ký tự.'),
   keyMessage: text(10, 300, 'Thông điệp chính cần ít nhất 10 ký tự.'),
   story: z.string().trim().max(2000, 'Tối đa 2000 ký tự.').optional().transform((value) => value || undefined),
+  answers: postAnswers,
 }).refine((input) => Boolean(input.menuItemId) !== Boolean(input.newDish), { path: ['menuItemId'], message: 'Chọn nội dung cho bài.' })
   .refine((input) => !(input.branchId && input.newBranch), { path: ['branchId'], message: 'Chọn một địa chỉ.' })
   .refine((input) => !input.story || input.story.length >= 20, { path: ['story'], message: 'Câu chuyện cần ít nhất 20 ký tự, hoặc để trống.' });
@@ -67,7 +77,7 @@ export type NewIdeaInput = z.infer<typeof newIdeaInputSchema>;
  * "Lên bài giúp mình": the team reads the brand's profile and past posts, then picks the dish, the angle and the message
  * itself. What to post about is sent only when the brand has nothing on file yet; an address may come with it.
  */
-export const autoIdeaInputSchema = z.object({ newDish: newIdeaInputSchema.shape.newDish, newBranch: newIdeaInputSchema.shape.newBranch });
+export const autoIdeaInputSchema = z.object({ newDish: newIdeaInputSchema.shape.newDish, newBranch: newIdeaInputSchema.shape.newBranch, answers: postAnswers });
 export type AutoIdeaInput = z.infer<typeof autoIdeaInputSchema>;
 export const ideaSuggestionSchema = z.object({ topic: newIdeaInputSchema.shape.topic, keyMessage: newIdeaInputSchema.shape.keyMessage });
 export type IdeaSuggestion = z.infer<typeof ideaSuggestionSchema>;

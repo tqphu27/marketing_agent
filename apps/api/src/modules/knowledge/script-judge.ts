@@ -39,7 +39,7 @@ export function judgePrompt(context: VideoContext, script: VideoScript) {
   return buildPrompt('script_judge', context.knowledge.prompts?.[promptKeyOf('script_judge')], {
     'knowledge:script_qc': ['Tiêu chí (mã: nội dung):', ...rubric.criteria.map((criterion) => `- ${criterion.id}: ${criterion.text}`)].join('\n'),
     brand_answers: answersBlock(context.knowledge.answers, 'words'),
-    brand_story: context.material ? `Câu chuyện thật của quán: ${context.material.text}` : null,
+    brand_story: context.material ? `Câu chuyện thật của thương hiệu: ${context.material.text}` : null,
     brand_voice: voiceBlock(context),
     post: [`Chủ đề: ${context.plan.topic}`, `Thông điệp chính: ${context.plan.keyMessage}`, `Người kể: ${context.plan.personaName}`].join('\n'),
     script: script.beats.map((beat) => `${sectionNames[beat.section]} (${beat.seconds} giây): ${beat.line}`).join('\n'),

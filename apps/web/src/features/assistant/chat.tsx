@@ -21,6 +21,8 @@ import { ProfileModal, type ProfileView } from './profile';
 import { currentSubject, SubjectChip } from './subject';
 import { loadOlder, syncThread } from './thread-sync';
 import { brandInitials, brandKind, useMyBrands } from '@/features/brand/brand-switch';
+import { NewBrandButton } from '@/features/brand/survey';
+import { useSession } from '@/lib/use-api';
 import { useTodoPreview } from './use-todos';
 
 const stageLabels: Record<JourneyStage, string> = { profile: 'Hồ sơ', plan: 'Kế hoạch', content: 'Nội dung', publish: 'Đăng', results: 'Kết quả' };
@@ -68,7 +70,7 @@ function StageChip({ stage }: { stage: JourneyStage }) {
 }
 
 const stageHints: Record<JourneyStage, string> = {
-  profile: 'Đọc trang của quán và xác nhận hồ sơ',
+  profile: 'Đọc trang của bạn và xác nhận hồ sơ',
   plan: 'Lập và duyệt kế hoạch tuần',
   content: 'Làm video, ảnh, caption để bạn duyệt',
   publish: 'Bạn đăng bài theo giờ gợi ý',
@@ -82,14 +84,14 @@ const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(-2).m
  * `pages`: whether the brand screens under /brand are open to this viewer (defaults to !staff); staff using a brand of
  * their own stay in the admin area, so links to those screens are hidden.
  */
-export type TodoLinks = { card: (cardId: string) => string; all: string | null; staff: boolean; pages?: boolean; brand?: (brandId: string) => string };
+export type TodoLinks = { card: (cardId: string) => string; all: string | null; staff: boolean; pages?: boolean; brand?: (brandId: string) => string; profile?: string };
 const brandHref = (id: string) => `/brand?brand=${id}`;
 const brandLinks: TodoLinks = { brand: brandHref, card: (cardId) => `/brand?card=${cardId}`, all: '/brand/todos', staff: false };
 
 export function TodoPanel({ brandId, links = brandLinks, balance, onClose, hidden, onNavigate }: { brandId: string; links?: TodoLinks; balance?: number; onClose?: () => void; hidden?: boolean; onNavigate?: () => void }) {
   const todos = useTodoPreview(brandId);
   const now = useMinute();
-  const title = links.staff ? 'Quán đang cần làm' : 'Cần bạn làm';
+  const title = links.staff ? 'Thương hiệu đang cần làm' : 'Cần bạn làm';
   const pages = links.pages ?? !links.staff;
   return <aside id={onClose ? 'ai-side-panel' : undefined} className="ai-todos" aria-label="Tổng quan" aria-hidden={hidden || undefined} inert={hidden || undefined}>
     {onClose && <div className="ai-side-head">
@@ -114,7 +116,7 @@ export function TodoPanel({ brandId, links = brandLinks, balance, onClose, hidde
             <span className="ai-todo-foot">{todo.dueAt ? <DueChip at={todo.dueAt} /> : <span />}<span className="ai-todo-action">{todo.actionLabel}</span></span>
           </Link>
         </li>)}</ul>
-      </section>) : <p className="ai-muted">{links.staff ? 'Quán không có việc nào đang chờ.' : 'Không có việc nào cần bạn. Hệ thống đang làm tiếp.'}</p>}
+      </section>) : <p className="ai-muted">{links.staff ? 'Thương hiệu không có việc nào đang chờ.' : 'Không có việc nào cần bạn. Hệ thống đang làm tiếp.'}</p>}
     </Load>
     {links.all && (todos.data?.total ?? 0) > 5 && <Link className="inline-link" href={links.all} onClick={onNavigate}>Xem tất cả {todos.data?.total} việc</Link>}
     </section>
@@ -129,6 +131,7 @@ type Draft = { user: AssistantMessage | null; text: string; waiting: boolean; fa
  */
 export function AssistantHome({ focusCard, brand }: { focusCard?: string; brand?: string }) {
   const brands = useMyBrands();
+  const session = useSession();
   const router = useRouter();
   const list = brands.data?.data ?? [];
   const [last, setLast] = useState<string | null>(null);
@@ -136,11 +139,12 @@ export function AssistantHome({ focusCard, brand }: { focusCard?: string; brand?
   const open = list.find((item) => item.id === brand) ?? (brand ? undefined : list.find((item) => item.id === last) ?? list[0]);
   useEffect(() => { if (open) try { localStorage.setItem(LAST_CHAT, open.id); } catch { /* Storage can be disabled. */ } }, [open]);
   const many = list.length > 1;
+  const add = session.data?.user.role === 'brand_owner' ? <NewBrandButton variant="ghost" onCreated={(id) => router.push(`/brand?brand=${id}`)} /> : undefined;
   return <Load loading={brands.isLoading} error={brands.error} retry={() => void brands.refetch()}>
-    {open && <SidebarThreads><ChatThreads brands={list} current={open.id} href={(id) => `/brand?brand=${id}`} /></SidebarThreads>}
+    {open && <SidebarThreads><ChatThreads brands={list} current={open.id} href={(id) => `/brand?brand=${id}`} action={add} /></SidebarThreads>}
     {open && (many
       ? <div className="chat-inbox" data-open={brand ? '' : undefined}>
-        <ChatThreads brands={list} current={open.id} href={(id) => `/brand?brand=${id}`} />
+        <ChatThreads brands={list} current={open.id} href={(id) => `/brand?brand=${id}`} action={add} />
         <Conversation key={open.id} brandId={open.id} focusCard={focusCard} onBack={() => router.push('/brand?list=1')} />
       </div>
       : <div className="chat-inbox" data-single=""><Conversation brandId={open.id} focusCard={focusCard} /></div>)}
@@ -319,7 +323,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
         <span className="ai-avatar" aria-hidden>{thread.data ? brandInitials(thread.data.brandName) : ''}</span>
         <div className="ai-head-title">
           <strong title={thread.data?.brandName}>{thread.data?.brandName ?? 'Trò chuyện'}</strong>
-          <span>Đội marketing của quán</span>
+          <span>Đội marketing của bạn</span>
         </div>
         <StageChip stage={stage} />
         {thread.data && (links && !(links.pages ?? !links.staff)
@@ -377,10 +381,10 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
             : <Button type="submit" variant="primary" className="ai-send" data-empty={text.trim() ? undefined : ''} aria-label="Gửi"><ArrowUp className="size-4" aria-hidden /></Button>}
         </form>
         <ErrorText error={thread.error} />
-      </div></div> : thread.data && <p className="ai-muted ai-readonly">Chế độ chỉ đọc: bạn xem được cuộc trò chuyện nhưng không gửi tin hay xử lý thẻ thay quán.</p>}
+      </div></div> : thread.data && <p className="ai-muted ai-readonly">Chế độ chỉ đọc: bạn xem được cuộc trò chuyện nhưng không gửi tin hay xử lý thẻ thay họ.</p>}
     </section>
     {wide && docked && <TodoPanel brandId={brandId} links={links} />}
-    <ProfileModal brandId={brandId} view={profile} setView={setProfile} />
+    <ProfileModal pageHref={links?.profile ?? `/brand/profile?brand=${brandId}`} brandId={brandId} view={profile} setView={setProfile} />
   </div>;
 }
 

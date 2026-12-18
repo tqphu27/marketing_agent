@@ -36,8 +36,8 @@ export function McpAuthorize({ query }: { query: Record<string, string> }) {
         {info.data && <section className="brain-section grid gap-3">
           <p><span className="font-semibold">{info.data.clientName}</span> xin nhận việc viết nội dung thay bạn qua MCP.</p>
           <ul className="mcp-authorize-list text-sm">
-            <li>Được: nhận việc đang chờ ở các bước đặt cho app ngoài, giữ tối đa {mcpHoldMinutes} phút, đọc brief của đúng quán đó và nộp bài.</li>
-            <li>Không được: duyệt bài, đổi credit, đổi cài đặt hay xem quán khác.</li>
+            <li>Được: nhận việc đang chờ ở các bước đặt cho app ngoài, giữ tối đa {mcpHoldMinutes} phút, đọc brief của đúng thương hiệu đó và nộp bài.</li>
+            <li>Không được: duyệt bài, đổi credit, đổi cài đặt hay xem thương hiệu khác.</li>
             <li>Bài nộp vẫn qua mọi kiểm tra như bài đội tự viết. Bạn thu hồi quyền ở tab Mô hình của trang Bộ não.</li>
           </ul>
           <p className="text-sm text-muted">Sau khi chọn, bạn quay về <span className="mono">{info.data.redirectHost}</span>.</p>

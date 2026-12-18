@@ -99,3 +99,4 @@ Trạng thái chưa khai báo dùng màu xám mặc định. Badge cũng dùng �
 - Nút thu gọn thanh bên: ô bo 10px; khi thu gọn hiện logo, rê chuột hoặc focus thì đổi sang biểu tượng mở.
 - Mục đang chọn (menu, đoạn chat): nền `--selected-bg` (chữ 9% trên nền sáng, 13% trên nền tối), chữ đậm, vạch 3px bên trái khi thanh bên mở rộng.
 - Cửa sổ Làm việc và đầu trang dùng chung `--window-fill` (nền đặc cùng tông kính) để đầu trang che hẳn nội dung cuộn bên dưới.
+- Nút "Thêm thương hiệu" ở đầu danh sách chat nền đen; bộ lọc thương hiệu viền đậm, đang chọn một thương hiệu thì nền đen (18/12/2026).

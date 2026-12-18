@@ -1,6 +1,6 @@
 'use client';
 
-import { autoIdeaInputSchema, autoIdeaResponseSchema, ideaOptionsSchema, itemKindLabels, itemKindSchema, itemKinds, newIdeaInputSchema, newIdeaResponseSchema, type IdeaOptions, type ItemKind } from '@campaign/shared';
+import { brandAnswerLimit, autoIdeaInputSchema, autoIdeaResponseSchema, ideaOptionsSchema, itemKindLabels, itemKindSchema, itemKinds, newIdeaInputSchema, newIdeaResponseSchema, type IdeaOptions, type ItemKind } from '@campaign/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
@@ -43,13 +43,14 @@ function Form({ brandId, options, onDone }: { brandId: string; options: IdeaOpti
   // Off: the team reads the profile and past posts and picks everything; only something to post about is asked for when nothing is on file.
   const [owning, setOwning] = useState(false);
   const [own, setOwn] = useState('');
+  const [told, setTold] = useState<Partial<Record<IdeaOptions['ask'][number]['field'], string>>>({});
   const [errors, setErrors] = useState<Errors>({});
   const create = useMutation({
     mutationFn: (body: unknown) => (owning
       ? api(`/brands/${brandId}/ideas`, { method: 'POST', body, schema: newIdeaResponseSchema })
       : api(`/brands/${brandId}/ideas/auto`, { method: 'POST', body, schema: autoIdeaResponseSchema })),
     onSuccess: async () => {
-      await Promise.all(['chat', 'todos', 'week', 'idea-options'].map((part) => client.invalidateQueries({ queryKey: [`/brands/${brandId}/${part}`] })));
+      await Promise.all(['chat', 'todos', 'week', 'idea-options', 'profile'].map((part) => client.invalidateQueries({ queryKey: [`/brands/${brandId}/${part}`] })));
       onDone();
     },
   });
@@ -58,11 +59,13 @@ function Form({ brandId, options, onDone }: { brandId: string; options: IdeaOpti
   const submit = () => {
     const newDish = { name: dishName, kind, priceVnd: priceVnd || null };
     const newBranch = { address, areaCode };
+    const given = options.ask.flatMap(({ field }) => told[field]?.trim() ? [{ field, text: told[field] }] : []);
+    const answers = given.length ? { answers: given } : {};
     const checked = owning
       ? newIdeaInputSchema.safeParse({
-        ...(menu === NEW ? { newDish } : { menuItemId: menu }), ...(branch === NEW ? { newBranch } : branch === NONE ? {} : { branchId: branch }), topic: own, keyMessage: own,
+        ...(menu === NEW ? { newDish } : { menuItemId: menu }), ...(branch === NEW ? { newBranch } : branch === NONE ? {} : { branchId: branch }), topic: own, keyMessage: own, ...answers,
       })
-      : autoIdeaInputSchema.safeParse(noDish ? { newDish } : {});
+      : autoIdeaInputSchema.safeParse({ ...(noDish ? { newDish } : {}), ...answers });
     if (!checked.success) {
       const next: Errors = {};
       for (const issue of checked.error.issues) {
@@ -110,6 +113,9 @@ function Form({ brandId, options, onDone }: { brandId: string; options: IdeaOpti
     </div>}
     {owning && <Field label="Bạn muốn nhấn mạnh gì?" hint="Một câu là đủ. Không cần ghi giá hay địa chỉ." error={errors.keyMessage}>{(props) => <textarea {...props} className="control" rows={2} value={own} maxLength={200}
       onChange={(e) => { setOwn(e.currentTarget.value); clear('keyMessage'); }} />}</Field>}
+    {options.ask.length > 0 && <p className="text-sm text-muted">Hồ sơ còn thiếu {options.ask.length} điều giúp bài sát với bạn hơn. Trả lời một lần, những lần sau không hỏi lại; bỏ trống cũng được.</p>}
+    {options.ask.map(({ field, question, hint }) => <Field key={field} label={question} hint={hint ?? undefined}>{(props) => <textarea {...props} className="control" rows={2} value={told[field] ?? ''} maxLength={brandAnswerLimit}
+      onChange={(e) => { const { value } = e.currentTarget; setTold((old) => ({ ...old, [field]: value })); }} />}</Field>)}
     <p className="text-sm text-muted">Nếu chưa có chuyện thật nào hợp với bài, mình sẽ hỏi bạn một câu sau khi bạn duyệt kế hoạch.</p>
     <ErrorText error={create.error} />
     <div className="new-post-actions">

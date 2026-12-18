@@ -37,6 +37,18 @@ export function brandFieldRequired(field: BrandField, channelType: string) {
   return ['goals.goal', 'usp.usp', 'audience.target', 'resources.setting', 'resources.crew', 'resources.cast', 'resources.capacity'].includes(field);
 }
 
+const plainQuestions: Partial<Record<BrandField, string>> = {
+  'goals.goal': 'Bạn muốn kênh giúp được gì cho mình?', 'usp.usp': 'Bạn khác những nơi tương tự ở điểm nào?', 'audience.target': 'Bạn muốn ai xem bài nhất?',
+  'resources.crew': 'Ai quay và dựng video?', 'resources.setting': 'Thường quay ở đâu?',
+};
+/** What a form asks when the store has no published question for the field: a plain one for the survey's fields, else the label. */
+export const brandFieldQuestion = (field: BrandField) => plainQuestions[field] ?? brandFieldLabels[field];
+
+/** What the brand mainly sells or talks about; naming the first thing to post about answers it. */
+export const mainItemField = (channelType: string): BrandField => channelType === 'personal' ? 'goals.topic' : 'usp.products';
+/** Asked together with a new post while they are empty (plan 14.3): without them a post could be anybody's. */
+export const postFields = ['usp.usp', 'audience.target'] as const satisfies readonly BrandField[];
+
 /**
  * May stay empty, so it does not count as missing: questions about the person for a business (they matter only when
  * somebody there goes on camera), selling for a personal channel, and the market, which the team looks into itself.

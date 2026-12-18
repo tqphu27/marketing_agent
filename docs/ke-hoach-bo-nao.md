@@ -877,7 +877,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). **9.9a, 9.9b xong 17/12** (app ngoài qua MCP bằng token cá nhân; OAuth cho ChatGPT, Claude app, đã chạy thật với ChatGPT qua đường hầm). Làm trước 5b |
 | 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | **6a xong 17/12/2026, 6b xong 18/12/2026**; 6c–6e làm sau GĐ8 |
 | 7 | Chiến dịch, ghi nhớ theo chiến dịch, tổng kết thành bài học (mục 11) | 6, 4 | Chưa làm |
-| 8 | Hồ sơ và khai thác thương hiệu: khung hồ sơ theo Content OS và spec, khảo sát khi thêm thương hiệu, bỏ ràng buộc món và địa chỉ (mục 14) | 6b; duyệt module 02 | **8a, 8b xong 18/12/2026** (mục 14.8, 14.9); tiếp theo là 8c |
+| 8 | Hồ sơ và khai thác thương hiệu: khung hồ sơ theo Content OS và spec, khảo sát khi thêm thương hiệu, bỏ ràng buộc món và địa chỉ (mục 14) | 6b; duyệt module 02 | **8a, 8b, 8c xong 18/12/2026** (mục 14.8–14.10); tiếp theo là 8d |
 
 Mỗi giai đoạn: migration riêng (nếu có), test API, kiểm tra trên trình duyệt ở 1280px và 375px, một mục ngắn trong `DECISIONS.md`.
 
@@ -986,3 +986,14 @@ Mở mọi loại thương hiệu ngay từ 8c, dùng kiến thức tầng Hệ 
 - Khối ngữ cảnh `brand_answers`, chỉ gồm câu đã xác nhận: kịch bản, caption, chấm đọc mọi phần trừ nguồn lực quay; bản dựng đọc nguồn lực và điều cần tránh; tự chọn bài đọc cả nguồn lực; chat đọc hết. Điện thoại, link và lý do định giá không vào bài. Khung không dùng mô hình chỉ điền chỗ trống nên không đọc khối này.
 - Giọng: thành viên sửa trong Hồ sơ, có hiệu lực ngay, là phiên bản mới của `brand.voice`; bản nháp của admin giữ nguyên. Thêm "Câu quen dùng" và "Từ không dùng": mô hình được dặn, code không chặn.
 - Để 8c: khảo sát khi thêm thương hiệu, hỏi ngay ở form bài mới khi thiếu sản phẩm, khác biệt hoặc người xem.
+
+### 14.10 Đã làm 8c và trang Hồ sơ riêng (18/12/2026)
+
+- "Thêm thương hiệu" (admin và chủ thương hiệu) và lần đăng ký mới dùng chung một khảo sát: tên, loại kênh, ngành, rồi tối đa 5 màn câu hỏi, câu nào cũng bỏ qua được. Đóng giữa chừng vẫn giữ thương hiệu và những câu đã trả lời.
+- Câu "bán gì là chính" vừa tạo mục để lên bài vừa trả lời câu sản phẩm (hoặc chủ đề) trong Hồ sơ: `POST /brands/:id/profile/main-item`.
+- Form bài mới hỏi thêm điểm khác biệt và người xem khi hồ sơ chưa có. Bỏ trống vẫn lên bài được; câu trả lời lưu vào hồ sơ và không đè câu đã có.
+- Trang **Hồ sơ thương hiệu**: `/brand/profile` và `/admin/my-brand/profile`, có trong menu Làm việc. Màn rộng: sáu phần bên trái, phần đang mở bên phải. Khung Hồ sơ trong chat vẫn còn, có liên kết sang trang này.
+- Thêm 10 ngành ngoài F&B (migration `20261218200000_more_industries`, chỉ thêm ngành chưa có). Chưa có màn cho admin sửa danh sách ngành.
+- Đổi tên gọi theo 14.6 ở web, nhãn chung và thông báo của API. Còn giữ "quán" trong lời dặn chat, khung viết và bộ bài mẫu về quán ăn.
+- Câu hỏi dài của Content OS chỉ hiện khi admin duyệt 4 bản nháp module 02; trước đó các câu của khảo sát dùng lời ngắn trong code (`brandFieldQuestion`), câu còn lại hiện nhãn.
+- Admin dùng cùng trang Hồ sơ cho thương hiệu của chính mình, gồm cả kênh cá nhân.

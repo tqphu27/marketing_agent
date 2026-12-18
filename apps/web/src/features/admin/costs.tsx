@@ -40,10 +40,10 @@ function LimitEditor({ data, brandId, done }: { data: AiUsage; brandId: string |
   const send = (value: ChatLimitValue | null) => save.mutate({ path: '/admin/chat-limits', body: { brandId, limit: value, reason } }, { onSuccess: done });
   return <div className="grid gap-4">
     <p className="text-sm text-muted">
-      {brandId ? (own ? 'Quán này đang có mức riêng.' : 'Quán này đang theo mức chung.') : all ? 'Mức chung do admin đặt.' : 'Đang theo mặc định của máy chủ.'}
+      {brandId ? (own ? 'Thương hiệu này đang có mức riêng.' : 'Thương hiệu này đang theo mức chung.') : all ? 'Mức chung do admin đặt.' : 'Đang theo mặc định của máy chủ.'}
       {' '}Mặc định: {count.format(data.defaults.dailyTokenCap)} token/ngày, {data.defaults.maxToolSteps} bước.
     </p>
-    <Field label="Token mỗi ngày" hint="Tính theo ngày giờ Việt Nam, gồm cả lượt hỏng. Hết thì chủ quán nhận câu báo hết lượt và vẫn dùng được các thẻ.">
+    <Field label="Token mỗi ngày" hint="Tính theo ngày giờ Việt Nam, gồm cả lượt hỏng. Hết thì chủ thương hiệu nhận câu báo hết lượt và vẫn dùng được các thẻ.">
       {(props) => <input {...props} className="control" inputMode="numeric" value={cap} onChange={(event) => setCap(event.currentTarget.value.replace(/\D/g, ''))} />}
     </Field>
     <Field label="Số bước tối đa mỗi lượt" hint="Mỗi lần đọc dữ liệu hoặc tạo thẻ là một bước. Từ 1 đến 20.">
@@ -56,7 +56,7 @@ function LimitEditor({ data, brandId, done }: { data: AiUsage; brandId: string |
     <div className="flex flex-wrap items-center gap-3">
       <Button variant="primary" pending={save.isPending} disabled={!valid || !reasonOk} onClick={() => send(limit)}>Lưu</Button>
       {own && <button type="button" className="inline-link" disabled={!reasonOk || save.isPending} onClick={() => send(null)}>
-        {brandId ? 'Bỏ mức riêng của quán này' : 'Quay về mặc định của máy chủ'}
+        {brandId ? 'Bỏ mức riêng của thương hiệu này' : 'Quay về mặc định của máy chủ'}
       </button>}
     </div>
   </div>;
@@ -81,7 +81,7 @@ function BrandUsage({ brandId, days }: { brandId: string; days: number }) {
       <section>
         <h3 className="mb-2">Theo lượt chat</h3>
         {data.chats.length ? <Table rows={data.chats} keyOf={(row) => row.messageId} columns={[
-          { label: 'Chủ quán nhắn', render: (row) => <span className="line-clamp-2">{row.text ?? '—'}</span> },
+          { label: 'Chủ thương hiệu nhắn', render: (row) => <span className="line-clamp-2">{row.text ?? '—'}</span> },
           { label: 'Lần gọi', numeric: true, render: (row) => row.calls },
           { label: 'Chi phí', numeric: true, render: (row) => usd(row.costMicroUsd) },
           { label: 'Lúc', render: (row) => dateTime(row.lastAt) },
@@ -103,7 +103,7 @@ function BrandUsage({ brandId, days }: { brandId: string; days: number }) {
           { label: 'Lúc', render: (row) => dateTime(row.at) },
           { label: 'Lý do', render: (row) => row.reason },
           { label: 'Câu bị chặn', render: (row) => <span className="line-clamp-3">{row.text}</span> },
-          { label: 'Chủ quán nhận', render: (row) => (row.final ? 'Câu an toàn' : 'Bản viết lại') },
+          { label: 'Chủ thương hiệu nhận', render: (row) => (row.final ? 'Câu an toàn' : 'Bản viết lại') },
         ]} /> : <p className="text-sm text-muted">Không có câu nào bị chặn.</p>}
       </section>
     </div>}
@@ -144,22 +144,22 @@ export function Costs({ brand }: { brand: string }) {
           <span className="text-muted">{all ? ` · ${all.updatedByName ?? 'admin'} đặt ${dateTime(all.updatedAt)}` : ' · mặc định của máy chủ'}</span>
         </p>
         {data.limits.filter((row) => row.brandId).length > 0 && <p className="mt-1 text-sm text-muted">
-          Quán có mức riêng: {data.limits.filter((row) => row.brandId).map((row) => `${row.brandName ?? 'quán đã xoá'} (${count.format(row.dailyTokenCap)})`).join(', ')}
+          Thương hiệu có mức riêng: {data.limits.filter((row) => row.brandId).map((row) => `${row.brandName ?? 'thương hiệu đã xoá'} (${count.format(row.dailyTokenCap)})`).join(', ')}
         </p>}
       </section>
       <section className="brain-section">
-        <h2 className="mb-3">Theo quán</h2>
+        <h2 className="mb-3">Theo thương hiệu</h2>
         {rows.length ? <Table rows={rows} keyOf={(row) => row.brandId} onRowClick={(row) => setPanel({ brandId: row.brandId, name: row.brandName, view: 'usage' })} columns={[
-          { label: 'Quán', render: (row) => row.brandName },
+          { label: 'Thương hiệu', render: (row) => row.brandName },
           { label: 'Lần gọi', numeric: true, render: (row) => <>{count.format(row.calls)}{row.failedCalls > 0 && <small className="block text-muted">{row.failedCalls} lỗi</small>}</> },
           { label: 'Chi phí', numeric: true, render: (row) => usd(row.costMicroUsd) },
           { label: 'Chat hôm nay (token)', numeric: true, render: (row) => <><ChatMeter row={row} /><small className="block text-muted">{row.chatTurnsToday} lượt</small></> },
           { label: 'Câu bị chặn', numeric: true, render: (row) => row.blockedReplies || '—' },
           ...(isAdmin ? [{ label: '', render: (row: AiUsageBrand) => <button type="button" className="inline-link" onClick={() => setPanel({ brandId: row.brandId, name: row.brandName, view: 'limit' })}>Đặt mức</button> }] : []),
-        ]} /> : <p className="text-sm text-muted">Chưa quán nào gọi mô hình trong khoảng này.</p>}
+        ]} /> : <p className="text-sm text-muted">Chưa thương hiệu nào gọi mô hình trong khoảng này.</p>}
       </section>
       <Modal side open={panel !== null} setOpen={(value) => { if (!value) setPanel(null); }}
-        title={!panel ? '' : 'all' in panel ? 'Giới hạn chat cho mọi quán' : panel.view === 'limit' ? `Giới hạn chat · ${panel.name}` : panel.name}>
+        title={!panel ? '' : 'all' in panel ? 'Giới hạn chat cho mọi thương hiệu' : panel.view === 'limit' ? `Giới hạn chat · ${panel.name}` : panel.name}>
         {panel && 'all' in panel && <LimitEditor data={data} brandId={null} done={() => setPanel(null)} />}
         {panel && 'brandId' in panel && panel.view === 'limit' && <LimitEditor key={panel.brandId} data={data} brandId={panel.brandId} done={() => setPanel(null)} />}
         {panel && 'brandId' in panel && panel.view === 'usage' && <BrandUsage key={panel.brandId} brandId={panel.brandId} days={days} />}

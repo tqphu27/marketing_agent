@@ -101,10 +101,10 @@ export class LessonService {
       const industries = new Set(rows.map((row) => row.brand.industry));
       if (industries.size !== 1) throw new ApiError(422, 'MIXED_INDUSTRY', 'Các bài học phải cùng một ngành.');
       const brands = new Set(rows.map((row) => row.brandId)).size;
-      if (brands < lessonPromotionMinBrands) throw new ApiError(422, 'TOO_FEW_BRANDS', `Cần bài học của ít nhất ${lessonPromotionMinBrands} quán.`);
+      if (brands < lessonPromotionMinBrands) throw new ApiError(422, 'TOO_FEW_BRANDS', `Cần bài học của ít nhất ${lessonPromotionMinBrands} thương hiệu.`);
       const item = await this.knowledge.createDraftIn(tx, knowledgeInputSchema.parse({
         level: 'industry', scopeCode: [...industries][0], kind: 'principle', key: `principle.lesson-${rows[0].id.slice(0, 8)}`, title: input.title,
-        payload: { text: input.text, note: `Gộp từ bài học đã xác nhận của ${brands} quán.`, group: 'script' }, streams: ['short_video'],
+        payload: { text: input.text, note: `Gộp từ bài học đã xác nhận của ${brands} thương hiệu.`, group: 'script' }, streams: ['short_video'],
       }), actorId);
       await tx.brandLesson.updateMany({ where: { id: { in: input.lessonIds } }, data: { promotedItemId: item.id } });
       return { id: item.id };

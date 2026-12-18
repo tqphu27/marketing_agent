@@ -216,6 +216,6 @@ function Lessons({ lessons }: { lessons: Results['lessons'] }) {
       </span>
     </li>)}</ul> : <p className="ai-muted">Cần ít nhất 5 bài có số liệu để rút ra bài học đầu tiên.</p>}
     <ErrorText error={remove.error ?? confirm.error} />
-    <p className="ai-muted ai-kpi-note">Đây là điều thường đi cùng nhau trong số liệu của quán, không phải nguyên nhân chắc chắn. Bài học đội đề xuất chỉ được dùng khi bạn bấm Đúng; xoá nếu bạn thấy không đúng.</p>
+    <p className="ai-muted ai-kpi-note">Đây là điều thường đi cùng nhau trong số liệu của thương hiệu, không phải nguyên nhân chắc chắn. Bài học đội đề xuất chỉ được dùng khi bạn bấm Đúng; xoá nếu bạn thấy không đúng.</p>
   </section>;
 }

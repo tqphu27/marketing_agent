@@ -74,16 +74,16 @@ export function BrandsOverview() {
   });
   const meta = list.data?.meta;
   return <>
-    <PageHeader title="Thương hiệu" description="Đội marketing của từng quán: việc đang chờ, quá hạn, số dư và lần hoạt động gần nhất." />
+    <PageHeader title="Thương hiệu" description="Đội marketing của từng thương hiệu: việc đang chờ, quá hạn, số dư và lần hoạt động gần nhất." />
     <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
       <TabStrip label="Lọc thương hiệu" value={filter} onChange={(id) => { setFilter(id); setPage(1); }} items={[
         { id: 'attention', label: 'Cần chú ý', count: filter === 'attention' ? meta?.total : meta?.attention },
         { id: 'all', label: 'Tất cả', count: filter === 'all' ? meta?.total : undefined },
       ]} />
       <label className="relative mb-5 w-full max-w-72">
-        <span className="sr-only">Tìm theo tên quán</span>
+        <span className="sr-only">Tìm theo tên thương hiệu</span>
         <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />
-        <input className="control" style={{ paddingInlineStart: 32 }} type="search" placeholder="Tìm theo tên quán" value={typed} onChange={(e) => setTyped(e.currentTarget.value)} />
+        <input className="control" style={{ paddingInlineStart: 32 }} type="search" placeholder="Tìm theo tên thương hiệu" value={typed} onChange={(e) => setTyped(e.currentTarget.value)} />
       </label>
     </div>
     <Load loading={list.isLoading} error={list.error} retry={() => void list.refetch()}>
@@ -91,16 +91,16 @@ export function BrandsOverview() {
         <Table rows={list.data.data} keyOf={(row) => row.id} onRowClick={(row) => router.push(`/admin/brands/${row.id}`)} columns={[
           { label: 'Thương hiệu', render: (row) => <>
             <a className="font-medium hover:underline" href={`/admin/brands/${row.id}`} onClick={(e) => { e.preventDefault(); router.push(`/admin/brands/${row.id}`); }}>{row.name}</a>
-            <small className="block text-muted">{row.ownerName ?? 'Chưa có chủ quán'}{row.ownerContact ? ` · ${row.ownerContact}` : ''}</small>
+            <small className="block text-muted">{row.ownerName ?? 'Chưa có chủ thương hiệu'}{row.ownerContact ? ` · ${row.ownerContact}` : ''}</small>
           </> },
           { label: 'Tiến trình', render: (row) => <>{stageLabels[row.stage]}<small className="block text-muted">Bước {journeyStages.indexOf(row.stage) + 1}/5</small></> },
           { label: 'Việc đang chờ', numeric: true, render: (row) => <Pending brand={row} /> },
           { label: 'Số dư', numeric: true, render: (row) => `${credits.format(row.balance)} credit` },
-          { label: 'Quán hoạt động', render: (row) => <span title={row.lastBrandActivityAt ? dateTime(row.lastBrandActivityAt) : undefined}>{now ? ago(row.lastBrandActivityAt, now) : '—'}</span> },
+          { label: 'Thương hiệu hoạt động', render: (row) => <span title={row.lastBrandActivityAt ? dateTime(row.lastBrandActivityAt) : undefined}>{now ? ago(row.lastBrandActivityAt, now) : '—'}</span> },
           { label: 'Cần chú ý', render: (row) => <Attention brand={row} /> },
         ]} />
         <Pager page={page} setPage={setPage} total={meta?.total ?? 0} />
-      </> : <Empty text={q ? `Không có quán nào khớp “${q}”.` : filter === 'attention' ? 'Không có quán nào cần chú ý lúc này.' : 'Chưa có thương hiệu nào.'} />}
+      </> : <Empty text={q ? `Không có thương hiệu nào khớp “${q}”.` : filter === 'attention' ? 'Không có thương hiệu nào cần chú ý lúc này.' : 'Chưa có thương hiệu nào.'} />}
     </Load>
   </>;
 }
@@ -116,14 +116,14 @@ export function BrandDetail({ brandId, focusCard }: { brandId: string; focusCard
   const data = brand.data;
   return <>
     <PageHeader back="/admin/brands" title={data?.name ?? 'Thương hiệu'}
-      description={data ? `Chủ quán: ${data.ownerName ?? 'chưa có'}${data.ownerContact ? ` · ${data.ownerContact}` : ''} · Tạo ngày ${dateTime(data.createdAt)}` : undefined} />
+      description={data ? `Chủ thương hiệu: ${data.ownerName ?? 'chưa có'}${data.ownerContact ? ` · ${data.ownerContact}` : ''} · Tạo ngày ${dateTime(data.createdAt)}` : undefined} />
     <Load loading={brand.isLoading} error={brand.error} retry={() => void brand.refetch()}>
       {data && <>
         <dl className="admin-brand-facts">
           <div><dt>Tiến trình</dt><dd>{stageLabels[data.stage]}</dd></div>
           <div><dt>Việc đang chờ</dt><dd><Pending brand={data} /></dd></div>
           <div><dt>Số dư</dt><dd>{credits.format(data.balance)} credit</dd></div>
-          <div><dt>Quán hoạt động</dt><dd title={data.lastBrandActivityAt ? dateTime(data.lastBrandActivityAt) : undefined}>{now ? ago(data.lastBrandActivityAt, now) : '—'}</dd></div>
+          <div><dt>Thương hiệu hoạt động</dt><dd title={data.lastBrandActivityAt ? dateTime(data.lastBrandActivityAt) : undefined}>{now ? ago(data.lastBrandActivityAt, now) : '—'}</dd></div>
           <div><dt>Cần chú ý</dt><dd><Attention brand={data} /></dd></div>
         </dl>
         <p className="mb-3 text-sm text-muted">Lượt mở trang này được ghi vào Nhật ký.</p>

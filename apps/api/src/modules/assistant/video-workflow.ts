@@ -291,7 +291,7 @@ export class VideoWorkflow {
         if (!['waiting_user', 'waiting_credit'].includes(run.state) || !run.waitUntil || run.waitUntil > new Date()) return;
         await this.cancel(tx, run, run.state === 'waiting_user' ? 'Hết hạn chờ câu chuyện' : 'Hết hạn chờ nạp credit');
         await this.message(tx, brandId, run.state === 'waiting_user'
-          ? 'Bài video này đã dừng vì chưa nhận được câu chuyện của quán. Chưa trừ credit.'
+          ? 'Bài video này đã dừng vì chưa nhận được câu chuyện của bạn. Chưa trừ credit.'
           : 'Bộ nội dung video đã hết hạn chờ nạp credit nên mình dừng bài này. Chưa trừ credit.');
       });
     }
@@ -372,10 +372,10 @@ export class VideoWorkflow {
       }
       const idea = await tx.contentIdea.findUniqueOrThrow({ where: { id: run.ideaId } });
       const text = input.answer;
-      if (!text) throw new ApiError(400, 'INVALID_INPUT', 'Bạn cần nhập câu chuyện của quán.');
+      if (!text) throw new ApiError(400, 'INVALID_INPUT', 'Bạn cần nhập câu chuyện.');
       // Checked here, while the owner can still rephrase; a saved story with a price would fail every later run.
       if (hasContactOrPrice(text)) {
-        throw new ApiError(400, 'INVALID_INPUT', 'Bạn chỉ cần kể chuyện, không ghi giá, số điện thoại hay địa chỉ. Mình sẽ tự thêm thông tin đúng từ hồ sơ quán.');
+        throw new ApiError(400, 'INVALID_INPUT', 'Bạn chỉ cần kể chuyện, không ghi giá, số điện thoại hay địa chỉ. Mình sẽ tự thêm thông tin đúng từ hồ sơ.');
       }
       const banned = bannedPhraseIn(text, (await this.resolveKnowledge(tx, run.brandId)).bannedPhrases);
       if (banned) throw new ApiError(400, 'INVALID_INPUT', `Bạn kể lại giúp mình, tránh cụm «${banned}» vì quảng cáo không được so sánh tuyệt đối khi chưa có bằng chứng.`);
@@ -413,7 +413,7 @@ export class VideoWorkflow {
     const current = checkVideoOutput('script_write', script, context, wrote?.writer === 'model' || wrote?.writer === 'mcp' ? wrote.writer : 'template');
     if (current.status !== 'passed') {
       await transition(tx, run, 'needs_review', { step: 'bundle', reason: 'Kiểm tra lại lúc gom bộ không đạt', detail: { rule: current.rule } });
-      await this.message(tx, run.brandId, 'Thông tin của quán đã thay đổi trong lúc làm bài. Mình cần kiểm tra lại trước khi gửi. Chưa trừ credit.');
+      await this.message(tx, run.brandId, 'Thông tin trong hồ sơ đã thay đổi trong lúc làm bài. Mình cần kiểm tra lại trước khi gửi. Chưa trừ credit.');
       return;
     }
 

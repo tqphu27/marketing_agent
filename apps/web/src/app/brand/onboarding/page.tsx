@@ -1,2 +1,2 @@
-import { BrandSettings } from '@/features/brand/settings';
-export default function Page() { return <BrandSettings onboarding />; }
+import { BrandOnboarding } from '@/features/brand/onboarding';
+export default function Page() { return <BrandOnboarding />; }

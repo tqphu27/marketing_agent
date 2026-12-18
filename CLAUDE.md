@@ -1,6 +1,6 @@
 # Hướng dẫn cho agent làm việc trong repo này
 
-Sản phẩm: "đội marketing AI" cho một quán F&B ở Việt Nam. Phần chợ creator cũ vẫn còn trong code nhưng ẩn sau cờ `FEATURE_CREATOR_MARKET` (mặc định tắt); không xoá code, bảng hay migration của nó.
+Sản phẩm: "đội marketing AI" cho doanh nghiệp và kênh cá nhân ở Việt Nam (bắt đầu từ quán F&B). Phần chợ creator cũ vẫn còn trong code nhưng ẩn sau cờ `FEATURE_CREATOR_MARKET` (mặc định tắt); không xoá code, bảng hay migration của nó.
 
 ## Đọc trước khi làm
 

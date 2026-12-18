@@ -57,11 +57,11 @@ const number = new Intl.NumberFormat('vi-VN');
 
 /** What the team says after a card is settled. Plain statements of what was recorded, no promises of steps not built yet. */
 const acknowledgements: Partial<Record<ActionCard['kind'], Partial<Record<'primary' | 'secondary', string>>>> = {
-  link_input: { primary: 'Mình đã nhận link của quán.', secondary: 'Được, mình sẽ hỏi bạn thông tin quán từng bước.' },
+  link_input: { primary: 'Mình đã nhận link.', secondary: 'Được, mình sẽ hỏi bạn từng bước.' },
   question: { primary: 'Mình đã ghi lại câu trả lời.', secondary: 'Mình bỏ qua câu này.' },
-  brand_review: { primary: 'Hồ sơ quán đã được xác nhận.', secondary: 'Mình đã ghi lại phần bạn muốn sửa trong hồ sơ.' },
+  brand_review: { primary: 'Hồ sơ đã được xác nhận.', secondary: 'Mình đã ghi lại phần bạn muốn sửa trong hồ sơ.' },
   plan_review: { primary: 'Kế hoạch đã được duyệt.', secondary: 'Mình đã ghi lại phần bạn muốn chỉnh trong kế hoạch.' },
-  asset_request: { secondary: 'Mình sẽ dùng ảnh có sẵn của quán.' },
+  asset_request: { secondary: 'Mình sẽ dùng ảnh có sẵn của bạn.' },
   asset_review: { primary: 'Nội dung đã được duyệt.', secondary: 'Mình đã ghi lại yêu cầu sửa.' },
   publish_pack: { primary: 'Mình đã ghi nhận bài đã đăng.', secondary: 'Được, mình sẽ nhắc lại sau.' },
   metrics_request: { primary: 'Mình đã lưu số liệu bạn nhập.', secondary: 'Không sao, mốc này sẽ không tính vào báo cáo.' },
@@ -150,8 +150,8 @@ export class AssistantService {
     if (await this.database.chatMessage.count({ where: { brandId } })) return;
     await this.database.$transaction(async (tx) => {
       if (await tx.chatMessage.count({ where: { brandId } })) return;
-      await createAssistantCard(tx, brandId, 'link_input', { title: 'Dán link quán của bạn', context: 'Facebook, Instagram, TikTok, Google Maps hoặc website.' },
-        'Chào bạn, mình sẽ giúp bạn lên kế hoạch và làm nội dung cho quán. Bạn dán link quán để mình bắt đầu nhé.', new Date(Date.now() + this.config.CARD_TTL_HOURS * 3_600_000));
+      await createAssistantCard(tx, brandId, 'link_input', { title: 'Dán link trang của bạn', context: 'Facebook, Instagram, TikTok, Google Maps hoặc website.' },
+        'Chào bạn, mình sẽ giúp bạn lên kế hoạch và làm nội dung. Bạn có trang hay kênh sẵn thì dán link vào đây nhé.', new Date(Date.now() + this.config.CARD_TTL_HOURS * 3_600_000));
     });
   }
 
@@ -247,7 +247,7 @@ export class AssistantService {
       createPost: (idea, day) => this.ideas.create(brandId, idea, user, { day, fromChat: true }),
       createAutoPost: (options) => this.ideas.createAuto(brandId, {}, user, { ...options, fromChat: true }),
     }, send).catch((error: unknown) => {
-      this.logger.error(`Chat của quán ${brandId} lỗi: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.error(`Chat của thương hiệu ${brandId} lỗi: ${error instanceof Error ? error.message : String(error)}`);
       send({ type: 'reset' });
       return null;
     });

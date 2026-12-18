@@ -74,7 +74,7 @@ export class PipelineMonitorService {
   private pauseLabel(row: Pick<PipelinePause, 'scope' | 'value'>, names: Map<string, string>) {
     if (row.scope === 'all') return 'Cả hệ thống';
     if (row.scope === 'step') return pipelineStepLabels[pipelineStepSchema.parse(row.value)];
-    return names.get(row.value ?? '') ?? 'Một quán';
+    return names.get(row.value ?? '') ?? 'Một thương hiệu';
   }
 
   async pause(input: PipelinePauseInput, actorId: string) {

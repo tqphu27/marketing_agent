@@ -17,7 +17,19 @@ export const defaultBusinessSettings: BusinessSettings = {
 };
 
 export const defaultMeta: Meta = {
-  industries: [{ id: 'fnb', label: 'Ẩm thực và đồ uống' }],
+  industries: [
+    { id: 'fnb', label: 'Ẩm thực và đồ uống' },
+    { id: 'retail', label: 'Bán lẻ, cửa hàng' },
+    { id: 'fashion', label: 'Thời trang' },
+    { id: 'beauty', label: 'Làm đẹp, spa' },
+    { id: 'health', label: 'Sức khoẻ, thể thao' },
+    { id: 'education', label: 'Giáo dục, đào tạo' },
+    { id: 'home', label: 'Nhà cửa, xây dựng, bất động sản' },
+    { id: 'travel', label: 'Du lịch, lưu trú' },
+    { id: 'services', label: 'Dịch vụ, tư vấn' },
+    { id: 'creative', label: 'Sáng tạo, giải trí' },
+    { id: 'other', label: 'Ngành khác' },
+  ],
   channels: [
     { id: 'tiktok', label: 'TikTok', domains: ['tiktok.com'] },
     { id: 'instagram', label: 'Instagram', domains: ['instagram.com'] },
@@ -34,7 +46,7 @@ export const defaultMeta: Meta = {
     { id: 'danang', label: 'Đà Nẵng' },
   ],
   templates: [
-    { id: 'opening', label: 'Khai trương', brief: 'Giới thiệu địa điểm, giờ mở cửa và trải nghiệm của bạn tại quán.' },
+    { id: 'opening', label: 'Khai trương', brief: 'Giới thiệu địa điểm, giờ mở cửa và trải nghiệm của bạn tại đó.' },
     { id: 'new_dish', label: 'Món mới', brief: 'Cho người xem biết tên món và chia sẻ cảm nhận thật của bạn sau khi thử.' },
     { id: 'promotion', label: 'Khuyến mãi', brief: 'Nêu ưu đãi, thời gian áp dụng và điều kiện đã được thương hiệu xác nhận.' },
     { id: 'custom', label: 'Tự tạo', brief: 'Chia sẻ trải nghiệm thật và các thông tin có thể kiểm chứng.' },

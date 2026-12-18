@@ -43,7 +43,7 @@ export class FactService {
       if (!await tx.brand.findUnique({ where: { id: brandId }, select: { id: true } })) throw notFound();
       if (input.replacesId) {
         const old = await tx.brandFact.findFirst({ where: { id: input.replacesId, ...readableFacts(brandId) } });
-        if (!old) throw new ApiError(409, 'FACT_NOT_VALID', 'Chỉ thay được một ghi nhớ đang dùng của quán này.');
+        if (!old) throw new ApiError(409, 'FACT_NOT_VALID', 'Chỉ thay được một ghi nhớ đang dùng của thương hiệu này.');
         if (old.topic !== input.topic) throw new ApiError(422, 'TOPIC_MISMATCH', 'Ghi nhớ thay thế phải cùng chủ đề với ghi nhớ cũ.');
       }
       const fact = await tx.brandFact.create({ data: { brandId, topic: input.topic, text: input.text, replacesId: input.replacesId, createdById: actorId, sourceMessageId } });

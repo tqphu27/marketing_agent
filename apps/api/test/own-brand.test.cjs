@@ -85,7 +85,7 @@ test.each(['admin', 'ops'])('%s opens a brand of their own and runs a post from 
   const thread = (await staff.agent.get(`/api/v1${url}/chat`).expect(200)).body;
   expect(thread.canWrite).toBe(true);
   expect(thread.messages.some((message) => message.card?.kind === 'link_input')).toBe(true);
-  expect((await staff.agent.get(`/api/v1${url}/idea-options`).expect(200)).body).toEqual({ usualKind: 'dish', menuItems: [], branches: [] });
+  expect((await staff.agent.get(`/api/v1${url}/idea-options`).expect(200)).body).toMatchObject({ usualKind: 'dish', menuItems: [], branches: [], ask: [{ field: 'usp.usp' }, { field: 'audience.target' }] });
 
   // A new brand has no dish or address yet: both are typed in once with the first post.
   await post(staff.agent, `${url}/ideas`, { ...idea, newDish: { name: 'Bánh cuốn nóng', priceVnd: 39000 }, newBranch: { address: '24 Nguyễn Thiện Thuật', areaCode: 'nowhere' } }).expect(422);
@@ -143,10 +143,9 @@ test('staff only read a brand they do not belong to; the owner keeps full use an
   // A dish of another brand is not accepted on the admin's own brand.
   await post(admin.agent, `/brands/${ownBrand.id}/ideas`, { ...body }).expect(404);
 
-  // The owner cannot open the admin's brand or open new ones through the staff path.
+  // The owner cannot open the admin's brand.
   await owner.agent.get(`/api/v1/brands/${ownBrand.id}/chat`).expect(404);
   await post(owner.agent, `/brands/${ownBrand.id}/chat`, { text: 'Xin chào' }).expect(404);
-  await post(owner.agent, '/me/brands', { name: 'Quán thứ hai' }).expect(403);
   expect((await owner.agent.get('/api/v1/me/brands').expect(200)).body.data).toMatchObject([{ id: owner.brand.id, role: 'brand_owner' }]);
 
   await act(owner.agent, plan, 'primary').expect(200);
@@ -396,4 +395,37 @@ test('a member sets the voice in the profile: in use at once, checked, versioned
   const rows = await database.knowledgeItem.findMany({ where: { brandId: brand.id, key: 'brand.voice' }, orderBy: { version: 'asc' } });
   expect(rows.map((row) => row.status)).toEqual(['archived', 'draft', 'published']);
   expect(rows[1].id).toBe(draft.id);
+});
+
+test('an owner adds a brand with the survey; what it answered is not asked again by the post form', async () => {
+  const { agent, brand } = await ownerBrand();
+  await post(agent, '/me/brands', { name: 'Kênh của Mai', channelType: 'personal', industry: 'khong-co' }).expect(422);
+  await post(agent, '/me/brands', { name: 'Kênh của Mai', channelType: 'shop', industry: 'education' }).expect(400);
+  const created = (await post(agent, '/me/brands', { name: 'Kênh của Mai', channelType: 'personal', industry: 'education' }).expect(201)).body;
+  expect(created).toMatchObject({ name: 'Kênh của Mai', role: 'brand_owner', channelType: 'personal' });
+  expect((await agent.get('/api/v1/me/brands').expect(200)).body.data.map((row) => row.id).sort()).toEqual([brand.id, created.id].sort());
+
+  const base = `/brands/${created.id}/profile`;
+  const answerOf = (profile, field) => profile.fields.find((row) => row.field === field).answer;
+  // The main thing to talk about becomes something to post about and the answer to the profile's own question.
+  const item = (await post(agent, `${base}/main-item`, { name: 'Dạy con học ở nhà', kind: 'topic' }).expect(201)).body;
+  expect(item).toMatchObject({ industry: 'education', dishes: [{ name: 'Dạy con học ở nhà', kind: 'topic', priceVnd: null }] });
+  expect(answerOf(item, 'goals.topic')).toMatchObject({ text: 'Dạy con học ở nhà', source: 'owner' });
+  await send(agent, 'put', `${base}/answers/usp.usp`, { text: 'Mình từng dạy tiểu học mười năm.', seenId: null }).expect(200);
+
+  // The form asks only for what is still missing, and answers typed there land in the profile.
+  const options = async () => (await agent.get(`/api/v1/brands/${created.id}/idea-options`).expect(200)).body;
+  expect(await options()).toMatchObject({ usualKind: 'topic', menuItems: [{ name: 'Dạy con học ở nhà' }], ask: [{ field: 'audience.target' }] });
+  await post(agent, `/brands/${created.id}/ideas/auto`, { answers: [{ field: 'audience.target', text: 'Phụ huynh có con lớp 1.' }, { field: 'usp.usp', text: 'Câu gửi muộn.' }] }).expect(201);
+  expect((await options()).ask).toEqual([]);
+  const after = (await agent.get(`/api/v1${base}`).expect(200)).body;
+  expect(answerOf(after, 'audience.target').text).toBe('Phụ huynh có con lớp 1.');
+  expect(answerOf(after, 'usp.usp').text).toBe('Mình từng dạy tiểu học mười năm.');
+  // Only these questions may be answered from the form.
+  await post(agent, `/brands/${created.id}/ideas/auto`, { answers: [{ field: 'facts.phone', text: '0900' }] }).expect(400);
+
+  // Leaving the questions empty does not stop a post; a first item typed there also answers the profile.
+  const bare = (await post(agent, '/me/brands', { name: 'Tiệm áo', industry: 'fashion' }).expect(201)).body;
+  await post(agent, `/brands/${bare.id}/ideas/auto`, { newDish: { name: 'Áo linen', kind: 'product' } }).expect(201);
+  expect(answerOf((await agent.get(`/api/v1/brands/${bare.id}/profile`).expect(200)).body, 'usp.products').text).toBe('Áo linen');
 });

@@ -6,8 +6,10 @@ import {
 } from '@campaign/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import Link from 'next/link';
 import { useState, type ReactNode } from 'react';
 import type { z } from 'zod';
+import { useMedia } from '@/components/page-actions';
 import { Button, ErrorText, Field, Load, Modal, MoneyInput, TabStrip } from '@/components/ui';
 import { api, ApiFailure } from '@/lib/api';
 import { useApi, useMeta } from '@/lib/use-api';
@@ -34,27 +36,37 @@ const partHints: Record<ProfilePart, string> = {
 };
 
 /** What the team knows about the brand and makes posts from, edited by its members without leaving the chat. */
-export function ProfileModal({ brandId, view, setView }: { brandId: string; view: ProfileView | null; setView: (view: ProfileView | null) => void }) {
+export function ProfileModal({ brandId, view, setView, pageHref }: { brandId: string; pageHref: string; view: ProfileView | null; setView: (view: ProfileView | null) => void }) {
   return <Modal side open={view !== null} setOpen={(open) => { if (!open) setView(null); }} title="Hồ sơ"
     description="Đội làm bài dựa trên những thông tin này. Bài đã viết vẫn giữ thông tin lúc viết.">
     {view && <ProfileBody brandId={brandId} view={view} setView={setView} />}
+    {view === 'overview' && <Link className="inline-link" href={pageHref}>Mở trang Hồ sơ đầy đủ</Link>}
   </Modal>;
 }
 
-function ProfileBody({ brandId, view, setView }: { brandId: string; view: ProfileView; setView: (view: ProfileView) => void }) {
+/** The page: the six parts stay on the left and the open one on the right; on phones they take turns, as in the panel. */
+export function ProfilePage({ brandId }: { brandId: string }) {
+  const [view, setView] = useState<ProfileView>('overview');
+  return <ProfileBody page brandId={brandId} view={view} setView={setView} />;
+}
+
+function ProfileBody({ brandId, view: chosen, setView, page = false }: { brandId: string; view: ProfileView; setView: (view: ProfileView) => void; page?: boolean }) {
   const path = `/brands/${brandId}/profile`;
+  const wide = useMedia('(min-width: 1024px)');
   const query = useApi(path, brandProfileSchema);
   const data = query.data;
+  const split = page && wide;
+  const view = split && chosen === 'overview' ? 'basics' : chosen;
   const on = (rows: { archived: boolean }[]) => rows.filter((row) => !row.archived).length;
   const usualKind = data ? usualItemKind(data.channelType, data.industry) : 'dish';
   const part = view === 'overview' ? null : partOf[view];
   const answers = (group: BrandFieldGroup) => data && <Answers brandId={brandId} rows={data.fields.filter((row) => brandFieldGroupOf(row.field) === group)} />;
-  return <div className="profile-panel">
+  return <div className={page ? 'profile-panel profile-page' : 'profile-panel'} data-split={split || undefined}>
     <Load loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>
-      {data && !part && <Overview profile={data} open={(next) => setView(firstView[next])} />}
-      {data && part && <>
+      {data && (split || !part) && <Overview profile={data} current={split ? part : null} open={(next) => setView(firstView[next])} />}
+      {data && part && <section className="profile-open" aria-label={profilePartLabels[part]}>
         <div className="profile-part-head">
-          <Button variant="ghost" onClick={() => setView('overview')}><ChevronLeft className="size-4" aria-hidden />Tất cả</Button>
+          {!split && <Button variant="ghost" onClick={() => setView('overview')}><ChevronLeft className="size-4" aria-hidden />Tất cả</Button>}
           <h3>{profilePartLabels[part]}</h3>
         </div>
         {part === 'facts' && <TabStrip label="Các mục dữ kiện" value={view} onChange={setView} items={[
@@ -71,13 +83,13 @@ function ProfileBody({ brandId, view, setView }: { brandId: string; view: Profil
         {view === 'contact' && answers('facts')}
         {(view === 'goals' || view === 'usp' || view === 'resources' || view === 'audience') && <div key={view}>{answers(view)}</div>}
         {view === 'voice' && <Voice key={data.voice?.version ?? 0} brandId={brandId} profile={data} />}
-      </>}
+      </section>}
     </Load>
   </div>;
 }
 
 /** The six parts with how much of each is filled in; one button leads to the first that still misses something needed. */
-function Overview({ profile, open }: { profile: BrandProfile; open: (part: ProfilePart) => void }) {
+function Overview({ profile, current, open }: { profile: BrandProfile; current: ProfilePart | null; open: (part: ProfilePart) => void }) {
   const progress = profileProgress(profile);
   const missing = profileParts.reduce((sum, part) => sum + progress[part].missing, 0);
   const next = profileParts.find((part) => progress[part].missing > 0);
@@ -85,12 +97,12 @@ function Overview({ profile, open }: { profile: BrandProfile; open: (part: Profi
   return <div className="profile-overview">
     {next ? <div className="profile-next">
       <p>Còn {missing} câu quan trọng chưa trả lời. Trả lời rồi bài sẽ sát với bạn hơn.</p>
-      <Button variant="primary" onClick={() => open(next)}>Điền tiếp</Button>
+      <Button variant={current ? 'secondary' : 'primary'} onClick={() => open(next)}>Điền tiếp</Button>
     </div> : <p className="text-sm text-muted">Đội đã có đủ những điều quan trọng. Bạn sửa phần nào cũng được, lúc nào cũng được.</p>}
     <ul>{profileParts.map((part) => {
       const { done, total } = progress[part];
       const asks = waiting.filter((row) => brandFieldGroupOf(row.field) === part).length;
-      return <li key={part}><button type="button" className="profile-part" onClick={() => open(part)}>
+      return <li key={part}><button type="button" className="profile-part" aria-current={current === part || undefined} onClick={() => open(part)}>
         <span><strong>{profilePartLabels[part]}</strong><small>{partHints[part]}</small>{asks > 0 && <small>{asks} điều chờ bạn xác nhận</small>}</span>
         <span className="profile-count">đã có {done}/{total}</span><ChevronRight className="size-4" aria-hidden />
       </button></li>;
@@ -181,7 +193,7 @@ function Voice({ brandId, profile }: { brandId: string; profile: BrandProfile })
 }
 
 /** Every change answers with the whole profile, so the lists update at once; screens that show the same data reload. */
-function useProfileChange(brandId: string, onDone?: () => void) {
+export function useProfileChange(brandId: string, onDone?: () => void) {
   const client = useQueryClient();
   const path = `/brands/${brandId}/profile`;
   return useMutation({

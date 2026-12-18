@@ -33,6 +33,7 @@ const nav: Record<Area, Group[]> = {
     { path: '/brand/library', title: 'library', icon: FolderOpen, assistant: true },
     { path: '/brand/results', title: 'results', icon: ChartNoAxesColumnIncreasing, assistant: true },
     { path: '/brand/billing', title: 'billing', icon: Coins, assistant: true },
+    { path: '/brand/profile', title: 'brandProfile', icon: Store, assistant: true },
   ] }, { label: 'Chiến dịch', items: [
     { path: '/brand/campaigns', title: 'campaigns', icon: Megaphone, market: true },
     { path: '/brand/reviews', title: 'reviews', icon: ClipboardCheck, market: true },
@@ -50,6 +51,7 @@ const nav: Record<Area, Group[]> = {
   ] }],
   admin: [{ items: [
     { path: '/admin/my-brand', title: 'myBrand', icon: UtensilsCrossed, roles: ['ops', 'admin'] },
+    { path: '/admin/my-brand/profile', title: 'brandProfile', icon: Store, roles: ['ops', 'admin'] },
   ] }, { label: 'Xử lý', items: [
     { path: '/admin', title: 'queue', icon: Inbox, roles: ['ops', 'admin'], market: true },
     { path: '/admin/verifications', title: 'verify', icon: ShieldCheck, roles: ['ops', 'admin'], market: true },
@@ -265,7 +267,7 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
   const brandChoice = useBrandChoice(brandMember);
   const brandCount = brandChoice.brands.length;
   // Two modes, like a chat app: Chat is the conversation screen alone; Work is the other screens with the menu, without the chat.
-  // Admin has the same two modes: chat is "Quán của tôi" (staff's own brands), work is the rest.
+  // Admin has the same two modes: chat is "Thương hiệu của tôi" (staff's own brands), work is the rest.
   const chatHome = area === 'brand' && !creatorMarket ? '/brand' : area === 'admin' && (user?.role === 'ops' || user?.role === 'admin') ? '/admin/my-brand' : null;
   const workHome = area === 'brand' ? '/brand/todos' : '/admin/brain';
   const chatMode = chatHome !== null && pathname === chatHome;

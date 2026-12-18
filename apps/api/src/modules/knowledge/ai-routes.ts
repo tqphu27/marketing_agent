@@ -179,7 +179,7 @@ export class AiRouteService {
       const forced = !input.force ? '' : aiTaskOf(input.task).trial ? 'lưu khi chưa thử hoặc thử kém hơn · '
         : input.blockBelow !== null && input.blockBelow > (before?.blockBelow ?? 0) ? 'đặt ngưỡng chặn khi chưa đủ số liệu · ' : '';
       const threshold = input.blockBelow === (before?.blockBelow ?? null) ? '' : `ngưỡng chặn ${before?.blockBelow ?? 'không'} → ${input.blockBelow ?? 'không'} · `;
-      const reason = `${input.task} · ${input.brandId ? 'một quán' : 'mọi quán'} · ${forced}${threshold}${input.reason}`;
+      const reason = `${input.task} · ${input.brandId ? 'một thương hiệu' : 'mọi thương hiệu'} · ${forced}${threshold}${input.reason}`;
       if (input.route === null) {
         if (!before) return;
         await tx.aiRoute.delete({ where });

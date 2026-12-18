@@ -24,13 +24,13 @@ export const knowledgeLevelLabels: Record<KnowledgeLevel, string> = {
 };
 export const knowledgeKindLabels: Record<KnowledgeKind, string> = {
   rule: 'Luật', question_set: 'Bộ câu hỏi', script_template: 'Khung kịch bản', rubric: 'Tiêu chí chấm',
-  exemplar: 'Bài mẫu', principle: 'Nguyên tắc', concept_pattern: 'Công thức concept', prompt: 'Lời dặn', voice: 'Giọng quán',
+  exemplar: 'Bài mẫu', principle: 'Nguyên tắc', concept_pattern: 'Công thức concept', prompt: 'Lời dặn', voice: 'Giọng thương hiệu',
 };
 export const knowledgeStatusLabels: Record<KnowledgeStatus, string> = { draft: 'Bản nháp', published: 'Đang dùng', archived: 'Đã lưu trữ' };
 export const knowledgeMergeLabels: Record<KnowledgeMerge, string> = {
   override: 'Tầng dưới được thay', additive: 'Cộng dồn với các tầng', locked: 'Khoá, tầng dưới không thay được',
 };
-export const channelTypeLabels: Record<ChannelType, string> = { personal: 'Kênh cá nhân', business: 'Kênh quán' };
+export const channelTypeLabels: Record<ChannelType, string> = { personal: 'Kênh cá nhân', business: 'Doanh nghiệp, cửa hàng' };
 
 /** Keys the video pipeline reads. A key may exist at several levels; the most specific published one wins unless a wider one is locked. */
 export const knowledgeSlots = {
@@ -47,8 +47,8 @@ const id = z.string().trim().regex(/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/, 'Chỉ dùn
 /** Words a template may use; the generator fills them from the brand's typed facts and the owner's confirmed story. */
 export const templatePlaceholders = {
   dish: 'Tên món, sản phẩm, dịch vụ hoặc chủ đề', dish_lower: 'Tên đó viết thường', price: 'Giá', address: 'Địa chỉ chi nhánh',
-  persona: 'Người kể', story: 'Câu chuyện chủ quán đã xác nhận', key_message: 'Thông điệp chính',
-  greeting: 'Lời chào của quán', pronoun: 'Quán tự xưng (viết hoa chữ đầu)',
+  persona: 'Người kể', story: 'Câu chuyện chủ thương hiệu đã xác nhận', key_message: 'Thông điệp chính',
+  greeting: 'Lời chào của thương hiệu', pronoun: 'Thương hiệu tự xưng (viết hoa chữ đầu)',
 } as const;
 /** What `{greeting}` and `{pronoun}` become for a shop with no voice yet: the team's own way of speaking. */
 export const defaultVoice = { greeting: 'Chào bạn!', selfPronoun: 'mình' } as const;
@@ -223,7 +223,7 @@ export function knowledgeUsedBy(kind: KnowledgeKind, key: string): string[] {
   if (kind === 'script_template' && key === knowledgeSlots.openScript) return ['Kịch bản, caption, brief cho sản phẩm, dịch vụ, chủ đề, hoặc món thiếu giá, địa chỉ'];
   if (kind === 'question_set' && key === knowledgeSlots.openQuestion) return ['Câu hỏi xin câu chuyện cho sản phẩm, dịch vụ, chủ đề'];
   if (kind === 'question_set' && key.startsWith(profileQuestionPrefix)) return ['Hồ sơ thương hiệu'];
-  if (kind === 'rule') return ['Kiểm tra kịch bản, caption, brief', 'Kiểm tra câu chuyện chủ quán gửi'];
+  if (kind === 'rule') return ['Kiểm tra kịch bản, caption, brief', 'Kiểm tra câu chuyện chủ thương hiệu gửi'];
   if (kind === 'prompt' && key === promptKeyOf('script_write')) return ['Viết kịch bản (khi dùng mô hình)'];
   if (kind === 'prompt' && key === promptKeyOf('caption_write')) return ['Viết caption (khi dùng mô hình)'];
   if (kind === 'prompt' && key === promptKeyOf('edit_spec_write')) return ['Brief quay/dựng (khi dùng mô hình)'];
@@ -266,7 +266,7 @@ export const knowledgeInputSchema = z.object({
 }).strict().superRefine((value, ctx) => {
   const needsCode = value.level === 'industry' || value.level === 'sub_industry';
   if (needsCode !== (value.scopeCode !== null)) ctx.addIssue({ code: 'custom', path: ['scopeCode'], message: needsCode ? 'Nhập mã ngành hoặc nhóm nhỏ.' : 'Tầng này không có mã ngành.' });
-  if ((value.level === 'brand') !== (value.brandId !== null)) ctx.addIssue({ code: 'custom', path: ['brandId'], message: value.level === 'brand' ? 'Chọn thương hiệu.' : 'Chỉ tầng Thương hiệu mới gắn với một quán.' });
+  if ((value.level === 'brand') !== (value.brandId !== null)) ctx.addIssue({ code: 'custom', path: ['brandId'], message: value.level === 'brand' ? 'Chọn thương hiệu.' : 'Chỉ tầng Thương hiệu mới gắn với một thương hiệu.' });
 });
 export type KnowledgeInput = z.infer<typeof knowledgeInputSchema>;
 export const knowledgeUpdateSchema = z.object(editable).strict();
@@ -347,7 +347,7 @@ export type BrainOverview = z.infer<typeof brainOverviewSchema>;
 const code = z.string().trim().regex(/^[a-z0-9][a-z0-9_-]*$/).max(80);
 export const evalOutcomeSchema = z.enum(['passed', 'needs_input', 'failed']);
 export type EvalOutcome = z.infer<typeof evalOutcomeSchema>;
-export const evalOutcomeLabels: Record<EvalOutcome, string> = { passed: 'Ra đủ bộ', needs_input: 'Hỏi thêm chủ quán', failed: 'Bị chặn' };
+export const evalOutcomeLabels: Record<EvalOutcome, string> = { passed: 'Ra đủ bộ', needs_input: 'Hỏi thêm chủ thương hiệu', failed: 'Bị chặn' };
 export const evalExpectedSchema = z.object({
   outcome: evalOutcomeSchema, step: jobRunKindSchema.nullable().default(null), rule: z.string().trim().max(40).nullable().default(null),
 }).strict();

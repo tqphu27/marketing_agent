@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Req } from '@nestjs/common';
-import { addBrandMemberSchema, brandInputSchema, myBrandCreateSchema, brandVerificationRequestSchema, branchInputSchema, type BrandInput, type BranchInput } from '@campaign/shared';
+import { addBrandMemberSchema, brandInputSchema, myBrandCreateSchema, brandVerificationRequestSchema, branchInputSchema, type BrandInput, type MyBrandCreate, type BranchInput } from '@campaign/shared';
 import { z } from 'zod';
 import { ZodBody, type AuthenticatedRequest } from '../../core/http';
 import { Roles } from '../auth/access.guard';
@@ -82,9 +82,9 @@ export class MyBrandsController {
     return { data: await this.brands.mine(request.session.user.id) };
   }
 
-  @Roles('ops', 'admin')
+  @Roles('brand_owner', 'ops', 'admin')
   @Post()
-  create(@Body(new ZodBody(myBrandCreateSchema)) input: { name: string }, @Req() request: AuthenticatedRequest) {
-    return this.brands.createOwn(request.session.user.id, input.name);
+  create(@Body(new ZodBody(myBrandCreateSchema)) input: MyBrandCreate, @Req() request: AuthenticatedRequest) {
+    return this.brands.createOwn(request.session.user.id, input);
   }
 }

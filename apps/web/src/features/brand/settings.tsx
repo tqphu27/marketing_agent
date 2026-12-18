@@ -22,7 +22,7 @@ export function BrandSettings({ onboarding = false }: { onboarding?: boolean }) 
   const profile = useApi('/brand/profile', brandResponseSchema);
   // Settings act on one brand at a time: the one chosen here, sent with every /brand/* call.
   const choice = useBrandChoice(!onboarding);
-  const groups = [{ id: 'profile', label: 'Hồ sơ' }, { id: 'branches', label: 'Chi nhánh' },
+  const groups = [{ id: 'profile', label: 'Pháp lý' }, { id: 'branches', label: 'Chi nhánh' },
     ...(isOwner ? [{ id: 'members', label: 'Thành viên' }] : []), { id: 'payments', label: 'Thanh toán' }];
   return <div className="max-w-3xl">
     <PageHeader title={onboarding ? 'Thiết lập thương hiệu' : 'Cài đặt'} description={onboarding ? 'Thêm hồ sơ doanh nghiệp để vận hành xác minh.' : undefined}

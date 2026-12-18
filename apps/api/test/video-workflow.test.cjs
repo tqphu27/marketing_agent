@@ -1181,7 +1181,7 @@ test('with a model that keeps to the story, a route trial is not worse than the 
   // A well-behaved writer: retells the story in its own opening and closing, adds no number, no price, no superlative.
   jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
     if (request.brandId === sample.brand.id) prompts.push(request);
-    const told = /Câu chuyện thật của quán: (.*)/.exec(request.prompt)?.[1] ?? '';
+    const told = /Câu chuyện thật của thương hiệu: (.*)/.exec(request.prompt)?.[1] ?? '';
     return { data: { hook: 'Bạn đã nghe chuyện này chưa?', story: `Kể bạn nghe nè. ${told}`, visit: 'Ghé quán một lần cho biết nhé.' }, usage };
   });
   const trials = app.get(TrialService);
@@ -1606,7 +1606,7 @@ test('a shop\'s lessons count once confirmed: the model reads the newest three, 
   const { id } = (await send(admin, '/admin/lesson-promotions', body).expect(created)).body;
   try {
     expect(await database.knowledgeItem.findUniqueOrThrow({ where: { id } })).toMatchObject({
-      status: 'draft', level: 'industry', scopeCode: 'fnb', kind: 'principle', title: body.title, payload: { text: body.text, group: 'script', note: 'Gộp từ bài học đã xác nhận của 3 quán.' },
+      status: 'draft', level: 'industry', scopeCode: 'fnb', kind: 'principle', title: body.title, payload: { text: body.text, group: 'script', note: 'Gộp từ bài học đã xác nhận của 3 thương hiệu.' },
     });
     expect(new Set((await database.brandLesson.findMany({ where: { id: { in: body.lessonIds } } })).map((row) => row.promotedItemId))).toEqual(new Set([id]));
     expect((await ops.get('/api/v1/admin/lesson-promotions').expect(200)).body.data.some((row) => row.lessons.some((lesson) => lesson.id === newer[0]))).toBe(false);

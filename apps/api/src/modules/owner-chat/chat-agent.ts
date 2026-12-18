@@ -549,7 +549,7 @@ export class ChatAgent {
           });
           if (known) return known.status === 'confirmed' ? { da_nho_tu_truoc: true } : { da_co_the_dang_cho: true };
           const fact = await this.facts.create(brandId, { topic: loai, text: noi_dung, replacesId: null }, turn.user.id, tx, turn.messageId);
-          await createAssistantCard(tx, brandId, 'fact_review', { title: 'Điều đội ghi nhớ về quán', body: { factId: fact.id, text: noi_dung } },
+          await createAssistantCard(tx, brandId, 'fact_review', { title: 'Điều đội ghi nhớ', body: { factId: fact.id, text: noi_dung } },
             'Đội ghi lại điều này để nhớ khi làm bài, đúng không bạn?', expiresAt);
           return { da_tao_the: true };
         });

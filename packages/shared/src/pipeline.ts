@@ -41,18 +41,18 @@ export const allowedTransitions: Record<JobRunState | 'new', readonly JobRunStat
 export const canTransition = (from: JobRunState | 'new', to: JobRunState) => allowedTransitions[from].includes(to);
 
 export const pipelineStepLabels: Record<PipelineStep, string> = {
-  plan_draft: 'Kế hoạch', plan_approval: 'Chủ quán duyệt kế hoạch', script_write: 'Kịch bản', caption_write: 'Caption',
-  edit_spec_write: 'Brief quay/dựng', bundle: 'Gom bộ và trừ credit', bundle_approval: 'Chủ quán duyệt bộ nội dung',
+  plan_draft: 'Kế hoạch', plan_approval: 'Chủ thương hiệu duyệt kế hoạch', script_write: 'Kịch bản', caption_write: 'Caption',
+  edit_spec_write: 'Brief quay/dựng', bundle: 'Gom bộ và trừ credit', bundle_approval: 'Chủ thương hiệu duyệt bộ nội dung',
 };
 export const pipelineEventLabels: Record<PipelineEventKind, string> = {
-  state_changed: 'Đổi trạng thái', plan_approved: 'Chủ quán duyệt kế hoạch', story_answered: 'Chủ quán gửi câu chuyện',
-  story_declined: 'Chủ quán dừng bài', credit_charged: 'Trừ credit', bundle_approved: 'Chủ quán duyệt bộ nội dung',
+  state_changed: 'Đổi trạng thái', plan_approved: 'Chủ thương hiệu duyệt kế hoạch', story_answered: 'Chủ thương hiệu gửi câu chuyện',
+  story_declined: 'Chủ thương hiệu dừng bài', credit_charged: 'Trừ credit', bundle_approved: 'Chủ thương hiệu duyệt bộ nội dung',
   staff_retried: 'Nhân viên cho chạy lại', discarded: 'Bỏ bản cũ để viết lại', paused: 'Đang tạm dừng, chờ chạy lại',
 };
 export const jobAttemptOutcomeLabels: Record<JobAttemptOutcome, string> = {
   passed: 'Đạt', failed: 'Trượt kiểm tra', needs_input: 'Thiếu chất liệu', error: 'Lỗi hệ thống',
 };
-export const pipelineActorLabels: Record<PipelineActor, string> = { system: 'Hệ thống', owner: 'Chủ quán', staff: 'Nhân viên' };
+export const pipelineActorLabels: Record<PipelineActor, string> = { system: 'Hệ thống', owner: 'Chủ thương hiệu', staff: 'Nhân viên' };
 
 const iso = z.iso.datetime({ offset: true });
 
@@ -92,19 +92,19 @@ export type PipelineAlertRule = z.infer<typeof pipelineAlertRuleSchema>;
 export const pipelineAlertRules: Record<PipelineAlertRule, { severity: PipelineAlertSeverity; title: string; action: string }> = {
   double_charge: { severity: 'critical', title: 'Một bài bị trừ credit hơn một lần', action: 'Hoàn lại phần trừ thừa và báo kỹ thuật kiểm tra bước gom bộ.' },
   charge_without_bundle: { severity: 'critical', title: 'Đã trừ credit nhưng chưa có bộ nội dung', action: 'Kiểm tra bài; nếu bộ nội dung không thể giao thì hoàn credit.' },
-  bundle_without_charge: { severity: 'critical', title: 'Đã giao bộ nội dung nhưng không trừ credit', action: 'Kiểm tra sổ credit của quán và báo kỹ thuật.' },
-  balance_mismatch: { severity: 'critical', title: 'Số dư credit lệch với sổ', action: 'Đối chiếu sổ credit của quán trước khi quán nạp hoặc trừ tiếp.' },
+  bundle_without_charge: { severity: 'critical', title: 'Đã giao bộ nội dung nhưng không trừ credit', action: 'Kiểm tra sổ credit của thương hiệu và báo kỹ thuật.' },
+  balance_mismatch: { severity: 'critical', title: 'Số dư credit lệch với sổ', action: 'Đối chiếu sổ credit của thương hiệu trước khi thương hiệu nạp hoặc trừ tiếp.' },
   queue_stalled: { severity: 'critical', title: 'Hàng đợi làm nội dung đứng', action: 'Kiểm tra worker còn chạy không; khởi động lại nếu cần.' },
   queue_maintenance_stale: { severity: 'critical', title: 'Hàng đợi không còn được bảo trì', action: 'Worker hoặc lịch của pg-boss đã dừng; kiểm tra tiến trình nền.' },
   job_lost: { severity: 'critical', title: 'Bước ghi là đang chạy nhưng không còn trong hàng đợi', action: 'Xếp lại bước này vào hàng đợi; báo kỹ thuật vì việc bị mất.' },
   overdue_wait: { severity: 'critical', title: 'Quá hạn chờ mà hệ thống chưa dừng bài', action: 'Kiểm tra lịch dừng bài quá hạn; bài này cần được dừng, không trừ credit.' },
-  review_backlog: { severity: 'warning', title: 'Bước chờ nhân viên kiểm tra quá 24 giờ', action: 'Mở bước, xem lý do trượt rồi cho chạy lại hoặc sửa dữ kiện quán.' },
-  plan_waiting: { severity: 'warning', title: 'Kế hoạch chờ chủ quán duyệt quá 48 giờ', action: 'Nhắc chủ quán duyệt kế hoạch.' },
-  story_expiring: { severity: 'warning', title: 'Chờ câu chuyện, còn dưới 24 giờ là bài tự dừng', action: 'Nhắc chủ quán kể câu chuyện trước hạn.' },
-  credit_waiting: { severity: 'warning', title: 'Bộ nội dung chờ nạp credit quá 24 giờ', action: 'Nhắc chủ quán nạp credit để nhận bài.' },
+  review_backlog: { severity: 'warning', title: 'Bước chờ nhân viên kiểm tra quá 24 giờ', action: 'Mở bước, xem lý do trượt rồi cho chạy lại hoặc sửa dữ kiện thương hiệu.' },
+  plan_waiting: { severity: 'warning', title: 'Kế hoạch chờ chủ thương hiệu duyệt quá 48 giờ', action: 'Nhắc chủ thương hiệu duyệt kế hoạch.' },
+  story_expiring: { severity: 'warning', title: 'Chờ câu chuyện, còn dưới 24 giờ là bài tự dừng', action: 'Nhắc chủ thương hiệu kể câu chuyện trước hạn.' },
+  credit_waiting: { severity: 'warning', title: 'Bộ nội dung chờ nạp credit quá 24 giờ', action: 'Nhắc chủ thương hiệu nạp credit để nhận bài.' },
   repeated_errors: { severity: 'warning', title: 'Một bước lỗi hệ thống từ 3 lần trở lên', action: 'Xem lỗi trong dòng thời gian của bài; báo kỹ thuật nếu lỗi lặp lại.' },
   release_regression: { severity: 'warning', title: 'Sau khi đăng một mục kiến thức, tỉ lệ trượt tăng', action: 'Mở mục kiến thức, xem các lần trượt; nếu do bản mới thì bấm "Về bản trước".' },
-  pause_long: { severity: 'warning', title: 'Đang tạm dừng quá 24 giờ', action: 'Chạy lại, hoặc báo chủ quán bị ảnh hưởng là bài sẽ chậm.' },
+  pause_long: { severity: 'warning', title: 'Đang tạm dừng quá 24 giờ', action: 'Chạy lại, hoặc báo chủ thương hiệu bị ảnh hưởng là bài sẽ chậm.' },
 };
 
 export const pipelineAlertSchema = z.object({
@@ -118,7 +118,7 @@ export type PipelineAlert = z.infer<typeof pipelineAlertSchema>;
 /** Who the work at a node is waiting on: the system (queued or running), the owner, or staff. */
 export const pipelineWaitSchema = z.enum(['system', 'owner', 'staff']);
 export type PipelineWait = z.infer<typeof pipelineWaitSchema>;
-export const pipelineWaitLabels: Record<PipelineWait, string> = { system: 'Hệ thống đang làm', owner: 'Chờ chủ quán', staff: 'Chờ nhân viên' };
+export const pipelineWaitLabels: Record<PipelineWait, string> = { system: 'Hệ thống đang làm', owner: 'Chờ chủ thương hiệu', staff: 'Chờ nhân viên' };
 
 export const brainLiveItemSchema = z.object({
   ideaId: z.uuid(), jobRunId: z.uuid().nullable(), topic: z.string(), brandId: z.uuid(), brandName: z.string(),

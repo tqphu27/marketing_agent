@@ -201,7 +201,7 @@ test('polls with `after` return only new messages and changed cards, and never w
   await act(agent, cardId, { action: 'primary', data: { links: ['https://facebook.com/quan'] } }).expect(200);
   const delta = assistantThreadSchema.parse((await agent.get(`/api/v1/brands/${brand.id}/chat`).query({ after: quiet.syncedAt })).body);
   expect(delta.cards.map((card) => [card.id, card.state])).toEqual([[cardId, 'confirmed']]);
-  expect(delta.messages.map((message) => message.text)).toEqual(['Mình đã nhận link của quán.']);
+  expect(delta.messages.map((message) => message.text)).toEqual(['Mình đã nhận link.']);
 
   const pending = await card(brand.id, 'question', { question: 'x', options: [] });
   await database.actionCard.update({ where: { id: pending.id }, data: { expiresAt: new Date(Date.now() - 1000) } });

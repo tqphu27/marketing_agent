@@ -64,6 +64,11 @@ export class BrandAnswerService {
     await this.audit.record(tx, { entity: 'brand_answer', entityId: id, to: 'confirmed', actorId: userId, reason: `Trả lời: ${brandFieldLabels[field]}` });
   }
 
+  /** Answers a member gives while doing something else: kept where the profile has none, never over one on file. */
+  async fill(tx: Tx, brandId: string, rows: { field: BrandField; text: string }[], userId: string) {
+    for (const { field, text } of rows) if (!await this.current(tx, brandId, field)) await this.save(tx, brandId, field, text, null, userId);
+  }
+
   /** Something the team picked up. The newest proposal for a field takes the place of one still waiting, card included. */
   async propose(tx: Tx, brandId: string, field: BrandField, text: string, source: BrandAnswerSource, userId: string, sourceMessageId?: string) {
     const said = fold(text);

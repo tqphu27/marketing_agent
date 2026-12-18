@@ -102,7 +102,7 @@ export class BrandsRepository {
     return tx.branch.findUnique({ where: { id, brandId } });
   }
 
-  createForOwner(tx: Prisma.TransactionClient, userId: string, name: string, industry: string) {
-    return tx.brand.create({ data: { name, industry, members: { create: { userId, role: 'brand_owner' } } } });
+  createForOwner(tx: Prisma.TransactionClient, userId: string, data: { name: string; industry: string; channelType: string }) {
+    return tx.brand.create({ data: { ...data, members: { create: { userId, role: 'brand_owner' } } } });
   }
 }

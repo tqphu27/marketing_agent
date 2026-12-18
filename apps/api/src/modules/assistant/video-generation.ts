@@ -103,7 +103,7 @@ export class VideoGenerator {
     switch (kind) {
       case 'plan_draft': return context.plan;
       case 'script_write': {
-        if (!context.material) return { insufficient_material: { missing: ['story'], reason: 'Cần câu chuyện thật của quán.' } };
+        if (!context.material) return { insufficient_material: { missing: ['story'], reason: 'Cần câu chuyện thật của thương hiệu.' } };
         return {
           keyMessage: context.plan.keyMessage, personaName: context.plan.personaName,
           materialRefs: [context.material.id], facts: context.facts, beats: beatsOf(context),
@@ -155,9 +155,9 @@ export const templateWriter = (generator: VideoGenerator): StepWriter => async (
  * calls it outside any transaction: a model call takes seconds.
  */
 export async function runVideoStep(write: StepWriter, kind: GenerationJobKind, context: VideoContext): Promise<{ result: Result; generated?: unknown; written?: Written }> {
-  if (!templateFor(context)) return { result: invalid('knowledge', 'Chưa có khung kịch bản video đang dùng cho quán này.') };
+  if (!templateFor(context)) return { result: invalid('knowledge', 'Chưa có khung kịch bản video đang dùng cho thương hiệu này.') };
   if (kind === 'script_write' && !context.material && !questionFor(context)) {
-    return { result: invalid('knowledge', 'Chưa có câu hỏi xin câu chuyện đang dùng cho quán này.') };
+    return { result: invalid('knowledge', 'Chưa có câu hỏi xin câu chuyện đang dùng cho thương hiệu này.') };
   }
   if (kind === 'script_write' && !context.material) return { result: { status: 'needs_input', rule: 'story', detail: 'Chưa có câu chuyện được xác nhận.' } };
   const written = await write(kind, context);
@@ -232,15 +232,15 @@ const priceOrContactIn = (line: string, context: VideoContext) => {
 function checkModelScript(script: VideoScript, context: VideoContext): Result | null {
   const story = context.material?.text ?? '';
   const lines = script.beats.map((beat) => beat.line);
-  if (lines.some((value) => priceOrContactIn(value, context))) return invalid('hard_rule', 'Kịch bản không được nêu giá khác giá của quán, hay số điện thoại.');
+  if (lines.some((value) => priceOrContactIn(value, context))) return invalid('hard_rule', 'Kịch bản không được nêu giá khác giá của thương hiệu, hay số điện thoại.');
   const unknown = unknownNumber(lines, context);
-  if (unknown) return invalid('fact_match', `Kịch bản có con số ${unknown} không có trong hồ sơ quán hay câu chuyện.`);
-  if (!keepsStoryDetail(script.beats[1].line, story)) return invalid('story', 'Nhịp câu chuyện phải giữ ít nhất một chi tiết của câu chuyện thật của quán.');
+  if (unknown) return invalid('fact_match', `Kịch bản có con số ${unknown} không có trong hồ sơ hay câu chuyện.`);
+  if (!keepsStoryDetail(script.beats[1].line, story)) return invalid('story', 'Nhịp câu chuyện phải giữ ít nhất một chi tiết của câu chuyện thật của thương hiệu.');
   return null;
 }
 
 export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context: VideoContext, writer: Writer = 'template'): Result {
-  if (!templateFor(context)) return invalid('knowledge', 'Chưa có khung kịch bản video đang dùng cho quán này.');
+  if (!templateFor(context)) return invalid('knowledge', 'Chưa có khung kịch bản video đang dùng cho thương hiệu này.');
   switch (kind) {
     case 'plan_draft': {
       const parsed = videoPlanSchema.safeParse(raw);
@@ -254,7 +254,7 @@ export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context:
       const missing = missingVideoMaterialSchema.safeParse(raw);
       if (missing.success) {
         return context.material
-          ? invalid('hard_rule', 'Câu chuyện đã có xác nhận trong hồ sơ quán.')
+          ? invalid('hard_rule', 'Câu chuyện đã có xác nhận trong hồ sơ.')
           : { status: 'needs_input', rule: 'story', detail: missing.data.insufficient_material.reason };
       }
       const parsed = videoScriptSchema.safeParse(raw);
@@ -275,7 +275,7 @@ export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context:
       if (JSON.stringify(script.facts) !== JSON.stringify(videoFactsSchema.parse(context.facts)) ||
           (!byModel && (script.beats[0].line !== expected[0].line || script.beats[2].line !== expected[2].line)) ||
           hasContactOrPrice(context.material.text)) {
-        return invalid('fact_match', 'Tên món, giá và địa chỉ phải khớp hồ sơ quán.');
+        return invalid('fact_match', 'Tên món, giá và địa chỉ phải khớp hồ sơ.');
       }
       // The template quotes the story, so a banned phrase in it shows in the lines; the model may write around it, but
       // the story the owner told is the same either way and a sample expects the same answer from both writers.
@@ -294,9 +294,9 @@ export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context:
         if (templateOf(context).hashtags.some((tag) => !tags.has(tag.toLowerCase()))) return invalid('hard_rule', 'Caption phải giữ hashtag của đội.');
         // A topic is what the post talks about, not a name to quote.
         if (context.facts.kind !== 'topic' && !text.normalize('NFC').toLowerCase().includes(context.facts.dish.normalize('NFC').toLowerCase())) return invalid('fact_match', `Caption phải nêu đúng tên ${itemKindLabels[context.facts.kind].toLowerCase()}.`);
-        if (priceOrContactIn(text, context)) return invalid('hard_rule', 'Caption không được nêu giá khác giá của quán, hay số điện thoại.');
+        if (priceOrContactIn(text, context)) return invalid('hard_rule', 'Caption không được nêu giá khác giá của thương hiệu, hay số điện thoại.');
         const unknown = unknownNumber([text], context);
-        if (unknown) return invalid('fact_match', `Caption có con số ${unknown} không có trong hồ sơ quán, câu chuyện hay kịch bản.`);
+        if (unknown) return invalid('fact_match', `Caption có con số ${unknown} không có trong hồ sơ, câu chuyện hay kịch bản.`);
       } else if (parsed.data.caption !== caption(context)) return invalid('fact_match', 'Caption phải giữ thông điệp và dữ kiện trong kịch bản.');
       return bannedIn(context, [parsed.data.caption, ...parsed.data.hashtags]) ?? pass(parsed.data);
     }
@@ -313,7 +313,7 @@ export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context:
       }
       // The model writes only what to film (plan 8.5); timing and on-screen words are checked above as for the template.
       const unknown = writer !== 'template' ? unknownNumber(shots.map((shot) => shot.description), context, 'shoot') : undefined;
-      if (unknown) return invalid('fact_match', `Brief quay và dựng có con số ${unknown} không có trong hồ sơ quán, câu chuyện hay kịch bản.`);
+      if (unknown) return invalid('fact_match', `Brief quay và dựng có con số ${unknown} không có trong hồ sơ, câu chuyện hay kịch bản.`);
       return bannedIn(context, shots.map((shot) => shot.description)) ?? pass(parsed.data);
     }
   }

@@ -13,7 +13,7 @@ const linesJsonSchema = {
   type: 'object',
   properties: {
     hook: { type: 'string', description: 'Câu mở đầu, nói trong nhịp hook.' },
-    story: { type: 'string', description: 'Lời kể câu chuyện thật của quán, nói trong nhịp story.' },
+    story: { type: 'string', description: 'Lời kể câu chuyện thật của thương hiệu, nói trong nhịp story.' },
     visit: { type: 'string', description: 'Lời kết: mời ghé nếu dữ kiện có địa chỉ, không thì mời hỏi thêm; nói trong nhịp visit.' },
   },
   required: ['hook', 'story', 'visit'],
@@ -75,10 +75,10 @@ export function scriptPrompt(context: VideoContext) {
     'knowledge:exemplars': list('Bài mẫu đội thấy tốt (học cách viết, không chép ý hay dữ kiện):', writing?.exemplars),
     brand_profile: profile(context),
     brand_answers: answersBlock(context.knowledge.answers, 'words'),
-    brand_story: context.material ? `Câu chuyện thật của quán: ${context.material.text}` : null,
+    brand_story: context.material ? `Câu chuyện thật của thương hiệu: ${context.material.text}` : null,
     brand_voice: voiceBlock(context),
-    brand_lessons: list('Bài học từ các bài trước của quán (đã được xác nhận; dùng khi hợp với bài này):', context.knowledge.lessons),
-    brand_facts: list('Điều đội đã ghi nhớ về quán (đã được xác nhận; tôn trọng điều cần tránh, chỉ nhắc điều khác khi hợp với bài):', context.knowledge.memory),
+    brand_lessons: list('Bài học từ các bài trước của thương hiệu (đã được xác nhận; dùng khi hợp với bài này):', context.knowledge.lessons),
+    brand_facts: list('Điều đội đã ghi nhớ về thương hiệu (đã được xác nhận; tôn trọng điều cần tránh, chỉ nhắc điều khác khi hợp với bài):', context.knowledge.memory),
     post: [`Chủ đề: ${context.plan.topic}`, `Thông điệp chính: ${context.plan.keyMessage}`, `Người kể: ${context.plan.personaName}`].join('\n'),
   }, 'Viết lời cho 3 nhịp hook, story, visit.');
 }
@@ -88,7 +88,7 @@ export function voiceBlock(context: VideoContext) {
   const voice = context.knowledge.voice?.payload;
   if (!voice) return null;
   return [
-    'Giọng của quán (viết theo giọng này; {greeting} trong khung là lời chào, {pronoun} là cách quán tự xưng):',
+    'Giọng của thương hiệu (viết theo giọng này; {greeting} trong khung là lời chào, {pronoun} là cách thương hiệu tự xưng):',
     ...(Object.keys(voiceFieldLabels) as (keyof typeof voiceFieldLabels)[]).flatMap((field) => voice[field] ? [`- ${voiceFieldLabels[field]}: ${voice[field]}`] : []),
   ].join('\n');
 }
@@ -117,7 +117,7 @@ export function captionPrompt(context: VideoContext) {
     ].join('\n'),
     brand_profile: profile(context),
     brand_answers: answersBlock(context.knowledge.answers, 'words'),
-    brand_story: context.material ? `Câu chuyện thật của quán: ${context.material.text}` : null,
+    brand_story: context.material ? `Câu chuyện thật của thương hiệu: ${context.material.text}` : null,
     brand_voice: voiceBlock(context),
     post: postBlock(context),
     script: scriptBlock(context.script),
@@ -137,7 +137,7 @@ export function editSpecPrompt(context: VideoContext) {
     ].join('\n'),
     brand_profile: profile(context),
     brand_answers: answersBlock(context.knowledge.answers, 'shoot'),
-    brand_story: context.material ? `Câu chuyện thật của quán: ${context.material.text}` : null,
+    brand_story: context.material ? `Câu chuyện thật của thương hiệu: ${context.material.text}` : null,
     post: postBlock(context),
     script: script.beats.map((beat, index) => `Cảnh ${index + 1} (${beat.seconds} giây): ${beat.line}`).join('\n'),
   }, 'Viết mô tả cho từng cảnh quay.');

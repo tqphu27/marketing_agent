@@ -10,7 +10,7 @@ export const jobRunKindLabels: Record<JobRunKind, string> = {
   plan_draft: 'Kế hoạch', script_write: 'Kịch bản', caption_write: 'Caption', edit_spec_write: 'Brief quay/dựng',
 };
 export const jobRunStateLabels: Record<JobRunState, string> = {
-  queued: 'Đang chạy', waiting_user: 'Chờ chủ quán', needs_review: 'Chờ kiểm tra', waiting_credit: 'Chờ nạp credit',
+  queued: 'Đang chạy', waiting_user: 'Chờ chủ thương hiệu', needs_review: 'Chờ kiểm tra', waiting_credit: 'Chờ nạp credit',
   committed: 'Xong', cancelled_no_charge: 'Đã dừng',
 };
 export const jobCheckStatusLabels: Record<string, string> = { passed: 'Đạt', failed: 'Trượt', needs_input: 'Thiếu chất liệu' };

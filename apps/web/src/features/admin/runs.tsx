@@ -45,7 +45,7 @@ function reasonOf(run: JobRunSummary) {
   if (run.state === 'needs_review' && run.lastCheck?.status === 'failed') {
     return `${jobCheckRuleLabels[run.lastCheck.rule ?? ''] ?? 'Kiểm tra'}: ${run.lastCheck.detail ?? 'trượt'}`;
   }
-  if (run.state === 'needs_review') return 'Thông tin quán đổi trong lúc làm, cần kiểm tra lại';
+  if (run.state === 'needs_review') return 'Thông tin thương hiệu đổi trong lúc làm, cần kiểm tra lại';
   if (run.state === 'cancelled_no_charge') return 'Đã dừng, không trừ credit';
   return null;
 }
@@ -54,10 +54,10 @@ type Gate = { label: string; tone: 'done' | 'waiting' | 'stopped' | 'pending'; n
 
 function approvalGate(pipeline: VideoPipeline): Gate {
   const status = pipeline.planItemStatus;
-  if (status === 'cancelled') return { label: 'Chủ quán duyệt', tone: 'stopped', note: 'Đã huỷ' };
-  if (status === 'review') return { label: 'Chủ quán duyệt', tone: 'waiting', note: 'Chờ chủ quán duyệt kế hoạch' };
-  if (status) return { label: 'Chủ quán duyệt', tone: 'done', note: 'Đã duyệt' };
-  return { label: 'Chủ quán duyệt', tone: 'pending', note: 'Chưa tới bước này' };
+  if (status === 'cancelled') return { label: 'Chủ thương hiệu duyệt', tone: 'stopped', note: 'Đã huỷ' };
+  if (status === 'review') return { label: 'Chủ thương hiệu duyệt', tone: 'waiting', note: 'Chờ chủ thương hiệu duyệt kế hoạch' };
+  if (status) return { label: 'Chủ thương hiệu duyệt', tone: 'done', note: 'Đã duyệt' };
+  return { label: 'Chủ thương hiệu duyệt', tone: 'pending', note: 'Chưa tới bước này' };
 }
 
 function chargeGate(pipeline: VideoPipeline, script?: JobRunSummary): Gate {
@@ -111,7 +111,7 @@ export function VideoPipelines({ brandId }: { brandId: string }) {
     <Load loading={pipelines.isLoading} error={pipelines.error} retry={() => void pipelines.refetch()}>
       {pipelines.data?.data.length
         ? <ol className="run-pipelines">{pipelines.data.data.map((pipeline) => <Pipeline key={pipeline.ideaId} pipeline={pipeline} open={setRunId} />)}</ol>
-        : <Empty text="Quán này chưa có bài video nào đi qua quy trình." />}
+        : <Empty text="Thương hiệu này chưa có bài video nào đi qua quy trình." />}
     </Load>
     <RunDetailModal runId={runId} close={() => setRunId(null)} />
   </section>;
@@ -237,7 +237,7 @@ export function RunDetail({ runId }: { runId: string }) {
 
       <section>
         <h4>Dòng thời gian của bài</h4>
-        <p className="text-sm text-muted">Mọi lần đổi trạng thái, lần chạy và thao tác của chủ quán, nhân viên trên bài này. Dòng của bước đang xem được tô đậm.</p>
+        <p className="text-sm text-muted">Mọi lần đổi trạng thái, lần chạy và thao tác của chủ thương hiệu, nhân viên trên bài này. Dòng của bước đang xem được tô đậm.</p>
         <Timeline ideaId={data.ideaId} runId={data.id} />
       </section>
     </div>}
@@ -285,7 +285,7 @@ function Timeline({ ideaId, runId }: { ideaId: string; runId: string }) {
 }
 
 const filters: { id: JobQueueFilter; label: string }[] = [
-  { id: 'attention', label: 'Cần kiểm tra' }, { id: 'waiting', label: 'Chờ chủ quán' }, { id: 'all', label: 'Tất cả' },
+  { id: 'attention', label: 'Cần kiểm tra' }, { id: 'waiting', label: 'Chờ chủ thương hiệu' }, { id: 'all', label: 'Tất cả' },
 ];
 
 /** All brands: the steps that stopped, oldest first, so nothing waits unseen. */
@@ -295,17 +295,17 @@ export function JobQueue() {
   const [runId, setRunId] = useState<string | null>(null);
   const counts = queue.data?.counts;
   return <>
-    <PageHeader title="Quy trình nội dung" description="Các bước làm bài video của mọi quán: bước nào đang dừng, vì sao, và đang chờ ai." />
+    <PageHeader title="Quy trình nội dung" description="Các bước làm bài video của mọi thương hiệu: bước nào đang dừng, vì sao, và đang chờ ai." />
     <TabStrip label="Lọc bước" value={filter} onChange={setFilter} items={filters.map((item) => ({ ...item, count: counts?.[item.id] }))} />
     <Load loading={queue.isLoading} error={queue.error} retry={() => void queue.refetch()}>
       {queue.data?.data.length ? <Table rows={queue.data.data} keyOf={(row) => row.id} onRowClick={(row) => setRunId(row.id)} columns={[
-        { label: 'Quán', render: (row) => row.brandName },
+        { label: 'Thương hiệu', render: (row) => row.brandName },
         { label: 'Bài', render: (row) => row.topic },
         { label: 'Bước', render: (row) => jobRunKindLabels[row.kind] },
         { label: 'Trạng thái', render: (row) => <RunState state={row.state} /> },
         { label: 'Lý do', render: (row) => reasonOf(row) ?? '—' },
         { label: 'Ở trạng thái này', render: (row) => ageOf(row.stateEnteredAt) },
-      ]} /> : <Empty text={filter === 'attention' ? 'Không có bước nào cần kiểm tra.' : filter === 'waiting' ? 'Không có bước nào đang chờ chủ quán.' : 'Chưa có bài video nào.'} />}
+      ]} /> : <Empty text={filter === 'attention' ? 'Không có bước nào cần kiểm tra.' : filter === 'waiting' ? 'Không có bước nào đang chờ chủ thương hiệu.' : 'Chưa có bài video nào.'} />}
     </Load>
     <RunDetailModal runId={runId} close={() => setRunId(null)} />
   </>;

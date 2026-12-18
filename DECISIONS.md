@@ -388,3 +388,12 @@
 - Điện thoại, link và lý do định giá không đưa cho khâu viết: liên hệ và giá trong bài chỉ lấy từ dữ kiện có cột riêng.
 - Chủ thương hiệu sửa giọng có hiệu lực ngay, không qua chạy thử như admin, vì đó là giọng của họ; vẫn chặn giá, liên hệ và cụm cấm.
 - Câu về con người với doanh nghiệp, đối thủ và khoảng trống thị trường không tính là thiếu.
+
+## 18/12/2026 · Khảo sát khi thêm thương hiệu và trang Hồ sơ riêng (8c)
+
+- Đăng ký mới và "Thêm thương hiệu" dùng chung một khảo sát tối đa 5 màn, bỏ qua được. Trả lời vào thẳng hồ sơ nên không chỗ nào hỏi lại.
+- Chủ thương hiệu tự thêm được thương hiệu khác, không chỉ admin. Thương hiệu mới bắt đầu với 0 credit.
+- Form bài mới hỏi điểm khác biệt và người xem khi còn thiếu, nhưng không bắt buộc: thiếu thì bài chung hơn chứ không chặn.
+- Hồ sơ có trang riêng trong menu để sửa kỹ; khung trong chat giữ lại để sửa nhanh. Hai nơi dùng cùng các form.
+- Ở khu `/brand`, sau đăng ký không còn hỏi pháp lý và mã số thuế; phần đó nằm ở Cài đặt, tab Pháp lý (đổi từ "Hồ sơ" để không trùng tên).
+- Giao diện gọi "thương hiệu" thay cho "quán", trừ chỗ nói riêng về quán ăn.

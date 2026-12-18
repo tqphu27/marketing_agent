@@ -151,7 +151,7 @@ const requiredCount = z.preprocess((value) => (blank(value) ? Number.NaN : value
 const optionalCount = z.preprocess((value) => (blank(value) ? 0 : value), number);
 /** What the primary button of each card must carry (spec 2.3). Kinds missing here carry nothing. */
 export const cardActionDataSchemas = {
-  link_input: z.object({ links: z.array(httpsUrl).min(1, 'Dán ít nhất một link của quán.').max(5, 'Tối đa 5 link.') }),
+  link_input: z.object({ links: z.array(httpsUrl).min(1, 'Dán ít nhất một link.').max(5, 'Tối đa 5 link.') }),
   question: z.object({ answer: z.string().trim().min(1, 'Chọn hoặc nhập câu trả lời.').max(1000, 'Tối đa 1.000 ký tự.') }),
   metrics_request: z.object({ views: requiredCount, likes: optionalCount, comments: optionalCount, shares: optionalCount, saves: optionalCount }),
   publish_pack: z.object({ postUrl: httpsUrl.nullable().default(null) }),

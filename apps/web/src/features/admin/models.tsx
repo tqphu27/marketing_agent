@@ -28,7 +28,7 @@ function TaskRow({ task, routes, stats, open }: { task: AiRoutes['tasks'][number
   const current = !task.wired ? 'Chưa dùng mô hình' : all ? routeText(all) : fallbackLabels[task.fallback];
   const body = <>
     <span className="models-name">{task.label}</span>
-    <span className="models-route">{current}{own > 0 && <span className="text-muted"> · {own} quán riêng</span>}</span>
+    <span className="models-route">{current}{own > 0 && <span className="text-muted"> · {own} thương hiệu riêng</span>}</span>
     <span className="mono">{stats?.calls ? usd(stats.costMicroUsd) : '—'}</span>
     <span className="mono">{stats?.attempts ? percent(stats.passed, stats.attempts) : '—'}</span>
   </>;
@@ -78,9 +78,9 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
     <section className="grid gap-2">
       <h3 className="text-sm font-semibold">Đang dùng</h3>
       <ul className="models-current">
-        {!data.data.some((row) => row.task === task.key && row.brandId === null) && <li><span>Mọi quán</span><span className="text-sm">{fallbackLabels[task.fallback]}</span></li>}
+        {!data.data.some((row) => row.task === task.key && row.brandId === null) && <li><span>Mọi thương hiệu</span><span className="text-sm">{fallbackLabels[task.fallback]}</span></li>}
         {data.data.filter((row) => row.task === task.key).map((row) => <li key={row.brandId ?? 'all'}>
-          <span>{row.brandName ?? 'Mọi quán'}</span>
+          <span>{row.brandName ?? 'Mọi thương hiệu'}</span>
           <span className="text-sm">{routeText(row)}{!row.priced && row.enabled && <span className="text-warning"> · chưa có giá</span>}</span>
         </li>)}
       </ul>
@@ -90,7 +90,7 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
       <h3 className="text-sm font-semibold">Đổi</h3>
       <div className="models-form">
         <Field label="Áp cho">{(props) => <select {...props} className="control" value={brandId ?? ''} onChange={(event) => setBrandId(event.currentTarget.value || null)}>
-          <option value="">Mọi quán</option>
+          <option value="">Mọi thương hiệu</option>
           {brands.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
         </select>}</Field>
         <label className="inline-flex min-h-9 items-center gap-2 self-end text-sm">
@@ -120,7 +120,7 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
       </div>
     </section>
 
-    {byApp && <p className="text-sm text-muted">Bài của quán ở bước này chờ một app ngoài (Claude Code, Claude app…) nhận qua MCP, giữ tối đa {mcpHoldMinutes} phút rồi nộp. Bài nộp vẫn qua mọi kiểm tra như bài do mô hình viết. App ngoài không thử được trên bộ bài mẫu nên lưu cần lý do. Kết nối ở mục App ngoài bên dưới danh sách việc.</p>}
+    {byApp && <p className="text-sm text-muted">Bài của thương hiệu ở bước này chờ một app ngoài (Claude Code, Claude app…) nhận qua MCP, giữ tối đa {mcpHoldMinutes} phút rồi nộp. Bài nộp vẫn qua mọi kiểm tra như bài do mô hình viết. App ngoài không thử được trên bộ bài mẫu nên lưu cần lý do. Kết nối ở mục App ngoài bên dưới danh sách việc.</p>}
 
     {needsTrial && <section className="grid gap-3">
       <h3 className="text-sm font-semibold">Thử trên bộ bài mẫu</h3>
@@ -146,7 +146,7 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
 
     {judging && <section className="grid gap-2">
       <h3 className="text-sm font-semibold">Chặn bài điểm thấp</h3>
-      <Field label="Ngưỡng chặn" hint="Kịch bản do mô hình viết có điểm dưới ngưỡng sẽ chờ nhân viên kiểm tra, chưa gửi chủ quán. Để trống: chỉ ghi điểm.">
+      <Field label="Ngưỡng chặn" hint="Kịch bản do mô hình viết có điểm dưới ngưỡng sẽ chờ nhân viên kiểm tra, chưa gửi chủ thương hiệu. Để trống: chỉ ghi điểm.">
         {(props) => <input {...props} className="control mono judge-floor" type="number" min={1} max={100} inputMode="numeric" value={blockBelow ?? ''}
           onChange={(event) => { const value = event.currentTarget.valueAsNumber; setBlockBelow(Number.isInteger(value) ? Math.min(100, Math.max(1, value)) : null); }} />}
       </Field>
@@ -165,8 +165,8 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
       {isAdmin && !clean && forcing && <Button variant="ghost" pending={save.isPending} disabled={!reasonOk} onClick={() => go(true, route)}>Vẫn lưu với lý do trên</Button>}
     </div>
     {isAdmin && brandId && saved && <p className="text-sm">
-      <button type="button" className="inline-link" disabled={!reasonOk || save.isPending} onClick={() => go(false, null)}>Bỏ cài đặt riêng của quán này</button>
-      <span className="text-muted"> · quán sẽ theo cài đặt cho mọi quán</span>
+      <button type="button" className="inline-link" disabled={!reasonOk || save.isPending} onClick={() => go(false, null)}>Bỏ cài đặt riêng của thương hiệu này</button>
+      <span className="text-muted"> · thương hiệu sẽ theo cài đặt cho mọi thương hiệu</span>
     </p>}
     {!isAdmin && <p className="text-sm text-muted">Quản trị viên sẽ lưu thay đổi.</p>}
     <ErrorText error={tryIt.error ?? save.error} />

@@ -21,7 +21,7 @@ function Body({ card }: { card: ActionCard }) {
     case 'question': return <p>{data.question}</p>;
     case 'fact_review': return <p>{data.text}</p>;
     case 'brand_review': return <dl className="ai-facts">
-      <dt>Quán</dt><dd>{data.name}<span>{data.description}</span></dd>
+      <dt>Thương hiệu</dt><dd>{data.name}<span>{data.description}</span></dd>
       <dt>Món chính</dt><dd>{data.topItems.join(', ')}</dd>
       <dt>Giọng điệu</dt><dd>{data.tone}{data.unconfirmed.includes('Giọng điệu') && <em>Cần xác nhận</em>}</dd>
       <dt>Khách mục tiêu</dt><dd>{data.audience}{data.unconfirmed.includes('Khách mục tiêu') && <em>Cần xác nhận</em>}</dd>
@@ -144,7 +144,7 @@ function Inputs({ card, fields, set, revealed }: { card: ActionCard; fields: Fie
   const id = (key: string) => `${card.id}-${key}`;
   switch (card.kind) {
     case 'link_input': return <textarea className="control ai-note-input" rows={3} value={fields.links ?? ''} onChange={(e) => set('links', e.currentTarget.value)}
-      aria-label="Link quán" placeholder="Dán tối đa 5 link (Facebook, Instagram, TikTok, Google Maps, website), mỗi link một dòng" />;
+      aria-label="Link trang" placeholder="Dán tối đa 5 link (Facebook, Instagram, TikTok, Google Maps, website), mỗi link một dòng" />;
     case 'question': {
       const body = cardBodySchemas.question.safeParse(card.body).data;
       const options = body?.options ?? [];
@@ -237,7 +237,7 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
       <header><h3>{card.title}</h3>{card.dueAt && <DueChip at={card.dueAt} />}</header>
       {card.context && <p className="ai-muted">{card.context}</p>}
       <div className="ai-card-body"><Body card={card} /></div>
-      <p className="ai-muted">Đang chờ quán xử lý · {card.primaryLabel}{card.secondaryLabel ? ` hoặc ${card.secondaryLabel.toLowerCase()}` : ''}</p>
+      <p className="ai-muted">Đang chờ thương hiệu xử lý · {card.primaryLabel}{card.secondaryLabel ? ` hoặc ${card.secondaryLabel.toLowerCase()}` : ''}</p>
     </div>;
   }
   const uploadPending = card.kind === 'asset_request';

@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Injectable, Param, Post, Req } from '@nestjs/common';
 import {
-  autoIdeaInputSchema, autoIdeaResponseSchema, ideaOptionsSchema, itemKindLabels, itemKindSchema, newIdeaInputSchema, newIdeaResponseSchema, usualItemKind,
+  autoIdeaInputSchema, autoIdeaResponseSchema, ideaOptionsSchema, itemKindLabels, itemKindSchema, mainItemField, newIdeaInputSchema, newIdeaResponseSchema, postFields, usualItemKind, brandFieldQuestion,
   type AutoIdeaInput, type IdeaSuggestion, type NewIdeaInput, type SessionUser,
 } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
@@ -11,6 +11,7 @@ import { notFound, ruleViolation } from '../../core/domain-error';
 import { ApiError, ZodBody, type AuthenticatedRequest } from '../../core/http';
 import { Roles } from '../auth/access.guard';
 import { BrandsService } from '../brands/brands.service';
+import { BrandAnswerService } from '../knowledge/brand-answers';
 import { IdeaSuggester, type PickedIdea } from '../knowledge/idea-suggester';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { bannedPhraseIn, hasContactOrPrice } from '../knowledge/text-rules';
@@ -35,17 +36,21 @@ export class IdeasService {
   constructor(
     private readonly database: Database, private readonly brands: BrandsService, private readonly settings: SettingsService,
     private readonly knowledge: KnowledgeService, private readonly workflow: VideoWorkflow,
-    private readonly suggester: IdeaSuggester,
+    private readonly suggester: IdeaSuggester, private readonly answers: BrandAnswerService,
   ) {}
 
   async options(brandId: string, user: SessionUser) {
     await this.brands.access(user, brandId);
-    const [brand, menuItems, branches] = await Promise.all([
+    const [brand, menuItems, branches, answered, questions] = await Promise.all([
       this.database.brand.findUniqueOrThrow({ where: { id: brandId }, select: { channelType: true, industry: true } }),
       this.database.menuItem.findMany({ where: { brandId, archivedAt: null }, orderBy: { name: 'asc' }, select: { id: true, name: true, kind: true, priceVnd: true } }),
       this.database.branch.findMany({ where: { brandId, archivedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, name: true, address: true } }),
+      this.database.brandAnswer.findMany({ where: { brandId, status: 'confirmed', field: { in: [...postFields] } }, select: { field: true } }),
+      this.knowledge.profileQuestions(this.database, brandId),
     ]);
-    return ideaOptionsSchema.parse({ usualKind: usualItemKind(brand.channelType, brand.industry), menuItems, branches });
+    const ask = postFields.filter((field) => !answered.some((row) => row.field === field))
+      .map((field) => ({ field, question: questions.get(field)?.text ?? brandFieldQuestion(field), hint: questions.get(field)?.hint ?? null }));
+    return ideaOptionsSchema.parse({ usualKind: usualItemKind(brand.channelType, brand.industry), menuItems, branches, ask });
   }
 
   /**
@@ -55,6 +60,11 @@ export class IdeasService {
    */
   async createAuto(brandId: string, input: AutoIdeaInput, user: SessionUser, options: { menuItemId?: string; day?: string; fromChat?: boolean } = {}) {
     await this.brands.requireMember(user, brandId);
+    // Saved first, so the pick below already reads them.
+    if (input.answers?.length) await this.database.$transaction(async (tx) => {
+      await lockBrand(tx, brandId);
+      await this.answers.fill(tx, brandId, input.answers ?? [], user.id);
+    });
     const [brand, menu, branches, ideas, materials, knowledge] = await Promise.all([
       this.database.brand.findUniqueOrThrow({ where: { id: brandId }, select: { id: true, name: true, channelType: true, industry: true } }),
       this.database.menuItem.findMany({ where: { brandId, archivedAt: null, id: options.menuItemId }, orderBy: { name: 'asc' }, take: 200, select: { id: true, name: true, kind: true, note: true } }),
@@ -137,6 +147,7 @@ export class IdeasService {
       await lockBrand(tx, brandId);
       const brand = await tx.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true, channelType: true } });
       await this.checkText(tx, brandId, input);
+      await this.answers.fill(tx, brandId, [...(input.answers ?? []), ...(input.newDish ? [{ field: mainItemField(brand.channelType), text: input.newDish.name }] : [])], user.id);
 
       let menuItemId = input.menuItemId;
       if (menuItemId) {

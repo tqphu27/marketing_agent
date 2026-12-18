@@ -92,13 +92,13 @@ function Agents({ design, live, selected, choose }: { design: BrainDesign; live?
     </li>)}</ol>
     <p className="flow-legend">
       <span><span className="flow-key" /> Đội tự làm</span>
-      <span><span className="flow-key" data-gate /> Chờ chủ quán</span>
+      <span><span className="flow-key" data-gate /> Chờ chủ thương hiệu</span>
       <span>Tỉ lệ đạt kiểm tra 30 ngày · bấm một ô để xem chi tiết</span>
     </p>
   </section>;
 }
 
-const sourceLabels: Record<BlueprintStep['reads'][number]['source'], string> = { knowledge: 'Kho', facts: 'Hồ sơ quán', owner: 'Chủ quán', previous: 'Bước trước' };
+const sourceLabels: Record<BlueprintStep['reads'][number]['source'], string> = { knowledge: 'Kho', facts: 'Hồ sơ', owner: 'Chủ thương hiệu', previous: 'Bước trước' };
 const outcomeLabels: Record<BlueprintBranch['outcome'], string> = { next: 'Đi tiếp', wait: 'Chờ', review: 'Chờ nhân viên', stop: 'Dừng', retry: 'Chạy lại' };
 
 function branchCount(branch: BlueprintBranch, stats?: Stats) {
@@ -137,7 +137,7 @@ function Quality({ quality }: { quality: BrainDesign['quality'] }) {
   const writers = { template: 'Theo khung', model: 'Mô hình' } as const;
   const { clean, revised } = quality.judged;
   return <div className="quality-rows mt-3 text-sm">
-    <p className="font-medium">Chủ quán duyệt ngay · 30 ngày</p>
+    <p className="font-medium">Chủ thương hiệu duyệt ngay · 30 ngày</p>
     {quality.byWriter.map((row) => <p key={row.writer}>
       {writers[row.writer]}: {row.delivered
         ? <><span className="mono">{Math.round((row.clean / row.delivered) * 100)}%</span> <span className="text-muted">· {n.format(row.clean)}/{n.format(row.delivered)} bài</span></>
@@ -208,7 +208,7 @@ function StepDetail({ step, design, live, now, sample, view }: {
 /* ── A real attempt, the same four lines with real values ─────────────────────────────────────── */
 
 const fieldLabels: Record<string, string> = {
-  plan: 'Kế hoạch', facts: 'Hồ sơ quán', material: 'Câu chuyện thật', script: 'Kịch bản', topic: 'Chủ đề', keyMessage: 'Thông điệp',
+  plan: 'Kế hoạch', facts: 'Hồ sơ', material: 'Câu chuyện thật', script: 'Kịch bản', topic: 'Chủ đề', keyMessage: 'Thông điệp',
   personaName: 'Người kể', scheduledAt: 'Giờ đăng', channel: 'Kênh', type: 'Loại', dish: 'Nội dung', kind: 'Loại nội dung', note: 'Ghi chú', priceVnd: 'Giá', address: 'Địa chỉ',
   text: 'Nội dung', scenes: 'Cảnh', hook: 'Mở đầu', caption: 'Caption', hashtags: 'Hashtag', cta: 'Kêu gọi', shots: 'Cảnh quay',
   duration: 'Thời lượng', durationSec: 'Thời lượng (giây)', voiceover: 'Lời đọc', onScreenText: 'Chữ trên hình', music: 'Nhạc', notes: 'Ghi chú',
@@ -255,7 +255,7 @@ function Sample({ step, brand }: { step: PipelineStep; brand: string }) {
   const total = sample.data?.total ?? 0;
   const [showRun, setShowRun] = useState(false);
   return <Load loading={sample.isLoading} error={sample.error} retry={() => void sample.refetch()}>
-    {sample.data && (!attempt ? <p className="text-muted">Bước này chưa chạy lần nào{brand ? ' cho quán này' : ''}.</p> : <div className="grid gap-4">
+    {sample.data && (!attempt ? <p className="text-muted">Bước này chưa chạy lần nào{brand ? ' cho thương hiệu này' : ''}.</p> : <div className="grid gap-4">
       <div>
         <p className="font-medium">{attempt.topic}</p>
         <p className="text-sm text-muted">{attempt.brandName} · {dateTime(attempt.finishedAt)} · lần {n.format(attempt.attempt)}</p>
@@ -319,7 +319,7 @@ function treeOf(rows: KnowledgeEntry[], industries: { id: string; label: string 
   };
   for (const row of rows) {
     if (row.level === 'system') add('system', knowledgeLevelLabels.system, 0, row);
-    else if (row.level === 'brand') add(`brand:${row.scope}`, row.brandName ?? 'Quán', 1, row);
+    else if (row.level === 'brand') add(`brand:${row.scope}`, row.brandName ?? 'Thương hiệu', 1, row);
     else if (row.level === 'industry') add(row.scope, industries.find((item) => item.id === row.scopeCode)?.label ?? `Ngành ${row.scopeCode ?? ''}`, 1, row);
     else add(row.scope, `Nhóm ${row.scopeCode ?? ''}`.trim(), 2, row);
   }
@@ -328,9 +328,9 @@ function treeOf(rows: KnowledgeEntry[], industries: { id: string; label: string 
 }
 
 const jobs: { label: string; kinds: KnowledgeKind[] }[] = [
-  { label: 'Hỏi chủ quán', kinds: ['question_set'] }, { label: 'Lên ý tưởng', kinds: ['concept_pattern'] },
+  { label: 'Hỏi chủ thương hiệu', kinds: ['question_set'] }, { label: 'Lên ý tưởng', kinds: ['concept_pattern'] },
   { label: 'Viết kịch bản', kinds: ['script_template', 'prompt', 'exemplar'] }, { label: 'Nguyên tắc', kinds: ['principle'] },
-  { label: 'Kiểm tra', kinds: ['rule', 'rubric'] }, { label: 'Giọng quán', kinds: ['voice'] },
+  { label: 'Kiểm tra', kinds: ['rule', 'rubric'] }, { label: 'Giọng thương hiệu', kinds: ['voice'] },
 ];
 
 function BrandKnowledge({ brand }: { brand: string }) {
@@ -387,7 +387,7 @@ function BrandLessons({ brand }: { brand: string }) {
   return <Load loading={lessons.isLoading} error={lessons.error} retry={() => void lessons.refetch()}>
     {lessons.data && <section className="brain-section">
       <h2>Bài học</h2>
-      <p className="text-sm text-muted">Người viết đọc tối đa {lessons.data.limit} bài học đã xác nhận, còn hạn, mới nhất. Bài học mới là đề xuất cho tới khi chủ quán (hoặc quản trị viên) xác nhận.</p>
+      <p className="text-sm text-muted">Người viết đọc tối đa {lessons.data.limit} bài học đã xác nhận, còn hạn, mới nhất. Bài học mới là đề xuất cho tới khi chủ thương hiệu (hoặc quản trị viên) xác nhận.</p>
       {lessons.data.data.length ? <ul className="lesson-list">{lessons.data.data.map((row) => <li key={row.id} data-off={row.expired || undefined}>
         <p>{row.text}</p>
         <p className="text-sm text-muted">
@@ -397,13 +397,13 @@ function BrandLessons({ brand }: { brand: string }) {
           {row.confirmedByName && ` · ${row.confirmedByName} xác nhận`}
         </p>
         {isAdmin && row.status === 'proposed' && !row.expired && <Button pending={confirm.isPending}
-          onClick={() => confirm.mutate({ path: `/admin/lessons/${row.id}/confirm` }, { onSuccess: () => void lessons.refetch() })}>Xác nhận thay chủ quán</Button>}
-      </li>)}</ul> : <p className="text-sm text-muted">Quán chưa có bài học nào.</p>}
+          onClick={() => confirm.mutate({ path: `/admin/lessons/${row.id}/confirm` }, { onSuccess: () => void lessons.refetch() })}>Xác nhận thay chủ thương hiệu</Button>}
+      </li>)}</ul> : <p className="text-sm text-muted">Thương hiệu chưa có bài học nào.</p>}
       <form className="lesson-form" onSubmit={(event) => {
         event.preventDefault();
         add.mutate({ path: `/admin/brands/${brand}/lessons`, body: { text: text.trim(), basedOnPosts: posts, days } }, { onSuccess: () => { setText(''); void lessons.refetch(); } });
       }}>
-        <Field label="Bài học mới" hint="Một điều thấy được từ số liệu của quán, ví dụ giờ đăng hay kiểu mở đầu nào được xem nhiều hơn.">{(props) => <textarea {...props} className="control" rows={2} maxLength={300} value={text} onChange={(event) => setText(event.currentTarget.value)} />}</Field>
+        <Field label="Bài học mới" hint="Một điều thấy được từ số liệu của thương hiệu, ví dụ giờ đăng hay kiểu mở đầu nào được xem nhiều hơn.">{(props) => <textarea {...props} className="control" rows={2} maxLength={300} value={text} onChange={(event) => setText(event.currentTarget.value)} />}</Field>
         <div className="lesson-form-row">
           <Field label="Dựa trên số bài">{(props) => <input {...props} className="control mono" type="number" min={1} max={1000} value={posts} onChange={(event) => setPosts(Math.max(1, event.currentTarget.valueAsNumber || 1))} />}</Field>
           <Field label="Còn hạn (ngày)">{(props) => <input {...props} className="control mono" type="number" min={7} max={180} value={days} onChange={(event) => setDays(Math.min(180, Math.max(7, event.currentTarget.valueAsNumber || 60)))} />}</Field>
@@ -440,7 +440,7 @@ function BrandMemory({ brand }: { brand: string }) {
   return <Load loading={facts.isLoading} error={facts.error} retry={() => void facts.refetch()}>
     {facts.data && <section className="brain-section">
       <h2>Ghi nhớ</h2>
-      <p className="text-sm text-muted">Điều đội biết về quán, ngoài hồ sơ. Người viết đọc tối đa {facts.data.limit} ghi nhớ đã xác nhận, mới nhất. Ghi nhớ không bị xoá; khi không còn đúng thì cho hết hiệu lực hoặc thay bằng ghi nhớ mới.</p>
+      <p className="text-sm text-muted">Điều đội biết về thương hiệu, ngoài hồ sơ. Người viết đọc tối đa {facts.data.limit} ghi nhớ đã xác nhận, mới nhất. Ghi nhớ không bị xoá; khi không còn đúng thì cho hết hiệu lực hoặc thay bằng ghi nhớ mới.</p>
       {facts.data.data.length ? <ul className="lesson-list">{facts.data.data.map((row) => <li key={row.id} data-off={(row.status === 'rejected' || (row.status === 'confirmed' && !row.valid)) || undefined}>
         <p><span className="font-medium">{factTopicLabels[row.topic]}:</span> {row.text}</p>
         <p className="text-sm text-muted">
@@ -457,7 +457,7 @@ function BrandMemory({ brand }: { brand: string }) {
           <Button variant="ghost" onClick={() => { setReplacing(row); setTopic(row.topic); setText(row.text); }}>Thay bằng ghi nhớ mới</Button>
           {isAdmin && <Button variant="ghost" pending={pending(row.id, 'invalidate')} onClick={() => run(row.id, 'invalidate')}>Hết hiệu lực</Button>}
         </div>}
-      </li>)}</ul> : <p className="text-sm text-muted">Đội chưa ghi nhớ gì về quán.</p>}
+      </li>)}</ul> : <p className="text-sm text-muted">Đội chưa ghi nhớ gì về thương hiệu.</p>}
       <form className="lesson-form" onSubmit={(event) => {
         event.preventDefault();
         add.mutate({ path: `/admin/brands/${brand}/facts`, body: { topic, text: text.trim(), replacesId: replacing?.id ?? null } }, {
@@ -486,10 +486,10 @@ function LessonPromotions() {
   if (!promotions.data?.data.length) return null;
   return <section className="brain-section">
     <h2>Đề xuất nâng lên Ngành</h2>
-    <p className="text-sm text-muted">Bài học đã xác nhận, giống nhau ở từ {promotions.data.minBrands} quán cùng ngành trở lên.</p>
+    <p className="text-sm text-muted">Bài học đã xác nhận, giống nhau ở từ {promotions.data.minBrands} thương hiệu cùng ngành trở lên.</p>
     <ul className="lesson-list">{promotions.data.data.map((group) => <li key={group.lessons[0].id}>
       <p>{group.lessons[0].text}</p>
-      <p className="text-sm text-muted">{n.format(group.brands)} quán · ngành {group.industry} · {group.lessons.map((row) => row.brandName).join(', ')}</p>
+      <p className="text-sm text-muted">{n.format(group.brands)} thương hiệu · ngành {group.industry} · {group.lessons.map((row) => row.brandName).join(', ')}</p>
       {session.data?.user.role === 'admin' && <Button onClick={() => setOpen(group)}>Tạo bản nháp nguyên tắc</Button>}
     </li>)}</ul>
     <Modal side open={open !== null} setOpen={(value) => { if (!value) setOpen(null); }} title="Nâng bài học lên Ngành">
@@ -510,7 +510,7 @@ function Promote({ group, done }: { group: LessonPromotion; done: () => void }) 
   }}>
     <ul className="run-list text-sm">{group.lessons.map((row) => <li key={row.id}><span className="font-medium">{row.brandName}:</span> {row.text}</li>)}</ul>
     <Field label="Tên nguyên tắc">{(props) => <input {...props} className="control" maxLength={160} value={title} onChange={(event) => setTitle(event.currentTarget.value)} />}</Field>
-    <Field label="Nội dung" hint="Viết thành điều cả ngành dùng được, không nhắc tên quán.">{(props) => <textarea {...props} className="control" rows={3} maxLength={1000} value={text} onChange={(event) => setText(event.currentTarget.value)} />}</Field>
+    <Field label="Nội dung" hint="Viết thành điều cả ngành dùng được, không nhắc tên thương hiệu.">{(props) => <textarea {...props} className="control" rows={3} maxLength={1000} value={text} onChange={(event) => setText(event.currentTarget.value)} />}</Field>
     <p className="text-sm text-muted">Tạo bản nháp nguyên tắc ở tầng Ngành; thử và phát hành như mọi mục khác.</p>
     <div><Button type="submit" variant="primary" pending={promote.isPending} disabled={!title.trim() || !text.trim()}>Tạo bản nháp</Button></div>
     <ErrorText error={promote.error} />
@@ -632,11 +632,11 @@ function Operations({ live, trend, now, goKnowledge }: { live: BrainLive; trend?
     <section className="brain-section">
       <div className="ops-tiles">
         <Tile label="Đang làm" value={n.format(doing)} spark={trend?.days.map((row) => row.started)} sub="bài mới mỗi ngày, 14 ngày" />
-        <Tile label="Chờ chủ quán" value={n.format(owner.reduce((sum, row) => sum + row.open, 0))} sub={oldestOwner ? `lâu nhất ${ageOf(oldestOwner, now)}` : 'không ai phải chờ'} />
+        <Tile label="Chờ chủ thương hiệu" value={n.format(owner.reduce((sum, row) => sum + row.open, 0))} sub={oldestOwner ? `lâu nhất ${ageOf(oldestOwner, now)}` : 'không ai phải chờ'} />
         <Tile label="Trượt kiểm tra · 7 ngày" value={runs ? percent(runs - passed, runs) : '—'} tone={rateTone(passed, runs)}
           spark={trend?.days.map((row) => (row.runs ? (row.runs - row.passed) / row.runs : 0))} sub={runs ? `${n.format(runs - passed)} trượt / ${n.format(runs)} lần chạy` : 'chưa có lần chạy'} />
         <Tile label="Bộ đã giao · 7 ngày" value={n.format(week.reduce((sum, row) => sum + row.delivered, 0))} spark={trend?.days.map((row) => row.delivered)} sub="mỗi ngày, 14 ngày" />
-        <Tile label="Chủ quán duyệt ngay · 7 ngày" value={approvals?.approved ? percent(approvals.clean, approvals.approved) : '—'}
+        <Tile label="Chủ thương hiệu duyệt ngay · 7 ngày" value={approvals?.approved ? percent(approvals.clean, approvals.approved) : '—'}
           sub={approvals?.approved ? `${n.format(approvals.clean)}/${n.format(approvals.approved)} bộ không cần sửa` : 'chưa có bộ nào được duyệt'} />
       </div>
     </section>
@@ -685,7 +685,7 @@ function PauseBand({ pause }: { pause: PipelinePause }) {
 }
 
 type PauseScope = 'all' | 'step' | 'brand';
-const pauseScopes: { id: PauseScope; label: string }[] = [{ id: 'all', label: 'Cả hệ thống' }, { id: 'step', label: 'Một bước' }, { id: 'brand', label: 'Một quán' }];
+const pauseScopes: { id: PauseScope; label: string }[] = [{ id: 'all', label: 'Cả hệ thống' }, { id: 'step', label: 'Một bước' }, { id: 'brand', label: 'Một thương hiệu' }];
 
 /** Stop all of it, one step or one brand. Steps keep their state and nothing is charged until someone resumes. */
 function PauseForm({ brands, close }: { brands: BrainLive['brands']; close: () => void }) {
@@ -705,7 +705,7 @@ function PauseForm({ brands, close }: { brands: BrainLive['brands']; close: () =
     {scope === 'step' && <Field label="Bước">{(props) => <select {...props} className="control" value={step} onChange={(event) => setStep(event.currentTarget.value)}>
       {pausableStepSchema.options.map((value) => <option key={value} value={value}>{pipelineStepLabels[value]}</option>)}
     </select>}</Field>}
-    {scope === 'brand' && <Field label="Quán">{(props) => <select {...props} className="control" value={brand} onChange={(event) => setBrand(event.currentTarget.value)}>
+    {scope === 'brand' && <Field label="Thương hiệu">{(props) => <select {...props} className="control" value={brand} onChange={(event) => setBrand(event.currentTarget.value)}>
       {brands.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
     </select>}</Field>}
     <Field label="Lý do">{(props) => <input {...props} className="control" value={reason} maxLength={300} onChange={(event) => setReason(event.currentTarget.value)} />}</Field>
@@ -759,9 +759,9 @@ export function Brain() {
     <PageHeader title="Bộ não" action={<div className="brain-head">
       {status && <button type="button" className="brain-status" onClick={() => setMode('ops')}><Dot tone={status}>{statusLabels[status]}</Dot></button>}
       <label className="brain-scope">
-        <span className="sr-only">Quán</span>
+        <span className="sr-only">Thương hiệu</span>
         <select className="control" value={brand} onChange={(event) => setBrand(event.currentTarget.value)}>
-          <option value="">Tất cả quán</option>
+          <option value="">Tất cả thương hiệu</option>
           {all.data?.brands.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
         </select>
       </label>
