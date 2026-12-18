@@ -1,6 +1,6 @@
 # Kế hoạch bộ não: nạp kiến thức nghề, phanh, cá nhân hoá, trang admin tối giản
 
-Lập 15/12/2026. Trạng thái: **kế hoạch đã thống nhất hướng với chủ dự án, chưa làm**. Cập nhật 16/12/2026: thêm nền chung cho mọi chỗ dùng mô hình với ba nhà cung cấp (mục 9), chat với chủ quán (GĐ6, mục 10), chiến dịch (GĐ7, mục 11) và ghi nhớ (mục 7.4). Ai làm xong một giai đoạn thì đánh dấu ở mục 12 và sửa `docs/hien-trang.md` trong cùng commit.
+Lập 15/12/2026. Trạng thái: **kế hoạch đã thống nhất hướng với chủ dự án, chưa làm**. Cập nhật 16/12/2026: thêm nền chung cho mọi chỗ dùng mô hình với ba nhà cung cấp (mục 9), chat với chủ quán (GĐ6, mục 10), chiến dịch (GĐ7, mục 11) và ghi nhớ (mục 7.4). Cập nhật 18/12/2026: thêm hồ sơ và khai thác thương hiệu (GĐ8, mục 14), làm trước 6c–6e; sản phẩm phục vụ mọi thương hiệu và cá nhân, không riêng quán F&B. Ai làm xong một giai đoạn thì đánh dấu ở mục 12 và sửa `docs/hien-trang.md` trong cùng commit.
 
 Tài liệu này thay lộ trình giai đoạn 3–5 của `reports/Giao diện quan sát pipeline agent.md` và cụ thể hoá mục 8.5, 8.8 của `reports/Hệ thống agent viết kịch bản.md`. Chỗ nào khác hai báo cáo thì theo tài liệu này.
 
@@ -875,8 +875,9 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành, ghi nhớ (7.4) | 3; ghi nhớ cần 6a | **4a (giọng quán) xong 17/12/2026** (mục 7.5), **4b (bài học) xong 17/12/2026** (mục 7.6), **4c (đo độ khác nhau) xong 17/12/2026** (mục 7.7), **4d (ghi nhớ) xong phần nhân viên nhập 17/12/2026** (mục 7.8); rút ghi nhớ từ chat chờ GĐ6 |
 | 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9), **5b xong 17/12/2026** (mục 8.10, chưa chạy với mô hình thật), **5c đã dựng 17/12/2026** (mục 8.11, chờ số liệu 2 tuần), **5d xong 17/12/2026** (mục 8.12), **5e đã dựng 17/12/2026** (mục 8.13, chờ bật mô hình cho mọi quán và đủ số liệu để đặt ngưỡng) |
 | 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). **9.9a, 9.9b xong 17/12** (app ngoài qua MCP bằng token cá nhân; OAuth cho ChatGPT, Claude app, đã chạy thật với ChatGPT qua đường hầm). Làm trước 5b |
-| 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | Chưa làm |
+| 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | **6a xong 17/12/2026, 6b xong 18/12/2026**; 6c–6e làm sau GĐ8 |
 | 7 | Chiến dịch, ghi nhớ theo chiến dịch, tổng kết thành bài học (mục 11) | 6, 4 | Chưa làm |
+| 8 | Hồ sơ và khai thác thương hiệu: khung hồ sơ theo Content OS và spec, khảo sát khi thêm thương hiệu, bỏ ràng buộc món và địa chỉ (mục 14) | 6b; duyệt module 02 | **8a xong 18/12/2026** (mục 14.8); tiếp theo là 8b |
 
 Mỗi giai đoạn: migration riêng (nếu có), test API, kiểm tra trên trình duyệt ở 1280px và 375px, một mục ngắn trong `DECISIONS.md`.
 
@@ -892,3 +893,86 @@ Mỗi giai đoạn: migration riêng (nếu có), test API, kiểm tra trên tr�
 - **Q8** (5a'): khoá OpenAI và Gemini của tài khoản nào, ai giữ, giới hạn chi tiêu tháng? (Chốt 16/12/2026: ba nhà cung cấp, admin chọn theo từng việc; lưu hội thoại trong DB của mình; dùng Vercel AI SDK, không dùng AI Gateway trả phí.)
 - **Q9** (GĐ6): chat chuyển sang vùng bộ não (vòng chat, công cụ, bộ lắp ngữ cảnh, `ChatStore`; giao diện chat vẫn ở vùng khác). Cần sửa danh sách vùng trong `CLAUDE.md`, chủ dự án đồng ý trước.
 - **Q10** (GĐ6, để sau theo chủ dự án 16/12/2026): quy tắc "không nhắc AI với chủ quán" và nghĩa vụ minh bạch của Luật Trí tuệ nhân tạo số 134/2025/QH15 (hiệu lực 1/3/2026). Xem mục cuối của `reports/Quản lý ngữ cảnh chat AI.md`. Bất kể quyết định nào, chat không bao giờ tự nhận là người thật.
+- **Q11** (GĐ8): 5 câu khảo sát đầu và danh sách trường bắt buộc ở mục 14.3 là đề xuất của đội dựng, vì tài liệu không chỉ rõ. Người viết Content OS xem lại khi duyệt module 02.
+
+---
+
+## 14. Giai đoạn 8: hồ sơ và khai thác thương hiệu
+
+Chốt hướng 18/12/2026. Lấy **module 02 và 07 của Content OS V3 cộng mục 4.1 của spec** làm khung hồ sơ, không tự nghĩ thêm nhóm câu hỏi. Đây là bước `discovery` trong báo cáo `Hệ thống agent viết kịch bản` (8.3), tới nay chưa dựng.
+
+### 14.1 Vì sao làm trước
+
+- Đội đang lên bài khi chỉ biết món, giá, địa chỉ. Content OS yêu cầu khai thác thương hiệu trước khi nghĩ ý, và coi nguồn lực quay là bước bắt buộc trước khi lên concept.
+- Sản phẩm phục vụ cả doanh nghiệp lẫn cá nhân, thuộc nhiều ngành. Spec ghi F&B; chỗ này theo quyết định mới. Dữ liệu hiện bắt mỗi bài có một món, một giá và một địa chỉ, nên kênh cá nhân và dịch vụ không làm bài đúng nghĩa được.
+- Khi nạp, phần B, C, D của module 02 đã bị viết lại theo "quán", "món" nhưng vẫn áp cho mọi loại kênh. Cần trả về lời chung.
+
+### 14.2 Khung hồ sơ
+
+| Phần | Nguồn | Nội dung | Hiện có |
+|---|---|---|---|
+| Dữ kiện | spec 4.1 | Tên, loại (cá nhân, doanh nghiệp), ngành, giới thiệu một câu, địa chỉ, giờ mở cửa, điện thoại, link, sản phẩm kèm giá và ghi chú, hạn chế ngành | Tên, loại, ngành, địa chỉ, món và giá |
+| A. Mong muốn và chất liệu | Content OS 02 A, 9 nhóm | Mục đích, chủ đề, nghề, điểm mạnh, điểm yếu, sở thích, hành trình, tính cách, hình ảnh muốn được nhớ | Một phần hành trình (chuyện thật) |
+| B. USP và chất liệu thương hiệu | 02 B, 9 nhóm | Sản phẩm chủ lực, khác biệt, giá, khen, chê, khó khăn, con người, quan điểm, điều chưa kể | Sản phẩm, giá |
+| C. Nguồn lực quay | 02 C, 12 nhóm | Thời gian, bối cảnh, góc quay, người quay và dựng, người lên hình và sự đồng ý, thiết bị, kỹ năng, đạo cụ, tư liệu, sức duy trì | Chưa có |
+| D. Người xem và thị trường | 02 D, 10 nhóm | Người xem chính và phụ, hoàn cảnh, nỗi đau, mong muốn, hành vi, đối thủ, khoảng trống | Chưa có |
+| Giọng | Content OS 07, spec 4.1 | Xưng hô, lời chào, cách nói, cảm xúc, cách kết, từ cấm, câu quen dùng | `brand.voice`, chỉ admin nhập |
+
+- Phần A hỏi đủ với cá nhân. Với doanh nghiệp chỉ hỏi mục đích và hình ảnh muốn được nhớ; các nhóm về con người chỉ hỏi khi chủ hoặc nhân viên sẽ lên hình.
+- Phần D: nhóm đối thủ và khoảng trống được để trống. Đội tìm giúp sau, không bắt chủ thương hiệu trả lời.
+- Ngân sách tháng và chế độ chạy thuộc Cài đặt, không thuộc hồ sơ.
+
+### 14.3 Cách hỏi
+
+1. **Lúc thêm thương hiệu:** chọn cá nhân hay doanh nghiệp, nhập tên, rồi tối đa 5 câu (giới hạn của spec), mỗi màn một câu, bỏ qua được: mục đích; sản phẩm hoặc chủ đề chính; điểm khác biệt; người xem; ai quay và quay ở đâu.
+2. **Sau đó, trong chat:** code chọn câu bắt buộc còn trống theo thứ tự, hỏi **từng câu một**, không hỏi lại điều đã có, không hỏi chen khi câu trước chưa trả lời. Mỗi ngày tối đa một câu chủ động; chủ thương hiệu bấm "Trả lời tiếp" thì hỏi liền.
+3. **Trong Hồ sơ:** xem và sửa mọi phần bất cứ lúc nào. Mỗi phần hiện "đã có x/y", mở phần còn thiếu trước.
+
+Trường bắt buộc (đề xuất, Q11): mục đích; sản phẩm hoặc chủ đề chính; khác biệt; người xem chính; nơi quay; ai quay; ai lên hình và đã đồng ý chưa; mỗi tháng duy trì được bao nhiêu video.
+
+Cổng:
+- Làm bài lẻ ("Lên bài giúp mình", chat): cần câu trả lời cho sản phẩm hoặc chủ đề, khác biệt, người xem. Thiếu thì hỏi ngay tại form, không chặn bằng thông báo lỗi.
+- `strategy_draft` (sau GĐ8): cần đủ trường bắt buộc của B và C, đúng báo cáo 8.3.
+
+### 14.4 Dữ liệu
+
+- Bảng mới `brand_answers`: `brand_id`, `field` (mã cố định trong `packages/shared`), `text`, `source` (chủ thương hiệu, nhân viên, chat, link), `status` (đề xuất, đã xác nhận), người xác nhận, thời điểm. Mỗi trường có một câu đang hiệu lực; câu cũ giữ lại làm lịch sử. Chủ thương hiệu tự điền thì có hiệu lực ngay; điều đội suy ra từ chat hay link phải chờ xác nhận.
+- Dữ kiện có cột riêng (tên, địa chỉ, giá) không ghi vào `brand_answers`. Giọng vẫn ở `brand.voice`, chủ thương hiệu và admin sửa cùng một bản.
+- `brand_facts` chỉ còn giữ điều dặn lẻ không thuộc trường nào. Chủ đề trùng trường (giờ mở cửa, khách mục tiêu, điều cần tránh) chuyển sang hồ sơ, để mỗi điều có một nguồn.
+- **Lời câu hỏi nằm trong kho kiến thức** (`question_set` của module 02, thêm `field` và `required` cho từng câu), không viết trong code: repo công khai không chứa nội dung tài liệu, và admin sửa được lời hỏi. Code chỉ có nhãn ngắn của trường; kho chưa duyệt thì form dùng nhãn này.
+- `personas` và `brand_resources` của báo cáo 8.x để tới `strategy_draft`, khi concept cần trỏ tới từng người và đạo cụ. Trước đó phần C là câu trả lời dạng chữ.
+
+### 14.5 Bỏ ràng buộc món và địa chỉ
+
+- `menu_items` thành "thứ muốn giới thiệu": thêm loại (món, sản phẩm, dịch vụ, chủ đề), giá được để trống, thêm ghi chú. Giữ tên bảng. `content_ideas.branch_id` được để trống.
+- `videoFactsSchema`, khung kịch bản, caption, brief và bộ kiểm chạy được khi không có giá hoặc địa chỉ. Có thì vẫn phải khớp từng chữ như nay; không có thì bài không được nêu giá hay địa chỉ.
+- Khung theo loại: giữ khung hiện tại cho nơi có địa chỉ, thêm khung không địa chỉ. Bộ bài mẫu thêm ca cá nhân và dịch vụ, qua đủ phanh ở GĐ3.
+- Chữ trên giao diện và lời dặn đổi theo loại: "Món" chỉ dùng cho ngành ẩm thực.
+
+### 14.6 Tên gọi
+
+"Thêm quán" → "Thêm thương hiệu"; "Quán của tôi" → "Thương hiệu của tôi"; "Tạo quán", "Tên quán" đổi theo; "Giọng quán" → "Giọng thương hiệu". Chữ "quán" chỉ còn ở nơi nói về một thương hiệu ẩm thực.
+
+### 14.7 Thứ tự làm
+
+| Bước | Việc | Xong khi |
+|---|---|---|
+| 8a | Bỏ ràng buộc món, giá, địa chỉ (14.5) | Một kênh cá nhân và một dịch vụ không địa chỉ chạy từ ý tới bộ nội dung, bài không nêu giá hay địa chỉ; bài mẫu cũ vẫn đạt. **Xong 18/12/2026** (mục 14.8) |
+| 8b | Trả module 02 về lời chung, gắn `field`; `brand_answers`; Hồ sơ theo 6 phần, mức đầy đủ, chủ thương hiệu sửa giọng; đưa hồ sơ vào khối ngữ cảnh của tự chọn bài, viết, chấm và chat | Sửa một câu trong Hồ sơ thì lần viết sau đọc được; câu chưa xác nhận không được đọc |
+| 8c | "Thêm thương hiệu" có khảo sát, dùng chung cho đăng ký mới và admin; đổi tên gọi (14.6) | Tạo mới tới bài đầu không gặp câu nào hỏi hai lần |
+| 8d | Hỏi tiếp từng câu trong chat; có mô hình thì việc `profile_extract` tách câu trả lời, không có thì lưu nguyên văn vào trường đang hỏi | Hồ sơ điền một nửa thì chỉ hỏi phần trống |
+| 8e | Dán link để tự điền (`brand_extract`): nội dung trang là dữ liệu không đáng tin, chỉ trích thông tin, mọi trường chờ xác nhận | Link thật ra đề xuất; chữ ra lệnh cài trong trang không có tác dụng |
+
+Sau GĐ8: `strategy_draft` và `idea_bank` (báo cáo 8.3), rồi quay lại 6c–6e.
+
+Mở mọi loại thương hiệu ngay từ 8c, dùng kiến thức tầng Hệ thống. Kiến thức riêng từng ngành bổ sung dần; ngành nào chưa có thì bài chung hơn, không chặn.
+
+### 14.8 Đã làm 8a (18/12/2026)
+
+- `menu_items` có `kind` (`dish`, `product`, `service`, `topic`), `note`, giá được trống; chủ đề luôn không có giá. `content_ideas.branch_id` được trống. Migration `20261218160000_open_items`.
+- Khung chính (`story_video.script`) chỉ dùng cho món có đủ giá và địa chỉ mà khung cần. Các trường hợp còn lại dùng **khung mở** `story_video.script-open`; sản phẩm, dịch vụ, chủ đề hỏi chuyện bằng `story_video.question-open`. Kho chưa có hai mục này thì dùng bản có sẵn trong code, nên ngành chưa có kiến thức riêng vẫn làm được bài.
+- Khung viết được phần tuỳ chọn trong `[[…]]`: "[[Ghé {address} nhé.]]" tự bỏ khi không có địa chỉ. Khung mở bắt buộc đặt giá, địa chỉ trong phần này mới phát hành được.
+- Bộ kiểm: không có giá trong hồ sơ thì lời có tiền bị chặn. Địa chỉ bịa bị chặn khi có số nhà hay tên đường kèm số; một địa danh không có số ("ở Đà Lạt") thì code chưa bắt được, chỉ có lời dặn mô hình.
+- Chưa có địa chỉ thì vẫn lên bài, không hỏi. Form chọn được "Không nhắc địa chỉ". Có nhiều địa chỉ mà giao bài trong chat thì vẫn hỏi lại.
+- Bộ bài mẫu thêm 4 ca; chạy lại `npm run eval:seed -w apps/api` để có trên từng DB.
+- Để 8c: thêm ngành ngoài F&B trong Cài đặt, đổi các chữ "quán" còn lại.

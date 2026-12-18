@@ -1,0 +1,238 @@
+import { Body, Controller, Delete, Get, HttpCode, Injectable, Param, Post, Put, Req } from '@nestjs/common';
+import {
+  brandProfileSchema, profileAddressInputSchema, profileBasicsInputSchema, profileDishInputSchema, profileStoryInputSchema, subIndustryLabels,
+  type ProfileAddressInput, type ProfileBasicsInput, type ProfileDishInput, type ProfileStoryInput, type SessionUser,
+} from '@campaign/shared';
+import type { Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { Database } from '../../core/database';
+import { conflict, notFound, ruleViolation } from '../../core/domain-error';
+import { ApiError, ZodBody, type AuthenticatedRequest } from '../../core/http';
+import { Roles } from '../auth/access.guard';
+import { BrandsService } from '../brands/brands.service';
+import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
+import { bannedPhraseIn, hasContactOrPrice } from '../knowledge/text-rules';
+import { SettingsService } from '../settings/settings.service';
+import { lockBrand } from './credit-balance';
+
+type Tx = Prisma.TransactionClient;
+
+/**
+ * "Hồ sơ": members edit what posts are made from (name and kind of channel, dishes, addresses, true stories). A dish or
+ * address that already has posts is hidden instead of deleted. Posts already written keep the facts they were written with.
+ */
+@Injectable()
+export class BrandProfileService {
+  constructor(
+    private readonly database: Database, private readonly brands: BrandsService,
+    private readonly settings: SettingsService, private readonly knowledge: KnowledgeService,
+  ) {}
+
+  async get(brandId: string, user: SessionUser) {
+    const { member } = await this.brands.access(user, brandId);
+    return this.read(this.database, brandId, member);
+  }
+
+  private async read(db: Tx, brandId: string, canEdit: boolean) {
+    const brand = await db.brand.findUniqueOrThrow({
+      where: { id: brandId },
+      select: {
+        name: true, channelType: true, industry: true, subIndustry: true, version: true,
+        menuItems: { orderBy: { name: 'asc' }, select: { id: true, name: true, kind: true, priceVnd: true, note: true, archivedAt: true, _count: { select: { ideas: true } } } },
+        branches: {
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          select: { id: true, name: true, address: true, areaCode: true, archivedAt: true, _count: { select: { contentIdeas: true } } },
+        },
+        brandMaterials: { orderBy: { key: 'asc' }, select: { id: true, key: true, text: true } },
+        contentIdeas: { orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }], select: { materialKey: true, topic: true } },
+      },
+    });
+    const topics = new Map(brand.contentIdeas.map((idea) => [idea.materialKey, idea.topic]));
+    return brandProfileSchema.parse({
+      canEdit, name: brand.name, channelType: brand.channelType, industry: brand.industry, subIndustry: brand.subIndustry, version: brand.version,
+      dishes: brand.menuItems.map(({ _count, archivedAt, ...row }) => ({ ...row, posts: _count.ideas, archived: archivedAt !== null })),
+      addresses: brand.branches.map(({ _count, archivedAt, ...row }) => ({ ...row, posts: _count.contentIdeas, archived: archivedAt !== null })),
+      stories: brand.brandMaterials.map((row) => ({ id: row.id, text: row.text, usedFor: topics.get(row.key) ?? null })),
+    });
+  }
+
+  /** Every change: members only, one at a time per brand (also against a post being started), and the new profile comes back. */
+  private async change(brandId: string, user: SessionUser, run: (tx: Tx) => Promise<void>) {
+    await this.brands.requireMember(user, brandId);
+    return this.database.$transaction(async (tx) => {
+      await lockBrand(tx, brandId);
+      await run(tx);
+      return this.read(tx, brandId, true);
+    });
+  }
+
+  saveBasics(brandId: string, input: ProfileBasicsInput, user: SessionUser) {
+    return this.change(brandId, user, async (tx) => {
+      const { meta } = await this.settings.get(tx);
+      if (!meta.industries.some((row) => row.id === input.industry)) throw ruleViolation('UNKNOWN_INDUSTRY', 'Chọn lại ngành.');
+      const current = await tx.brand.findUniqueOrThrow({ where: { id: brandId }, select: { industry: true, subIndustry: true } });
+      // A code set earlier by staff that is not on the list may stay, as long as the industry does.
+      const kept = input.subIndustry === current.subIndustry && input.industry === current.industry;
+      if (input.subIndustry && !kept && !Object.hasOwn(subIndustryLabels[input.industry] ?? {}, input.subIndustry)) {
+        throw ruleViolation('UNKNOWN_SUB_INDUSTRY', 'Chọn lại loại hình.');
+      }
+      const { version, ...data } = input;
+      const saved = await tx.brand.updateMany({ where: { id: brandId, version }, data: { ...data, version: { increment: 1 } } });
+      if (!saved.count) throw conflict();
+    });
+  }
+
+  saveDish(brandId: string, input: ProfileDishInput, user: SessionUser, id?: string) {
+    return this.change(brandId, user, async (tx) => {
+      if (id && !await tx.menuItem.findFirst({ where: { id, brandId, archivedAt: null }, select: { id: true } })) throw notFound('Không tìm thấy mục này trong hồ sơ.');
+      // Compared here: the database does not fold the case of accented Vietnamese letters ("ƯỚT" and "ướt").
+      const fold = (name: string) => name.normalize('NFC').toLocaleLowerCase('vi-VN');
+      const menu = await tx.menuItem.findMany({ where: { brandId }, select: { id: true, name: true, archivedAt: true } });
+      const same = menu.find((row) => row.id !== id && fold(row.name) === fold(input.name));
+      if (same && (id || !same.archivedAt)) {
+        throw ruleViolation('DISH_EXISTS', same.archivedAt ? `«${same.name}» đang ở mục ngừng dùng. Bạn dùng lại hoặc đặt tên khác.` : `Hồ sơ đã có «${same.name}».`);
+      }
+      // Adding a dish no longer sold puts the old one back, so its posts stay attached to it.
+      const target = id ?? same?.id;
+      if (target) await tx.menuItem.update({ where: { id: target }, data: { ...input, archivedAt: null } });
+      else await tx.menuItem.create({ data: { brandId, ...input } });
+    });
+  }
+
+  removeDish(brandId: string, id: string, user: SessionUser) {
+    return this.change(brandId, user, async (tx) => {
+      const dish = await tx.menuItem.findFirst({ where: { id, brandId }, select: { archivedAt: true, _count: { select: { ideas: true } } } });
+      if (!dish) throw notFound('Không tìm thấy mục này trong hồ sơ.');
+      if (!dish._count.ideas) await tx.menuItem.delete({ where: { id } });
+      else if (!dish.archivedAt) await tx.menuItem.update({ where: { id }, data: { archivedAt: new Date() } });
+    });
+  }
+
+  restoreDish(brandId: string, id: string, user: SessionUser) {
+    return this.change(brandId, user, async (tx) => {
+      if (!(await tx.menuItem.updateMany({ where: { id, brandId }, data: { archivedAt: null } })).count) throw notFound('Không tìm thấy mục này trong hồ sơ.');
+    });
+  }
+
+  saveAddress(brandId: string, input: ProfileAddressInput, user: SessionUser, id?: string) {
+    return this.change(brandId, user, async (tx) => {
+      const { meta } = await this.settings.get(tx);
+      if (!meta.areas.some((area) => area.id === input.areaCode)) throw ruleViolation('UNKNOWN_AREA', 'Chọn lại khu vực.');
+      if (!id) { await tx.branch.create({ data: { brandId, ...input } }); return; }
+      const saved = await tx.branch.updateMany({ where: { id, brandId, archivedAt: null }, data: input });
+      if (!saved.count) throw notFound('Không tìm thấy địa chỉ.');
+    });
+  }
+
+  removeAddress(brandId: string, id: string, user: SessionUser) {
+    return this.change(brandId, user, async (tx) => {
+      const branch = await tx.branch.findFirst({ where: { id, brandId }, select: { archivedAt: true, _count: { select: { contentIdeas: true, campaigns: true } } } });
+      if (!branch) throw notFound('Không tìm thấy địa chỉ.');
+      if (!branch._count.contentIdeas && !branch._count.campaigns) await tx.branch.delete({ where: { id } });
+      else if (!branch.archivedAt) await tx.branch.update({ where: { id }, data: { archivedAt: new Date() } });
+    });
+  }
+
+  restoreAddress(brandId: string, id: string, user: SessionUser) {
+    return this.change(brandId, user, async (tx) => {
+      if (!(await tx.branch.updateMany({ where: { id, brandId }, data: { archivedAt: null } })).count) throw notFound('Không tìm thấy địa chỉ.');
+    });
+  }
+
+  /** Same rules as the story card: scripts quote stories word for word, so a price or contact in one would fail every post. */
+  saveStory(brandId: string, { text }: ProfileStoryInput, user: SessionUser, id?: string) {
+    return this.change(brandId, user, async (tx) => {
+      if (hasContactOrPrice(text)) throw new ApiError(400, 'INVALID_INPUT', 'Bạn chỉ cần kể chuyện, không ghi giá, số điện thoại hay địa chỉ. Mình sẽ tự thêm thông tin đúng từ hồ sơ quán.');
+      const banned = bannedPhraseIn(text, (await this.knowledge.resolveFor(tx, brandId, videoStream)).bannedPhrases);
+      if (banned) throw new ApiError(400, 'INVALID_INPUT', `Bạn kể lại giúp mình, tránh cụm «${banned}» vì quảng cáo không được so sánh tuyệt đối khi chưa có bằng chứng.`);
+      if (!id) { await tx.brandMaterial.create({ data: { brandId, key: `story.${randomUUID()}`, text, confirmedById: user.id } }); return; }
+      const saved = await tx.brandMaterial.updateMany({ where: { id, brandId }, data: { text, confirmedById: user.id } });
+      if (!saved.count) throw notFound('Không tìm thấy câu chuyện.');
+    });
+  }
+
+  removeStory(brandId: string, id: string, user: SessionUser) {
+    return this.change(brandId, user, async (tx) => {
+      if (!(await tx.brandMaterial.deleteMany({ where: { id, brandId } })).count) throw notFound('Không tìm thấy câu chuyện.');
+    });
+  }
+}
+
+const uuid = new ZodBody(z.uuid());
+const dishBody = new ZodBody(profileDishInputSchema);
+const addressBody = new ZodBody(profileAddressInputSchema);
+const storyBody = new ZodBody(profileStoryInputSchema);
+
+@Roles('brand_owner', 'brand_member', 'ops', 'admin')
+@Controller('brands/:id/profile')
+export class BrandProfileController {
+  constructor(private readonly profile: BrandProfileService) {}
+
+  @Get()
+  get(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.profile.get(id, request.session.user);
+  }
+
+  @Put()
+  saveBasics(@Param('id', uuid) id: string, @Body(new ZodBody(profileBasicsInputSchema)) body: ProfileBasicsInput, @Req() request: AuthenticatedRequest) {
+    return this.profile.saveBasics(id, body, request.session.user);
+  }
+
+  @Post('dishes')
+  addDish(@Param('id', uuid) id: string, @Body(dishBody) body: ProfileDishInput, @Req() request: AuthenticatedRequest) {
+    return this.profile.saveDish(id, body, request.session.user);
+  }
+
+  @Put('dishes/:itemId')
+  editDish(@Param('id', uuid) id: string, @Param('itemId', uuid) itemId: string, @Body(dishBody) body: ProfileDishInput, @Req() request: AuthenticatedRequest) {
+    return this.profile.saveDish(id, body, request.session.user, itemId);
+  }
+
+  @Delete('dishes/:itemId')
+  removeDish(@Param('id', uuid) id: string, @Param('itemId', uuid) itemId: string, @Req() request: AuthenticatedRequest) {
+    return this.profile.removeDish(id, itemId, request.session.user);
+  }
+
+  @Post('dishes/:itemId/restore')
+  @HttpCode(200)
+  restoreDish(@Param('id', uuid) id: string, @Param('itemId', uuid) itemId: string, @Req() request: AuthenticatedRequest) {
+    return this.profile.restoreDish(id, itemId, request.session.user);
+  }
+
+  @Post('addresses')
+  addAddress(@Param('id', uuid) id: string, @Body(addressBody) body: ProfileAddressInput, @Req() request: AuthenticatedRequest) {
+    return this.profile.saveAddress(id, body, request.session.user);
+  }
+
+  @Put('addresses/:itemId')
+  editAddress(@Param('id', uuid) id: string, @Param('itemId', uuid) itemId: string, @Body(addressBody) body: ProfileAddressInput, @Req() request: AuthenticatedRequest) {
+    return this.profile.saveAddress(id, body, request.session.user, itemId);
+  }
+
+  @Delete('addresses/:itemId')
+  removeAddress(@Param('id', uuid) id: string, @Param('itemId', uuid) itemId: string, @Req() request: AuthenticatedRequest) {
+    return this.profile.removeAddress(id, itemId, request.session.user);
+  }
+
+  @Post('addresses/:itemId/restore')
+  @HttpCode(200)
+  restoreAddress(@Param('id', uuid) id: string, @Param('itemId', uuid) itemId: string, @Req() request: AuthenticatedRequest) {
+    return this.profile.restoreAddress(id, itemId, request.session.user);
+  }
+
+  @Post('stories')
+  addStory(@Param('id', uuid) id: string, @Body(storyBody) body: ProfileStoryInput, @Req() request: AuthenticatedRequest) {
+    return this.profile.saveStory(id, body, request.session.user);
+  }
+
+  @Put('stories/:itemId')
+  editStory(@Param('id', uuid) id: string, @Param('itemId', uuid) itemId: string, @Body(storyBody) body: ProfileStoryInput, @Req() request: AuthenticatedRequest) {
+    return this.profile.saveStory(id, body, request.session.user, itemId);
+  }
+
+  @Delete('stories/:itemId')
+  removeStory(@Param('id', uuid) id: string, @Param('itemId', uuid) itemId: string, @Req() request: AuthenticatedRequest) {
+    return this.profile.removeStory(id, itemId, request.session.user);
+  }
+}

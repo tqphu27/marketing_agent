@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Injectable, Param, Post, Req } from '@nestjs/common';
 import {
-  autoIdeaInputSchema, autoIdeaResponseSchema, ideaOptionsSchema, newIdeaInputSchema, newIdeaResponseSchema,
+  autoIdeaInputSchema, autoIdeaResponseSchema, ideaOptionsSchema, itemKindLabels, itemKindSchema, newIdeaInputSchema, newIdeaResponseSchema, usualItemKind,
   type AutoIdeaInput, type IdeaSuggestion, type NewIdeaInput, type SessionUser,
 } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
@@ -16,7 +16,7 @@ import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { bannedPhraseIn, hasContactOrPrice } from '../knowledge/text-rules';
 import { SettingsService } from '../settings/settings.service';
 import { lockBrand } from './credit-balance';
-import { dishInSentence, templateIdeas } from './idea-templates';
+import { dishInSentence, templateIdeas, unnamedItem } from './idea-templates';
 import { VideoWorkflow } from './video-workflow';
 import { addDays, vnDate } from './week';
 
@@ -40,11 +40,12 @@ export class IdeasService {
 
   async options(brandId: string, user: SessionUser) {
     await this.brands.access(user, brandId);
-    const [menuItems, branches] = await Promise.all([
-      this.database.menuItem.findMany({ where: { brandId }, orderBy: { name: 'asc' }, select: { id: true, name: true, priceVnd: true } }),
-      this.database.branch.findMany({ where: { brandId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, name: true, address: true } }),
+    const [brand, menuItems, branches] = await Promise.all([
+      this.database.brand.findUniqueOrThrow({ where: { id: brandId }, select: { channelType: true, industry: true } }),
+      this.database.menuItem.findMany({ where: { brandId, archivedAt: null }, orderBy: { name: 'asc' }, select: { id: true, name: true, kind: true, priceVnd: true } }),
+      this.database.branch.findMany({ where: { brandId, archivedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, name: true, address: true } }),
     ]);
-    return ideaOptionsSchema.parse({ menuItems, branches });
+    return ideaOptionsSchema.parse({ usualKind: usualItemKind(brand.channelType, brand.industry), menuItems, branches });
   }
 
   /**
@@ -56,8 +57,8 @@ export class IdeasService {
     await this.brands.requireMember(user, brandId);
     const [brand, menu, branches, ideas, materials, knowledge] = await Promise.all([
       this.database.brand.findUniqueOrThrow({ where: { id: brandId }, select: { id: true, name: true, channelType: true, industry: true } }),
-      this.database.menuItem.findMany({ where: { brandId, id: options.menuItemId }, orderBy: { name: 'asc' }, take: 200, select: { id: true, name: true } }),
-      this.database.branch.findMany({ where: { brandId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true } }),
+      this.database.menuItem.findMany({ where: { brandId, archivedAt: null, id: options.menuItemId }, orderBy: { name: 'asc' }, take: 200, select: { id: true, name: true, kind: true, note: true } }),
+      this.database.branch.findMany({ where: { brandId, archivedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true } }),
       this.database.contentIdea.findMany({
         where: { brandId }, orderBy: [{ scheduledAt: 'desc' }, { id: 'asc' }],
         select: {
@@ -69,15 +70,15 @@ export class IdeasService {
       this.knowledge.resolveFor(this.database, brandId, videoStream),
     ]);
     // Typed in the form, so it is what the owner wants the post to be about.
-    const dishes = input.newDish ? [{ id: null, name: input.newDish.name }] : menu;
-    if (!dishes.length) throw ruleViolation('DISH_NEEDED', 'Quán chưa có món nào. Bạn thêm một món trước nhé.');
-    if (!branches.length && !input.newBranch) throw ruleViolation('BRANCH_NEEDED', 'Quán chưa có địa chỉ. Bạn thêm địa chỉ trước nhé.');
+    const dishes = (input.newDish ? [{ id: null, ...input.newDish }] : menu).map((row) => ({ ...row, kind: itemKindSchema.parse(row.kind) }));
+    if (!dishes.length) throw ruleViolation('DISH_NEEDED', 'Hồ sơ chưa có gì để làm bài. Bạn thêm một món, sản phẩm, dịch vụ hoặc chủ đề trước nhé.');
 
     const usable = (text: string) => !hasContactOrPrice(text) && !bannedPhraseIn(text, knowledge.bannedPhrases);
     const toldFor = new Map(ideas.map((row) => [row.materialKey, row.menuItem.name]));
     const stories = materials.filter((row) => usable(row.text)).slice(0, 20).map((row) => ({ ...row, dish: toldFor.get(row.key) ?? null, used: toldFor.has(row.key) }));
     const picked = await this.suggester.pick({
-      brand, dishes: dishes.map((row) => row.name), stories,
+      brand, stories,
+      dishes: dishes.map((row) => `${row.name}${row.kind === 'dish' ? '' : ` (${itemKindLabels[row.kind].toLowerCase()})`}${row.note ? `: ${row.note}` : ''}`),
       posts: ideas.slice(0, 30).map((row) => ({ topic: row.topic, dish: row.menuItem.name, day: vnDate(row.scheduledAt), views: row.planItem?.content?.metrics[0]?.views ?? null })),
     }, knowledge) ?? [];
 
@@ -85,8 +86,8 @@ export class IdeasService {
     const rest = (id: string | null) => { const at = ideas.findIndex((row) => row.menuItemId === id); return at < 0 ? Infinity : at; };
     const restedFirst = dishes.map((_, index) => index).sort((a, b) => { const [x, y] = [rest(dishes[a].id), rest(dishes[b].id)]; return x === y ? a - b : y > x ? 1 : -1; });
     const ready = restedFirst.flatMap((dish): PickedIdea[] => {
-      // A dish whose own name holds a price ("Combo 99k") is called "món này": a topic may not carry one.
-      const angles = [...templateIdeas(dishInSentence(dishes[dish].name), brand.channelType), ...templateIdeas('món này', brand.channelType)];
+      // A dish whose own name holds a price ("Combo 99k") is called "món này": a post's topic may not carry one.
+      const angles = [dishInSentence(dishes[dish].name), unnamedItem[dishes[dish].kind]].flatMap((name) => templateIdeas(name, dishes[dish].kind, brand.channelType));
       return angles.map((angle) => ({ ...angle, dish, story: null }));
     });
     const taken = new Set(ideas.map((row) => row.topic.toLocaleLowerCase('vi-VN')));
@@ -101,13 +102,13 @@ export class IdeasService {
     let day = options.day ?? addDays(vnDate(new Date()), 1);
     while (!options.day && busy.has(day)) day = addDays(day, 1);
 
-    const why = input.newDish ? '' : rest(dish.id) === Infinity ? ' vì món này chưa có bài nào' : '';
+    const why = input.newDish ? '' : rest(dish.id) === Infinity ? ` vì ${unnamedItem[dish.kind]} chưa có bài nào` : '';
     const made = await this.create(brandId, {
-      ...(dish.id ? { menuItemId: dish.id } : { newDish: input.newDish }), ...(branchId ? { branchId } : { newBranch: input.newBranch }),
+      ...(dish.id ? { menuItemId: dish.id } : { newDish: input.newDish }), ...(branchId ? { branchId } : input.newBranch ? { newBranch: input.newBranch } : {}),
       topic: chosen.topic, keyMessage: chosen.keyMessage, story: undefined,
     }, user, {
       day, fromChat: options.fromChat, materialKey: chosen.story === null ? undefined : stories[chosen.story].key,
-      note: `Mình chọn món ${dish.name}${why}. Chủ đề: «${chosen.topic}». Mình lập kế hoạch rồi gửi bạn duyệt nhé.`,
+      note: `Mình chọn ${itemKindLabels[dish.kind].toLowerCase()} ${dish.name}${why}. Chủ đề: «${chosen.topic}». Mình lập kế hoạch rồi gửi bạn duyệt nhé.`,
     });
     return autoIdeaResponseSchema.parse({ ...made, dish: dish.name, topic: chosen.topic });
   }
@@ -119,7 +120,7 @@ export class IdeasService {
       const value = input[field];
       if (!value) continue;
       if (hasContactOrPrice(value)) {
-        throw new ApiError(400, 'INVALID_INPUT', `${fieldLabels[field]}: bạn không cần ghi giá, số điện thoại hay địa chỉ. Mình sẽ tự thêm thông tin đúng từ hồ sơ quán.`);
+        throw new ApiError(400, 'INVALID_INPUT', `${fieldLabels[field]}: bạn không cần ghi giá, số điện thoại hay địa chỉ. Mình sẽ tự thêm thông tin đúng từ hồ sơ.`);
       }
       const banned = bannedPhraseIn(value, bannedPhrases);
       if (banned) throw new ApiError(400, 'INVALID_INPUT', `${fieldLabels[field]}: bạn viết lại giúp mình, tránh cụm «${banned}» vì quảng cáo không được so sánh tuyệt đối khi chưa có bằng chứng.`);
@@ -134,28 +135,30 @@ export class IdeasService {
     const { role } = await this.brands.requireMember(user, brandId);
     return this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);
-      const brand = await tx.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true } });
+      const brand = await tx.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true, channelType: true } });
       await this.checkText(tx, brandId, input);
 
       let menuItemId = input.menuItemId;
       if (menuItemId) {
-        if (!await tx.menuItem.findFirst({ where: { id: menuItemId, brandId }, select: { id: true } })) throw notFound('Không tìm thấy món.');
+        if (!await tx.menuItem.findFirst({ where: { id: menuItemId, brandId, archivedAt: null }, select: { id: true } })) throw notFound('Không tìm thấy mục này trong hồ sơ.');
       } else if (input.newDish) {
-        const { name, priceVnd } = input.newDish;
+        const { name, kind, priceVnd, note } = input.newDish;
         const existing = await tx.menuItem.findUnique({ where: { brandId_name: { brandId, name } } });
-        if (existing && existing.priceVnd !== priceVnd) throw ruleViolation('DISH_EXISTS', `Quán đã có món «${name}». Bạn chọn món đó trong danh sách.`);
-        menuItemId = (existing ?? await tx.menuItem.create({ data: { brandId, name, priceVnd } })).id;
+        if (existing && !existing.archivedAt && existing.priceVnd !== priceVnd) throw ruleViolation('DISH_EXISTS', `Hồ sơ đã có «${name}». Bạn chọn trong danh sách nhé.`);
+        // Typing the name of a dish no longer sold puts it back on the menu at the price given.
+        if (existing?.archivedAt) await tx.menuItem.update({ where: { id: existing.id }, data: { kind, priceVnd, note, archivedAt: null } });
+        menuItemId = (existing ?? await tx.menuItem.create({ data: { brandId, name, kind, priceVnd, note } })).id;
       }
 
       let branchId = input.branchId;
       if (branchId) {
-        if (!await tx.branch.findFirst({ where: { id: branchId, brandId }, select: { id: true } })) throw notFound('Không tìm thấy địa chỉ quán.');
+        if (!await tx.branch.findFirst({ where: { id: branchId, brandId, archivedAt: null }, select: { id: true } })) throw notFound('Không tìm thấy địa chỉ.');
       } else if (input.newBranch) {
         const { meta } = await this.settings.get(tx);
         if (!meta.areas.some((area) => area.id === input.newBranch?.areaCode)) throw ruleViolation('UNKNOWN_AREA', 'Chọn lại khu vực.');
         branchId = (await tx.branch.create({ data: { brandId, name: brand.name, ...input.newBranch } })).id;
       }
-      if (!menuItemId || !branchId) throw new ApiError(400, 'INVALID_INPUT', 'Chọn món và địa chỉ quán.');
+      if (!menuItemId) throw new ApiError(400, 'INVALID_INPUT', 'Chọn nội dung cho bài.');
 
       const { business } = await this.settings.get(tx);
       const ideaId = randomUUID();
@@ -166,7 +169,8 @@ export class IdeasService {
       await tx.contentIdea.create({
         data: {
           id: ideaId, brandId, menuItemId, branchId, topic: input.topic, keyMessage: input.keyMessage, materialKey, scheduledAt,
-          personaName: `${user.name}, ${role === 'brand_owner' ? 'chủ' : 'người của'} ${brand.name}`, credits: business.VIDEO_IDEA_CREDITS,
+          // On a personal channel the teller is the person, not somebody who works there.
+          personaName: brand.channelType === 'personal' && role === 'brand_owner' ? user.name : `${user.name}, ${role === 'brand_owner' ? 'chủ' : 'người của'} ${brand.name}`, credits: business.VIDEO_IDEA_CREDITS,
         },
       });
       if (!options.fromChat) {

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
-  defaultVoice, missingVideoMaterialSchema, renderTemplate, videoCaptionSchema, videoEditSpecSchema, videoFactsSchema, videoPlanSchema, videoScriptSchema,
+  defaultOpenQuestion, defaultOpenTemplate, defaultVoice, itemKindLabels, knowledgeSlots, missingVideoMaterialSchema, renderTemplate, requiredPlaceholdersIn, videoCaptionSchema, videoEditSpecSchema, videoFactsSchema, videoPlanSchema, videoScriptSchema,
   type KnowledgeRef, type QuestionSetPayload, type ScriptTemplatePayload, type TemplatePlaceholder,
   type VideoCaption, type VideoEditSpec, type VideoFacts, type VideoPlan, type VideoScript, type VoicePayload,
 } from '@campaign/shared';
@@ -15,6 +15,11 @@ export { hasContactOrPrice };
 export type VideoKnowledge = {
   template: ScriptTemplatePayload | null;
   question: QuestionSetPayload | null;
+  /**
+   * For posts the food template does not suit (plan 14.5). A null ref is the built-in version. Missing in snapshots taken
+   * before 8a, when every post had a dish, a price and an address.
+   */
+  open?: { template: ScriptTemplatePayload; templateRef: KnowledgeRef | null; question: QuestionSetPayload; questionRef: KnowledgeRef | null };
   bannedPhrases: string[];
   refs: KnowledgeRef[];
   /** Instructions for the model writer (plan 9c). Missing in snapshots taken before 9c; the writer then uses the default. */
@@ -45,17 +50,40 @@ export type VideoContext = {
 
 const price = (value: number) => `${new Intl.NumberFormat('vi-VN').format(value)} đồng`;
 const values = (context: VideoContext): Record<TemplatePlaceholder, string> => ({
-  dish: context.facts.dish, dish_lower: context.facts.dish.toLowerCase(), price: price(context.facts.priceVnd),
-  address: context.facts.address, persona: context.plan.personaName, story: context.material?.text ?? '', key_message: context.plan.keyMessage,
+  dish: context.facts.dish, dish_lower: context.facts.dish.toLowerCase(), price: context.facts.priceVnd === null ? '' : price(context.facts.priceVnd),
+  address: context.facts.address ?? '', persona: context.plan.personaName, story: context.material?.text ?? '', key_message: context.plan.keyMessage,
   greeting: context.knowledge.voice?.payload.greeting ?? defaultVoice.greeting,
   pronoun: capitalize(context.knowledge.voice?.payload.selfPronoun ?? defaultVoice.selfPronoun),
 });
 function capitalize(value: string) {
   return value.charAt(0).toLocaleUpperCase('vi-VN') + value.slice(1);
 }
+/** True when the template can be filled: every price or address it cannot do without is on file. */
+const fillable = (template: ScriptTemplatePayload, { priceVnd, address }: VideoFacts) => {
+  const needed = [...template.beats.map((beat) => beat.line), template.caption].flatMap(requiredPlaceholdersIn);
+  return (priceVnd !== null || !needed.includes('price')) &&
+    (address !== null || (!needed.includes('address') && template.shots.every((shot) => shot.onScreen !== 'address')));
+};
+/** The main template for a dish it can be filled for; the open one otherwise. Null when the main one is needed and none is published. */
+export function templateFor({ facts, knowledge }: VideoContext): ScriptTemplatePayload | null {
+  if (facts.kind === 'dish' && (!knowledge.template || fillable(knowledge.template, facts))) return knowledge.template;
+  return knowledge.open?.template ?? defaultOpenTemplate;
+}
+export const questionFor = ({ facts, knowledge }: VideoContext): QuestionSetPayload | null =>
+  facts.kind === 'dish' ? knowledge.question : knowledge.open?.question ?? defaultOpenQuestion;
+/** What this post really read: the open versions in place of the main ones when those were used. */
+export function knowledgeRefsFor(context: VideoContext): KnowledgeRef[] {
+  const { knowledge } = context;
+  const swaps = [
+    { key: knowledgeSlots.storyScript as string, open: templateFor(context) !== knowledge.template, ref: knowledge.open?.templateRef },
+    { key: knowledgeSlots.storyQuestion as string, open: questionFor(context) !== knowledge.question, ref: knowledge.open?.questionRef },
+  ].filter((swap) => swap.open);
+  return [...knowledge.refs.filter((ref) => !swaps.some((swap) => swap.key === ref.key)), ...swaps.flatMap((swap) => swap.ref ?? [])];
+}
 const templateOf = (context: VideoContext) => {
-  if (!context.knowledge.template) throw new Error('Chưa có khung kịch bản đã phát hành.');
-  return context.knowledge.template;
+  const template = templateFor(context);
+  if (!template) throw new Error('Chưa có khung kịch bản đã phát hành.');
+  return template;
 };
 const beatsOf = (context: VideoContext): VideoScript['beats'] => {
   const [hook, story, visit] = templateOf(context).beats.map((beat) => ({ ...beat, line: renderTemplate(beat.line, values(context)) }));
@@ -63,7 +91,7 @@ const beatsOf = (context: VideoContext): VideoScript['beats'] => {
 };
 const caption = (context: VideoContext) => renderTemplate(templateOf(context).caption, values(context));
 const onScreen = (context: VideoContext, slot: 'dish' | 'persona' | 'address') =>
-  slot === 'dish' ? context.facts.dish : slot === 'persona' ? context.plan.personaName : context.facts.address;
+  slot === 'dish' ? context.facts.dish : slot === 'persona' ? context.plan.personaName : context.facts.address ?? context.facts.dish;
 
 /** Fills the published template from typed facts. Its outputs go through the same checks as any future generator. */
 @Injectable()
@@ -124,8 +152,8 @@ export const templateWriter = (generator: VideoGenerator): StepWriter => async (
  * calls it outside any transaction: a model call takes seconds.
  */
 export async function runVideoStep(write: StepWriter, kind: GenerationJobKind, context: VideoContext): Promise<{ result: Result; generated?: unknown; written?: Written }> {
-  if (!context.knowledge.template) return { result: invalid('knowledge', 'Chưa có khung kịch bản video đang dùng cho quán này.') };
-  if (kind === 'script_write' && !context.material && !context.knowledge.question) {
+  if (!templateFor(context)) return { result: invalid('knowledge', 'Chưa có khung kịch bản video đang dùng cho quán này.') };
+  if (kind === 'script_write' && !context.material && !questionFor(context)) {
     return { result: invalid('knowledge', 'Chưa có câu hỏi xin câu chuyện đang dùng cho quán này.') };
   }
   if (kind === 'script_write' && !context.material) return { result: { status: 'needs_input', rule: 'story', detail: 'Chưa có câu chuyện được xác nhận.' } };
@@ -166,8 +194,8 @@ const numbersIn = (text: string) => text.normalize('NFC').match(/\d+(?:[.,]\d+)*
  * address. A number from nowhere (opening hours, a discount, a year) is a fact the shop never gave.
  */
 const knownNumbers = (context: VideoContext) => new Set([
-  String(context.facts.priceVnd), String(context.facts.priceVnd / 1000),
-  ...[context.material?.text ?? '', context.plan.keyMessage, context.plan.topic, context.facts.address, context.facts.dish].flatMap(numbersIn),
+  ...(context.facts.priceVnd === null ? [] : [String(context.facts.priceVnd), String(context.facts.priceVnd / 1000)]),
+  ...[context.material?.text ?? '', context.plan.keyMessage, context.plan.topic, context.facts.address ?? '', context.facts.dish, context.facts.note ?? ''].flatMap(numbersIn),
   // A caption or a brief may repeat what the passed script says.
   ...(context.script?.beats ?? []).flatMap((beat) => numbersIn(beat.line)),
   // The shop's voice is staff-entered and may say how long it has been open.
@@ -182,10 +210,13 @@ const unknownNumber = (texts: string[], context: VideoContext) => {
 };
 /** Money, a phone number or an address other than the shop's: its price and address may be said, as the template's visit line does. */
 const priceOrContactIn = (line: string, context: VideoContext) => {
-  const amount = String(context.facts.priceVnd).replace(/(\d)(?=(\d{3})+$)/g, '$1.');
-  const thousands = String(context.facts.priceVnd / 1000);
+  const { priceVnd, address } = context.facts;
+  const text = line.normalize('NFC').split(address?.normalize('NFC') ?? '\0').join('');
+  if (priceVnd === null) return hasContactOrPrice(text);
+  const amount = String(priceVnd).replace(/(\d)(?=(\d{3})+$)/g, '$1.');
+  const thousands = String(priceVnd / 1000);
   const said = new RegExp(`(?:${amount.replace(/\./g, '[.,]?')}|${thousands})\\s*(?:₫|đồng|vnd|k|nghìn|ngàn)(?![\\p{L}\\p{N}])`, 'giu');
-  return hasContactOrPrice(line.normalize('NFC').split(context.facts.address.normalize('NFC')).join('').replace(said, ''));
+  return hasContactOrPrice(text.replace(said, ''));
 };
 
 /**
@@ -204,7 +235,7 @@ function checkModelScript(script: VideoScript, context: VideoContext): Result | 
 }
 
 export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context: VideoContext, writer: Writer = 'template'): Result {
-  if (!context.knowledge.template) return invalid('knowledge', 'Chưa có khung kịch bản video đang dùng cho quán này.');
+  if (!templateFor(context)) return invalid('knowledge', 'Chưa có khung kịch bản video đang dùng cho quán này.');
   switch (kind) {
     case 'plan_draft': {
       const parsed = videoPlanSchema.safeParse(raw);
@@ -256,7 +287,8 @@ export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context:
         const text = parsed.data.caption;
         const tags = new Set(parsed.data.hashtags.map((tag) => tag.toLowerCase()));
         if (templateOf(context).hashtags.some((tag) => !tags.has(tag.toLowerCase()))) return invalid('hard_rule', 'Caption phải giữ hashtag của đội.');
-        if (!text.normalize('NFC').toLowerCase().includes(context.facts.dish.normalize('NFC').toLowerCase())) return invalid('fact_match', 'Caption phải nêu đúng tên món.');
+        // A topic is what the post talks about, not a name to quote.
+        if (context.facts.kind !== 'topic' && !text.normalize('NFC').toLowerCase().includes(context.facts.dish.normalize('NFC').toLowerCase())) return invalid('fact_match', `Caption phải nêu đúng tên ${itemKindLabels[context.facts.kind].toLowerCase()}.`);
         if (priceOrContactIn(text, context)) return invalid('hard_rule', 'Caption không được nêu giá khác giá của quán, hay số điện thoại.');
         const unknown = unknownNumber([text], context);
         if (unknown) return invalid('fact_match', `Caption có con số ${unknown} không có trong hồ sơ quán, câu chuyện hay kịch bản.`);

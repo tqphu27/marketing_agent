@@ -2,8 +2,16 @@ import { z } from 'zod';
 
 const line = z.string().trim().min(1).max(300);
 
+/** What a post is about. A dish is the only kind the food templates are written for. */
+export const itemKinds = ['dish', 'product', 'service', 'topic'] as const;
+export const itemKindSchema = z.enum(itemKinds);
+export type ItemKind = z.infer<typeof itemKindSchema>;
+export const itemKindLabels: Record<ItemKind, string> = { dish: 'Món', product: 'Sản phẩm', service: 'Dịch vụ', topic: 'Chủ đề' };
+
+/** `dish` is the item's name, whatever its kind. With no price or address on file, a post must not state one. */
 export const videoFactsSchema = z.object({
-  menuItemId: z.uuid(), dish: line, priceVnd: z.int().positive(), branchId: z.uuid(), address: line,
+  menuItemId: z.uuid(), kind: itemKindSchema.default('dish'), dish: line, note: line.nullable().default(null),
+  priceVnd: z.int().positive().nullable(), branchId: z.uuid().nullable(), address: line.nullable(),
 }).strict();
 
 export const videoPlanSchema = z.object({

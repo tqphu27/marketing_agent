@@ -5,7 +5,7 @@ import {
   journeyStages, type AssistantMessage, type ChatMessageAction, type ChatSubjectView, type MyBrand, type AssistantThread, type JourneyStage,
 } from '@campaign/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ListChecks, Megaphone, PanelRightClose, Square } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ListChecks, Megaphone, PanelRightClose, Square, Store } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -17,18 +17,21 @@ import { DueChip, groupByDue, useMinute } from './due';
 import { WeekSummary } from './insights';
 import { streamChat } from './stream';
 import { NewPostButton } from './new-post';
+import { ProfileModal, type ProfileTab } from './profile';
 import { currentSubject, SubjectChip } from './subject';
 import { loadOlder, syncThread } from './thread-sync';
 import { brandInitials, brandKind, useMyBrands } from '@/features/brand/brand-switch';
 import { useTodoPreview } from './use-todos';
 
 const stageLabels: Record<JourneyStage, string> = { profile: 'Hồ sơ', plan: 'Kế hoạch', content: 'Nội dung', publish: 'Đăng', results: 'Kết quả' };
+/** Opens the profile at its dishes; the other suggestions are sent as messages. */
+const ADD_DISH = 'Thêm vào hồ sơ';
 const chips: Record<JourneyStage, string[]> = {
-  profile: ['Thêm món mới', 'Cập nhật giờ mở cửa'],
+  profile: [ADD_DISH, 'Cập nhật giờ mở cửa'],
   plan: ['Lập kế hoạch tuần sau', 'Ra món mới tuần sau'],
   content: ['Lập kế hoạch tuần sau', 'Xem kết quả'],
-  publish: ['Xem kết quả', 'Thêm món mới'],
-  results: ['Lập kế hoạch tuần sau', 'Xem kết quả', 'Thêm món mới'],
+  publish: ['Xem kết quả', ADD_DISH],
+  results: ['Lập kế hoạch tuần sau', 'Xem kết quả', ADD_DISH],
 };
 const credits = new Intl.NumberFormat('vi-VN');
 const clock = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Ho_Chi_Minh' });
@@ -187,6 +190,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
     }
   }, [client, path]);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [profile, setProfile] = useState<ProfileTab | null>(null);
   const [text, setText] = useState('');
   // undefined: follow the conversation; null: the owner took the chip off for the next message.
   const [picked, setPicked] = useState<ChatSubjectView | null | undefined>(undefined);
@@ -321,11 +325,13 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
         {thread.data && (links && !(links.pages ?? !links.staff)
           ? <span className="ai-head-credit" title="Số dư credit hiện có">{credits.format(thread.data.balance)} credit</span>
           : <Link className="ai-head-credit" href="/brand/billing" title="Số dư credit hiện có, xem chi phí">{credits.format(thread.data.balance)} credit</Link>)}
+        {thread.data?.canWrite && <Button variant="ghost" className="header-icon" aria-label="Hồ sơ" title="Hồ sơ: món, địa chỉ, chuyện thật" aria-haspopup="dialog"
+          onClick={() => setProfile('basics')}><Store className="size-4" aria-hidden /></Button>}
         <div className="ai-overview" ref={overviewRef}>
           <Button variant="ghost" className="header-icon ai-panel-toggle" aria-label="Tổng quan" title="Tổng quan" aria-expanded={overview} aria-haspopup="dialog"
             data-active={overview || undefined} onClick={() => setOverview(!overview)}><ListChecks className="size-4" aria-hidden /></Button>
           {!wide && pop && <div className="ai-overview-pop" role="dialog" aria-label="Tổng quan">
-            <TodoPanel brandId={brandId} links={links} onNavigate={() => setPop(false)} />
+            <TodoPanel brandId={brandId} links={links} balance={thread.data?.balance} onNavigate={() => setPop(false)} />
           </div>}
         </div>
       </header>
@@ -360,7 +366,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
       {away && <button type="button" className="ai-jump ui-button ui-secondary" onClick={() => { setAway(false); toBottom(true); }}><ArrowDown className="size-4" aria-hidden />Xuống mới nhất</button>}
       {canWrite ? <div className="ai-compose"><div className="ai-thread">
         <ul className="ai-chips" aria-label="Gợi ý nhanh"><li className="ai-subject-item"><SubjectChip brandId={brandId} value={subject} onChange={setPicked} disabled={streaming} /></li><li><NewPostButton brandId={brandId} disabled={streaming} /></li>{chips[stage].slice(0, 3).map((chip) => <li key={chip}>
-          <button type="button" className="ai-chip" disabled={streaming} onClick={() => void send(chip)}>{chip}</button>
+          <button type="button" className="ai-chip" disabled={streaming} onClick={() => chip === ADD_DISH ? setProfile('dishes') : void send(chip)}>{chip}</button>
         </li>)}</ul>
         <form className="ai-composer" onSubmit={(event) => { event.preventDefault(); if (!text.trim()) { box.current?.focus(); return; } void send(text); }}>
           <textarea ref={box} className="ai-composer-input" rows={1} value={text} aria-label="Nội dung tin nhắn" placeholder={thread.data ? `Nhắn cho đội của ${thread.data.brandName}` : 'Nhắn cho đội'}
@@ -374,6 +380,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
       </div></div> : thread.data && <p className="ai-muted ai-readonly">Chế độ chỉ đọc: bạn xem được cuộc trò chuyện nhưng không gửi tin hay xử lý thẻ thay quán.</p>}
     </section>
     {wide && docked && <TodoPanel brandId={brandId} links={links} />}
+    <ProfileModal brandId={brandId} tab={profile} setTab={setProfile} />
   </div>;
 }
 

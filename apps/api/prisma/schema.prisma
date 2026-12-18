@@ -262,6 +262,8 @@ model Branch {
   name      String
   address   String
   areaCode  String     @map("area_code")
+  /// Set when the brand drops an address that already has posts or campaigns: kept for history, never picked again.
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(3)
   brand     Brand      @relation(fields: [brandId], references: [id])
   campaigns Campaign[]
   contentIdeas ContentIdea[]
@@ -837,7 +839,13 @@ model MenuItem {
   id       String @id @default(uuid()) @db.Uuid
   brandId  String @map("brand_id") @db.Uuid
   name     String
-  priceVnd Int    @map("price_vnd")
+  /// What this is: dish, product, service or topic (`itemKinds` in packages/shared). The table keeps its first name.
+  kind     String @default("dish")
+  /// Empty when there is no fixed price, and always for a topic: posts then say no price.
+  priceVnd Int?   @map("price_vnd")
+  note     String?
+  /// Set when the brand stops selling a dish that already has posts: kept for history, never picked for a new post.
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(3)
   brand    Brand  @relation(fields: [brandId], references: [id])
   ideas    ContentIdea[]
 
@@ -849,7 +857,8 @@ model ContentIdea {
   id          String   @id @default(uuid()) @db.Uuid
   brandId     String   @map("brand_id") @db.Uuid
   menuItemId  String   @map("menu_item_id") @db.Uuid
-  branchId    String   @map("branch_id") @db.Uuid
+  /// Empty when the post is tied to no address.
+  branchId    String?  @map("branch_id") @db.Uuid
   topic       String
   keyMessage  String   @map("key_message")
   personaName String   @map("persona_name")
@@ -858,7 +867,7 @@ model ContentIdea {
   credits     Int
   brand       Brand    @relation(fields: [brandId], references: [id])
   menuItem    MenuItem @relation(fields: [menuItemId], references: [id])
-  branch      Branch   @relation(fields: [branchId], references: [id])
+  branch      Branch?  @relation(fields: [branchId], references: [id], onDelete: Restrict)
   planItem    PlanItem?
   jobs        JobRun[]
   events      PipelineEvent[]

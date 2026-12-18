@@ -1,9 +1,9 @@
 'use client';
 
 import {
-  jobAttemptOutcomeLabels, jobCheckRuleLabels, jobCheckStatusLabels, knowledgeLevelLabels, jobQueueSchema, jobRunDetailSchema, jobRunKindLabels,
+  itemKindLabels, jobAttemptOutcomeLabels, jobCheckRuleLabels, jobCheckStatusLabels, knowledgeLevelLabels, jobQueueSchema, jobRunDetailSchema, jobRunKindLabels,
   jobRunStateLabels, pipelineActorLabels, pipelineEventLabels, pipelineStepLabels, pipelineTimelineSchema, type PipelineTimelineEntry, videoCaptionSchema, videoEditSpecSchema, videoPipelinesSchema, videoPlanSchema, videoScriptSchema,
-  type JobQueueFilter, type JobRunDetail, type JobRunKind, type JobRunState, type JobRunSummary, type VideoPipeline,
+  type ItemKind, type JobQueueFilter, type JobRunDetail, type JobRunKind, type JobRunState, type JobRunSummary, type VideoPipeline,
 } from '@campaign/shared';
 import { useState } from 'react';
 import { Button, Empty, Load, Modal, PageHeader, TabStrip, Table } from '@/components/ui';
@@ -124,7 +124,7 @@ export function RunDetailModal({ runId, close }: { runId: string | null; close: 
 }
 
 function Facts({ snapshot, kind }: { snapshot: unknown; kind: JobRunKind }) {
-  const value = (snapshot ?? {}) as { plan?: unknown; facts?: { dish?: string; priceVnd?: number; address?: string }; material?: { text?: string } | null };
+  const value = (snapshot ?? {}) as { plan?: unknown; facts?: { kind?: ItemKind; dish?: string; priceVnd?: number | null; address?: string | null }; material?: { text?: string } | null };
   const plan = videoPlanSchema.safeParse(value.plan).data;
   return <dl className="run-facts">
     {plan && <>
@@ -134,9 +134,9 @@ function Facts({ snapshot, kind }: { snapshot: unknown; kind: JobRunKind }) {
       <div><dt>Giờ đăng</dt><dd>{dateTime(plan.scheduledAt)} · TikTok</dd></div>
     </>}
     {value.facts && <>
-      <div><dt>Món</dt><dd>{value.facts.dish}</dd></div>
+      <div><dt>{itemKindLabels[value.facts.kind ?? 'dish']}</dt><dd>{value.facts.dish}</dd></div>
       <div><dt>Giá</dt><dd>{value.facts.priceVnd ? `${vnd.format(value.facts.priceVnd)} đồng` : '—'}</dd></div>
-      <div><dt>Địa chỉ</dt><dd>{value.facts.address}</dd></div>
+      <div><dt>Địa chỉ</dt><dd>{value.facts.address ?? '—'}</dd></div>
     </>}
     {kind === 'script_write' && <div><dt>Câu chuyện đã xác nhận</dt><dd>{value.material?.text ?? <span className="text-muted">Chưa có</span>}</dd></div>}
   </dl>;

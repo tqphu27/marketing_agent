@@ -15,7 +15,7 @@ const ideasJsonSchema = {
       items: {
         type: 'object',
         properties: {
-          dish: { type: 'integer', description: 'Số của món trong danh sách món.' },
+          dish: { type: 'integer', description: 'Số của mục trong danh sách.' },
           topic: { type: 'string', description: 'Chủ đề của video, một câu ngắn, dưới 100 ký tự.' },
           keyMessage: { type: 'string', description: 'Một câu khách cần nhớ sau khi xem, dưới 150 ký tự.' },
           story: { type: 'integer', description: 'Số của chuyện đã kể dùng cho bài này; 0 nếu không có chuyện hợp.' },
@@ -34,6 +34,7 @@ const pickSchema = ideaSuggestionSchema.extend({ dish: z.int(), story: z.int() }
 /** What the team knows about a brand when it picks the next post by itself. Dishes and stories are answered by position. */
 export type BrandHistory = {
   brand: { id: string; name: string; channelType: string; industry: string };
+  /** Dishes, products, services or topics, each as the model reads it. */
   dishes: string[];
   /** Newest first. */
   posts: { topic: string; dish: string; day: string; views: number | null }[];
@@ -67,8 +68,8 @@ export class IdeaSuggester {
     try {
       const built = buildPrompt('idea_suggest', knowledge.prompts[promptKeyOf('idea_suggest')], {
         brand_profile: [
-          `${brand.channelType === 'personal' ? 'Kênh cá nhân' : 'Quán'}: ${brand.name} (ngành ${brand.industry})`,
-          `Món:\n${dishes.map((dish, index) => `${index + 1}. ${dish}`).join('\n')}`,
+          `${brand.channelType === 'personal' ? 'Kênh cá nhân' : 'Thương hiệu'}: ${brand.name} (ngành ${brand.industry})`,
+          `Danh sách để chọn:\n${dishes.map((dish, index) => `${index + 1}. ${dish}`).join('\n')}`,
           stories.length ? `Chuyện đã kể:\n${stories.map((row, index) => `${index + 1}. ${row.dish ? `(về ${row.dish}${row.used ? ', đã dùng' : ''}) ` : ''}${row.text}`).join('\n')}` : null,
         ].filter(Boolean).join('\n\n'),
         brand_lessons: list('Bài học từ các bài trước:', knowledge.lessons.map((row) => row.text)),

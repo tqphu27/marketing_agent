@@ -42,6 +42,7 @@ const contentOf = (card: { payload: unknown }) => {
   return typeof id === 'string' ? id : null;
 };
 import { InsightsController, InsightsService } from './insights';
+import { BrandProfileController, BrandProfileService } from './brand-profile';
 import { IdeasController, IdeasService } from './ideas';
 
 const uuid = new ZodBody(z.uuid());
@@ -430,5 +431,5 @@ class AssistantWorker implements OnApplicationBootstrap {
   }
 }
 
-@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, AppExecutor], exports: [AppExecutor] })
+@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, BrandProfileController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, AppExecutor], exports: [AppExecutor] })
 export class AssistantModule {}

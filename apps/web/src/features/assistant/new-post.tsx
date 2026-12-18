@@ -1,6 +1,6 @@
 'use client';
 
-import { autoIdeaInputSchema, autoIdeaResponseSchema, ideaOptionsSchema, newIdeaInputSchema, newIdeaResponseSchema, type IdeaOptions } from '@campaign/shared';
+import { autoIdeaInputSchema, autoIdeaResponseSchema, ideaOptionsSchema, itemKindLabels, itemKindSchema, itemKinds, newIdeaInputSchema, newIdeaResponseSchema, type IdeaOptions, type ItemKind } from '@campaign/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
@@ -9,6 +9,7 @@ import { api } from '@/lib/api';
 import { useApi, useMeta } from '@/lib/use-api';
 
 const NEW = 'new';
+const NONE = 'none';
 const price = new Intl.NumberFormat('vi-VN');
 type Errors = Partial<Record<'menuItemId' | 'dishName' | 'priceVnd' | 'branchId' | 'address' | 'areaCode' | 'keyMessage', string>>;
 
@@ -33,12 +34,13 @@ function Form({ brandId, options, onDone }: { brandId: string; options: IdeaOpti
   const meta = useMeta();
   const [menu, setMenu] = useState(options.menuItems[0]?.id ?? NEW);
   const [dishName, setDishName] = useState('');
+  const [kind, setKind] = useState<ItemKind>(options.usualKind);
   const [priceVnd, setPriceVnd] = useState(0);
-  const [branch, setBranch] = useState(options.branches[0]?.id ?? NEW);
+  const [branch, setBranch] = useState(options.branches[0]?.id ?? NONE);
   const [address, setAddress] = useState('');
   const [areaCode, setAreaCode] = useState('');
-  const [placing, setPlacing] = useState(options.branches.length !== 1);
-  // Off: the team reads the profile and past posts and picks everything; only a missing dish or address is asked for.
+  const [placing, setPlacing] = useState(options.branches.length > 1);
+  // Off: the team reads the profile and past posts and picks everything; only something to post about is asked for when nothing is on file.
   const [owning, setOwning] = useState(false);
   const [own, setOwn] = useState('');
   const [errors, setErrors] = useState<Errors>({});
@@ -53,15 +55,14 @@ function Form({ brandId, options, onDone }: { brandId: string; options: IdeaOpti
   });
 
   const noDish = !options.menuItems.length;
-  const noBranch = !options.branches.length;
   const submit = () => {
-    const newDish = { name: dishName, priceVnd };
+    const newDish = { name: dishName, kind, priceVnd: priceVnd || null };
     const newBranch = { address, areaCode };
     const checked = owning
       ? newIdeaInputSchema.safeParse({
-        ...(menu === NEW ? { newDish } : { menuItemId: menu }), ...(branch === NEW ? { newBranch } : { branchId: branch }), topic: own, keyMessage: own,
+        ...(menu === NEW ? { newDish } : { menuItemId: menu }), ...(branch === NEW ? { newBranch } : branch === NONE ? {} : { branchId: branch }), topic: own, keyMessage: own,
       })
-      : autoIdeaInputSchema.safeParse({ ...(noDish ? { newDish } : {}), ...(noBranch ? { newBranch } : {}) });
+      : autoIdeaInputSchema.safeParse(noDish ? { newDish } : {});
     if (!checked.success) {
       const next: Errors = {};
       for (const issue of checked.error.issues) {
@@ -79,24 +80,28 @@ function Form({ brandId, options, onDone }: { brandId: string; options: IdeaOpti
   const clear = (name: keyof Errors) => setErrors((current) => ({ ...current, [name]: undefined }));
 
   return <form className="new-post-form" noValidate onSubmit={(event) => { event.preventDefault(); submit(); }}>
-    {!owning && <p className="text-sm">Bạn không cần nghĩ ý. Mình đọc hồ sơ, các bài đã làm và chuyện bạn từng kể, rồi tự chọn món, chọn góc và lên bài cho bạn.</p>}
-    {!owning && (noDish || noBranch) && <p className="text-sm text-muted">Mình chỉ cần thêm thông tin dưới đây, những lần sau không phải nhập lại.</p>}
-    {owning && !noDish && <Field label="Món" error={errors.menuItemId}>{(props) => <select {...props} className="control" value={menu} onChange={(e) => { setMenu(e.currentTarget.value); clear('menuItemId'); }}>
-      {options.menuItems.map((item) => <option key={item.id} value={item.id}>{item.name} · {price.format(item.priceVnd)} đ</option>)}
-      <option value={NEW}>Món khác…</option>
+    {!owning && <p className="text-sm">Bạn không cần nghĩ ý. Mình đọc hồ sơ, các bài đã làm và chuyện bạn từng kể, rồi tự chọn nội dung, chọn góc và lên bài cho bạn.</p>}
+    {!owning && noDish && <p className="text-sm text-muted">Hồ sơ chưa có gì để làm bài. Bạn cho mình biết bài nói về gì, những lần sau không phải nhập lại.</p>}
+    {owning && !noDish && <Field label="Bài nói về" error={errors.menuItemId}>{(props) => <select {...props} className="control" value={menu} onChange={(e) => { setMenu(e.currentTarget.value); clear('menuItemId'); }}>
+      {options.menuItems.map((item) => <option key={item.id} value={item.id}>{item.name}{item.priceVnd === null ? '' : ` · ${price.format(item.priceVnd)} đ`}</option>)}
+      <option value={NEW}>Thêm mới…</option>
     </select>}</Field>}
-    {(owning ? menu === NEW : noDish) && <div className="new-post-pair">
-      <Field label={options.menuItems.length ? 'Tên món' : 'Món'} error={errors.dishName}>{(props) => <input {...props} className="control" value={dishName} maxLength={120}
+    {(owning ? menu === NEW : noDish) && <><Field label="Loại">{(props) => <select {...props} className="control" value={kind} onChange={(e) => setKind(itemKindSchema.parse(e.currentTarget.value))}>
+      {itemKinds.map((value) => <option key={value} value={value}>{itemKindLabels[value]}</option>)}
+    </select>}</Field>
+    <div className={kind === 'topic' ? undefined : 'new-post-pair'}>
+      <Field label={`Tên ${itemKindLabels[kind].toLowerCase()}`} error={errors.dishName}>{(props) => <input {...props} className="control" value={dishName} maxLength={120}
         onChange={(e) => { setDishName(e.currentTarget.value); clear('dishName'); }} />}</Field>
-      <Field label="Giá" error={errors.priceVnd}>{(props) => <MoneyInput {...props} value={priceVnd} onChange={(value) => { setPriceVnd(value); clear('priceVnd'); }} />}</Field>
-    </div>}
-    {owning && !placing && <p className="new-post-place">Địa chỉ: {options.branches[0]?.address} <Button variant="ghost" onClick={() => setPlacing(true)}>Đổi</Button></p>}
-    {owning && placing && !noBranch && <Field label="Địa chỉ quán" error={errors.branchId}>{(props) => <select {...props} className="control" value={branch} onChange={(e) => { setBranch(e.currentTarget.value); clear('branchId'); }}>
+      {kind !== 'topic' && <Field label="Giá (nếu có)" error={errors.priceVnd}>{(props) => <MoneyInput {...props} value={priceVnd} onChange={(value) => { setPriceVnd(value); clear('priceVnd'); }} />}</Field>}
+    </div></>}
+    {owning && !placing && <p className="new-post-place">{options.branches[0] ? `Địa chỉ: ${options.branches[0].address}` : 'Bài không nhắc địa chỉ.'} <Button variant="ghost" onClick={() => setPlacing(true)}>{options.branches.length ? 'Đổi' : 'Thêm địa chỉ'}</Button></p>}
+    {owning && placing && <Field label="Địa chỉ trong bài" error={errors.branchId}>{(props) => <select {...props} className="control" value={branch} onChange={(e) => { setBranch(e.currentTarget.value); clear('branchId'); }}>
       {options.branches.map((item) => <option key={item.id} value={item.id}>{item.address}</option>)}
+      <option value={NONE}>Không nhắc địa chỉ</option>
       <option value={NEW}>Địa chỉ khác…</option>
     </select>}</Field>}
-    {(owning ? branch === NEW : noBranch) && <div className="new-post-pair">
-      <Field label={options.branches.length ? 'Địa chỉ' : 'Địa chỉ quán'} error={errors.address}>{(props) => <input {...props} className="control" value={address} maxLength={500} autoComplete="street-address"
+    {owning && branch === NEW && <div className="new-post-pair">
+      <Field label="Địa chỉ" error={errors.address}>{(props) => <input {...props} className="control" value={address} maxLength={500} autoComplete="street-address"
         onChange={(e) => { setAddress(e.currentTarget.value); clear('address'); }} />}</Field>
       <Field label="Khu vực" error={errors.areaCode}>{(props) => <select {...props} className="control" value={areaCode} onChange={(e) => { setAreaCode(e.currentTarget.value); clear('areaCode'); }}>
         <option value="">Chọn khu vực</option>

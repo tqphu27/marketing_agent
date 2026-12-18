@@ -29,7 +29,7 @@ const marksJsonSchema = {
 } as const;
 const marksSchema = z.object({ marks: z.array(z.object({ id: z.string(), score: z.int().min(0).max(2), reason: z.string().trim().min(1).max(400) })) });
 
-const sectionNames = { hook: 'Mở đầu', story: 'Câu chuyện', visit: 'Mời ghé quán' } as const;
+const sectionNames = { hook: 'Mở đầu', story: 'Câu chuyện', visit: 'Lời kết' } as const;
 
 /** The judge's prompt: its instructions and the criteria in the cached part, the post and the script after. */
 export function judgePrompt(context: VideoContext, script: VideoScript) {

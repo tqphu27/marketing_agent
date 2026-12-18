@@ -355,3 +355,28 @@
 - Việc `idea_suggest` ("Tự chọn bài mới") chọn được mô hình ở trang Bộ não, mặc định tắt. Khi tắt, lỗi, quá 30 giây, hoặc quá 20 lần gọi mỗi thương hiệu trong 24 giờ: chọn theo luật (món chưa có bài, rồi món lâu chưa làm) với góc có sẵn trong `idea-templates.ts`, không khẳng định gì về quán.
 - Mô hình được dùng lại một chuyện chủ quán từng kể nếu hợp; khi đó bước kịch bản không hỏi nữa. Không có chuyện hợp thì vẫn hỏi bằng thẻ, vì không được bịa chuyện. Chọn theo luật thì không dùng lại chuyện, vì kịch bản mẫu chép nguyên văn chuyện nên hai video sẽ giống nhau.
 - Chat có hàm `tu_len_bai` cho người nhắn "chưa có ý, đội tự lên bài": 1–3 bài một tin nhắn, mỗi tin một lần.
+
+## 18/12/2026 · Màn Hồ sơ: thành viên tự sửa thông tin đội dùng để làm bài
+
+- Nút "Hồ sơ" ở đầu khung chat mở bảng bên, dùng chung cho chủ quán và "Quán của tôi" của admin, vì màn Cài đặt chỉ mở cho tài khoản chủ quán và không có món hay chuyện thật. Tên pháp lý, mã số thuế và xác minh vẫn ở Cài đặt. Gợi ý "Thêm món mới" trong chat mở thẳng mục Món.
+- API `/brands/:id/profile`: mọi thành viên của thương hiệu sửa được; ops và admin chỉ đọc hồ sơ thương hiệu không phải của mình. Sửa khoá theo brand.
+- Món hoặc địa chỉ đã có bài (địa chỉ: cả chiến dịch) thì chỉ ẩn (`archived_at`), bán lại hoặc dùng lại được; chưa có bài thì xoá hẳn. Thứ đã ẩn không vào bài mới, không hiện trong chat. Thêm lại món trùng tên món đã ẩn thì lấy lại món cũ với giá mới.
+- Bài đã viết giữ món, giá và địa chỉ lúc viết; sửa hồ sơ chỉ áp dụng cho bài sau.
+- Chuyện thật sửa ở đây qua cùng bộ kiểm với thẻ hỏi chuyện (không giá, không liên hệ, không cụm cấm).
+- Loại hình (`sub_industry`) chọn từ danh sách cố định `subIndustryLabels` trong `packages/shared`; kiến thức tầng ngành con phải dùng đúng các mã này.
+- Trên điện thoại, số dư credit chuyển từ đầu khung chat vào Tổng quan để còn chỗ cho tên thương hiệu. Sửa luôn lỗi bảng bên lệch khỏi mép trái trên màn hẹp, áp dụng cho mọi bảng bên.
+
+## 18/12/2026 · Hồ sơ theo Content OS và spec; sản phẩm không chỉ cho quán ăn
+
+- Phục vụ mọi doanh nghiệp và cá nhân, thay phạm vi "một thương hiệu F&B" trong spec. Bản spec lưu nguyên văn nên không sửa.
+- Khung hồ sơ lấy từ module 02 (phần A–D) và 07 của Content OS V3 cộng mục 4.1 của spec, không tự nghĩ nhóm câu hỏi. Màn Hồ sơ làm cùng ngày mới phủ phần dữ kiện và chuyện thật, chưa đủ.
+- Thêm thương hiệu thì hỏi tối đa 5 câu; phần còn lại hỏi từng câu trong chat hoặc tự điền trong Hồ sơ. Không hỏi lại điều đã có.
+- Lời câu hỏi ở kho kiến thức, không ở code, vì repo công khai.
+- Làm trước nén hội thoại và bộ hội thoại mẫu (6c–6e). Chi tiết, dữ liệu và thứ tự: `docs/ke-hoach-bo-nao.md` mục 14.
+
+## 18/12/2026 · Bài không bắt buộc món, giá, địa chỉ (8a)
+
+- Bài nói về một món, sản phẩm, dịch vụ hoặc chủ đề. Vẫn bắt buộc có một trong số đó, vì không có thì đội không biết nói gì.
+- Giá và địa chỉ để trống được. Không có trong hồ sơ thì bài không được nêu; chưa có địa chỉ cũng không chặn lên bài.
+- Khung viết cho quán ăn chỉ dùng cho món có đủ giá và địa chỉ. Còn lại dùng khung chung có sẵn trong code, admin thay được bằng bản trong kho, để ngành mới làm bài được ngay.
+- Bảng `menu_items` giữ tên cũ. Kênh cá nhân: người kể là tên của chủ kênh, không thêm "chủ …".

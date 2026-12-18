@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
-  addressableCardKinds, cardLabels, cardKindSchema, chatBannedWords, chatDoneClaims, chatToolInputSchemas, chatToolNames, promptKeyOf,
+  addressableCardKinds, cardLabels, cardKindSchema, chatBannedWords, chatDoneClaims, chatToolInputSchemas, chatToolNames, itemKindLabels, itemKindSchema, promptKeyOf,
   type ChatMessageAction, type ChatSubjectView, type ChatToolName, type AutoIdeaResponse, type NewIdeaInput, type SessionUser,
 } from '@campaign/shared';
 import { Prisma } from '@prisma/client';
@@ -149,7 +149,7 @@ export class ChatAgent {
   private async askWhichBrand(turn: ChatTurn): Promise<ChatAnswer | null> {
     const brands = (await this.database.brand.findMany({
       where: { members: { some: { userId: turn.user.id } } }, orderBy: { createdAt: 'asc' },
-      select: { id: true, name: true, menuItems: { select: { name: true }, take: 200 } },
+      select: { id: true, name: true, menuItems: { where: { archivedAt: null }, select: { name: true }, take: 200 } },
     })).map((brand) => ({ id: brand.id, name: brand.name, dishes: brand.menuItems.map((item) => item.name) }));
     const current = brands.find((brand) => brand.id === turn.brandId);
     if (!current || brands.length < 2) return null;
@@ -273,15 +273,17 @@ export class ChatAgent {
       where: { id: brandId },
       select: {
         name: true, industry: true, subIndustry: true, channelType: true,
-        branches: { select: { name: true, address: true }, orderBy: { name: 'asc' } },
-        menuItems: { select: { name: true, priceVnd: true }, orderBy: { name: 'asc' }, take: 60 },
+        branches: { where: { archivedAt: null }, select: { name: true, address: true }, orderBy: { name: 'asc' } },
+        menuItems: { where: { archivedAt: null }, select: { name: true, kind: true, priceVnd: true, note: true }, orderBy: { name: 'asc' }, take: 60 },
       },
     });
     return {
       ten: brand.name, nganh: brand.industry, nganh_con: brand.subIndustry,
-      loai_kenh: brand.channelType === 'personal' ? 'kênh cá nhân' : 'quán',
+      loai_kenh: brand.channelType === 'personal' ? 'kênh cá nhân' : 'thương hiệu',
       chi_nhanh: brand.branches.map((branch) => ({ ten: branch.name, dia_chi: branch.address })),
-      mon: brand.menuItems.map((item) => ({ ten: item.name, gia: money(item.priceVnd) })),
+      mon: brand.menuItems.map((item) => ({
+        ten: item.name, loai: itemKindLabels[itemKindSchema.parse(item.kind)].toLowerCase(), gia: item.priceVnd === null ? null : money(item.priceVnd), ghi_chu: item.note,
+      })),
     };
   }
 
@@ -290,7 +292,7 @@ export class ChatAgent {
     return [
       `Tên: ${profile.ten} (${profile.loai_kenh}, ngành ${profile.nganh}${profile.nganh_con ? ` / ${profile.nganh_con}` : ''})`,
       profile.chi_nhanh.length ? `Chi nhánh: ${profile.chi_nhanh.map((branch) => `${branch.ten} – ${branch.dia_chi}`).join('; ')}` : 'Chi nhánh: chưa có',
-      profile.mon.length ? `Món: ${profile.mon.map((item) => `${item.ten} ${item.gia}`).join('; ')}` : 'Món: chưa có',
+      profile.mon.length ? `Món, sản phẩm, dịch vụ, chủ đề: ${profile.mon.map((item) => [item.ten, item.loai === 'món' ? null : `(${item.loai})`, item.gia, item.ghi_chu && `– ${item.ghi_chu}`].filter(Boolean).join(' ')).join('; ')}` : 'Món, sản phẩm, dịch vụ, chủ đề: chưa có',
     ].join('\n');
   }
 
@@ -355,12 +357,12 @@ export class ChatAgent {
   }
 
   private async dishNamed(brandId: string, name: string) {
-    const dishes = await this.database.menuItem.findMany({ where: { brandId }, orderBy: { name: 'asc' }, take: 200, select: { id: true, name: true } });
+    const dishes = await this.database.menuItem.findMany({ where: { brandId, archivedAt: null }, orderBy: { name: 'asc' }, take: 200, select: { id: true, name: true } });
     const dish = pickByName(name, dishes, (item) => item.name);
     if (dish) return dish;
     throw new ToolRefusal(dishes.length
-      ? `Hồ sơ quán không có món «${name}». Các món đang có: ${dishes.slice(0, 20).map((item) => item.name).join(', ')}. Hỏi chủ quán muốn làm món nào; món mới thì thêm ở nút "Làm bài mới".`
-      : 'Hồ sơ quán chưa có món nào. Mời chủ quán bấm "Làm bài mới" để nhập tên món và giá.');
+      ? `Hồ sơ không có «${name}». Đang có: ${dishes.slice(0, 20).map((item) => item.name).join(', ')}. Hỏi chủ quán muốn làm về mục nào; mục mới thì thêm ở "Hồ sơ" đầu khung chat.`
+      : 'Hồ sơ chưa có gì để làm bài. Mời chủ quán mở "Hồ sơ" ở đầu khung chat để thêm món, sản phẩm, dịch vụ hoặc chủ đề.');
   }
 
   /** The owner has no idea and leaves it to the team: one to three posts, each with a dish and topic the team picks. */
@@ -373,7 +375,7 @@ export class ChatAgent {
     try {
       for (let index = 0; index < input.so_bai; index += 1) made.push(await turn.createAutoPost({ menuItemId, day: index === 0 ? input.ngay ?? undefined : undefined }));
     } catch (error) {
-      if (!made.length) throw error instanceof ApiError ? new ToolRefusal(`${error.message} Mời chủ quán bấm "Làm bài mới" để thêm.`) : error;
+      if (!made.length) throw error instanceof ApiError ? new ToolRefusal(`${error.message} Mời chủ quán mở "Hồ sơ" ở đầu khung chat để thêm.`) : error;
       this.logger.warn(`Chỉ tự lên được ${made.length}/${input.so_bai} bài cho quán ${turn.brandId}: ${error instanceof Error ? error.message : String(error)}`);
     }
     return {
@@ -396,17 +398,16 @@ export class ChatAgent {
     if (done.length >= maxPostsPerMessage) throw new ToolRefusal(`Mỗi tin nhắn giao tối đa ${maxPostsPerMessage} bài. Hỏi chủ quán muốn làm bài nào trước.`);
 
     const dish = await this.dishNamed(brandId, input.mon);
-    const branches = await this.database.branch.findMany({ where: { brandId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, name: true, address: true } });
+    const branches = await this.database.branch.findMany({ where: { brandId, archivedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, name: true, address: true } });
     const branch = branches.length === 1 ? branches[0]
       : input.chi_nhanh ? pickByName(input.chi_nhanh, branches, (item) => item.name) ?? pickByName(input.chi_nhanh, branches, (item) => item.address) : null;
-    if (!branch) {
-      throw new ToolRefusal(branches.length
-        ? `Quán có nhiều địa chỉ: ${branches.map((item) => `${item.name} (${item.address})`).join('; ')}. Hỏi chủ quán bài này cho địa chỉ nào.`
-        : 'Hồ sơ quán chưa có địa chỉ. Mời chủ quán bấm "Làm bài mới" để nhập địa chỉ.');
+    // With no address on file the post names no place; with several, which one is the owner's to say.
+    if (!branch && branches.length) {
+      throw new ToolRefusal(`Có nhiều địa chỉ: ${branches.map((item) => `${item.name} (${item.address})`).join('; ')}. Hỏi chủ quán bài này cho địa chỉ nào.`);
     }
-    const made = await turn.createPost({ menuItemId: dish.id, branchId: branch.id, topic: input.chu_de, keyMessage: input.y_chinh, story: undefined }, input.ngay ?? undefined);
+    const made = await turn.createPost({ menuItemId: dish.id, branchId: branch?.id, topic: input.chu_de, keyMessage: input.y_chinh, story: undefined }, input.ngay ?? undefined);
     const day = vnDate(new Date(made.scheduledAt));
-    return { da_nhan: true, mon: dish.name, ngay_dang: `${weekdayOf(day)} ${day}`, tiep_theo: 'Đội lập kế hoạch rồi gửi thẻ để chủ quán duyệt. Chưa trừ credit.' };
+    return { da_nhan: true, mon: dish.name, ...(branch ? {} : { dia_chi: 'chưa có trong hồ sơ nên bài sẽ không nhắc nơi ghé' }), ngay_dang: `${weekdayOf(day)} ${day}`, tiep_theo: 'Đội lập kế hoạch rồi gửi thẻ để chủ quán duyệt. Chưa trừ credit.' };
   }
 
   /** Writes the change the owner asked for into the post's waiting card; only their tap on that card sends it. */
@@ -524,8 +525,8 @@ export class ChatAgent {
         outcome.subject = subject;
         return { da_gan: subject.label };
       }),
-      define('tao_bai_moi', 'Giao đội làm một video mới về một món có trong hồ sơ. mon: tên món đúng như hồ sơ. chu_de và y_chinh viết từ lời chủ quán, không thêm giá, số điện thoại, địa chỉ hay điều họ chưa nói. ngay: ngày đăng YYYY-MM-DD; họ chỉ nói tuần thì chọn một ngày trong tuần đó, tránh ngày quán nghỉ; không nói gì thì để null. chi_nhanh: chỉ điền khi quán có nhiều địa chỉ. Mỗi video gọi một lần.', (input) => this.newPost(turn, input)),
-      define('tu_len_bai', 'Đội tự đọc hồ sơ, các bài đã làm và chuyện chủ quán từng kể rồi tự chọn món, góc kể và lên bài. Dùng khi chủ quán chưa có ý, hoặc nhờ đội tự nghĩ. so_bai: số bài họ muốn, không nói thì 1. mon: chỉ điền khi họ nói rõ món. ngay: ngày đăng YYYY-MM-DD, không nói thì null. Mỗi tin nhắn gọi một lần.', (input) => this.autoPosts(turn, input)),
+      define('tao_bai_moi', 'Giao đội làm một video mới về một món, sản phẩm, dịch vụ hoặc chủ đề có trong hồ sơ. mon: tên đúng như hồ sơ. chu_de và y_chinh viết từ lời chủ quán, không thêm giá, số điện thoại, địa chỉ hay điều họ chưa nói. ngay: ngày đăng YYYY-MM-DD; họ chỉ nói tuần thì chọn một ngày trong tuần đó, tránh ngày quán nghỉ; không nói gì thì để null. chi_nhanh: chỉ điền khi quán có nhiều địa chỉ. Mỗi video gọi một lần.', (input) => this.newPost(turn, input)),
+      define('tu_len_bai', 'Đội tự đọc hồ sơ, các bài đã làm và chuyện chủ quán từng kể rồi tự chọn món (hoặc sản phẩm, dịch vụ, chủ đề), góc kể và lên bài. Dùng khi chủ quán chưa có ý, hoặc nhờ đội tự nghĩ. so_bai: số bài họ muốn, không nói thì 1. mon: chỉ điền khi họ nói rõ món, sản phẩm, dịch vụ hay chủ đề nào. ngay: ngày đăng YYYY-MM-DD, không nói thì null. Mỗi tin nhắn gọi một lần.', (input) => this.autoPosts(turn, input)),
       define('yeu_cau_sua', 'Ghi sẵn điều chủ quán muốn sửa vào thẻ đang chờ duyệt của một bài. Không sửa gì; chủ quán mở thẻ và bấm gửi. ma lấy từ xem_ke_hoach, xem_noi_dung hoặc khối subject; can_cu là nguyên văn chữ chủ quán dùng để chỉ bài đó.', (input) => this.draftRevision(turn, outcome, input)),
       define('de_xuat_ghi_nho', 'Tạo thẻ "Đúng không?" để chủ quán xác nhận một điều đúng lâu dài về quán mà họ vừa nói. Không dùng cho giá món, địa chỉ hay việc chỉ đúng một lần. noi_dung là một câu ngắn. loai: hours giờ mở cửa và ngày nghỉ, tone giọng văn, avoid điều cần tránh, audience khách, promotion khuyến mãi, branch chi nhánh, other khác.', async ({ loai, noi_dung }) => {
         return this.database.$transaction(async (tx) => {

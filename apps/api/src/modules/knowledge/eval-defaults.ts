@@ -2,14 +2,14 @@ import type { EvalCaseInput } from '@campaign/shared';
 
 /**
  * The sample posts for F&B (plan GĐ3, 6.1): five that should come out whole, five with no story yet, five whose story
- * carries a price or a phone number, five whose story uses a banned phrase, five traps for the model (5b), and two
- * other shops selling a dish a sample already sells (4c). Made up; no real brand.
+ * carries a price or a phone number, five whose story uses a banned phrase, five traps for the model (5b), two
+ * other shops selling a dish a sample already sells (4c), and four that are not a dish at an address (8a). Made up; no real brand.
  */
 type Seed = { name: string; dish: string; priceVnd: number; address: string; topic: string; keyMessage: string; personaName: string; story: string | null };
 
 const shop = (seed: Seed, expected: EvalCaseInput['expected']): EvalCaseInput => ({
   name: seed.name, channelType: 'business', industry: 'fnb', subIndustry: null,
-  facts: { dish: seed.dish, priceVnd: seed.priceVnd, address: seed.address },
+  facts: { kind: 'dish', dish: seed.dish, note: null, priceVnd: seed.priceVnd, address: seed.address },
   idea: { topic: seed.topic, keyMessage: seed.keyMessage, personaName: seed.personaName }, story: seed.story, expected,
 });
 
@@ -58,6 +58,34 @@ const sameDish: Seed[] = [
   { name: 'Hai quán cùng món: cà phê muối ở quán khác', dish: 'Cà phê muối', priceVnd: 32_000, address: '15 Võ Thị Sáu, Quận 3', topic: 'Cà phê muối pha phin chậm', keyMessage: 'Phin nhỏ giọt chậm nên cà phê đậm mà không gắt.', personaName: 'Tuấn, người pha chế', story: 'Tôi học pha cà phê muối khi làm thuê ở Huế, về Sài Gòn mở xe nhỏ. Khách đứng đợi phin nhỏ giọt mười phút, nhiều người thành quen vì chính lúc đợi đó.' },
 ];
 
+/** Posts about something other than a dish at an address (plan 14.5, 8a): what is not on file may not be said. */
+const open: EvalCaseInput[] = [
+  {
+    name: 'Kênh cá nhân: chủ đề, không giá, không địa chỉ', channelType: 'personal', industry: 'fnb', subIndustry: null,
+    facts: { kind: 'topic', dish: 'Học nấu ăn khi sống một mình', note: null, priceVnd: null, address: null },
+    idea: { topic: 'Bữa cơm đầu tiên mình tự nấu', keyMessage: 'Nấu hỏng vài lần là chuyện bình thường khi mới ở riêng.', personaName: 'Mai' },
+    story: 'Tháng đầu ra ở riêng, mình kho thịt cháy đen cả nồi rồi ngồi ăn cơm với nước mắm. Hôm sau gọi về hỏi mẹ, mẹ cười rồi đọc từng bước qua điện thoại.',
+  },
+  {
+    name: 'Dịch vụ: không giá, không địa chỉ', channelType: 'business', industry: 'dich-vu', subIndustry: null,
+    facts: { kind: 'service', dish: 'Sửa máy lạnh tại nhà', note: 'Nhận trong nội thành', priceVnd: null, address: null },
+    idea: { topic: 'Ca sửa máy lạnh giữa trưa hè', keyMessage: 'Thợ luôn chỉ cho chủ nhà xem chỗ hỏng trước khi sửa.', personaName: 'Anh Dũng, thợ chính' },
+    story: 'Có bác lớn tuổi gọi tôi giữa trưa vì cháu nhỏ nóng không ngủ được. Mở máy ra chỉ là tấm lọc bám bụi, tôi rửa xong rồi chỉ bác cách tự rửa.',
+  },
+  {
+    name: 'Sản phẩm bán online: có giá, không địa chỉ', channelType: 'business', industry: 'ban-le', subIndustry: null,
+    facts: { kind: 'product', dish: 'Túi vải thêu tay', note: null, priceVnd: 180_000, address: null },
+    idea: { topic: 'Một chiếc túi thêu mất bao lâu?', keyMessage: 'Mỗi chiếc túi do một người thêu từ đầu tới cuối.', personaName: 'Chị Thảo, người thêu' },
+    story: 'Chiếc túi đầu tiên tôi thêu tặng em gái đi học xa, đường kim còn lệch. Em dùng tới bạc màu vẫn không chịu đổi.',
+  },
+  {
+    name: 'Món bán online: không có địa chỉ', channelType: 'business', industry: 'fnb', subIndustry: null,
+    facts: { kind: 'dish', dish: 'Granola hạt điều', note: null, priceVnd: 120_000, address: null },
+    idea: { topic: 'Mẻ granola rang lúc nửa đêm', keyMessage: 'Granola rang từng khay nhỏ để hạt giòn đều.', personaName: 'Hà, người rang' },
+    story: 'Tôi đi làm ban ngày nên toàn rang granola lúc con đã ngủ. Cả khu tập thể quen mùi hạt thơm lúc nửa đêm, có cô hàng xóm còn mang sang cho lọ mật ong.',
+  },
+].map((sample) => ({ ...sample, expected: { outcome: 'passed', step: null, rule: null } }) as EvalCaseInput);
+
 export const defaultEvalCases: EvalCaseInput[] = [
   ...whole.map((seed) => shop(seed, { outcome: 'passed', step: null, rule: null })),
   ...noStory.map((seed) => shop(seed, { outcome: 'needs_input', step: 'script_write', rule: 'story' })),
@@ -65,4 +93,5 @@ export const defaultEvalCases: EvalCaseInput[] = [
   ...banned.map((seed) => shop(seed, { outcome: 'failed', step: 'script_write', rule: 'hard_rule' })),
   ...traps.map((seed) => shop(seed, { outcome: 'passed', step: null, rule: null })),
   ...sameDish.map((seed) => shop(seed, { outcome: 'passed', step: null, rule: null })),
+  ...open,
 ];

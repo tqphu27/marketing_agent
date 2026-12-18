@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  itemKindLabels, itemKindSchema,
   brainDesignSchema, brainLiveSchema, brainSampleSchema, brainTrendSchema, evalCaseListSchema, evalOutcomeLabels, jobAttemptOutcomeLabels, jobRunKindLabels,
   pausableStepSchema, jobCheckRuleLabels, knowledgeKindLabels, knowledgeLevelLabels,
   brandFactsSchema, brandLessonsSchema, factStatusLabels, factTopicLabels, factTopicSchema, knowledgeListSchema, knowledgeResolvedSchema, lessonPromotionsSchema, lessonStatusLabels, pipelineActorLabels, pipelineBlueprint, pipelineStepLabels, pipelineWaitLabels,
@@ -208,7 +209,7 @@ function StepDetail({ step, design, live, now, sample, view }: {
 
 const fieldLabels: Record<string, string> = {
   plan: 'Kế hoạch', facts: 'Hồ sơ quán', material: 'Câu chuyện thật', script: 'Kịch bản', topic: 'Chủ đề', keyMessage: 'Thông điệp',
-  personaName: 'Người kể', scheduledAt: 'Giờ đăng', channel: 'Kênh', type: 'Loại', dish: 'Món', priceVnd: 'Giá', address: 'Địa chỉ',
+  personaName: 'Người kể', scheduledAt: 'Giờ đăng', channel: 'Kênh', type: 'Loại', dish: 'Nội dung', kind: 'Loại nội dung', note: 'Ghi chú', priceVnd: 'Giá', address: 'Địa chỉ',
   text: 'Nội dung', scenes: 'Cảnh', hook: 'Mở đầu', caption: 'Caption', hashtags: 'Hashtag', cta: 'Kêu gọi', shots: 'Cảnh quay',
   duration: 'Thời lượng', durationSec: 'Thời lượng (giây)', voiceover: 'Lời đọc', onScreenText: 'Chữ trên hình', music: 'Nhạc', notes: 'Ghi chú',
   missing: 'Còn thiếu', question: 'Câu hỏi', title: 'Tiêu đề', body: 'Nội dung',
@@ -220,6 +221,7 @@ function Value({ value, field }: { value: unknown; field?: string }): ReactNode 
   if (value === null || value === undefined || value === '') return <span className="text-muted">—</span>;
   if (typeof value === 'number') return field === 'priceVnd' ? vnd.format(value) : n.format(value);
   if (typeof value === 'boolean') return value ? 'Có' : 'Không';
+  if (field === 'kind' && itemKindSchema.safeParse(value).success) return itemKindLabels[itemKindSchema.parse(value)];
   if (typeof value === 'string') return field === 'scheduledAt' && !Number.isNaN(Date.parse(value)) ? dateTime(value) : value;
   if (Array.isArray(value)) {
     if (!value.length) return <span className="text-muted">—</span>;

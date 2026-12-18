@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
-  aiTaskOf, aiRouteTrialSchema, aiRouteValueSchema, evalCaseInputSchema, evalCaseListSchema, evalCaseSchema, evalExpectedSchema, evalResultSchema,
+  aiTaskOf, aiRouteTrialSchema, aiRouteValueSchema, evalCaseInputSchema, itemKindSchema, evalCaseListSchema, evalCaseSchema, evalExpectedSchema, evalResultSchema,
   videoFactsSchema, videoPlanSchema,
   type AiRouteTrialInput, type EvalCaseInput, type EvalExpected, type EvalResult, type KnowledgeSectionPublish, type VideoScript,
 } from '@campaign/shared';
@@ -95,7 +95,9 @@ export class TrialService {
     if (attempt.outcome === 'error') throw new ApiError(409, 'NOT_A_SAMPLE', 'Lần chạy lỗi hệ thống không dùng làm bài mẫu được.');
     const snapshot = z.object({
       plan: z.object({ topic: z.string(), keyMessage: z.string(), personaName: z.string() }),
-      facts: z.object({ dish: z.string(), priceVnd: z.int(), address: z.string() }),
+      facts: z.object({
+        kind: itemKindSchema.default('dish'), dish: z.string(), note: z.string().nullable().default(null), priceVnd: z.int().nullable(), address: z.string().nullable(),
+      }),
       material: z.object({ text: z.string() }).nullable(),
     }).safeParse(attempt.contextSnapshot ?? (await this.database.generationArtifact.findUnique({ where: { jobRunId: attempt.jobRunId } }))?.contextSnapshot);
     if (!snapshot.success) throw new ApiError(409, 'NOT_A_SAMPLE', 'Lần chạy này chưa lưu đầu vào nên không làm bài mẫu được.');
@@ -117,7 +119,7 @@ export class TrialService {
     const facts = factsShape.parse(sample.facts);
     const context: VideoContext = {
       plan: videoPlanSchema.parse({ ideaId: sample.id, ...idea, scheduledAt: sampleTime, channel: 'tiktok', type: 'video' }),
-      facts: videoFactsSchema.parse({ menuItemId: sample.id, ...facts, branchId: sample.id }),
+      facts: videoFactsSchema.parse({ menuItemId: sample.id, ...facts, branchId: facts.address === null ? null : sample.id }),
       material: sample.story ? { id: sample.id, text: sample.story } : null, script: null, knowledge,
     };
     const outputs: Record<string, unknown> = {};

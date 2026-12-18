@@ -294,7 +294,7 @@ test('plan 10.3: one message becomes a post for next week and a note the owner c
     const post = { mon: 'bánh cuốn trứng', chu_de: 'Bánh cuốn tráng tại chỗ', y_chinh: 'Bánh cuốn tráng tại chỗ, ăn nóng', ngay: day, chi_nhanh: null };
     expect(await tool(req, 'tao_bai_moi').run(post)).toMatchObject({ da_nhan: true, mon: 'Bánh cuốn trứng' });
     expect(await tool(req, 'tao_bai_moi').run(post)).toEqual({ da_giao_truoc_do: true });
-    await expect(tool(req, 'tao_bai_moi').run({ ...post, mon: 'Bún chả' })).rejects.toThrow(/không có món/);
+    await expect(tool(req, 'tao_bai_moi').run({ ...post, mon: 'Bún chả' })).rejects.toThrow(/không có «Bún chả»/);
     await expect(tool(req, 'tao_bai_moi').run({ ...post, ngay: inDays(0) })).rejects.toThrow(/sau hôm nay/);
     expect(await tool(req, 'de_xuat_ghi_nho').run({ loai: 'hours', noi_dung: 'Quán nghỉ thứ Hai' })).toEqual({ da_tao_the: true });
     expect(await tool(req, 'de_xuat_ghi_nho').run({ loai: 'hours', noi_dung: 'quán nghỉ thứ hai' })).toEqual({ da_co_the_dang_cho: true });

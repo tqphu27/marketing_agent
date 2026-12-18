@@ -1,8 +1,8 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { promptKeyOf, voiceFieldLabels, type AiRouteValue, type RoutableAiTask, type VideoCaption, type VideoEditSpec, type VideoScript } from '@campaign/shared';
+import { itemKindLabels, promptKeyOf, voiceFieldLabels, type AiRouteValue, type RoutableAiTask, type VideoCaption, type VideoEditSpec, type VideoScript } from '@campaign/shared';
 import type { GenerationJobKind } from '@prisma/client';
 import { z } from 'zod';
-import { storyStops, type StepWriter, type VideoContext, type VideoGenerator, type WritingItem, type Written } from '../assistant/video-generation';
+import { storyStops, templateFor, type StepWriter, type VideoContext, type VideoGenerator, type WritingItem, type Written } from '../assistant/video-generation';
 import { AiRouteService } from './ai-routes';
 import { buildPrompt } from './context-builder';
 import { MODEL_CLIENT, ModelWriteError, type ModelClient, type ModelProvider, type ModelUsage } from './model-client';
@@ -13,7 +13,7 @@ const linesJsonSchema = {
   properties: {
     hook: { type: 'string', description: 'Câu mở đầu, nói trong nhịp hook.' },
     story: { type: 'string', description: 'Lời kể câu chuyện thật của quán, nói trong nhịp story.' },
-    visit: { type: 'string', description: 'Lời mời ghé quán, nói trong nhịp visit.' },
+    visit: { type: 'string', description: 'Lời kết: mời ghé nếu dữ kiện có địa chỉ, không thì mời hỏi thêm; nói trong nhịp visit.' },
   },
   required: ['hook', 'story', 'visit'],
   additionalProperties: false,
@@ -21,7 +21,7 @@ const linesJsonSchema = {
 const line = z.string().trim().min(1).max(1200);
 const linesSchema = z.object({ hook: line, story: line, visit: line });
 
-const sectionNames = { hook: 'mở đầu', story: 'câu chuyện', visit: 'mời ghé quán' } as const;
+const sectionNames = { hook: 'mở đầu', story: 'câu chuyện', visit: 'lời kết' } as const;
 const price = (value: number) => `${new Intl.NumberFormat('vi-VN').format(value)} đồng`;
 
 /** The caption: its text and any hashtags beyond the team's own, which the code always keeps. */
@@ -45,7 +45,7 @@ const shotsJsonSchema = {
 } as const;
 const shotsSchema = z.object({ shots: z.tuple([line, line, line]) });
 
-const onScreenNames = { dish: 'tên món', persona: 'người kể', address: 'địa chỉ' } as const;
+const onScreenNames = { dish: 'tên của điều được nhắc tới', persona: 'người kể', address: 'địa chỉ' } as const;
 
 const list = (title: string, items?: WritingItem[]) => items?.length ? [title, ...items.map((item) => `- ${item.text.replace(/\n/g, '\n  ')}`)].join('\n') : null;
 
@@ -55,7 +55,7 @@ const list = (title: string, items?: WritingItem[]) => items?.length ? [title, .
  * versions and form the cached part. Nothing about the post goes there, or the cache misses on every call.
  */
 export function scriptPrompt(context: VideoContext) {
-  const template = context.knowledge.template;
+  const template = templateFor(context);
   if (!template) throw new Error('Chưa có khung kịch bản đã phát hành.');
   const banned = context.knowledge.bannedPhrases;
   const writing = context.knowledge.writing;
@@ -65,14 +65,14 @@ export function scriptPrompt(context: VideoContext) {
       `Kịch bản có đúng 3 nhịp, tổng ${template.duration.min}–${template.duration.max} giây:`,
       ...template.beats.map((beat) => `- ${beat.section} (${sectionNames[beat.section]}, ${beat.seconds} giây)`),
       '',
-      'Khung tham khảo của đội (các ô {…} là dữ kiện của bài):',
+      'Khung tham khảo của đội (các ô {…} là dữ kiện của bài; phần trong [[…]] chỉ nói khi có dữ kiện đó):',
       ...template.beats.map((beat) => `${beat.section}: ${beat.line}`),
     ].join('\n'),
     // Read by the model only (plan 8.2); missing in snapshots from before 5b.
     'knowledge:principles': list('Nguyên tắc viết kịch bản của đội:', writing?.principles),
     'knowledge:concepts': list('Các công thức concept đội hay dùng:', writing?.concepts),
     'knowledge:exemplars': list('Bài mẫu đội thấy tốt (học cách viết, không chép ý hay dữ kiện):', writing?.exemplars),
-    brand_profile: [`Món: ${context.facts.dish}`, `Giá: ${price(context.facts.priceVnd)}`, `Địa chỉ: ${context.facts.address}`].join('\n'),
+    brand_profile: profile(context),
     brand_story: context.material ? `Câu chuyện thật của quán: ${context.material.text}` : null,
     brand_voice: voiceBlock(context),
     brand_lessons: list('Bài học từ các bài trước của quán (đã được xác nhận; dùng khi hợp với bài này):', context.knowledge.lessons),
@@ -91,7 +91,12 @@ export function voiceBlock(context: VideoContext) {
   ].join('\n');
 }
 
-const profile = (context: VideoContext) => [`Món: ${context.facts.dish}`, `Giá: ${price(context.facts.priceVnd)}`, `Địa chỉ: ${context.facts.address}`].join('\n');
+const profile = ({ facts }: VideoContext) => [
+  `${itemKindLabels[facts.kind]}: ${facts.dish}`,
+  ...(facts.note ? [`Ghi chú: ${facts.note}`] : []),
+  facts.priceVnd === null ? 'Giá: không có trong hồ sơ, không nêu giá.' : `Giá: ${price(facts.priceVnd)}`,
+  facts.address === null ? 'Địa chỉ: không có, không nêu nơi ghé.' : `Địa chỉ: ${facts.address}`,
+].join('\n');
 const postBlock = (context: VideoContext) => [`Chủ đề: ${context.plan.topic}`, `Thông điệp chính: ${context.plan.keyMessage}`, `Người kể: ${context.plan.personaName}`].join('\n');
 const scriptBlock = (script: VideoScript) => script.beats.map((beat) => `${beat.section} (${beat.seconds} giây): ${beat.line}`).join('\n');
 const bannedBlock = (context: VideoContext) => context.knowledge.bannedPhrases.length
@@ -99,13 +104,13 @@ const bannedBlock = (context: VideoContext) => context.knowledge.bannedPhrases.l
 
 /** The caption prompt (plan 8.5): the script that passed, the team's hashtags and sample caption, the shop's facts. */
 export function captionPrompt(context: VideoContext) {
-  const template = context.knowledge.template;
+  const template = templateFor(context);
   if (!template || !context.script) throw new Error('Thiếu khung hoặc kịch bản để viết caption.');
   return buildPrompt('caption_write', context.knowledge.prompts?.[promptKeyOf('caption_write')], {
     rules: bannedBlock(context),
     'knowledge:caption': [
       `Hashtag của đội, luôn được giữ: ${template.hashtags.join(' ') || '(không có)'}. Thêm tối đa ${Math.max(0, 5 - template.hashtags.length)} hashtag.`,
-      'Caption tham khảo của đội (các ô {…} là dữ kiện của bài):',
+      'Caption tham khảo của đội (các ô {…} là dữ kiện của bài; phần trong [[…]] chỉ nói khi có dữ kiện đó):',
       template.caption,
     ].join('\n'),
     brand_profile: profile(context),
@@ -118,7 +123,7 @@ export function captionPrompt(context: VideoContext) {
 
 /** The brief prompt (plan 8.5): one description per shot, from the script and the story; timing and on-screen words are fixed. */
 export function editSpecPrompt(context: VideoContext) {
-  const template = context.knowledge.template;
+  const template = templateFor(context);
   if (!template || !context.script) throw new Error('Thiếu khung hoặc kịch bản để lên brief quay và dựng.');
   const script = context.script;
   return buildPrompt('edit_spec_write', context.knowledge.prompts?.[promptKeyOf('edit_spec_write')], {
@@ -241,7 +246,7 @@ export class VideoWriter {
   }
 
   private async writeScript(context: VideoContext, ask: Ask): Promise<Written> {
-    const template = context.knowledge.template;
+    const template = templateFor(context);
     if (!template || !context.material) throw new Error('Thiếu khung hoặc câu chuyện để viết kịch bản.');
     const built = scriptPrompt(context);
     const reply = await ask('script_write', built, linesJsonSchema, 16_000);

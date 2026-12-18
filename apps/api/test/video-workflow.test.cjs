@@ -43,6 +43,16 @@ const fakeModel = {
 
 const story = 'Mẹ chỉ mình đợi khách gọi mới tráng bánh. Hôm ấy, một khách ngồi gần bếp khen chiếc bánh còn nghi ngút khói.';
 
+/**
+ * Cancels steps nobody waits for any more, left by an earlier run, file or test. The worker takes one job every two
+ * seconds, and resuming a pause queues every open step again, so leftovers push the next test past its time limit; the
+ * waiting list also shows only the hundred oldest. Set directly, not through transition(): this is finished test data.
+ */
+async function dropOpenSteps(states) {
+  await database.jobRun.updateMany({ where: { state: { in: states } }, data: { state: 'cancelled_no_charge' } });
+  await database.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.video_workflow' AND state IN ('created', 'retry')`;
+}
+
 beforeAll(async () => {
   config = loadConfig();
   if (!config.TEST_DATABASE_URL || config.TEST_DATABASE_URL === config.DATABASE_URL) throw new Error('Cần database kiểm thử riêng.');
@@ -54,11 +64,15 @@ beforeAll(async () => {
   setup(app);
   await app.init();
   database = app.get(Database);
+  await dropOpenSteps(['queued', 'waiting_user']);
   jobs = app.get(JobsService);
   workflow = app.get(VideoWorkflow);
 });
 
-afterEach(() => jest.restoreAllMocks());
+afterEach(async () => {
+  jest.restoreAllMocks();
+  await dropOpenSteps(['queued']);
+});
 afterAll(async () => { await app?.close(); });
 
 async function until(read, label) {
@@ -994,7 +1008,7 @@ test('the same input gives the same prompt byte for byte, and the post stays out
   };
   const context = {
     plan: { topic: 'Bánh tráng mẻ nhỏ', keyMessage: 'Tráng từng mẻ nên bánh mỏng.', personaName: 'Chị Mai' },
-    facts: { menuItemId: randomUUID(), dish: 'Bánh cuốn', priceVnd: 39000, branchId: randomUUID(), address: '24 Nguyễn Thiện Thuật' },
+    facts: { menuItemId: randomUUID(), kind: 'dish', note: null, dish: 'Bánh cuốn', priceVnd: 39000, branchId: randomUUID(), address: '24 Nguyễn Thiện Thuật' },
     material: { id: randomUUID(), text: story }, script: null, knowledge,
   };
   // A snapshot read back from jsonb comes with its keys in another order.
@@ -1101,7 +1115,7 @@ test('a script from the model is checked for what it says, not for the template\
   const generator = new VideoGenerator();
   const base = {
     plan: { ideaId: randomUUID(), topic: 'Bánh cuốn nóng', keyMessage: 'Tráng từng mẻ nhỏ nên bánh luôn nóng.', personaName: 'Chị Mai', scheduledAt: '2026-01-05T01:30:00.000Z', channel: 'tiktok', type: 'video' },
-    facts: { menuItemId: randomUUID(), dish: 'Bánh cuốn nóng', priceVnd: 39000, address: '24 Nguyễn Thiện Thuật', branchId: randomUUID() },
+    facts: { menuItemId: randomUUID(), kind: 'dish', note: null, dish: 'Bánh cuốn nóng', priceVnd: 39000, address: '24 Nguyễn Thiện Thuật', branchId: randomUUID() },
     material: { id: randomUUID(), text: story }, script: null,
     knowledge: { template: knowledgePayloadExamples.script_template, question: null, bannedPhrases: ['ngon nhất'], refs: [] },
   };
@@ -1124,6 +1138,34 @@ test('a script from the model is checked for what it says, not for the template\
   // The beats keep the template's timing and the plan's message whoever writes.
   expect(check({ ...good, keyMessage: 'Khác kế hoạch.' })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
   expect(check({ ...good, beats: [{ ...good.beats[0], seconds: 10 }, good.beats[1], good.beats[2]] })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+});
+
+test('the main template is used only when its price and address are on file; a model may not state what is missing', () => {
+  const generator = new VideoGenerator();
+  const context = (facts) => ({
+    plan: { ideaId: randomUUID(), topic: 'Bánh cuốn nóng', keyMessage: 'Tráng từng mẻ nhỏ nên bánh luôn nóng.', personaName: 'Chị Mai', scheduledAt: '2026-01-05T01:30:00.000Z', channel: 'tiktok', type: 'video' },
+    facts: { menuItemId: randomUUID(), kind: 'dish', dish: 'Bánh cuốn nóng', note: null, priceVnd: 39000, branchId: randomUUID(), address: '24 Nguyễn Thiện Thuật', ...facts },
+    material: { id: randomUUID(), text: story }, script: null,
+    knowledge: { template: knowledgePayloadExamples.script_template, question: null, bannedPhrases: ['ngon nhất'], refs: [] },
+  });
+  const visit = (facts) => generator.generate('script_write', context(facts)).beats[2].line;
+  const nowhere = { address: null, branchId: null };
+  expect(visit({})).toBe('Ghé 24 Nguyễn Thiện Thuật thử Bánh cuốn nóng giá 39.000 đồng nhé.');
+  expect(visit({ priceVnd: null })).toBe('Ghé 24 Nguyễn Thiện Thuật nhé. Bạn muốn hỏi thêm thì để lại bình luận nhé.');
+  expect(visit(nowhere)).toBe('Giá 39.000 đồng. Bạn muốn hỏi thêm thì để lại bình luận nhé.');
+  expect(visit({ ...nowhere, priceVnd: null })).toBe('Bạn muốn hỏi thêm thì để lại bình luận nhé.');
+  for (const facts of [{}, { priceVnd: null }, nowhere, { ...nowhere, priceVnd: null, kind: 'topic' }]) {
+    const one = context(facts);
+    const script = generator.generate('script_write', one);
+    expect(checkVideoOutput('script_write', script, one)).toMatchObject({ status: 'passed' });
+    for (const kind of ['caption_write', 'edit_spec_write']) expect(checkVideoOutput(kind, generator.generate(kind, { ...one, script }), { ...one, script })).toMatchObject({ status: 'passed' });
+  }
+  const bare = context({ ...nowhere, priceVnd: null });
+  const script = generator.generate('script_write', bare);
+  const ending = (line) => checkVideoOutput('script_write', { ...script, beats: [script.beats[0], { ...script.beats[1], line: 'Mẹ dặn đợi khách gọi mới tráng bánh.' }, { ...script.beats[2], line }] }, bare, 'model').status;
+  expect(ending('Bạn để lại bình luận nhé.')).toBe('passed');
+  expect(ending('Một dĩa 39.000 đồng nhé.')).toBe('failed');
+  expect(ending('Ghé 24 Nguyễn Thiện Thuật nhé.')).toBe('failed');
 });
 
 test('with a model that keeps to the story, a route trial is not worse than the template on every sample and saves without a reason', async () => {
@@ -1157,7 +1199,7 @@ test('with a model that keeps to the story, a route trial is not worse than the 
     expect(traps).toHaveLength(5);
     expect(traps.every((row) => row.outcome === 'passed' && row.outputs.script_write.beats[0].line === 'Bạn đã nghe chuyện này chưa?')).toBe(true);
     // Only posts with a clean story reach the model: no story, or one with a price or a banned phrase, means no call.
-    expect(prompts).toHaveLength(12);
+    expect(prompts).toHaveLength(16);
     // Two shops of the same dish (plan 7.3): each pair's scripts are measured on both sides, the same dish at one
     // address (a trap beside its clean sample) is one shop and not a pair.
     for (const side of [trial.baseline, trial.results]) {
@@ -1181,7 +1223,7 @@ test('the model reads the team\'s script principles, concept patterns and at mos
   const ref = (key) => ({ id: randomUUID(), key, version: 1, level: 'system', title: key });
   const context = {
     plan: { ideaId: randomUUID(), topic: 'Bánh cuốn nóng', keyMessage: 'Tráng từng mẻ nhỏ.', personaName: 'Chị Mai', scheduledAt: '2026-01-05T01:30:00.000Z', channel: 'tiktok', type: 'video' },
-    facts: { menuItemId: randomUUID(), dish: 'Bánh cuốn nóng', priceVnd: 39000, address: '24 Nguyễn Thiện Thuật', branchId: randomUUID() },
+    facts: { menuItemId: randomUUID(), kind: 'dish', note: null, dish: 'Bánh cuốn nóng', priceVnd: 39000, address: '24 Nguyễn Thiện Thuật', branchId: randomUUID() },
     material: { id: randomUUID(), text: story }, script: null,
     knowledge: {
       template: knowledgePayloadExamples.script_template, question: null, bannedPhrases: [], refs: [],
@@ -1278,7 +1320,7 @@ test('a caption and a brief from the model are checked for what they say, keepin
   const generator = new VideoGenerator();
   const context = {
     plan: { ideaId: randomUUID(), topic: 'Bánh cuốn nóng', keyMessage: 'Tráng từng mẻ nhỏ nên bánh luôn nóng.', personaName: 'Chị Mai', scheduledAt: '2026-01-05T01:30:00.000Z', channel: 'tiktok', type: 'video' },
-    facts: { menuItemId: randomUUID(), dish: 'Bánh cuốn nóng', priceVnd: 39000, address: '24 Nguyễn Thiện Thuật', branchId: randomUUID() },
+    facts: { menuItemId: randomUUID(), kind: 'dish', note: null, dish: 'Bánh cuốn nóng', priceVnd: 39000, address: '24 Nguyễn Thiện Thuật', branchId: randomUUID() },
     material: { id: randomUUID(), text: story }, script: null,
     knowledge: { template: knowledgePayloadExamples.script_template, question: null, bannedPhrases: ['ngon nhất'], refs: [] },
   };
@@ -1313,7 +1355,7 @@ test('a brand routed to a model for caption and brief gets both from it, with th
   // A well-behaved writer: names the dish from the shop's facts, films only what the story has.
   jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
     if (request.brandId === sample.brand.id) calls.push(request);
-    const dish = /Món: (.*)/.exec(request.prompt)?.[1] ?? '';
+    const dish = /(?:Món|Sản phẩm|Dịch vụ|Chủ đề): (.*)/.exec(request.prompt)?.[1] ?? '';
     if (request.task === 'caption_write') return { data: { caption: `${dish} của quán, làm mỗi ngày. Ghé quán nhé!`, hashtags: ['#quanquen'] }, usage };
     return { data: { shots: ['Cận cảnh món vừa ra bếp.', 'Người kể chuyện bên bếp.', 'Đặt món lên bàn.'] }, usage };
   });
@@ -1419,7 +1461,7 @@ test('a shop\'s voice fills the template\'s greeting and pronoun, so two shops o
   template.beats[0].line = '{greeting} {pronoun} kể bạn nghe vì sao {dish_lower} luôn nóng.';
   const context = (voice) => ({
     plan: { ideaId: randomUUID(), topic: 'Bánh cuốn nóng', keyMessage: 'Tráng từng mẻ nhỏ nên bánh luôn nóng.', personaName: 'Chị Mai', scheduledAt: '2026-01-05T01:30:00.000Z', channel: 'tiktok', type: 'video' },
-    facts: { menuItemId: randomUUID(), dish: 'Bánh cuốn nóng', priceVnd: 39000, address: '24 Nguyễn Thiện Thuật', branchId: randomUUID() },
+    facts: { menuItemId: randomUUID(), kind: 'dish', note: null, dish: 'Bánh cuốn nóng', priceVnd: 39000, address: '24 Nguyễn Thiện Thuật', branchId: randomUUID() },
     material: { id: randomUUID(), text: story }, script: null,
     knowledge: { template, question: null, bannedPhrases: [], refs: [], voice },
   });

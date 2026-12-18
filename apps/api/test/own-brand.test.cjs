@@ -85,7 +85,7 @@ test.each(['admin', 'ops'])('%s opens a brand of their own and runs a post from 
   const thread = (await staff.agent.get(`/api/v1${url}/chat`).expect(200)).body;
   expect(thread.canWrite).toBe(true);
   expect(thread.messages.some((message) => message.card?.kind === 'link_input')).toBe(true);
-  expect((await staff.agent.get(`/api/v1${url}/idea-options`).expect(200)).body).toEqual({ menuItems: [], branches: [] });
+  expect((await staff.agent.get(`/api/v1${url}/idea-options`).expect(200)).body).toEqual({ usualKind: 'dish', menuItems: [], branches: [] });
 
   // A new brand has no dish or address yet: both are typed in once with the first post.
   await post(staff.agent, `${url}/ideas`, { ...idea, newDish: { name: 'Bánh cuốn nóng', priceVnd: 39000 }, newBranch: { address: '24 Nguyễn Thiện Thuật', areaCode: 'nowhere' } }).expect(422);
@@ -206,17 +206,44 @@ test('"Lên bài giúp mình" needs no input: the team takes a dish not posted y
   await post(admin.agent, url, {}).expect(403);
 });
 
-test('a brand without a dish or address is asked for them once, then never again', async () => {
+test('a brand with nothing on file is asked what to post about once, and never for an address', async () => {
   const owner = await signIn('brand_owner');
   const brand = await database.brand.create({ data: { name: 'Kênh Mới', industry: 'fnb', channelType: 'personal', members: { create: { userId: owner.user.id, role: 'brand_owner' } } } });
   const url = `/brands/${brand.id}/ideas/auto`;
   expect((await post(owner.agent, url, {})).body.error.code).toBe('DISH_NEEDED');
-  const newDish = { name: 'Chè bưởi', priceVnd: 25_000 };
-  expect((await post(owner.agent, url, { newDish })).body.error.code).toBe('BRANCH_NEEDED');
-  const meta = (await owner.agent.get('/api/v1/meta').expect(200)).body;
-  const made = (await post(owner.agent, url, { newDish, newBranch: { address: '12 Hàng Bông', areaCode: meta.areas[0].id } }).expect(201)).body;
+  expect((await owner.agent.get(`/api/v1/brands/${brand.id}/idea-options`).expect(200)).body.usualKind).toBe('topic');
+  const made = (await post(owner.agent, url, { newDish: { name: 'Chè bưởi', priceVnd: 25_000 } }).expect(201)).body;
   expect(made.dish).toBe('Chè bưởi');
+  expect(await database.contentIdea.findUnique({ where: { id: made.ideaId } })).toMatchObject({ branchId: null });
   await post(owner.agent, url, {}).expect(201);
+});
+
+test.each([
+  { channelType: 'personal', item: { kind: 'topic', name: 'Học nấu ăn một mình', priceVnd: 50_000 }, saved: { kind: 'topic', priceVnd: null }, persona: 'Mai' },
+  { channelType: 'business', item: { kind: 'service', name: 'Sửa máy lạnh tại nhà', note: 'Nhận trong nội thành' }, saved: { kind: 'service', priceVnd: null, note: 'Nhận trong nội thành' }, persona: 'Mai, chủ Thương hiệu thử' },
+])('a $channelType brand posts about a $item.kind with no price or address, from idea to bundle', async ({ channelType, item, saved, persona }) => {
+  const { user, agent } = await signIn('brand_owner', 'Mai');
+  // No template or question is published for this trade: the open ones stand in.
+  const brand = await database.brand.create({ data: { name: 'Thương hiệu thử', industry: 'khac', channelType, members: { create: { userId: user.id, role: 'brand_owner' } } } });
+  await database.creditLedger.create({ data: { accountId: brand.id, type: 'topup', credits: 100, balanceAfter: 100 } });
+  const made = (await post(agent, `/brands/${brand.id}/ideas/auto`, { newDish: item }).expect(201)).body;
+  expect(made.topic).not.toContain('món');
+  expect(await database.menuItem.findFirst({ where: { brandId: brand.id } })).toMatchObject(saved);
+  await act(agent, await pending(brand.id, 'plan_review'), 'primary').expect(200);
+  const question = await pending(brand.id, 'question');
+  expect(question.payload.body.question).not.toContain('món');
+  const told = 'Lần đầu làm mình cháy cả buổi chiều, gọi về hỏi mẹ thì mẹ chỉ cười.';
+  await act(agent, question, 'primary', { answer: told }).expect(200);
+  await pending(brand.id, 'asset_review');
+  const content = await database.content.findFirstOrThrow({ where: { brandId: brand.id } });
+  expect(content.script).toMatchObject({ personaName: persona, facts: { kind: item.kind, priceVnd: null, branchId: null, address: null } });
+  const said = [...content.script.beats.map((beat) => beat.line), content.caption, ...content.editSpec.shots.map((shot) => shot.onScreen)].join('\n');
+  expect(said).toContain(told);
+  expect(said).toContain(item.name);
+  expect(said).not.toMatch(/đồng|Giá|Ghé|Địa chỉ|null|[[\]{}]/);
+  expect(await charges(brand.id)).toHaveLength(1);
+  const { knowledgeRefs } = await database.jobRun.findFirstOrThrow({ where: { brandId: brand.id, kind: 'script_write' } });
+  expect(knowledgeRefs.map((ref) => ref.key)).not.toContain('story_video.script');
 });
 
 test('with a model routed it picks from the history and may reuse a told story; bad picks fall back and calls are capped', async () => {
@@ -252,4 +279,75 @@ test('with a model routed it picks from the history and may reuse a told story; 
   } finally {
     jest.restoreAllMocks();
   }
+});
+
+const send = (agent, method, url, body) => agent[method](`/api/v1${url}`).set('Origin', config.WEB_ORIGIN).send(body);
+
+test('members edit the profile: basics by version, dishes and addresses with posts are hidden and come back, others are deleted', async () => {
+  const { agent, user, brand, branch, menu } = await ownerBrand();
+  const base = `/brands/${brand.id}/profile`;
+  const first = (await agent.get(`/api/v1${base}`).expect(200)).body;
+  expect(first).toMatchObject({ canEdit: true, name: 'Bếp Mộc', channelType: 'business', subIndustry: null, dishes: [{ id: menu.id, posts: 0, archived: false }], addresses: [{ id: branch.id }], stories: [] });
+
+  const basics = { name: 'Mai kể chuyện bếp', channelType: 'personal', industry: 'fnb', subIndustry: 'quan-an', version: first.version };
+  expect((await send(agent, 'put', base, basics).expect(200)).body).toMatchObject({ name: basics.name, channelType: 'personal', subIndustry: 'quan-an', version: first.version + 1 });
+  await send(agent, 'put', base, basics).expect(409);
+  await send(agent, 'put', base, { ...basics, version: first.version + 1, subIndustry: 'khong-co' }).expect(422);
+  expect((await agent.get('/api/v1/me/brands').expect(200)).body.data[0]).toMatchObject({ name: basics.name, channelType: 'personal' });
+
+  // A post uses the dish and the address.
+  await post(agent, `/brands/${brand.id}/ideas`, { ...idea, menuItemId: menu.id, branchId: branch.id, story }).expect(201);
+  const added = (await post(agent, `${base}/dishes`, { name: 'Bánh ướt', priceVnd: 30000 }).expect(201)).body;
+  const spare = added.dishes.find((row) => row.name === 'Bánh ướt');
+  await post(agent, `${base}/dishes`, { name: 'bánh ƯỚT', priceVnd: 30000 }).expect(422);
+  await send(agent, 'put', `${base}/dishes/${spare.id}`, { name: 'Bánh cuốn nóng', priceVnd: 30000 }).expect(422);
+  expect((await send(agent, 'put', `${base}/dishes/${spare.id}`, { name: 'Bánh ướt chả', priceVnd: 35000 }).expect(200)).body.dishes)
+    .toEqual(expect.arrayContaining([expect.objectContaining({ id: spare.id, name: 'Bánh ướt chả', priceVnd: 35000 })]));
+
+  const hidden = (await send(agent, 'delete', `${base}/dishes/${menu.id}`).expect(200)).body;
+  expect(hidden.dishes.find((row) => row.id === menu.id)).toMatchObject({ archived: true, posts: 1 });
+  const second = (await post(agent, `${base}/addresses`, { name: 'Cơ sở 2', address: '5 Võ Văn Tần', areaCode: 'hcm' }).expect(201)).body.addresses.find((row) => row.name === 'Cơ sở 2');
+  await send(agent, 'delete', `${base}/addresses/${branch.id}`).expect(200);
+  // New posts never use what was dropped, by choice or by id.
+  const options = (await agent.get(`/api/v1/brands/${brand.id}/idea-options`).expect(200)).body;
+  expect([options.menuItems.map((row) => row.id), options.branches.map((row) => row.id)]).toEqual([[spare.id], [second.id]]);
+  await post(agent, `/brands/${brand.id}/ideas`, { ...idea, menuItemId: menu.id, branchId: second.id }).expect(404);
+  await post(agent, `/brands/${brand.id}/ideas`, { ...idea, menuItemId: spare.id, branchId: branch.id }).expect(404);
+  const auto = (await post(agent, `/brands/${brand.id}/ideas/auto`, {}).expect(201)).body;
+  expect(await database.contentIdea.findUnique({ where: { id: auto.ideaId } })).toMatchObject({ menuItemId: spare.id, branchId: second.id });
+
+  // Adding the dropped dish again brings back the same one; restoring does too.
+  expect((await post(agent, `${base}/dishes`, { name: 'Bánh cuốn nóng', priceVnd: 42000 }).expect(201)).body.dishes.find((row) => row.id === menu.id)).toMatchObject({ archived: false, priceVnd: 42000, posts: 1 });
+  expect((await post(agent, `${base}/addresses/${branch.id}/restore`).expect(200)).body.addresses.find((row) => row.id === branch.id)).toMatchObject({ archived: false });
+  const unused = (await post(agent, `${base}/dishes`, { name: 'Trà đá', priceVnd: 5000 }).expect(201)).body.dishes.find((row) => row.name === 'Trà đá');
+  expect((await send(agent, 'delete', `${base}/dishes/${unused.id}`).expect(200)).body.dishes.some((row) => row.id === unused.id)).toBe(false);
+
+  // Stories: same rules as the story card.
+  const told = (await agent.get(`/api/v1${base}`).expect(200)).body.stories;
+  expect(told).toEqual([{ id: expect.any(String), text: story, usedFor: idea.topic }]);
+  await post(agent, `${base}/stories`, { text: 'Hôm khai trương quán bán 99k một phần cho khách quen.' }).expect(400);
+  await post(agent, `${base}/stories`, { text: 'Ngắn quá' }).expect(400);
+  const next = (await post(agent, `${base}/stories`, { text: 'Ba mình dậy từ bốn giờ sáng để xay bột cho kịp mẻ đầu.' }).expect(201)).body.stories.find((row) => row.usedFor === null);
+  const fixed = 'Ba mình dậy từ ba giờ sáng để xay bột cho kịp mẻ đầu.';
+  expect((await send(agent, 'put', `${base}/stories/${next.id}`, { text: fixed }).expect(200)).body.stories).toContainEqual({ id: next.id, text: fixed, usedFor: null });
+  expect((await database.brandMaterial.findUnique({ where: { id: next.id } })).confirmedById).toBe(user.id);
+  expect((await send(agent, 'delete', `${base}/stories/${next.id}`).expect(200)).body.stories).toHaveLength(1);
+});
+
+test('the profile of another brand: staff only read it, other owners do not see it, and ids of one brand do not work in another', async () => {
+  const mine = await ownerBrand();
+  const other = await ownerBrand();
+  const { agent: staff } = await signIn('admin');
+  const base = `/brands/${mine.brand.id}/profile`;
+  expect((await staff.get(`/api/v1${base}`).expect(200)).body.canEdit).toBe(false);
+  await post(staff, `${base}/dishes`, { name: 'Món lạ', priceVnd: 10000 }).expect(403);
+  await send(staff, 'delete', `${base}/dishes/${mine.menu.id}`).expect(403);
+  await other.agent.get(`/api/v1${base}`).expect(404);
+  await post(other.agent, `${base}/dishes`, { name: 'Món lạ', priceVnd: 10000 }).expect(404);
+  const own = `/brands/${other.brand.id}/profile`;
+  await send(other.agent, 'put', `${own}/dishes/${mine.menu.id}`, { name: 'Đổi tên', priceVnd: 10000 }).expect(404);
+  await send(other.agent, 'delete', `${own}/dishes/${mine.menu.id}`).expect(404);
+  await send(other.agent, 'delete', `${own}/addresses/${mine.branch.id}`).expect(404);
+  await post(other.agent, `${own}/dishes/${mine.menu.id}/restore`).expect(404);
+  expect(await database.menuItem.findUnique({ where: { id: mine.menu.id } })).toMatchObject({ name: 'Bánh cuốn nóng', archivedAt: null });
 });

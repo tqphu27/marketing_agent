@@ -1,4 +1,4 @@
-import type { IdeaSuggestion } from '@campaign/shared';
+import type { IdeaSuggestion, ItemKind } from '@campaign/shared';
 
 /**
  * Ready angles for a post about one dish, used when no model picks one. They claim nothing about the shop (no "handmade", no "since 1990"): each opens a
@@ -13,7 +13,21 @@ const templates: readonly ((dish: string, we: string) => IdeaSuggestion)[] = [
   (dish, we) => ({ topic: `Điều ${we} học được từ khách ăn ${dish}`, keyMessage: `Lời góp ý của khách giúp ${we} hiểu ${dish} hơn.` }),
 ];
 
+/** The same for anything that is not cooked and eaten. */
+const openTemplates: typeof templates = [
+  (item, we) => ({ topic: `Vì sao ${we} bắt đầu với ${item}?`, keyMessage: `Có một lý do thật để ${we} bắt đầu với ${item}.` }),
+  (item, we) => ({ topic: `Điều ${we} để tâm nhất về ${item}`, keyMessage: `Với ${item}, có một điều ${we} luôn để tâm.` }),
+  (item, we) => ({ topic: `Người ${we} nhớ mãi khi nhắc tới ${item}`, keyMessage: `Phía sau ${item} là chuyện giữa ${we} và những người thật.` }),
+  (item, we) => ({ topic: `Lần đầu ${we} làm việc với ${item}`, keyMessage: `Ai đến với ${item} cũng có một lần đầu đáng nhớ.` }),
+  (item) => ({ topic: `Phía sau ${item}`, keyMessage: `Phía sau ${item} là công việc thật của người làm.` }),
+  (item, we) => ({ topic: `Câu hỏi ${we} hay gặp về ${item}`, keyMessage: `Một câu hỏi quen thuộc giúp ${we} hiểu ${item} hơn.` }),
+];
+
 /** "Bánh cuốn" reads "bánh cuốn" inside a sentence; "BBQ" stays as it is. */
 export const dishInSentence = (name: string) => (/^\p{Lu}(?!\p{Lu})/u.test(name) ? name.charAt(0).toLocaleLowerCase('vi-VN') + name.slice(1) : name);
 
-export const templateIdeas = (dish: string, channelType: string) => templates.map((make) => make(dish, channelType === 'personal' ? 'mình' : 'quán'));
+/** "chè bưởi", or "món này" and the like for a name that may not be said as it is. */
+export const unnamedItem: Record<ItemKind, string> = { dish: 'món này', product: 'sản phẩm này', service: 'dịch vụ này', topic: 'chủ đề này' };
+
+export const templateIdeas = (item: string, kind: ItemKind, channelType: string) =>
+  (kind === 'dish' ? templates : openTemplates).map((make) => make(item, channelType === 'personal' ? 'mình' : kind === 'dish' ? 'quán' : 'đội mình'));

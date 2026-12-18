@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   evalRunSchema, knowledgeDetailSchema, knowledgeItemSchema, knowledgeReleaseSchema, knowledgeLevels, knowledgeListSchema, knowledgePayloadSchemas, knowledgeResolvedSchema,
-  knowledgeSlots, knowledgeSourceSchema, knowledgeUsedBy, knowledgeLevelLabels, placeholdersIn, questionSetPayloadSchema, rulePayloadSchema,
+  defaultOpenQuestion, defaultOpenTemplate, knowledgeSlots, knowledgeSourceSchema, requiredPlaceholdersIn, knowledgeUsedBy, knowledgeLevelLabels, placeholdersIn, questionSetPayloadSchema, rulePayloadSchema,
   factLimit, factTopicLabels, storyTemplatePayloadSchema, voicePayloadSchema,
   type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeIssue, type KnowledgeLevel, type KnowledgeRef, type KnowledgeUpdate,
   type QuestionSetPayload, type ScriptTemplatePayload, type VoicePayload,
@@ -39,6 +39,8 @@ type WritingItem = { text: string; ref: KnowledgeRef };
 export type ResolvedKnowledge = {
   template: ScriptTemplatePayload | null;
   question: QuestionSetPayload | null;
+  /** For posts about anything but a dish, or a dish without the price or address the main template needs. */
+  open: { template: ScriptTemplatePayload; templateRef: KnowledgeRef | null; question: QuestionSetPayload; questionRef: KnowledgeRef | null };
   bannedPhrases: string[];
   /** Every run reads these. */
   refs: KnowledgeRef[];
@@ -141,6 +143,15 @@ export class KnowledgeService {
     const slot = (kind: KnowledgeItem['kind'], key: string) => effective.find((item) => item.kind === kind && item.key === key);
     const templateItem = slot('script_template', knowledgeSlots.storyScript);
     const questionItem = slot('question_set', knowledgeSlots.storyQuestion);
+    const openItem = slot('script_template', knowledgeSlots.openScript);
+    const openTemplate = openItem && storyTemplatePayloadSchema.safeParse(openItem.payload).data;
+    const openAskItem = slot('question_set', knowledgeSlots.openQuestion);
+    const openQuestion = openAskItem && questionSetPayloadSchema.safeParse(openAskItem.payload).data;
+    // Copied into each run's snapshot, so a later built-in or published version never changes a post half way.
+    const open = {
+      template: openTemplate ?? defaultOpenTemplate, templateRef: openItem && openTemplate ? refOf(openItem) : null,
+      question: openQuestion ?? defaultOpenQuestion, questionRef: openAskItem && openQuestion ? refOf(openAskItem) : null,
+    };
     const rules = effective.filter((item) => item.kind === 'rule');
     const template = templateItem ? storyTemplatePayloadSchema.safeParse(templateItem.payload).data ?? null : null;
     const question = questionItem ? questionSetPayloadSchema.safeParse(questionItem.payload).data ?? null : null;
@@ -179,7 +190,7 @@ export class KnowledgeService {
     const memory = brand.id ? (await db.brandFact.findMany({
       where: readableFacts(brand.id), orderBy: [{ lastConfirmedAt: 'desc' }, { id: 'asc' }], take: factLimit,
     })).map((fact) => ({ text: `${factTopicLabels[fact.topic as keyof typeof factTopicLabels] ?? fact.topic}: ${fact.text}`, ref: factRef(fact) })) : [];
-    return { template, question, bannedPhrases, refs: used.map(refOf), prompts, writing, scriptQc, voice, lessons, memory };
+    return { template, question, open, bannedPhrases, refs: used.map(refOf), prompts, writing, scriptQc, voice, lessons, memory };
   }
 
   async resolved(brandId: string) {
@@ -274,12 +285,17 @@ export class KnowledgeService {
     ];
     const found: KnowledgeIssue[] = [];
     for (const [path, value] of texts) {
-      const literal = value.replace(/\{[a-z_]+\}/g, ' ');
+      const literal = value.replace(/\{[a-z_]+\}|\[\[|\]\]/g, ' ');
       if (hasContactOrPrice(literal)) found.push({ path, message: 'Giá, số điện thoại và địa chỉ chỉ được lấy từ ô {price}, {address}; không viết thẳng vào khung.' });
       const phrase = bannedPhraseIn(literal, banned);
       if (phrase) found.push({ path, message: `Có cụm từ bị cấm «${phrase}».` });
     }
-    if (!placeholdersIn(template.beats[2].line).includes('address') && !placeholdersIn(template.caption).includes('address')) {
+    if (item.key === knowledgeSlots.openScript) {
+      // It is filled for posts with no price or address, so it may not depend on either.
+      const needed = [...template.beats.map((beat) => beat.line), template.caption].flatMap(requiredPlaceholdersIn);
+      if (needed.includes('price') || needed.includes('address')) found.push({ path: 'payload', message: 'Đặt phần có {price}, {address} trong [[…]] để bài không có giá hay địa chỉ thì bỏ phần đó.' });
+      if (template.shots.some((shot) => shot.onScreen === 'address')) found.push({ path: 'payload.shots', message: 'Khung này không đặt địa chỉ làm chữ trên hình, vì có bài không có địa chỉ.' });
+    } else if (!placeholdersIn(template.beats[2].line).includes('address') && !placeholdersIn(template.caption).includes('address')) {
       found.push({ path: 'payload.beats.2.line', message: 'Cần {address} ở cảnh cuối hoặc caption để khách biết quán ở đâu.' });
     }
     return found;

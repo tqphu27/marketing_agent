@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { jobRunKindSchema, jobRunStateSchema, knowledgeRefSchema } from './job-runs';
+import { itemKindSchema } from './video';
 
 /**
  * Layered knowledge (report 7 and 8.5): System → Industry → Sub-industry → Brand. Each piece is versioned; staff edit a
@@ -32,7 +33,9 @@ export const channelTypeLabels: Record<ChannelType, string> = { personal: 'Kênh
 
 /** Keys the video pipeline reads. A key may exist at several levels; the most specific published one wins unless a wider one is locked. */
 export const knowledgeSlots = {
-  storyScript: 'story_video.script', storyQuestion: 'story_video.question', scriptQc: 'cos.06.script-qc', brandVoice: 'brand.voice',
+  storyScript: 'story_video.script', storyQuestion: 'story_video.question',
+  /** For products, services and topics, and for a dish whose price or address the main template needs and is not on file. */
+  openScript: 'story_video.script-open', openQuestion: 'story_video.question-open', scriptQc: 'cos.06.script-qc', brandVoice: 'brand.voice',
 } as const;
 /** The instructions a model task reads (plan 9.2): kind `prompt`, key `prompt.<task>`. */
 export const promptKeyOf = (task: string) => `prompt.${task}`;
@@ -42,7 +45,7 @@ const id = z.string().trim().regex(/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/, 'Chỉ dùn
 
 /** Words a template may use; the generator fills them from the brand's typed facts and the owner's confirmed story. */
 export const templatePlaceholders = {
-  dish: 'Tên món', dish_lower: 'Tên món viết thường', price: 'Giá món', address: 'Địa chỉ chi nhánh',
+  dish: 'Tên món, sản phẩm, dịch vụ hoặc chủ đề', dish_lower: 'Tên đó viết thường', price: 'Giá', address: 'Địa chỉ chi nhánh',
   persona: 'Người kể', story: 'Câu chuyện chủ quán đã xác nhận', key_message: 'Thông điệp chính',
   greeting: 'Lời chào của quán', pronoun: 'Quán tự xưng (viết hoa chữ đầu)',
 } as const;
@@ -51,8 +54,13 @@ export const defaultVoice = { greeting: 'Chào bạn!', selfPronoun: 'mình' } a
 export type TemplatePlaceholder = keyof typeof templatePlaceholders;
 const placeholderPattern = /\{([a-z_]+)\}/g;
 export const placeholdersIn = (value: string) => [...value.matchAll(placeholderPattern)].map((match) => match[1]);
+/** A part in [[…]] is said only when the facts it names are on file: "[[Ghé {address} nhé.]]" goes when there is no address. */
+const optionalPattern = /\[\[([\s\S]*?)\]\]/g;
+/** The placeholders a line cannot do without: those outside its optional parts. */
+export const requiredPlaceholdersIn = (value: string) => placeholdersIn(value.replace(optionalPattern, ''));
 export function renderTemplate(template: string, values: Record<TemplatePlaceholder, string>) {
-  return template.replace(placeholderPattern, (whole, name: string) => (name in values ? values[name as TemplatePlaceholder] : whole));
+  const kept = template.replace(optionalPattern, (_whole, part: string) => (placeholdersIn(part).some((name) => values[name as TemplatePlaceholder] === '') ? '' : part));
+  return kept.replace(placeholderPattern, (whole, name: string) => (name in values ? values[name as TemplatePlaceholder] : whole));
 }
 
 const beat = <T extends string>(section: T) => z.object({ section: z.literal(section), seconds: z.int().min(1).max(120), line: text(600) }).strict();
@@ -84,6 +92,30 @@ export const storyTemplatePayloadSchema = z.object({
   }
 });
 export type ScriptTemplatePayload = z.infer<typeof storyTemplatePayloadSchema>;
+
+/** Stand in until staff publish their own `story_video.script-open` and `story_video.question-open`. They suit any trade and claim nothing. */
+export const defaultOpenTemplate: ScriptTemplatePayload = {
+  format: 'story_video',
+  beats: [
+    { section: 'hook', seconds: 3, line: 'Đây là chuyện thật phía sau {dish_lower}.' },
+    { section: 'story', seconds: 20, line: 'Mình là {persona}. {story}' },
+    { section: 'visit', seconds: 7, line: '[[Giá {price}. ]][[Ghé {address} nhé. ]]Bạn muốn hỏi thêm thì để lại bình luận nhé.' },
+  ],
+  duration: { min: 25, max: 35 },
+  caption: '{key_message}\n\n{dish}[[, giá {price}]].[[ Địa chỉ: {address}.]] Bạn muốn hỏi thêm thì để lại bình luận nhé.',
+  hashtags: [],
+  shots: [
+    { description: 'Cận cảnh điều đang được nhắc tới, hoặc đôi tay người đang làm.', onScreen: 'dish' },
+    { description: 'Người kể nói trước máy, xen cảnh công việc thường ngày.', onScreen: 'persona' },
+    { description: 'Người kể nhìn vào máy, mời người xem hỏi thêm.', onScreen: 'dish' },
+  ],
+};
+export const defaultOpenQuestion: QuestionSetPayload = {
+  questions: [{
+    id: 'story', text: 'Kể một chuyện thật liên quan tới bài này: chuyện gì đã xảy ra, với ai, và vì sao bạn nhớ?',
+    hint: 'Không cần ghi giá hay địa chỉ. Bấm Bỏ qua sẽ dừng bài này và không trừ credit.',
+  }],
+};
 
 /** A script formula from the craft documents: its parts in order and the rule that holds it together. No writer reads it yet. */
 export const formulaTemplatePayloadSchema = z.object({
@@ -177,6 +209,8 @@ export const knowledgePayloadExamples: Record<KnowledgeKind, unknown> = {
 export function knowledgeUsedBy(kind: KnowledgeKind, key: string): string[] {
   if (kind === 'script_template' && key === knowledgeSlots.storyScript) return ['Kế hoạch', 'Kịch bản', 'Caption', 'Brief quay/dựng'];
   if (kind === 'question_set' && key === knowledgeSlots.storyQuestion) return ['Câu hỏi xin câu chuyện'];
+  if (kind === 'script_template' && key === knowledgeSlots.openScript) return ['Kịch bản, caption, brief cho sản phẩm, dịch vụ, chủ đề, hoặc món thiếu giá, địa chỉ'];
+  if (kind === 'question_set' && key === knowledgeSlots.openQuestion) return ['Câu hỏi xin câu chuyện cho sản phẩm, dịch vụ, chủ đề'];
   if (kind === 'rule') return ['Kiểm tra kịch bản, caption, brief', 'Kiểm tra câu chuyện chủ quán gửi'];
   if (kind === 'prompt' && key === promptKeyOf('script_write')) return ['Viết kịch bản (khi dùng mô hình)'];
   if (kind === 'prompt' && key === promptKeyOf('caption_write')) return ['Viết caption (khi dùng mô hình)'];
@@ -308,7 +342,10 @@ export const evalExpectedSchema = z.object({
 export type EvalExpected = z.infer<typeof evalExpectedSchema>;
 export const evalCaseInputSchema = z.object({
   name: text(120), channelType: channelTypeSchema, industry: code, subIndustry: code.nullable().default(null),
-  facts: z.object({ dish: text(120), priceVnd: z.int().positive().max(100_000_000), address: text(300) }).strict(),
+  facts: z.object({
+    kind: itemKindSchema.default('dish'), dish: text(120), note: text(300).nullable().default(null),
+    priceVnd: z.int().positive().max(100_000_000).nullable(), address: text(300).nullable(),
+  }).strict(),
   idea: z.object({ topic: text(200), keyMessage: text(300), personaName: text(120) }).strict(),
   story: text(2000).nullable(),
   expected: evalExpectedSchema,

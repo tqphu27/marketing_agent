@@ -42,7 +42,7 @@ function PayloadView({ kind, payload }: { kind: KnowledgeKind; payload: unknown 
       <ol className="run-list">{template.beats.map((beat) => <li key={beat.section}><strong>{beat.seconds} giây.</strong> {beat.line}</li>)}</ol>
       <p className="text-sm text-muted">Tổng {template.duration.min}–{template.duration.max} giây</p>
       <p className="run-caption">{template.caption}{template.hashtags.length ? `\n\n${template.hashtags.join(' ')}` : ''}</p>
-      <ol className="run-list">{template.shots.map((shot) => <li key={shot.description}>{shot.description} <span className="text-muted">Chữ trên màn hình: {shot.onScreen === 'dish' ? 'tên món' : shot.onScreen === 'persona' ? 'người kể' : 'địa chỉ'}</span></li>)}</ol>
+      <ol className="run-list">{template.shots.map((shot) => <li key={shot.description}>{shot.description} <span className="text-muted">Chữ trên màn hình: {shot.onScreen === 'dish' ? 'tên món, sản phẩm' : shot.onScreen === 'persona' ? 'người kể' : 'địa chỉ'}</span></li>)}</ol>
     </div>;
   }
   if (kind === 'question_set') {

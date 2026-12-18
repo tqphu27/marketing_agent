@@ -34,7 +34,7 @@ export class BrandsRepository {
   }
 
   branches(brandId: string) {
-    return this.database.branch.findMany({ where: { brandId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+    return this.database.branch.findMany({ where: { brandId, archivedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
   }
 
   addBranch(brandId: string, data: Omit<Prisma.BranchUncheckedCreateInput, 'brandId'>) {

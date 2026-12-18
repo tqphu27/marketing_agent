@@ -1722,3 +1722,28 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 /* Solid: this form is long and scrolls over the chat, whose text would show through glass. */
 .dialog-panel:has(.new-post-form) { background: var(--surface); }
 .new-post-place { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; font-size: 13px; }
+
+/* ── Hồ sơ (mở từ đầu khung chat) ────────────────────────────────────────────── */
+.dialog-panel:has(.profile-panel) { background: var(--surface); align-content: start; }
+.profile-panel { min-width: 0; }
+.profile-form { display: grid; gap: 14px; }
+.profile-form[data-inline] { padding-block: 12px; }
+.profile-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.profile-list { display: grid; gap: 12px; }
+.profile-list ul { list-style: none; }
+.profile-list li { border-top: 1px solid var(--border); }
+.profile-list h3 { margin-block: 12px 8px; color: var(--text-secondary); font-size: var(--fs-small); font-weight: var(--fw-strong); }
+.profile-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding-block: 10px; }
+.profile-row > div:first-child { display: grid; flex: 1 1 180px; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.profile-row strong { font-size: 14px; font-weight: var(--fw-strong); }
+.profile-row small { color: var(--text-secondary); font-size: var(--fs-small); }
+.profile-row[data-off] strong { color: var(--text-secondary); }
+.profile-row-actions { display: flex; flex: none; margin-inline-start: auto; }
+.profile-story { display: -webkit-box; overflow: hidden; font-size: 14px; -webkit-box-orient: vertical; -webkit-line-clamp: 4; white-space: pre-line; }
+@media (max-width: 639px) {
+  /* The window margin sits outside the width, so a full-width side panel ran off the left edge. */
+  .dialog-side { max-width: calc(100% - 2 * var(--window-gap)); }
+  .profile-panel [role=group] > .ui-button { padding-inline: 6px; gap: 4px; font-size: 13px; }
+  /* The header has no room for the balance beside the brand's name: it is in the overview instead. */
+  .ai-head-credit, .ai-head > .ai-avatar { display: none; }
+}

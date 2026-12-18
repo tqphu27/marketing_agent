@@ -1,7 +1,7 @@
 import { withCallScope } from '../knowledge/call-scope';
 import { Inject, Injectable } from '@nestjs/common';
 import {
-  videoCaptionSchema, videoEditSpecSchema, videoPlanSchema, videoScriptSchema, type CardKind, type PipelineStep, type VideoPlan, type VideoScript,
+  itemKindSchema, knowledgeSlots, videoCaptionSchema, videoEditSpecSchema, videoFactsSchema, videoPlanSchema, videoScriptSchema, type CardKind, type PipelineStep, type VideoPlan, type VideoScript,
 } from '@campaign/shared';
 import type { GenerationJobKind, JobRun, Prisma } from '@prisma/client';
 import { createHash } from 'node:crypto';
@@ -19,7 +19,7 @@ import { bannedPhraseIn } from '../knowledge/text-rules';
 import { ModelWriteError } from '../knowledge/model-client';
 import { ScriptJudgeService } from '../knowledge/script-judge';
 import { VideoWriter } from '../knowledge/video-writer';
-import { checkVideoOutput, hasContactOrPrice, runVideoStep, VideoGenerator, type StepWriter, type VideoContext, type VideoKnowledge } from './video-generation';
+import { checkVideoOutput, hasContactOrPrice, knowledgeRefsFor, questionFor, runVideoStep, templateFor, VideoGenerator, type StepWriter, type VideoContext, type VideoKnowledge } from './video-generation';
 import { weekStartOf } from './week';
 
 const hour = 3_600_000;
@@ -147,10 +147,10 @@ export class VideoWorkflow {
       if (answer) await tx.executorHold.deleteMany({ where: { jobRunId } });
       const snapshot = context satisfies Prisma.InputJsonObject;
       const contextHash = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
-      const { template } = context.knowledge;
+      const template = templateFor(context);
       // A model writer also read its instructions (plan 9c); the run records them with the rest.
-      const refs = [...context.knowledge.refs, ...(written?.refs ?? [])];
-      const templateRef = refs.find((ref) => template && ref.key === 'story_video.script');
+      const refs = [...knowledgeRefsFor(context), ...(written?.refs ?? [])];
+      const templateRef = refs.find((ref) => template && (ref.key === knowledgeSlots.storyScript || ref.key === knowledgeSlots.openScript));
       await tx.jobRun.update({
         where: { id: run.id },
         data: { knowledgeRefs: refs as Prisma.InputJsonArray, ...(templateRef ? { playbookVersion: `${templateRef.key}@v${templateRef.version}` } : {}) },
@@ -170,7 +170,7 @@ export class VideoWorkflow {
       });
 
       if (result.status === 'needs_input') {
-        await this.askForStory(tx, run, checkResults, context.knowledge);
+        await this.askForStory(tx, run, checkResults, context);
         return 'saved';
       }
       if (result.status === 'failed') {
@@ -212,13 +212,14 @@ export class VideoWorkflow {
         where: { jobRunId: run.parentRunId ?? '', jobRun: { brandId: run.brandId, ideaId: run.ideaId, kind: 'script_write', state: 'committed' } },
       });
       const snapshot = artifact.contextSnapshot as Partial<VideoContext> & Omit<VideoContext, 'knowledge'>;
-      return { ...snapshot, knowledge: snapshot.knowledge ?? await this.resolveKnowledge(tx, run.brandId), script: videoScriptSchema.parse(artifact.output) };
+      // Snapshots from before 8a have no kind or note.
+      return { ...snapshot, facts: videoFactsSchema.parse(snapshot.facts), knowledge: snapshot.knowledge ?? await this.resolveKnowledge(tx, run.brandId), script: videoScriptSchema.parse(artifact.output) };
     }
 
     const idea = await tx.contentIdea.findFirstOrThrow({ where: { id: run.ideaId, brandId: run.brandId } });
     const [menu, branch, material] = await Promise.all([
       tx.menuItem.findFirstOrThrow({ where: { id: idea.menuItemId, brandId: run.brandId } }),
-      tx.branch.findFirstOrThrow({ where: { id: idea.branchId, brandId: run.brandId } }),
+      idea.branchId ? tx.branch.findFirstOrThrow({ where: { id: idea.branchId, brandId: run.brandId } }) : null,
       run.kind === 'script_write'
         ? tx.brandMaterial.findUnique({ where: { brandId_key: { brandId: run.brandId, key: idea.materialKey } }, select: { id: true, text: true } })
         : null,
@@ -229,7 +230,11 @@ export class VideoWorkflow {
         where: { jobRunId: run.parentRunId ?? '', jobRun: { brandId: run.brandId, ideaId: run.ideaId, kind: 'plan_draft' } },
       })).output);
     return {
-      plan, facts: { menuItemId: menu.id, dish: menu.name, priceVnd: menu.priceVnd, branchId: branch.id, address: branch.address }, material, script: null,
+      plan, material, script: null,
+      facts: {
+        menuItemId: menu.id, kind: itemKindSchema.parse(menu.kind), dish: menu.name, note: menu.note, priceVnd: menu.priceVnd,
+        branchId: branch?.id ?? null, address: branch?.address ?? null,
+      },
       knowledge: pinned ?? await this.resolveKnowledge(tx, run.brandId),
     };
   }
@@ -261,17 +266,17 @@ export class VideoWorkflow {
       : `Kế hoạch cho video «${draft.topic}» đã sẵn sàng. Bạn duyệt để mình bắt đầu viết nhé.`, new Date(Date.now() + this.config.CARD_TTL_HOURS * hour));
   }
 
-  private async askForStory(tx: Prisma.TransactionClient, run: JobRun, checkResults: Prisma.InputJsonArray, knowledge: VideoKnowledge) {
-    const [ask] = knowledge.question?.questions ?? [];
+  private async askForStory(tx: Prisma.TransactionClient, run: JobRun, checkResults: Prisma.InputJsonArray, context: VideoContext) {
+    const [ask] = questionFor(context)?.questions ?? [];
     if (!ask) throw new Error('Chưa có câu hỏi xin câu chuyện.');
     const waitUntil = new Date(Date.now() + this.config.VIDEO_MATERIAL_TTL_HOURS * hour);
     await transition(tx, run, 'waiting_user', { data: { waitUntil, checkResults }, detail: { waitUntil: waitUntil.toISOString() } });
     await createAssistantCard(tx, run.brandId, 'question', {
-      title: 'Chia sẻ câu chuyện của quán', workflowRunId: run.id, dueAt: waitUntil.toISOString(),
+      title: context.facts.kind === 'dish' ? 'Chia sẻ câu chuyện của quán' : 'Chia sẻ một câu chuyện thật', workflowRunId: run.id, dueAt: waitUntil.toISOString(),
       body: {
         question: ask.text, options: [], long: true, ...(ask.hint ? { hint: ask.hint } : {}),
       },
-    }, 'Mình cần một câu chuyện thật của quán để viết tiếp. Bạn kể trong thẻ này nhé.', waitUntil);
+    }, context.facts.kind === 'dish' ? 'Mình cần một câu chuyện thật của quán để viết tiếp. Bạn kể trong thẻ này nhé.' : 'Mình cần một câu chuyện thật của bạn để viết tiếp. Bạn kể trong thẻ này nhé.', waitUntil);
   }
 
   /** Runs waiting for a story or for credit stop at their deadline. Nothing was charged, so nothing is refunded. */
@@ -426,7 +431,7 @@ export class VideoWorkflow {
 
     const { caption, hashtags } = videoCaptionSchema.parse(captionArtifact.output);
     const editSpec = videoEditSpecSchema.parse(editArtifact.output);
-    const checks = ['Đúng thông điệp và chất liệu đã xác nhận', 'Tên món, giá và địa chỉ khớp hồ sơ quán', 'Cảnh quay và thời lượng khớp kịch bản'];
+    const checks = ['Đúng thông điệp và chất liệu đã xác nhận', 'Tên, giá và địa chỉ (nếu có) khớp hồ sơ', 'Cảnh quay và thời lượng khớp kịch bản'];
     const content = await tx.content.create({
       data: { brandId: run.brandId, planItemId: item.id, status: 'review', currentVersionId: scriptArtifact.id, script, caption, hashtags, editSpec, checks },
     });
