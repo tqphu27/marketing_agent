@@ -380,3 +380,11 @@
 - Giá và địa chỉ để trống được. Không có trong hồ sơ thì bài không được nêu; chưa có địa chỉ cũng không chặn lên bài.
 - Khung viết cho quán ăn chỉ dùng cho món có đủ giá và địa chỉ. Còn lại dùng khung chung có sẵn trong code, admin thay được bằng bản trong kho, để ngành mới làm bài được ngay.
 - Bảng `menu_items` giữ tên cũ. Kênh cá nhân: người kể là tên của chủ kênh, không thêm "chủ …".
+
+## 18/12/2026 · Hồ sơ 6 phần và câu trả lời có xác nhận (8b)
+
+- Câu trả lời nằm ở bảng `brand_answers`, mỗi trường một câu đang dùng. Thành viên tự điền thì dùng ngay; điều đội nghe được từ chat phải chờ họ xác nhận, vì bài viết đọc thẳng các câu này.
+- Giờ mở cửa, điều cần tránh và khách mục tiêu chỉ còn ở hồ sơ, không ghi ở "Ghi nhớ" nữa, để mỗi điều có một nguồn. Ghi nhớ cũ được chép sang.
+- Điện thoại, link và lý do định giá không đưa cho khâu viết: liên hệ và giá trong bài chỉ lấy từ dữ kiện có cột riêng.
+- Chủ thương hiệu sửa giọng có hiệu lực ngay, không qua chạy thử như admin, vì đó là giọng của họ; vẫn chặn giá, liên hệ và cụm cấm.
+- Câu về con người với doanh nghiệp, đối thủ và khoảng trống thị trường không tính là thiếu.

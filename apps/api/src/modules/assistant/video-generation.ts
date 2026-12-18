@@ -1,3 +1,4 @@
+import { answersFor, type AnswerItem } from '../knowledge/brand-answers';
 import { Injectable } from '@nestjs/common';
 import {
   defaultOpenQuestion, defaultOpenTemplate, defaultVoice, itemKindLabels, knowledgeSlots, missingVideoMaterialSchema, renderTemplate, requiredPlaceholdersIn, videoCaptionSchema, videoEditSpecSchema, videoFactsSchema, videoPlanSchema, videoScriptSchema,
@@ -37,6 +38,8 @@ export type VideoKnowledge = {
   lessons?: WritingItem[];
   /** The shop's confirmed facts (plan 7.4, 4d), read by the model writer only. Missing in snapshots taken before 4d. */
   memory?: WritingItem[];
+  /** The brand's confirmed profile answers (plan 14, 8b), read by the model writer only. Missing in snapshots taken before 8b. */
+  answers?: AnswerItem[];
 };
 export type WritingItem = { text: string; ref: KnowledgeRef };
 
@@ -193,7 +196,7 @@ const numbersIn = (text: string) => text.normalize('NFC').match(/\d+(?:[.,]\d+)*
  * What the model may say with a number: the price as an amount, and any number in the story, the plan or the shop's
  * address. A number from nowhere (opening hours, a discount, a year) is a fact the shop never gave.
  */
-const knownNumbers = (context: VideoContext) => new Set([
+const knownNumbers = (context: VideoContext, use: 'words' | 'shoot') => new Set([
   ...(context.facts.priceVnd === null ? [] : [String(context.facts.priceVnd), String(context.facts.priceVnd / 1000)]),
   ...[context.material?.text ?? '', context.plan.keyMessage, context.plan.topic, context.facts.address ?? '', context.facts.dish, context.facts.note ?? ''].flatMap(numbersIn),
   // A caption or a brief may repeat what the passed script says.
@@ -202,10 +205,12 @@ const knownNumbers = (context: VideoContext) => new Set([
   ...Object.values(context.knowledge.voice?.payload ?? {}).flatMap((value) => numbersIn(String(value))),
   // So are the shop's confirmed facts, such as its opening hours.
   ...(context.knowledge.memory ?? []).flatMap((fact) => numbersIn(fact.text)),
+  // And what its profile says, as far as this step reads it.
+  ...answersFor(context.knowledge.answers, use).flatMap((row) => numbersIn(row.text)),
 ]);
 /** The first number in the texts that the shop, the plan, the story or the script never gave. */
-const unknownNumber = (texts: string[], context: VideoContext) => {
-  const known = knownNumbers(context);
+const unknownNumber = (texts: string[], context: VideoContext, use: 'words' | 'shoot' = 'words') => {
+  const known = knownNumbers(context, use);
   return texts.flatMap(numbersIn).find((value) => !known.has(value));
 };
 /** Money, a phone number or an address other than the shop's: its price and address may be said, as the template's visit line does. */
@@ -307,7 +312,7 @@ export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context:
         return invalid('fact_match', 'Thông tin trên brief quay và dựng phải khớp kịch bản.');
       }
       // The model writes only what to film (plan 8.5); timing and on-screen words are checked above as for the template.
-      const unknown = writer !== 'template' ? unknownNumber(shots.map((shot) => shot.description), context) : undefined;
+      const unknown = writer !== 'template' ? unknownNumber(shots.map((shot) => shot.description), context, 'shoot') : undefined;
       if (unknown) return invalid('fact_match', `Brief quay và dựng có con số ${unknown} không có trong hồ sơ quán, câu chuyện hay kịch bản.`);
       return bannedIn(context, shots.map((shot) => shot.description)) ?? pass(parsed.data);
     }

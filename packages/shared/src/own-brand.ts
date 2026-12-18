@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { channelTypeSchema } from './knowledge';
+import { brandAnswerLimit, brandAnswerSourceSchema, brandFieldGroupOf, brandFieldGroups, brandFieldSchema } from './brand-fields';
+import { channelTypeSchema, voicePayloadSchema } from './knowledge';
 import { itemKindSchema, type ItemKind } from './video';
 
 /**
@@ -104,8 +105,47 @@ export const profileAddressSchema = z.object({ id: z.uuid(), name: z.string(), a
 export type ProfileAddress = z.infer<typeof profileAddressSchema>;
 export const profileStorySchema = z.object({ id: z.uuid(), text: z.string(), usedFor: z.string().nullable() });
 export type ProfileStory = z.infer<typeof profileStorySchema>;
+/** One question of the profile with what is on file. `proposal` is something the team picked up, waiting for a member's yes. */
+export const profileFieldSchema = z.object({
+  field: brandFieldSchema, question: z.string(), hint: z.string().nullable(), required: z.boolean(), optional: z.boolean(),
+  answer: z.object({ id: z.uuid(), text: z.string(), source: brandAnswerSourceSchema }).nullable(),
+  proposal: z.object({ id: z.uuid(), text: z.string(), source: brandAnswerSourceSchema }).nullable(),
+});
+export type ProfileField = z.infer<typeof profileFieldSchema>;
+/** `seenId` is the answer the member was looking at, so an edit never overwrites a newer one unseen. Empty text clears it. */
+export const profileAnswerInputSchema = z.object({
+  text: z.string().trim().max(brandAnswerLimit, `Tối đa ${brandAnswerLimit} ký tự.`), seenId: z.uuid().nullable(),
+}).strict();
+export type ProfileAnswerInput = z.infer<typeof profileAnswerInputSchema>;
+/** `version` is the voice the member was looking at; 0 when there was none. */
+export const profileVoiceInputSchema = z.object({ payload: voicePayloadSchema, version: z.int().nonnegative() }).strict();
+export type ProfileVoiceInput = z.infer<typeof profileVoiceInputSchema>;
+
 export const brandProfileSchema = z.object({
   canEdit: z.boolean(), name: z.string(), channelType: channelTypeSchema, industry: z.string(), subIndustry: z.string().nullable(), version: z.int(),
   dishes: z.array(profileDishSchema), addresses: z.array(profileAddressSchema), stories: z.array(profileStorySchema),
+  fields: z.array(profileFieldSchema), voice: z.object({ version: z.int(), payload: voicePayloadSchema }).nullable(),
 });
 export type BrandProfile = z.infer<typeof brandProfileSchema>;
+
+/** The six parts of the profile (plan 14.2). */
+export const profileParts = [...brandFieldGroups, 'voice'] as const;
+export type ProfilePart = (typeof profileParts)[number];
+export const profilePartLabels: Record<ProfilePart, string> = {
+  facts: 'Dữ kiện', goals: 'Mong muốn và chất liệu', usp: 'Điểm khác biệt', resources: 'Nguồn lực quay', audience: 'Người xem và thị trường', voice: 'Giọng',
+};
+const voiceCore = ['selfPronoun', 'audiencePronoun', 'greeting', 'language', 'emotion', 'closing'] as const;
+
+/** "Đã có done/total" of each part, and how many of the questions still empty are required. Optional questions are not counted. */
+export function profileProgress(profile: BrandProfile): Record<ProfilePart, { done: number; total: number; missing: number }> {
+  const count = (checks: boolean[], missing = 0) => ({ done: checks.filter(Boolean).length, total: checks.length, missing });
+  const part = (group: (typeof brandFieldGroups)[number], more: boolean[] = []) => {
+    const rows = profile.fields.filter((row) => brandFieldGroupOf(row.field) === group);
+    return count([...more, ...rows.filter((row) => !row.optional || row.required).map((row) => row.answer !== null)], rows.filter((row) => row.required && !row.answer).length);
+  };
+  return {
+    facts: part('facts', [profile.dishes.some((row) => !row.archived), ...(profile.channelType === 'personal' ? [] : [profile.addresses.some((row) => !row.archived)])]),
+    goals: part('goals'), usp: part('usp'), resources: part('resources'), audience: part('audience'),
+    voice: count(voiceCore.map((field) => Boolean(profile.voice?.payload[field]))),
+  };
+}

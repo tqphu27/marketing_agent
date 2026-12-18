@@ -43,7 +43,8 @@ export const cardBodySchemas = {
   metrics_request: z.object({}),
   budget_raise: z.object({ need: z.number().int().nonnegative(), have: z.number().int().nonnegative() }),
   weekly_report: z.object({ headline: line, views: z.number(), engagement: z.number(), credits: z.number(), suggestion: line, series: z.array(z.object({ label: z.string(), views: z.number() })).optional() }),
-  fact_review: z.object({ factId: z.uuid(), text: line }),
+  /** A loose note (`factId`) or an answer for the profile (`answerId`). */
+  fact_review: z.object({ factId: z.uuid().optional(), answerId: z.uuid().optional(), text: line }),
 } as const;
 
 /** A video or photo shown in the page: a signed file link plus, for videos, the poster frame. */

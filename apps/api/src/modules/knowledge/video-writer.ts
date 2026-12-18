@@ -4,6 +4,7 @@ import type { GenerationJobKind } from '@prisma/client';
 import { z } from 'zod';
 import { storyStops, templateFor, type StepWriter, type VideoContext, type VideoGenerator, type WritingItem, type Written } from '../assistant/video-generation';
 import { AiRouteService } from './ai-routes';
+import { answersBlock, answersFor } from './brand-answers';
 import { buildPrompt } from './context-builder';
 import { MODEL_CLIENT, ModelWriteError, type ModelClient, type ModelProvider, type ModelUsage } from './model-client';
 
@@ -73,6 +74,7 @@ export function scriptPrompt(context: VideoContext) {
     'knowledge:concepts': list('Các công thức concept đội hay dùng:', writing?.concepts),
     'knowledge:exemplars': list('Bài mẫu đội thấy tốt (học cách viết, không chép ý hay dữ kiện):', writing?.exemplars),
     brand_profile: profile(context),
+    brand_answers: answersBlock(context.knowledge.answers, 'words'),
     brand_story: context.material ? `Câu chuyện thật của quán: ${context.material.text}` : null,
     brand_voice: voiceBlock(context),
     brand_lessons: list('Bài học từ các bài trước của quán (đã được xác nhận; dùng khi hợp với bài này):', context.knowledge.lessons),
@@ -114,6 +116,7 @@ export function captionPrompt(context: VideoContext) {
       template.caption,
     ].join('\n'),
     brand_profile: profile(context),
+    brand_answers: answersBlock(context.knowledge.answers, 'words'),
     brand_story: context.material ? `Câu chuyện thật của quán: ${context.material.text}` : null,
     brand_voice: voiceBlock(context),
     post: postBlock(context),
@@ -133,6 +136,7 @@ export function editSpecPrompt(context: VideoContext) {
       ...template.shots.map((shot, index) => `- Cảnh ${index + 1}: chữ trên hình là ${onScreenNames[shot.onScreen]}; gợi ý của đội: ${shot.description}`),
     ].join('\n'),
     brand_profile: profile(context),
+    brand_answers: answersBlock(context.knowledge.answers, 'shoot'),
     brand_story: context.material ? `Câu chuyện thật của quán: ${context.material.text}` : null,
     post: postBlock(context),
     script: script.beats.map((beat, index) => `Cảnh ${index + 1} (${beat.seconds} giây): ${beat.line}`).join('\n'),
@@ -267,6 +271,7 @@ export class VideoWriter {
       ...(read.has('knowledge:exemplars') ? writing?.exemplars ?? [] : []),
       ...(read.has('brand_lessons') ? context.knowledge.lessons ?? [] : []),
       ...(read.has('brand_facts') ? context.knowledge.memory ?? [] : []),
+      ...answersFor(context.knowledge.answers, 'words'),
     ].map((item) => 'ref' in item ? item.ref : item);
     return { generated, writer: 'model', usage: reply.usage, refs };
   }
@@ -281,7 +286,7 @@ export class VideoWriter {
     const seen = new Set<string>();
     const hashtags = [...team, ...parsed.data.hashtags].filter((tag) => !seen.has(tag.toLowerCase()) && seen.add(tag.toLowerCase())).slice(0, 5);
     const generated = { caption: parsed.data.caption, hashtags } satisfies VideoCaption;
-    return { generated, writer: 'model', usage: reply.usage, refs: built.promptRef ? [built.promptRef] : [] };
+    return { generated, writer: 'model', usage: reply.usage, refs: [...(built.promptRef ? [built.promptRef] : []), ...answersFor(context.knowledge.answers, 'words').map((row) => row.ref)] };
   }
 
   /** The brief from the model: only what to film; each shot keeps the template's on-screen words and the script's timing. */
@@ -293,6 +298,6 @@ export class VideoWriter {
     const frame = generator.generate('edit_spec_write', context) as VideoEditSpec;
     const [first, second, third] = frame.shots.map((shot, index) => ({ ...shot, description: parsed.data.shots[index] }));
     const generated = { shots: [first, second, third] } satisfies VideoEditSpec;
-    return { generated, writer: 'model', usage: reply.usage, refs: built.promptRef ? [built.promptRef] : [] };
+    return { generated, writer: 'model', usage: reply.usage, refs: [...(built.promptRef ? [built.promptRef] : []), ...answersFor(context.knowledge.answers, 'shoot').map((row) => row.ref)] };
   }
 }

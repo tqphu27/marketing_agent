@@ -877,7 +877,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). **9.9a, 9.9b xong 17/12** (app ngoài qua MCP bằng token cá nhân; OAuth cho ChatGPT, Claude app, đã chạy thật với ChatGPT qua đường hầm). Làm trước 5b |
 | 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | **6a xong 17/12/2026, 6b xong 18/12/2026**; 6c–6e làm sau GĐ8 |
 | 7 | Chiến dịch, ghi nhớ theo chiến dịch, tổng kết thành bài học (mục 11) | 6, 4 | Chưa làm |
-| 8 | Hồ sơ và khai thác thương hiệu: khung hồ sơ theo Content OS và spec, khảo sát khi thêm thương hiệu, bỏ ràng buộc món và địa chỉ (mục 14) | 6b; duyệt module 02 | **8a xong 18/12/2026** (mục 14.8); tiếp theo là 8b |
+| 8 | Hồ sơ và khai thác thương hiệu: khung hồ sơ theo Content OS và spec, khảo sát khi thêm thương hiệu, bỏ ràng buộc món và địa chỉ (mục 14) | 6b; duyệt module 02 | **8a, 8b xong 18/12/2026** (mục 14.8, 14.9); tiếp theo là 8c |
 
 Mỗi giai đoạn: migration riêng (nếu có), test API, kiểm tra trên trình duyệt ở 1280px và 375px, một mục ngắn trong `DECISIONS.md`.
 
@@ -958,7 +958,7 @@ Cổng:
 | Bước | Việc | Xong khi |
 |---|---|---|
 | 8a | Bỏ ràng buộc món, giá, địa chỉ (14.5) | Một kênh cá nhân và một dịch vụ không địa chỉ chạy từ ý tới bộ nội dung, bài không nêu giá hay địa chỉ; bài mẫu cũ vẫn đạt. **Xong 18/12/2026** (mục 14.8) |
-| 8b | Trả module 02 về lời chung, gắn `field`; `brand_answers`; Hồ sơ theo 6 phần, mức đầy đủ, chủ thương hiệu sửa giọng; đưa hồ sơ vào khối ngữ cảnh của tự chọn bài, viết, chấm và chat | Sửa một câu trong Hồ sơ thì lần viết sau đọc được; câu chưa xác nhận không được đọc |
+| 8b | Trả module 02 về lời chung, gắn `field`; `brand_answers`; Hồ sơ theo 6 phần, mức đầy đủ, chủ thương hiệu sửa giọng; đưa hồ sơ vào khối ngữ cảnh của tự chọn bài, viết, chấm và chat | Sửa một câu trong Hồ sơ thì lần viết sau đọc được; câu chưa xác nhận không được đọc. **Xong 18/12/2026** (mục 14.9) |
 | 8c | "Thêm thương hiệu" có khảo sát, dùng chung cho đăng ký mới và admin; đổi tên gọi (14.6) | Tạo mới tới bài đầu không gặp câu nào hỏi hai lần |
 | 8d | Hỏi tiếp từng câu trong chat; có mô hình thì việc `profile_extract` tách câu trả lời, không có thì lưu nguyên văn vào trường đang hỏi | Hồ sơ điền một nửa thì chỉ hỏi phần trống |
 | 8e | Dán link để tự điền (`brand_extract`): nội dung trang là dữ liệu không đáng tin, chỉ trích thông tin, mọi trường chờ xác nhận | Link thật ra đề xuất; chữ ra lệnh cài trong trang không có tác dụng |
@@ -976,3 +976,13 @@ Mở mọi loại thương hiệu ngay từ 8c, dùng kiến thức tầng Hệ 
 - Chưa có địa chỉ thì vẫn lên bài, không hỏi. Form chọn được "Không nhắc địa chỉ". Có nhiều địa chỉ mà giao bài trong chat thì vẫn hỏi lại.
 - Bộ bài mẫu thêm 4 ca; chạy lại `npm run eval:seed -w apps/api` để có trên từng DB.
 - Để 8c: thêm ngành ngoài F&B trong Cài đặt, đổi các chữ "quán" còn lại.
+
+### 14.9 Đã làm 8b (18/12/2026)
+
+- Mã và nhãn ngắn của 45 trường ở `packages/shared/src/brand-fields.ts`, cùng luật trường nào bắt buộc, trường nào được để trống theo loại kênh, và khâu nào đọc trường nào. Lời câu hỏi ở kho: câu hỏi của `question_set` có thêm `field`, `required`; mục có mã bắt đầu bằng `cos.02.` thì Hồ sơ dùng lời đó. Chưa phát hành thì form hiện nhãn ngắn.
+- Module 02 đã viết lại theo lời chung của tài liệu gốc và nạp vào DB dev dưới dạng **bản nháp**. Admin phải duyệt thì Hồ sơ mới hiện lời mới.
+- Bảng `brand_answers` (migration `20261218180000_brand_answers`): mỗi trường một câu `confirmed` và tối đa một câu `proposed`. Không sửa đè, câu cũ giữ lại là `replaced`. Hai người sửa cùng lúc thì người sau được báo tải lại.
+- Giờ mở cửa, điều cần tránh, khách mục tiêu chuyển từ `brand_facts` sang hồ sơ (migration chép ghi nhớ còn hiệu lực). Chat nghe được điều thuộc ba loại này thì tạo đề xuất kèm thẻ; xác nhận ở thẻ hay trong Hồ sơ đều được. Điều cần tránh và khách mục tiêu cộng thêm vào câu cũ, giờ mở cửa thì thay.
+- Khối ngữ cảnh `brand_answers`, chỉ gồm câu đã xác nhận: kịch bản, caption, chấm đọc mọi phần trừ nguồn lực quay; bản dựng đọc nguồn lực và điều cần tránh; tự chọn bài đọc cả nguồn lực; chat đọc hết. Điện thoại, link và lý do định giá không vào bài. Khung không dùng mô hình chỉ điền chỗ trống nên không đọc khối này.
+- Giọng: thành viên sửa trong Hồ sơ, có hiệu lực ngay, là phiên bản mới của `brand.voice`; bản nháp của admin giữ nguyên. Thêm "Câu quen dùng" và "Từ không dùng": mô hình được dặn, code không chặn.
+- Để 8c: khảo sát khi thêm thương hiệu, hỏi ngay ở form bài mới khi thiếu sản phẩm, khác biệt hoặc người xem.

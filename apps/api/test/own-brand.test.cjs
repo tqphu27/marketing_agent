@@ -351,3 +351,49 @@ test('the profile of another brand: staff only read it, other owners do not see 
   await post(other.agent, `${own}/dishes/${mine.menu.id}/restore`).expect(404);
   expect(await database.menuItem.findUnique({ where: { id: mine.menu.id } })).toMatchObject({ name: 'Bánh cuốn nóng', archivedAt: null });
 });
+
+test('profile answers: a member edits by what they saw, history is kept, and other people cannot', async () => {
+  const mine = await ownerBrand();
+  const other = await ownerBrand();
+  const { agent: staff } = await signIn('admin');
+  const base = `/brands/${mine.brand.id}/profile`;
+  const at = (body, field) => body.fields.find((row) => row.field === field);
+  const first = (await mine.agent.get(`/api/v1${base}`).expect(200)).body;
+  expect(at(first, 'audience.target')).toMatchObject({ required: true, optional: false, answer: null, proposal: null });
+  expect(at(first, 'goals.hobbies')).toMatchObject({ required: false, optional: true });
+
+  const save = (agent, field, text, seenId, code = 200) => send(agent, 'put', `${base}/answers/${field}`, { text, seenId }).expect(code);
+  const one = at((await save(mine.agent, 'audience.target', 'Người đi làm quanh quận 3', null)).body, 'audience.target').answer;
+  expect(one).toMatchObject({ text: 'Người đi làm quanh quận 3', source: 'owner' });
+  await save(mine.agent, 'audience.target', 'Ghi đè mà chưa thấy', null, 409);
+  const two = at((await save(mine.agent, 'audience.target', 'Gia đình trẻ', one.id)).body, 'audience.target').answer;
+  expect(at((await save(mine.agent, 'audience.target', '  ', two.id)).body, 'audience.target').answer).toBeNull();
+  const kept = await database.brandAnswer.findMany({ where: { brandId: mine.brand.id }, orderBy: { createdAt: 'asc' } });
+  expect(kept.map((row) => row.status)).toEqual(['replaced', 'replaced']);
+  await save(mine.agent, 'audience.unknown', 'Không có mục này', null, 400);
+  await save(mine.agent, 'usp.usp', 'a'.repeat(601), null, 400);
+  await save(staff, 'usp.usp', 'Nhân viên sửa hộ', null, 403);
+  await save(other.agent, 'usp.usp', 'Người khác sửa', null, 404);
+  // A proposal of one brand does not settle through another.
+  const proposal = await database.brandAnswer.create({ data: { brandId: mine.brand.id, field: 'usp.usp', text: 'Tráng tay', source: 'chat' } });
+  await post(other.agent, `/brands/${other.brand.id}/profile/proposals/${proposal.id}/confirm`).expect(404);
+  expect(await database.brandAnswer.findUnique({ where: { id: proposal.id } })).toMatchObject({ status: 'proposed' });
+});
+
+test('a member sets the voice in the profile: in use at once, checked, versioned, and a staff draft is left alone', async () => {
+  const { agent, brand } = await ownerBrand();
+  const base = `/brands/${brand.id}/profile`;
+  const payload = { selfPronoun: 'tụi mình', audiencePronoun: 'cả nhà', greeting: 'Chào cả nhà!' };
+  const save = (body, version, code = 200) => send(agent, 'put', `${base}/voice`, { payload: body, version }).expect(code);
+  expect((await agent.get(`/api/v1${base}`).expect(200)).body.voice).toBeNull();
+  await save({ ...payload, greeting: 'Gọi 0912345678 nhé!' }, 0, 400);
+  expect((await save(payload, 0)).body.voice).toEqual({ version: 1, payload });
+  await save(payload, 0, 409);
+  const draft = await database.knowledgeItem.create({ data: {
+    scope: `brand:${brand.id}`, level: 'brand', brandId: brand.id, kind: 'voice', key: 'brand.voice', version: 2, title: 'Nháp của đội', payload, mergePolicy: 'override', channelTypes: [], streams: [],
+  } });
+  expect((await save({ ...payload, closing: 'Hẹn cả nhà nhé' }, 1)).body.voice).toEqual({ version: 3, payload: { ...payload, closing: 'Hẹn cả nhà nhé' } });
+  const rows = await database.knowledgeItem.findMany({ where: { brandId: brand.id, key: 'brand.voice' }, orderBy: { version: 'asc' } });
+  expect(rows.map((row) => row.status)).toEqual(['archived', 'draft', 'published']);
+  expect(rows[1].id).toBe(draft.id);
+});

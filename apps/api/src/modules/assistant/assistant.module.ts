@@ -22,6 +22,7 @@ import { FilesModule } from '../files/files.module';
 import { OwnerChatModule } from '../owner-chat/owner-chat.module';
 import { ChatAgent } from '../owner-chat/chat-agent';
 import { findSubject, openSubjects, subjectColumns, subjectOfRow, subjectViews } from '../owner-chat/chat-subject';
+import { BrandAnswerService } from '../knowledge/brand-answers';
 import { FactService } from '../knowledge/facts';
 import { KnowledgeModule } from '../knowledge/knowledge.module';
 import { SettingsModule } from '../settings/settings.module';
@@ -82,7 +83,7 @@ export class AssistantService {
   constructor(
     private readonly database: Database, private readonly brands: BrandsService, private readonly media: MediaService,
     private readonly videoWorkflow: VideoWorkflow, @Inject(CONFIG) private readonly config: Config,
-    private readonly chatAgent: ChatAgent, private readonly ideas: IdeasService, private readonly facts: FactService,
+    private readonly chatAgent: ChatAgent, private readonly ideas: IdeasService, private readonly facts: FactService, private readonly answers: BrandAnswerService,
   ) {}
 
   /** Members act on their brand whatever their system role; ops and admin read any other brand (BrandsService.access). */
@@ -337,8 +338,9 @@ export class AssistantService {
           text = `Đã nạp ${number.format(Number(data.credits))} credit (giả lập, không thu tiền). Số dư mới: ${number.format(balance)} credit.`;
         }
         // Cards made for a planned post carry its contentId: settling them updates the post and its numbers (spec 8.1, 8.2).
-        const link = (payload.body ?? {}) as { contentId?: string; checkpointHours?: number; factId?: string };
+        const link = (payload.body ?? {}) as { contentId?: string; checkpointHours?: number; factId?: string; answerId?: string };
         if (kind === 'fact_review' && link.factId) await this.facts.answer(tx, card.brandId, link.factId, input.action === 'primary', user.id);
+        if (kind === 'fact_review' && link.answerId) await this.answers.settle(tx, card.brandId, link.answerId, input.action === 'primary', user.id);
         if (input.action === 'primary' && link.contentId && data) {
           if (kind === 'publish_pack') await this.recordPost(tx, card.brandId, link.contentId, (data.postUrl as string | null) ?? null);
           if (kind === 'metrics_request') await this.recordMetrics(tx, card.brandId, link.contentId, link.checkpointHours ?? 24, data);

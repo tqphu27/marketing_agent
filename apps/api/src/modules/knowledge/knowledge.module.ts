@@ -22,6 +22,7 @@ import { IdeaSuggester } from './idea-suggester';
 import { ScriptJudgeService } from './script-judge';
 import { VideoWriter } from './video-writer';
 import { LessonService } from './lessons';
+import { BrandAnswerService } from './brand-answers';
 import { FactService } from './facts';
 
 const uuid = new ZodBody(z.uuid());
@@ -308,7 +309,7 @@ export class FactController {
 @Module({
   imports: [AuditModule, SettingsModule],
   controllers: [KnowledgeController, LessonController, FactController],
-  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, AiRouteService, PromptDefaults, ScriptJudgeService, IdeaSuggester, LessonService, FactService, ModelGateway, { provide: MODEL_CLIENT, useExisting: ModelGateway }, { provide: CHAT_MODEL, useExisting: ModelGateway }],
-  exports: [KnowledgeService, TrialService, VideoWriter, AiRouteService, CHAT_MODEL, ScriptJudgeService, IdeaSuggester, LessonService, FactService],
+  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, AiRouteService, PromptDefaults, ScriptJudgeService, IdeaSuggester, LessonService, FactService, BrandAnswerService, ModelGateway, { provide: MODEL_CLIENT, useExisting: ModelGateway }, { provide: CHAT_MODEL, useExisting: ModelGateway }],
+  exports: [KnowledgeService, TrialService, VideoWriter, AiRouteService, CHAT_MODEL, ScriptJudgeService, IdeaSuggester, LessonService, FactService, BrandAnswerService],
 })
 export class KnowledgeModule {}

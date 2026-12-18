@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Injectable, Param, Post, Put, Req } from '@nestjs/common';
 import {
-  brandProfileSchema, profileAddressInputSchema, profileBasicsInputSchema, profileDishInputSchema, profileStoryInputSchema, subIndustryLabels,
-  type ProfileAddressInput, type ProfileBasicsInput, type ProfileDishInput, type ProfileStoryInput, type SessionUser,
+  brandFieldLabels, brandFieldOptional, brandFieldRequired, brandFields, brandFieldSchema, brandProfileSchema, profileAddressInputSchema, profileAnswerInputSchema, profileVoiceInputSchema, profileBasicsInputSchema, profileDishInputSchema, profileStoryInputSchema, subIndustryLabels,
+  type BrandField, type ProfileAddressInput, type ProfileAnswerInput, type ProfileVoiceInput, type ProfileBasicsInput, type ProfileDishInput, type ProfileStoryInput, type SessionUser,
 } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
@@ -12,6 +12,7 @@ import { ApiError, ZodBody, type AuthenticatedRequest } from '../../core/http';
 import { Roles } from '../auth/access.guard';
 import { BrandsService } from '../brands/brands.service';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
+import { BrandAnswerService } from '../knowledge/brand-answers';
 import { bannedPhraseIn, hasContactOrPrice } from '../knowledge/text-rules';
 import { SettingsService } from '../settings/settings.service';
 import { lockBrand } from './credit-balance';
@@ -27,6 +28,7 @@ export class BrandProfileService {
   constructor(
     private readonly database: Database, private readonly brands: BrandsService,
     private readonly settings: SettingsService, private readonly knowledge: KnowledgeService,
+    private readonly answers: BrandAnswerService,
   ) {}
 
   async get(brandId: string, user: SessionUser) {
@@ -48,12 +50,24 @@ export class BrandProfileService {
         contentIdeas: { orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }], select: { materialKey: true, topic: true } },
       },
     });
+    const rows = await db.brandAnswer.findMany({ where: { brandId, status: { in: ['confirmed', 'proposed'] } }, select: { id: true, field: true, text: true, source: true, status: true } });
+    const questions = await this.knowledge.profileQuestions(db, brandId);
+    const at = (field: BrandField, status: string) => rows.find((row) => row.field === field && row.status === status) ?? null;
     const topics = new Map(brand.contentIdeas.map((idea) => [idea.materialKey, idea.topic]));
     return brandProfileSchema.parse({
       canEdit, name: brand.name, channelType: brand.channelType, industry: brand.industry, subIndustry: brand.subIndustry, version: brand.version,
       dishes: brand.menuItems.map(({ _count, archivedAt, ...row }) => ({ ...row, posts: _count.ideas, archived: archivedAt !== null })),
       addresses: brand.branches.map(({ _count, archivedAt, ...row }) => ({ ...row, posts: _count.contentIdeas, archived: archivedAt !== null })),
       stories: brand.brandMaterials.map((row) => ({ id: row.id, text: row.text, usedFor: topics.get(row.key) ?? null })),
+      fields: brandFields.map((field) => {
+        const asked = questions.get(field);
+        return {
+          field, question: asked?.text ?? brandFieldLabels[field], hint: asked?.hint ?? null,
+          required: asked?.required ?? brandFieldRequired(field, brand.channelType), optional: brandFieldOptional(field, brand.channelType),
+          answer: at(field, 'confirmed'), proposal: at(field, 'proposed'),
+        };
+      }),
+      voice: await this.knowledge.brandVoice(db, brandId),
     });
   }
 
@@ -152,6 +166,18 @@ export class BrandProfileService {
     });
   }
 
+  saveAnswer(brandId: string, field: BrandField, input: ProfileAnswerInput, user: SessionUser) {
+    return this.change(brandId, user, (tx) => this.answers.save(tx, brandId, field, input.text, input.seenId, user.id));
+  }
+
+  settleProposal(brandId: string, id: string, right: boolean, user: SessionUser) {
+    return this.change(brandId, user, (tx) => this.answers.settle(tx, brandId, id, right, user.id));
+  }
+
+  saveVoice(brandId: string, input: ProfileVoiceInput, user: SessionUser) {
+    return this.change(brandId, user, (tx) => this.knowledge.saveBrandVoice(tx, brandId, input.payload, input.version, user.id));
+  }
+
   removeStory(brandId: string, id: string, user: SessionUser) {
     return this.change(brandId, user, async (tx) => {
       if (!(await tx.brandMaterial.deleteMany({ where: { id, brandId } })).count) throw notFound('Không tìm thấy câu chuyện.');
@@ -219,6 +245,28 @@ export class BrandProfileController {
   @HttpCode(200)
   restoreAddress(@Param('id', uuid) id: string, @Param('itemId', uuid) itemId: string, @Req() request: AuthenticatedRequest) {
     return this.profile.restoreAddress(id, itemId, request.session.user);
+  }
+
+  @Put('answers/:field')
+  saveAnswer(@Param('id', uuid) id: string, @Param('field', new ZodBody(brandFieldSchema)) field: BrandField, @Body(new ZodBody(profileAnswerInputSchema)) body: ProfileAnswerInput, @Req() request: AuthenticatedRequest) {
+    return this.profile.saveAnswer(id, field, body, request.session.user);
+  }
+
+  @Post('proposals/:itemId/confirm')
+  @HttpCode(200)
+  confirm(@Param('id', uuid) id: string, @Param('itemId', uuid) itemId: string, @Req() request: AuthenticatedRequest) {
+    return this.profile.settleProposal(id, itemId, true, request.session.user);
+  }
+
+  @Post('proposals/:itemId/reject')
+  @HttpCode(200)
+  reject(@Param('id', uuid) id: string, @Param('itemId', uuid) itemId: string, @Req() request: AuthenticatedRequest) {
+    return this.profile.settleProposal(id, itemId, false, request.session.user);
+  }
+
+  @Put('voice')
+  saveVoice(@Param('id', uuid) id: string, @Body(new ZodBody(profileVoiceInputSchema)) body: ProfileVoiceInput, @Req() request: AuthenticatedRequest) {
+    return this.profile.saveVoice(id, body, request.session.user);
   }
 
   @Post('stories')

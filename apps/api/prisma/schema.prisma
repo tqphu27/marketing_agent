@@ -112,6 +112,7 @@ model Brand {
   contentMetrics     ContentMetric[]
   lessons            BrandLesson[]
   facts              BrandFact[]
+  answers            BrandAnswer[]
   libraryItems       LibraryItem[]
   contentAssets      ContentAsset[]
   menuItems          MenuItem[]
@@ -1128,6 +1129,30 @@ model BrandFact {
 
   @@index([brandId, status])
   @@map("brand_facts")
+}
+
+/// An answer in the brand's profile (plan 14.4, 8b). At most one `confirmed` and one `proposed` per field (partial
+/// indexes in the migration); the others are its history. Writers read only confirmed ones.
+model BrandAnswer {
+  id              String    @id @default(uuid()) @db.Uuid
+  brandId         String    @map("brand_id") @db.Uuid
+  /// A code from brandFieldLabels in packages/shared, such as `audience.target`.
+  field           String
+  text            String
+  /// owner | staff | chat | link
+  source          String    @default("owner")
+  /// proposed | confirmed | rejected | replaced
+  status          String    @default("proposed")
+  sourceMessageId String?   @map("source_message_id") @db.Uuid
+  confirmedAt     DateTime? @map("confirmed_at") @db.Timestamptz(3)
+  confirmedById   String?   @map("confirmed_by_id") @db.Uuid
+  createdById     String?   @map("created_by_id") @db.Uuid
+  isDemo          Boolean   @default(false) @map("is_demo")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  brand           Brand     @relation(fields: [brandId], references: [id])
+
+  @@index([brandId, status])
+  @@map("brand_answers")
 }
 
 /// A clip or photo the brand sent once and reuses (spec 7, library_item). kind: video, image.

@@ -4,14 +4,15 @@ import {
   defaultOpenQuestion, defaultOpenTemplate, knowledgeSlots, knowledgeSourceSchema, requiredPlaceholdersIn, knowledgeUsedBy, knowledgeLevelLabels, placeholdersIn, questionSetPayloadSchema, rulePayloadSchema,
   factLimit, factTopicLabels, storyTemplatePayloadSchema, voicePayloadSchema,
   type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeIssue, type KnowledgeLevel, type KnowledgeRef, type KnowledgeUpdate,
-  type QuestionSetPayload, type ScriptTemplatePayload, type VoicePayload,
+  profileQuestionPrefix, type BrandField, type QuestionSetPayload, type ScriptTemplatePayload, type VoicePayload,
 } from '@campaign/shared';
 import type { EvalRun, KnowledgeItem, Prisma } from '@prisma/client';
 import { Database } from '../../core/database';
-import { notFound } from '../../core/domain-error';
+import { conflict, notFound } from '../../core/domain-error';
 import { ApiError } from '../../core/http';
 import { AuditService } from '../audit/audit.service';
 import { SettingsService } from '../settings/settings.service';
+import { confirmedAnswers, type AnswerItem } from './brand-answers';
 import { bannedPhraseIn, hasContactOrPrice } from './text-rules';
 
 type Db = Prisma.TransactionClient | Database;
@@ -56,6 +57,8 @@ export type ResolvedKnowledge = {
   lessons: WritingItem[];
   /** What the team remembers about the shop (plan 7.4, 4d): confirmed facts still valid, newest confirmed first. */
   memory: WritingItem[];
+  /** The brand's confirmed profile answers (plan 14, 8b); each reader takes the fields meant for it. */
+  answers: AnswerItem[];
 };
 
 /** Examples are long; the writer reads at most this many (plan 8.2), the first by key. */
@@ -190,7 +193,53 @@ export class KnowledgeService {
     const memory = brand.id ? (await db.brandFact.findMany({
       where: readableFacts(brand.id), orderBy: [{ lastConfirmedAt: 'desc' }, { id: 'asc' }], take: factLimit,
     })).map((fact) => ({ text: `${factTopicLabels[fact.topic as keyof typeof factTopicLabels] ?? fact.topic}: ${fact.text}`, ref: factRef(fact) })) : [];
-    return { template, question, open, bannedPhrases, refs: used.map(refOf), prompts, writing, scriptQc, voice, lessons, memory };
+    const answers = brand.id ? await confirmedAnswers(db, brand.id) : [];
+    return { template, question, open, bannedPhrases, refs: used.map(refOf), prompts, writing, scriptQc, voice, lessons, memory, answers };
+  }
+
+  /** The wording of the profile's questions as published for this brand, by field; the most specific tier wins. */
+  async profileQuestions(db: Db, brandId: string) {
+    const brand = await db.brand.findUniqueOrThrow({ where: { id: brandId }, select: { id: true, industry: true, subIndustry: true, channelType: true } });
+    const asked = new Map<BrandField, QuestionSetPayload['questions'][number]>();
+    for (const { item, effective } of await this.applicable(db, brand)) {
+      if (!effective || item.kind !== 'question_set' || !item.key.startsWith(profileQuestionPrefix)) continue;
+      for (const question of questionSetPayloadSchema.safeParse(item.payload).data?.questions ?? []) if (question.field) asked.set(question.field, question);
+    }
+    return asked;
+  }
+
+  /** The brand's own voice as in use, for its members to read and edit. */
+  async brandVoice(db: Db, brandId: string) {
+    const item = await db.knowledgeItem.findFirst({ where: { scope: `brand:${brandId}`, key: knowledgeSlots.brandVoice, status: 'published' } });
+    const payload = item && voicePayloadSchema.safeParse(item.payload).data;
+    return item && payload ? { version: item.version, payload } : null;
+  }
+
+  /**
+   * A member edits the voice of their own brand: a new version in use at once, the one before it archived. It is the same
+   * item staff edit; a staff draft stays a draft. The template says the greeting as it is, so it follows the story's rules.
+   */
+  async saveBrandVoice(tx: Prisma.TransactionClient, brandId: string, payload: VoicePayload, seenVersion: number, userId: string) {
+    const scope = `brand:${brandId}`;
+    const key = knowledgeSlots.brandVoice;
+    if (((await this.brandVoice(tx, brandId))?.version ?? 0) !== seenVersion) throw conflict();
+    const said = [payload.selfPronoun, payload.audiencePronoun, payload.greeting, payload.intro, payload.closing, payload.catchphrases].filter(Boolean).join('\n');
+    if (hasContactOrPrice(said)) throw new ApiError(400, 'INVALID_INPUT', 'Bạn không cần ghi giá, số điện thoại hay địa chỉ ở đây. Đội lấy từ phần Dữ kiện.');
+    const banned = bannedPhraseIn(said, (await this.resolveFor(tx, brandId, videoStream)).bannedPhrases);
+    if (banned) throw new ApiError(400, 'INVALID_INPUT', `Bạn viết lại giúp mình, tránh cụm «${banned}» vì quảng cáo không được so sánh tuyệt đối khi chưa có bằng chứng.`);
+    const last = await tx.knowledgeItem.aggregate({ where: { scope, key }, _max: { version: true } });
+    const version = (last._max.version ?? 0) + 1;
+    const reason = 'Thành viên sửa giọng trong Hồ sơ';
+    await this.archiveCurrent(tx, scope, key, version, userId);
+    // Published from the start: a key has one draft at most, and staff may have one open.
+    const item = await tx.knowledgeItem.create({
+      data: {
+        status: 'published', publishedAt: new Date(), publishedById: userId,
+        scope, level: 'brand', brandId, kind: 'voice', key, version, title: 'Giọng thương hiệu',
+        payload: payload as Prisma.InputJsonValue, mergePolicy: 'override', channelTypes: [], streams: [], changeNote: 'Sửa trong Hồ sơ', createdById: userId,
+      },
+    });
+    await this.audit.record(tx, { entity: 'knowledge_item', entityId: item.id, to: 'published', actorId: userId, reason });
   }
 
   async resolved(brandId: string) {
@@ -490,12 +539,15 @@ export class KnowledgeService {
     });
   }
 
+  private async archiveCurrent(tx: Prisma.TransactionClient, scope: string, key: string, nextVersion: number, actorId: string) {
+    const current = await tx.knowledgeItem.findFirst({ where: { scope, key, status: 'published' } });
+    if (!current) return;
+    await tx.knowledgeItem.update({ where: { id: current.id }, data: { status: 'archived' } });
+    await this.audit.record(tx, { entity: 'knowledge_item', entityId: current.id, from: 'published', to: 'archived', actorId, reason: `Thay bằng v${nextVersion}` });
+  }
+
   private async publishIn(tx: Prisma.TransactionClient, item: KnowledgeItem, actorId: string, reason?: string) {
-    const current = await tx.knowledgeItem.findFirst({ where: { scope: item.scope, key: item.key, status: 'published' } });
-    if (current) {
-      await tx.knowledgeItem.update({ where: { id: current.id }, data: { status: 'archived' } });
-      await this.audit.record(tx, { entity: 'knowledge_item', entityId: current.id, from: 'published', to: 'archived', actorId, reason: `Thay bằng v${item.version}` });
-    }
+    await this.archiveCurrent(tx, item.scope, item.key, item.version, actorId);
     const published = await tx.knowledgeItem.updateMany({ where: { id: item.id, status: 'draft' }, data: { status: 'published', publishedAt: new Date(), publishedById: actorId } });
     if (!published.count) throw new ApiError(409, 'INVALID_STATE', 'Bản nháp vừa thay đổi. Tải lại và thử lại.');
     await this.audit.record(tx, { entity: 'knowledge_item', entityId: item.id, from: 'draft', to: 'published', actorId, reason: reason ?? `Phát hành ${item.key} v${item.version}` });

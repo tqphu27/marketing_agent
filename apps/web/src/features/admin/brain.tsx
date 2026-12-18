@@ -4,7 +4,7 @@ import {
   itemKindLabels, itemKindSchema,
   brainDesignSchema, brainLiveSchema, brainSampleSchema, brainTrendSchema, evalCaseListSchema, evalOutcomeLabels, jobAttemptOutcomeLabels, jobRunKindLabels,
   pausableStepSchema, jobCheckRuleLabels, knowledgeKindLabels, knowledgeLevelLabels,
-  brandFactsSchema, brandLessonsSchema, factStatusLabels, factTopicLabels, factTopicSchema, knowledgeListSchema, knowledgeResolvedSchema, lessonPromotionsSchema, lessonStatusLabels, pipelineActorLabels, pipelineBlueprint, pipelineStepLabels, pipelineWaitLabels,
+  brandFactsSchema, factInputTopicSchema, brandLessonsSchema, factStatusLabels, factTopicLabels, factTopicSchema, knowledgeListSchema, knowledgeResolvedSchema, lessonPromotionsSchema, lessonStatusLabels, pipelineActorLabels, pipelineBlueprint, pipelineStepLabels, pipelineWaitLabels,
   type BlueprintBranch, type BlueprintStep, type BrainDesign, type BrainLive, type BrainLiveItem, type BrainSample, type BrainTrend, type KnowledgeEntry,
   type BrandFact, type FactTopic, type KnowledgeKind, type LessonPromotion, type PipelineAlert, type PipelinePause, type PipelineStep,
 } from '@campaign/shared';
@@ -425,7 +425,7 @@ function BrandMemory({ brand }: { brand: string }) {
   const isAdmin = session.data?.user.role === 'admin';
   const add = useApiAction();
   const act = useApiAction();
-  const [topic, setTopic] = useState<FactTopic>('hours');
+  const [topic, setTopic] = useState<FactTopic>('other');
   const [text, setText] = useState('');
   const [replacing, setReplacing] = useState<BrandFact | null>(null);
   const [busy, setBusy] = useState('');
@@ -467,10 +467,10 @@ function BrandMemory({ brand }: { brand: string }) {
         {replacing && <p className="text-sm">Thay cho «{replacing.text}» · <button type="button" className="inline-link" onClick={() => { setReplacing(null); setText(''); }}>thôi</button></p>}
         <div className="lesson-form-row">
           <Field label="Chủ đề">{(props) => <select {...props} className="control" value={topic} disabled={Boolean(replacing)} onChange={(event) => setTopic(factTopicSchema.parse(event.currentTarget.value))}>
-            {factTopicSchema.options.map((key) => <option key={key} value={key}>{factTopicLabels[key]}</option>)}
+            {factInputTopicSchema.options.map((key) => <option key={key} value={key}>{factTopicLabels[key]}</option>)}
           </select>}</Field>
         </div>
-        <Field label={replacing ? 'Ghi nhớ mới' : 'Thêm ghi nhớ'} hint="Giá món và địa chỉ chi nhánh sửa trong hồ sơ quán, không ghi ở đây.">{(props) => <textarea {...props} className="control" rows={2} maxLength={300} value={text} onChange={(event) => setText(event.currentTarget.value)} />}</Field>
+        <Field label={replacing ? 'Ghi nhớ mới' : 'Thêm ghi nhớ'} hint="Giá, địa chỉ, giờ mở cửa, điều cần tránh và người xem nằm trong Hồ sơ, không ghi ở đây.">{(props) => <textarea {...props} className="control" rows={2} maxLength={300} value={text} onChange={(event) => setText(event.currentTarget.value)} />}</Field>
         <div><Button type="submit" pending={add.isPending} disabled={text.trim().length < 5}>{replacing ? 'Đề xuất thay' : 'Thêm đề xuất'}</Button></div>
       </form>
       <ErrorText error={add.error ?? act.error} />

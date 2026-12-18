@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { jobRunKindSchema, jobRunStateSchema, knowledgeRefSchema } from './job-runs';
+import { brandFieldSchema, type BrandField } from './brand-fields';
 import { itemKindSchema } from './video';
 
 /**
@@ -129,7 +130,11 @@ export type FormulaTemplatePayload = z.infer<typeof formulaTemplatePayloadSchema
 export const scriptTemplatePayloadSchema = z.discriminatedUnion('format', [storyTemplatePayloadSchema, formulaTemplatePayloadSchema]);
 
 export const questionSetPayloadSchema = z.object({
-  questions: z.array(z.object({ id, text: text(300), hint: text(300).optional() }).strict()).min(1).max(20),
+  questions: z.array(z.object({
+    id, text: text(300), hint: text(300).optional(),
+    /** The profile field this question fills, and whether the profile needs it (plan 14.4). */
+    field: brandFieldSchema.optional(), required: z.boolean().optional(),
+  }).strict()).min(1).max(20),
 }).strict();
 export type QuestionSetPayload = z.infer<typeof questionSetPayloadSchema>;
 
@@ -153,11 +158,14 @@ export const voicePayloadSchema = z.object({
   feedback: text(300).optional(),
   closing: text(300).optional(),
   length: text(300).optional(),
+  catchphrases: text(300).optional(),
+  avoidWords: text(300).optional(),
 }).strict();
 export type VoicePayload = z.infer<typeof voicePayloadSchema>;
 export const voiceFieldLabels: Record<keyof VoicePayload, string> = {
-  selfPronoun: 'Quán tự xưng', audiencePronoun: 'Gọi khách là', greeting: 'Lời chào', intro: 'Cách giới thiệu', language: 'Ngôn ngữ',
-  emotion: 'Cảm xúc', feedback: 'Khi góp ý hay nhắc khách', closing: 'Cách kết', length: 'Độ dài câu',
+  selfPronoun: 'Tự xưng', audiencePronoun: 'Gọi người xem là', greeting: 'Lời chào', intro: 'Cách giới thiệu', language: 'Ngôn ngữ',
+  emotion: 'Cảm xúc', feedback: 'Khi góp ý hay nhắc nhở', closing: 'Cách kết', length: 'Độ dài câu',
+  catchphrases: 'Câu quen dùng', avoidWords: 'Từ không dùng',
 };
 
 export const knowledgePayloadSchemas = {
@@ -205,12 +213,16 @@ export const knowledgePayloadExamples: Record<KnowledgeKind, unknown> = {
   },
 };
 
+/** Question sets the profile takes its wording from; each question names its `field`. */
+export const profileQuestionPrefix = 'cos.02.';
+
 /** Where each piece is read today. Kinds not listed are kept for later steps and read by no job yet. */
 export function knowledgeUsedBy(kind: KnowledgeKind, key: string): string[] {
   if (kind === 'script_template' && key === knowledgeSlots.storyScript) return ['Kế hoạch', 'Kịch bản', 'Caption', 'Brief quay/dựng'];
   if (kind === 'question_set' && key === knowledgeSlots.storyQuestion) return ['Câu hỏi xin câu chuyện'];
   if (kind === 'script_template' && key === knowledgeSlots.openScript) return ['Kịch bản, caption, brief cho sản phẩm, dịch vụ, chủ đề, hoặc món thiếu giá, địa chỉ'];
   if (kind === 'question_set' && key === knowledgeSlots.openQuestion) return ['Câu hỏi xin câu chuyện cho sản phẩm, dịch vụ, chủ đề'];
+  if (kind === 'question_set' && key.startsWith(profileQuestionPrefix)) return ['Hồ sơ thương hiệu'];
   if (kind === 'rule') return ['Kiểm tra kịch bản, caption, brief', 'Kiểm tra câu chuyện chủ quán gửi'];
   if (kind === 'prompt' && key === promptKeyOf('script_write')) return ['Viết kịch bản (khi dùng mô hình)'];
   if (kind === 'prompt' && key === promptKeyOf('caption_write')) return ['Viết caption (khi dùng mô hình)'];
@@ -476,6 +488,9 @@ export type FactTopic = z.infer<typeof factTopicSchema>;
 export const factTopicLabels: Record<FactTopic, string> = {
   hours: 'Giờ mở cửa', tone: 'Giọng văn', avoid: 'Điều cần tránh', audience: 'Khách mục tiêu', promotion: 'Khuyến mãi', branch: 'Chi nhánh', other: 'Khác',
 };
+/** Topics that have their own place in the profile since 8b: new ones are answers there, so each thing is kept once. */
+export const factTopicFields = { hours: 'facts.hours', avoid: 'facts.avoid', audience: 'audience.target' } as const satisfies Partial<Record<FactTopic, BrandField>>;
+export const factInputTopicSchema = factTopicSchema.exclude(['hours', 'avoid', 'audience']);
 export const factStatusSchema = z.enum(['proposed', 'confirmed', 'rejected']);
 export const factStatusLabels = { proposed: 'Đề xuất', confirmed: 'Đã xác nhận', rejected: 'Không đúng' } as const;
 /** A writer reads at most this many of a shop's confirmed facts, newest confirmed first. */
@@ -490,7 +505,7 @@ export const brandFactSchema = z.object({
 export type BrandFact = z.infer<typeof brandFactSchema>;
 export const brandFactsSchema = z.object({ data: z.array(brandFactSchema), limit: z.int() });
 export const factInputSchema = z.object({
-  topic: factTopicSchema,
+  topic: factInputTopicSchema,
   text: z.string().trim().min(5, 'Ghi nhớ cần ít nhất 5 ký tự.').max(300),
   /** A confirmed fact of the same topic that this one replaces once confirmed. */
   replacesId: z.uuid().nullable().default(null),

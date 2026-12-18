@@ -3,6 +3,7 @@ import { promptKeyOf, scriptJudgeSchema, type ScriptJudge, type VideoScript } fr
 import { z } from 'zod';
 import type { VideoContext } from '../assistant/video-generation';
 import { AiRouteService } from './ai-routes';
+import { answersBlock } from './brand-answers';
 import { buildPrompt } from './context-builder';
 import { voiceBlock } from './video-writer';
 import { MODEL_CLIENT, type ModelClient } from './model-client';
@@ -37,6 +38,7 @@ export function judgePrompt(context: VideoContext, script: VideoScript) {
   if (!rubric) throw new Error('Chưa có tiêu chí chấm kịch bản.');
   return buildPrompt('script_judge', context.knowledge.prompts?.[promptKeyOf('script_judge')], {
     'knowledge:script_qc': ['Tiêu chí (mã: nội dung):', ...rubric.criteria.map((criterion) => `- ${criterion.id}: ${criterion.text}`)].join('\n'),
+    brand_answers: answersBlock(context.knowledge.answers, 'words'),
     brand_story: context.material ? `Câu chuyện thật của quán: ${context.material.text}` : null,
     brand_voice: voiceBlock(context),
     post: [`Chủ đề: ${context.plan.topic}`, `Thông điệp chính: ${context.plan.keyMessage}`, `Người kể: ${context.plan.personaName}`].join('\n'),

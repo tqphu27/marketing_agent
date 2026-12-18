@@ -17,7 +17,7 @@ import { DueChip, groupByDue, useMinute } from './due';
 import { WeekSummary } from './insights';
 import { streamChat } from './stream';
 import { NewPostButton } from './new-post';
-import { ProfileModal, type ProfileTab } from './profile';
+import { ProfileModal, type ProfileView } from './profile';
 import { currentSubject, SubjectChip } from './subject';
 import { loadOlder, syncThread } from './thread-sync';
 import { brandInitials, brandKind, useMyBrands } from '@/features/brand/brand-switch';
@@ -190,7 +190,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
     }
   }, [client, path]);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [profile, setProfile] = useState<ProfileTab | null>(null);
+  const [profile, setProfile] = useState<ProfileView | null>(null);
   const [text, setText] = useState('');
   // undefined: follow the conversation; null: the owner took the chip off for the next message.
   const [picked, setPicked] = useState<ChatSubjectView | null | undefined>(undefined);
@@ -326,7 +326,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
           ? <span className="ai-head-credit" title="Số dư credit hiện có">{credits.format(thread.data.balance)} credit</span>
           : <Link className="ai-head-credit" href="/brand/billing" title="Số dư credit hiện có, xem chi phí">{credits.format(thread.data.balance)} credit</Link>)}
         {thread.data?.canWrite && <Button variant="ghost" className="header-icon" aria-label="Hồ sơ" title="Hồ sơ: món, địa chỉ, chuyện thật" aria-haspopup="dialog"
-          onClick={() => setProfile('basics')}><Store className="size-4" aria-hidden /></Button>}
+          onClick={() => setProfile('overview')}><Store className="size-4" aria-hidden /></Button>}
         <div className="ai-overview" ref={overviewRef}>
           <Button variant="ghost" className="header-icon ai-panel-toggle" aria-label="Tổng quan" title="Tổng quan" aria-expanded={overview} aria-haspopup="dialog"
             data-active={overview || undefined} onClick={() => setOverview(!overview)}><ListChecks className="size-4" aria-hidden /></Button>
@@ -380,7 +380,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
       </div></div> : thread.data && <p className="ai-muted ai-readonly">Chế độ chỉ đọc: bạn xem được cuộc trò chuyện nhưng không gửi tin hay xử lý thẻ thay quán.</p>}
     </section>
     {wide && docked && <TodoPanel brandId={brandId} links={links} />}
-    <ProfileModal brandId={brandId} tab={profile} setTab={setProfile} />
+    <ProfileModal brandId={brandId} view={profile} setView={setProfile} />
   </div>;
 }
 

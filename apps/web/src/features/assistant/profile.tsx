@@ -1,52 +1,183 @@
 'use client';
 
 import {
-  brandProfileSchema, channelTypeSchema, itemKindLabels, itemKinds, itemKindSchema, profileAddressInputSchema, profileBasicsInputSchema, profileDishInputSchema, profileStoryInputSchema, subIndustryLabels, usualItemKind,
-  type BrandProfile, type ItemKind, type ProfileAddress, type ProfileDish, type ProfileStory,
+  brandAnswerLimit, brandFieldGroupOf, brandFieldLabels, brandProfileSchema, profileAnswerInputSchema, profilePartLabels, profileParts, profileProgress, profileVoiceInputSchema, channelTypeSchema, itemKindLabels, itemKinds, itemKindSchema, profileAddressInputSchema, profileBasicsInputSchema, profileDishInputSchema, profileStoryInputSchema, subIndustryLabels, usualItemKind,
+  type BrandFieldGroup, type BrandProfile, type ItemKind, type ProfileField, type ProfilePart, type VoicePayload, type ProfileAddress, type ProfileDish, type ProfileStory,
 } from '@campaign/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { z } from 'zod';
 import { Button, ErrorText, Field, Load, Modal, MoneyInput, TabStrip } from '@/components/ui';
 import { api, ApiFailure } from '@/lib/api';
 import { useApi, useMeta } from '@/lib/use-api';
 
-export type ProfileTab = 'basics' | 'dishes' | 'addresses' | 'stories';
+/** Where the panel is: the list of parts, or one part; "Dữ kiện" and "Mong muốn và chất liệu" have pages of their own. */
+export type ProfileView = 'overview' | 'basics' | 'dishes' | 'addresses' | 'contact' | 'goals' | 'stories' | 'usp' | 'resources' | 'audience' | 'voice';
 type Change = { path: string; method: 'POST' | 'PUT' | 'DELETE'; body?: unknown };
 type Errors = Record<string, string | undefined>;
 
 const price = new Intl.NumberFormat('vi-VN');
 const kindLabels = { business: 'Doanh nghiệp, cửa hàng', personal: 'Kênh cá nhân' } as const;
 
+const partOf: Record<Exclude<ProfileView, 'overview'>, ProfilePart> = {
+  basics: 'facts', dishes: 'facts', addresses: 'facts', contact: 'facts', goals: 'goals', stories: 'goals', usp: 'usp', resources: 'resources', audience: 'audience', voice: 'voice',
+};
+const firstView: Record<ProfilePart, ProfileView> = { facts: 'basics', goals: 'goals', usp: 'usp', resources: 'resources', audience: 'audience', voice: 'voice' };
+const partHints: Record<ProfilePart, string> = {
+  facts: 'Tên, ngành, thứ bạn bán hoặc nói tới, địa chỉ, liên hệ',
+  goals: 'Vì sao bạn làm kênh, và những chuyện có thật',
+  usp: 'Vì sao khách chọn bạn',
+  resources: 'Ai quay, quay ở đâu, làm được bao nhiêu',
+  audience: 'Bạn muốn ai xem, họ đang cần gì',
+  voice: 'Cách xưng hô và nói chuyện trong bài',
+};
+
 /** What the team knows about the brand and makes posts from, edited by its members without leaving the chat. */
-export function ProfileModal({ brandId, tab, setTab }: { brandId: string; tab: ProfileTab | null; setTab: (tab: ProfileTab | null) => void }) {
-  return <Modal side open={tab !== null} setOpen={(open) => { if (!open) setTab(null); }} title="Hồ sơ"
+export function ProfileModal({ brandId, view, setView }: { brandId: string; view: ProfileView | null; setView: (view: ProfileView | null) => void }) {
+  return <Modal side open={view !== null} setOpen={(open) => { if (!open) setView(null); }} title="Hồ sơ"
     description="Đội làm bài dựa trên những thông tin này. Bài đã viết vẫn giữ thông tin lúc viết.">
-    {tab && <ProfileBody brandId={brandId} tab={tab} setTab={setTab} />}
+    {view && <ProfileBody brandId={brandId} view={view} setView={setView} />}
   </Modal>;
 }
 
-function ProfileBody({ brandId, tab, setTab }: { brandId: string; tab: ProfileTab; setTab: (tab: ProfileTab) => void }) {
+function ProfileBody({ brandId, view, setView }: { brandId: string; view: ProfileView; setView: (view: ProfileView) => void }) {
   const path = `/brands/${brandId}/profile`;
   const query = useApi(path, brandProfileSchema);
   const data = query.data;
   const on = (rows: { archived: boolean }[]) => rows.filter((row) => !row.archived).length;
   const usualKind = data ? usualItemKind(data.channelType, data.industry) : 'dish';
+  const part = view === 'overview' ? null : partOf[view];
+  const answers = (group: BrandFieldGroup) => data && <Answers brandId={brandId} rows={data.fields.filter((row) => brandFieldGroupOf(row.field) === group)} />;
   return <div className="profile-panel">
     <Load loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>
-      {data && <>
-        <TabStrip label="Các mục hồ sơ" value={tab} onChange={setTab} items={[
+      {data && !part && <Overview profile={data} open={(next) => setView(firstView[next])} />}
+      {data && part && <>
+        <div className="profile-part-head">
+          <Button variant="ghost" onClick={() => setView('overview')}><ChevronLeft className="size-4" aria-hidden />Tất cả</Button>
+          <h3>{profilePartLabels[part]}</h3>
+        </div>
+        {part === 'facts' && <TabStrip label="Các mục dữ kiện" value={view} onChange={setView} items={[
           { id: 'basics', label: 'Thông tin' }, { id: 'dishes', label: itemKindLabels[usualKind], count: on(data.dishes) },
-          { id: 'addresses', label: 'Địa chỉ', count: on(data.addresses) }, { id: 'stories', label: 'Chuyện', count: data.stories.length },
-        ]} />
-        {tab === 'basics' && <Basics key={data.version} brandId={brandId} profile={data} />}
-        {tab === 'dishes' && <Dishes brandId={brandId} rows={data.dishes} usualKind={usualKind} />}
-        {tab === 'addresses' && <Addresses brandId={brandId} rows={data.addresses} brandName={data.name} />}
-        {tab === 'stories' && <Stories brandId={brandId} rows={data.stories} />}
+          { id: 'addresses', label: 'Địa chỉ', count: on(data.addresses) }, { id: 'contact', label: 'Liên hệ' },
+        ]} />}
+        {part === 'goals' && <TabStrip label="Các mục chất liệu" value={view} onChange={setView} items={[
+          { id: 'goals', label: 'Câu hỏi' }, { id: 'stories', label: 'Chuyện thật', count: data.stories.length },
+        ]} />}
+        {view === 'basics' && <Basics key={data.version} brandId={brandId} profile={data} />}
+        {view === 'dishes' && <Dishes brandId={brandId} rows={data.dishes} usualKind={usualKind} />}
+        {view === 'addresses' && <Addresses brandId={brandId} rows={data.addresses} brandName={data.name} />}
+        {view === 'stories' && <Stories brandId={brandId} rows={data.stories} />}
+        {view === 'contact' && answers('facts')}
+        {(view === 'goals' || view === 'usp' || view === 'resources' || view === 'audience') && <div key={view}>{answers(view)}</div>}
+        {view === 'voice' && <Voice key={data.voice?.version ?? 0} brandId={brandId} profile={data} />}
       </>}
     </Load>
   </div>;
+}
+
+/** The six parts with how much of each is filled in; one button leads to the first that still misses something needed. */
+function Overview({ profile, open }: { profile: BrandProfile; open: (part: ProfilePart) => void }) {
+  const progress = profileProgress(profile);
+  const missing = profileParts.reduce((sum, part) => sum + progress[part].missing, 0);
+  const next = profileParts.find((part) => progress[part].missing > 0);
+  const waiting = profile.fields.filter((row) => row.proposal);
+  return <div className="profile-overview">
+    {next ? <div className="profile-next">
+      <p>Còn {missing} câu quan trọng chưa trả lời. Trả lời rồi bài sẽ sát với bạn hơn.</p>
+      <Button variant="primary" onClick={() => open(next)}>Điền tiếp</Button>
+    </div> : <p className="text-sm text-muted">Đội đã có đủ những điều quan trọng. Bạn sửa phần nào cũng được, lúc nào cũng được.</p>}
+    <ul>{profileParts.map((part) => {
+      const { done, total } = progress[part];
+      const asks = waiting.filter((row) => brandFieldGroupOf(row.field) === part).length;
+      return <li key={part}><button type="button" className="profile-part" onClick={() => open(part)}>
+        <span><strong>{profilePartLabels[part]}</strong><small>{partHints[part]}</small>{asks > 0 && <small>{asks} điều chờ bạn xác nhận</small>}</span>
+        <span className="profile-count">đã có {done}/{total}</span><ChevronRight className="size-4" aria-hidden />
+      </button></li>;
+    })}</ul>
+  </div>;
+}
+
+/** Questions of one part: answered, still empty, and those that may stay empty. One form is open at a time. */
+function Answers({ brandId, rows }: { brandId: string; rows: ProfileField[] }) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const settle = useProfileChange(brandId);
+  const asked = rows.filter((row) => !row.optional || row.required);
+  const extra = rows.filter((row) => row.optional && !row.required);
+  const row = (item: ProfileField) => <li key={item.field}>
+    {editing === item.field ? <AnswerForm brandId={brandId} item={item} close={() => setEditing(null)} /> : <div className="profile-row">
+      <div><strong>{item.question}</strong>
+        {item.answer ? <p className="profile-answer">{item.answer.text}</p> : <small>{item.required ? 'Chưa có, đội cần câu này' : 'Chưa có'}</small>}</div>
+      <div className="profile-row-actions"><Button variant="ghost" aria-label={`${item.answer ? 'Sửa' : 'Trả lời'}: ${brandFieldLabels[item.field]}`} onClick={() => setEditing(item.field)}>{item.answer ? 'Sửa' : 'Trả lời'}</Button></div>
+    </div>}
+    {item.proposal && editing !== item.field && <div className="profile-proposal">
+      <p><small>Đội ghi được, chờ bạn xác nhận</small>{item.proposal.text}</p>
+      <div className="profile-row-actions">
+        <Button variant="ghost" disabled={settle.isPending} onClick={() => settle.mutate({ path: `/proposals/${item.proposal?.id}/reject`, method: 'POST' })}>Không đúng</Button>
+        <Button variant="secondary" disabled={settle.isPending} onClick={() => settle.mutate({ path: `/proposals/${item.proposal?.id}/confirm`, method: 'POST' })}>Đúng</Button>
+      </div>
+    </div>}
+  </li>;
+  return <div className="profile-list">
+    <ErrorText error={settle.error} />
+    <ul>{asked.map(row)}</ul>
+    {extra.length > 0 && <section><h3>Không bắt buộc</h3><ul>{extra.map(row)}</ul></section>}
+  </div>;
+}
+
+function AnswerForm({ brandId, item, close }: { brandId: string; item: ProfileField; close: () => void }) {
+  const [text, setText] = useState(item.answer?.text ?? '');
+  const [error, setError] = useState<string>();
+  const save = useProfileChange(brandId, close);
+  return <form className="profile-form" data-inline="" noValidate onSubmit={(event) => {
+    event.preventDefault();
+    const checked = profileAnswerInputSchema.safeParse({ text, seenId: item.answer?.id ?? null });
+    if (!checked.success) { setError(checked.error.issues[0]?.message); return; }
+    setError(undefined);
+    save.mutate({ path: `/answers/${item.field}`, method: 'PUT', body: checked.data });
+  }}>
+    <Field label={item.question} hint={item.hint ?? undefined} error={error}>{(props) => <textarea {...props} className="control" rows={4} value={text} maxLength={brandAnswerLimit} autoFocus
+      onChange={(e) => setText(e.currentTarget.value)} />}</Field>
+    <FormActions pending={save.isPending} close={close} error={save.error} />
+  </form>;
+}
+
+const voiceFields: { field: keyof VoicePayload; label: string; hint?: string; max: number; needed?: string }[] = [
+  { field: 'selfPronoun', label: 'Tự xưng là', hint: 'Ví dụ: mình, tụi mình, cô.', max: 20, needed: 'Nhập cách tự xưng.' },
+  { field: 'audiencePronoun', label: 'Gọi người xem là', hint: 'Ví dụ: bạn, cả nhà, mấy đứa.', max: 20, needed: 'Nhập cách gọi người xem.' },
+  { field: 'greeting', label: 'Lời chào', hint: 'Câu mở đầu quen thuộc của bạn.', max: 120, needed: 'Nhập lời chào.' },
+  { field: 'language', label: 'Cách nói', hint: 'Ví dụ: giọng miền Nam, câu ngắn, ít tiếng lóng.', max: 300 },
+  { field: 'emotion', label: 'Cảm xúc', hint: 'Ví dụ: ấm áp, hài hước, điềm đạm.', max: 300 },
+  { field: 'closing', label: 'Cách kết', max: 300 },
+  { field: 'intro', label: 'Cách giới thiệu', max: 300 },
+  { field: 'catchphrases', label: 'Câu quen dùng', max: 300 },
+  { field: 'avoidWords', label: 'Từ không dùng', max: 300 },
+  { field: 'feedback', label: 'Khi góp ý hay nhắc nhở', max: 300 },
+  { field: 'length', label: 'Độ dài câu', max: 300 },
+];
+
+function Voice({ brandId, profile }: { brandId: string; profile: BrandProfile }) {
+  const saved = profile.voice?.payload;
+  const [values, setValues] = useState<Partial<Record<keyof VoicePayload, string>>>(saved ?? {});
+  const [errors, setErrors] = useState<Errors>({});
+  const save = useProfileChange(brandId);
+  const changed = voiceFields.some(({ field }) => (values[field]?.trim() ?? '') !== (saved?.[field] ?? ''));
+  return <form className="profile-form" data-inline="" noValidate onSubmit={(event) => {
+    event.preventDefault();
+    const empty = voiceFields.filter(({ field, needed }) => needed && !values[field]?.trim());
+    if (empty.length) { setErrors(Object.fromEntries(empty.map(({ field, needed }) => [field, needed]))); return; }
+    const payload = Object.fromEntries(voiceFields.flatMap(({ field }) => values[field]?.trim() ? [[field, values[field].trim()]] : []));
+    const checked = profileVoiceInputSchema.safeParse({ payload, version: profile.voice?.version ?? 0 });
+    if (!checked.success) { setErrors(Object.fromEntries(checked.error.issues.map((issue) => [String(issue.path[1]), 'Bạn viết ngắn lại giúp mình.']))); return; }
+    setErrors({});
+    save.mutate({ path: '/voice', method: 'PUT', body: checked.data });
+  }}>
+    <p className="text-sm text-muted">Chưa điền thì đội dùng giọng trung tính. Bài viết từ lần sau sẽ theo giọng này.</p>
+    {voiceFields.map(({ field, label, hint, max, needed }) => <Field key={field} label={needed ? label : `${label} (không bắt buộc)`} hint={hint} error={errors[field]}>{(props) =>
+      <input {...props} className="control" value={values[field] ?? ''} maxLength={max} onChange={(e) => { const { value } = e.currentTarget; setValues((old) => ({ ...old, [field]: value })); }} />}</Field>)}
+    <ErrorText error={save.error} />
+    <div className="profile-actions"><Button type="submit" variant="primary" disabled={!changed} pending={save.isPending}>Lưu</Button></div>
+  </form>;
 }
 
 /** Every change answers with the whole profile, so the lists update at once; screens that show the same data reload. */

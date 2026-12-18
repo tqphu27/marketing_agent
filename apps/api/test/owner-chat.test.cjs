@@ -310,11 +310,12 @@ test('plan 10.3: one message becomes a post for next week and a note the owner c
   expect(await database.creditLedger.count({ where: { accountId: sample.brand.id } })).toBe(1);
   expect(await database.chatMessage.count({ where: { brandId: sample.brand.id, role: 'user' } })).toBe(1);
 
-  const fact = await database.brandFact.findFirstOrThrow({ where: { brandId: sample.brand.id } });
-  expect(fact).toMatchObject({ status: 'proposed', topic: 'hours', sourceMessageId: expect.any(String) });
+  expect(await database.brandFact.count({ where: { brandId: sample.brand.id } })).toBe(0);
+  const note = await database.brandAnswer.findFirstOrThrow({ where: { brandId: sample.brand.id } });
+  expect(note).toMatchObject({ status: 'proposed', field: 'facts.hours', source: 'chat', sourceMessageId: expect.any(String) });
   const card = await database.actionCard.findFirstOrThrow({ where: { brandId: sample.brand.id, kind: 'fact_review' } });
   await sample.agent.post(`/api/v1/cards/${card.id}/act`).set('Origin', config.WEB_ORIGIN).set('Idempotency-Key', randomUUID()).send({ action: 'primary' }).expect(200);
-  expect(await database.brandFact.findUniqueOrThrow({ where: { id: fact.id } })).toMatchObject({ status: 'confirmed', confirmedById: sample.owner.id });
+  expect(await database.brandAnswer.findUniqueOrThrow({ where: { id: note.id } })).toMatchObject({ status: 'confirmed', confirmedById: sample.owner.id });
 });
 
 test('an owner without an idea leaves it to the team, which picks the dish and topic, once per message', async () => {
@@ -341,7 +342,41 @@ test('turning a note down rejects it', async () => {
   await say(sample, 'Đừng nhắc giảm giá');
   const card = await database.actionCard.findFirstOrThrow({ where: { brandId: sample.brand.id, kind: 'fact_review' } });
   await sample.agent.post(`/api/v1/cards/${card.id}/act`).set('Origin', config.WEB_ORIGIN).set('Idempotency-Key', randomUUID()).send({ action: 'secondary' }).expect(200);
-  expect(await database.brandFact.findFirstOrThrow({ where: { brandId: sample.brand.id } })).toMatchObject({ status: 'rejected' });
+  expect(await database.brandAnswer.findFirstOrThrow({ where: { brandId: sample.brand.id } })).toMatchObject({ status: 'rejected' });
+});
+
+test('a newer note for the same place retires the older card; the profile and the card settle each other; "avoid" adds up', async () => {
+  const sample = await shop();
+  const base = `/api/v1/brands/${sample.brand.id}/profile`;
+  const send = (method, path, body) => sample.agent[method](`${base}${path}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const note = async (loai, noi_dung) => {
+    jest.spyOn(fakeChat, 'converse').mockImplementationOnce(async (req) => {
+      expect(await tool(req, 'de_xuat_ghi_nho').run({ loai, noi_dung })).toEqual({ da_tao_the: true });
+      return answer('Bạn xác nhận giúp mình nhé.');
+    });
+    await say(sample, noi_dung);
+  };
+  const cards = () => database.actionCard.findMany({ where: { brandId: sample.brand.id, kind: 'fact_review' }, orderBy: { createdAt: 'asc' } });
+  const at = async (field) => (await sample.agent.get(base).expect(200)).body.fields.find((row) => row.field === field);
+
+  await send('put', '/answers/facts.avoid', { text: 'Không quay mặt khách', seenId: null }).expect(200);
+  await note('avoid', 'Không nhắc tới giảm giá');
+  await note('avoid', 'Không quay bếp lúc đông');
+  expect((await cards()).map((card) => card.state)).toEqual(['expired', 'pending']);
+  const waiting = (await at('facts.avoid')).proposal;
+  expect(waiting).toMatchObject({ text: 'Không quay bếp lúc đông', source: 'chat' });
+  // Confirmed in the profile: the card is settled with it.
+  await send('post', `/proposals/${waiting.id}/confirm`).expect(200);
+  await send('post', `/proposals/${waiting.id}/reject`).expect(200);
+  expect(await at('facts.avoid')).toMatchObject({ answer: { text: 'Không quay mặt khách\nKhông quay bếp lúc đông' }, proposal: null });
+  expect((await cards()).map((card) => card.state)).toEqual(['expired', 'confirmed']);
+
+  // Opening hours are one answer: the new one takes the old one's place.
+  await send('put', '/answers/facts.hours', { text: 'Mở cả tuần', seenId: null }).expect(200);
+  await note('hours', 'Nghỉ thứ Hai');
+  const card = (await cards()).at(-1);
+  await sample.agent.post(`/api/v1/cards/${card.id}/act`).set('Origin', config.WEB_ORIGIN).set('Idempotency-Key', randomUUID()).send({ action: 'primary' }).expect(200);
+  expect(await at('facts.hours')).toMatchObject({ answer: { text: 'Nghỉ thứ Hai', source: 'chat' }, proposal: null });
 });
 
 test('"sửa bài đó" with two posts waiting is asked back; with the chip it goes into that post\'s card', async () => {

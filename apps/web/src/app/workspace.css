@@ -1747,3 +1747,24 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
   /* The header has no room for the balance beside the brand's name: it is in the overview instead. */
   .ai-head-credit, .ai-head > .ai-avatar { display: none; }
 }
+
+/* Profile in six parts (8b) */
+.profile-overview { display: grid; gap: 16px; }
+.profile-overview ul { list-style: none; border-bottom: 1px solid var(--border); }
+.profile-overview li { border-top: 1px solid var(--border); }
+.profile-next { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.profile-next p { flex: 1 1 220px; font-size: 14px; }
+.profile-part { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 8px; border-radius: 10px; text-align: start; cursor: pointer; }
+.profile-part:hover { background: var(--hover); }
+.profile-part > span:first-child { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.profile-part strong { font-size: 14px; font-weight: var(--fw-strong); }
+.profile-part small, .profile-count { color: var(--text-secondary); font-size: var(--fs-small); }
+.profile-count { flex: none; font-variant-numeric: tabular-nums; }
+.profile-part-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.profile-part-head .ui-button { margin-inline-start: -10px; }
+.profile-part-head h3 { font-size: 15px; font-weight: var(--fw-strong); }
+.profile-list > ul:first-of-type > li:first-child { border-top: 0; }
+.profile-answer { font-size: 14px; white-space: pre-line; }
+.profile-proposal { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
+.profile-proposal p { display: grid; flex: 1 1 200px; gap: 2px; font-size: 14px; white-space: pre-line; overflow-wrap: anywhere; }
+.profile-proposal small { color: var(--text-secondary); font-size: var(--fs-small); }

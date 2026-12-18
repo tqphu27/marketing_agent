@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
-  addressableCardKinds, cardLabels, cardKindSchema, chatBannedWords, chatDoneClaims, chatToolInputSchemas, chatToolNames, itemKindLabels, itemKindSchema, promptKeyOf,
+  addressableCardKinds, cardLabels, cardKindSchema, chatBannedWords, chatDoneClaims, chatToolInputSchemas, brandFieldLabels, chatToolNames, factTopicFields, itemKindLabels, itemKindSchema, promptKeyOf,
   type ChatMessageAction, type ChatSubjectView, type ChatToolName, type AutoIdeaResponse, type NewIdeaInput, type SessionUser,
 } from '@campaign/shared';
 import { Prisma } from '@prisma/client';
@@ -13,6 +13,7 @@ import { lockBrand, nextCreditEntry } from '../assistant/credit-balance';
 import { addDays, vnDate, weekStartOf } from '../assistant/week';
 import { AiRouteService } from '../knowledge/ai-routes';
 import { withCallScope } from '../knowledge/call-scope';
+import { answersBlock, BrandAnswerService } from '../knowledge/brand-answers';
 import { buildPrompt } from '../knowledge/context-builder';
 import { FactService } from '../knowledge/facts';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
@@ -131,6 +132,7 @@ export class ChatAgent {
     private readonly routes: AiRouteService,
     private readonly knowledge: KnowledgeService,
     private readonly facts: FactService,
+    private readonly answers: BrandAnswerService,
     @Inject(CHAT_MODEL) private readonly model: ChatModel,
     @Inject(CONFIG) private readonly config: Config,
   ) {}
@@ -176,6 +178,7 @@ export class ChatAgent {
     const resolved = await this.knowledge.resolveFor(this.database, turn.brandId, videoStream);
     const built = buildPrompt('chat_reply', resolved.prompts[promptKeyOf('chat_reply')], {
       brand_profile: await this.profileText(turn.brandId),
+      brand_answers: answersBlock(resolved.answers, 'chat'),
       brand_facts: resolved.memory.length ? ['Điều đội đã ghi nhớ về quán (đã xác nhận):', ...resolved.memory.map((item) => `- ${item.text}`)].join('\n') : null,
       current_state: await this.stateText(turn.brandId),
       subject: turn.subject && await this.subjectText(turn.brandId, turn.subject),
@@ -531,13 +534,23 @@ export class ChatAgent {
       define('de_xuat_ghi_nho', 'Tạo thẻ "Đúng không?" để chủ quán xác nhận một điều đúng lâu dài về quán mà họ vừa nói. Không dùng cho giá món, địa chỉ hay việc chỉ đúng một lần. noi_dung là một câu ngắn. loai: hours giờ mở cửa và ngày nghỉ, tone giọng văn, avoid điều cần tránh, audience khách, promotion khuyến mãi, branch chi nhánh, other khác.', async ({ loai, noi_dung }) => {
         return this.database.$transaction(async (tx) => {
           await lockBrand(tx, brandId);
+          const expiresAt = new Date(Date.now() + this.config.CARD_TTL_HOURS * 3_600_000);
+          // Hours, things to avoid and the audience have their own place in the profile.
+          if (loai === 'hours' || loai === 'avoid' || loai === 'audience') {
+            const field = factTopicFields[loai];
+            const made = await this.answers.propose(tx, brandId, field, noi_dung, 'chat', turn.user.id, turn.messageId);
+            if (made.known) return made.known === 'confirmed' ? { da_nho_tu_truoc: true } : { da_co_the_dang_cho: true };
+            await createAssistantCard(tx, brandId, 'fact_review', { title: `Ghi vào hồ sơ: ${brandFieldLabels[field].toLowerCase()}`, body: { answerId: made.id, text: noi_dung } },
+              'Đội ghi điều này vào hồ sơ để làm bài cho đúng, phải không bạn?', expiresAt);
+            return { da_tao_the: true };
+          }
           const known = await tx.brandFact.findFirst({
             where: { brandId, text: { equals: noi_dung, mode: 'insensitive' }, invalidatedAt: null, status: { in: ['proposed', 'confirmed'] } }, select: { status: true },
           });
           if (known) return known.status === 'confirmed' ? { da_nho_tu_truoc: true } : { da_co_the_dang_cho: true };
           const fact = await this.facts.create(brandId, { topic: loai, text: noi_dung, replacesId: null }, turn.user.id, tx, turn.messageId);
           await createAssistantCard(tx, brandId, 'fact_review', { title: 'Điều đội ghi nhớ về quán', body: { factId: fact.id, text: noi_dung } },
-            'Đội ghi lại điều này để nhớ khi làm bài, đúng không bạn?', new Date(Date.now() + this.config.CARD_TTL_HOURS * 3_600_000));
+            'Đội ghi lại điều này để nhớ khi làm bài, đúng không bạn?', expiresAt);
           return { da_tao_the: true };
         });
       }),
