@@ -1,7 +1,7 @@
-import { Body, Controller, Delete, Get, HttpCode, Injectable, Param, Post, Put, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Injectable, Param, Post, Put, Req } from '@nestjs/common';
 import {
   brandFieldQuestion, brandFieldOptional, brandFieldRequired, brandFields, brandFieldSchema, brandProfileSchema, mainItemField, profileAddressInputSchema, profileAnswerInputSchema, profileVoiceInputSchema, profileBasicsInputSchema, profileDishInputSchema, profileStoryInputSchema, subIndustryLabels,
-  linksInputSchema, type BrandField, type LinksInput, type ProfileAddressInput, type ProfileAnswerInput, type ProfileVoiceInput, type ProfileBasicsInput, type ProfileDishInput, type ProfileStoryInput, type SessionUser,
+  cardBodySchemas, itemKindLabels, itemKindSchema, linksInputSchema, profileChangeSchema, usualItemKind, type ProfileChange, type BrandField, type LinksInput, type ProfileAddressInput, type ProfileAnswerInput, type ProfileVoiceInput, type ProfileBasicsInput, type ProfileDishInput, type ProfileStoryInput, type SessionUser,
 } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
@@ -15,10 +15,13 @@ import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { BrandAnswerService } from '../knowledge/brand-answers';
 import { bannedPhraseIn, hasContactOrPrice } from '../knowledge/text-rules';
 import { SettingsService } from '../settings/settings.service';
+import { CONFIG, type Config } from '../../core/config';
+import { createAssistantCard } from './assistant-cards';
 import { lockBrand } from './credit-balance';
 import { foldName, LinkProfileService, readingCard } from './link-profile';
 
 type Tx = Prisma.TransactionClient;
+const vnd = (value: number | null) => (value === null ? 'chưa có giá' : `${value.toLocaleString('vi-VN')}đ`);
 
 /**
  * "Hồ sơ": members edit what posts are made from (name and kind of channel, dishes, addresses, true stories). A dish or
@@ -30,6 +33,7 @@ export class BrandProfileService {
     private readonly database: Database, private readonly brands: BrandsService,
     private readonly settings: SettingsService, private readonly knowledge: KnowledgeService,
     private readonly answers: BrandAnswerService, private readonly links: LinkProfileService,
+    @Inject(CONFIG) private readonly config: Config,
   ) {}
 
   async get(brandId: string, user: SessionUser) {
@@ -119,23 +123,107 @@ export class BrandProfileService {
   private async putDish(tx: Tx, brandId: string, input: ProfileDishInput, id?: string) {
     if (id && !await tx.menuItem.findFirst({ where: { id, brandId, archivedAt: null }, select: { id: true } })) throw notFound('Không tìm thấy mục này trong hồ sơ.');
     const menu = await tx.menuItem.findMany({ where: { brandId }, select: { id: true, name: true, archivedAt: true } });
-    const same = menu.find((row) => row.id !== id && foldName(row.name) === foldName(input.name));
-    if (same && (id || !same.archivedAt)) {
-      throw ruleViolation('DISH_EXISTS', same.archivedAt ? `«${same.name}» đang ở mục ngừng dùng. Bạn dùng lại hoặc đặt tên khác.` : `Hồ sơ đã có «${same.name}».`);
-    }
+    const same = this.checkName(menu, input.name, id);
     // Adding a dish no longer sold puts the old one back, so its posts stay attached to it.
     const target = id ?? same?.id;
     if (target) await tx.menuItem.update({ where: { id: target }, data: { ...input, archivedAt: null } });
     else await tx.menuItem.create({ data: { brandId, ...input } });
   }
 
+  /** One name once per brand. Returns the hidden item of that name, which adding it again puts back. */
+  private checkName(menu: { id: string; name: string; archivedAt: Date | null }[], name: string, id?: string) {
+    const same = menu.find((row) => row.id !== id && foldName(row.name) === foldName(name));
+    if (same && (id || !same.archivedAt)) {
+      throw ruleViolation('DISH_EXISTS', same.archivedAt ? `«${same.name}» đang ở mục ngừng dùng. Bạn dùng lại hoặc đặt tên khác.` : `Hồ sơ đã có «${same.name}».`);
+    }
+    return same;
+  }
+
   removeDish(brandId: string, id: string, user: SessionUser) {
-    return this.change(brandId, user, async (tx) => {
-      const dish = await tx.menuItem.findFirst({ where: { id, brandId }, select: { archivedAt: true, _count: { select: { ideas: true } } } });
-      if (!dish) throw notFound('Không tìm thấy mục này trong hồ sơ.');
-      if (!dish._count.ideas) await tx.menuItem.delete({ where: { id } });
-      else if (!dish.archivedAt) await tx.menuItem.update({ where: { id }, data: { archivedAt: new Date() } });
+    return this.change(brandId, user, (tx) => this.stopDish(tx, brandId, id));
+  }
+
+  private async stopDish(tx: Tx, brandId: string, id: string) {
+    const dish = await tx.menuItem.findFirst({ where: { id, brandId }, select: { archivedAt: true, _count: { select: { ideas: true } } } });
+    if (!dish) throw notFound('Không tìm thấy mục này trong hồ sơ.');
+    if (!dish._count.ideas) await tx.menuItem.delete({ where: { id } });
+    else if (!dish.archivedAt) await tx.menuItem.update({ where: { id }, data: { archivedAt: new Date() } });
+  }
+
+  /**
+   * A change asked for in the chat: checked like the page's own, then put on a "Đúng không?" card. The profile changes only
+   * when a member says yes. A second change to the same thing joins the one still waiting, on one newer card.
+   */
+  proposeChange(brandId: string, asked: ProfileChange) {
+    return this.database.$transaction(async (tx) => {
+      await lockBrand(tx, brandId);
+      const now = new Date();
+      const pending = (await tx.actionCard.findMany({ where: { brandId, kind: 'fact_review', state: 'pending', expiresAt: { gt: now } }, select: { id: true, payload: true } }))
+        .flatMap((card) => {
+          const change = cardBodySchemas.fact_review.safeParse((card.payload as { body?: unknown }).body).data?.change;
+          return change ? [{ id: card.id, change }] : [];
+        });
+      const about = (change: ProfileChange) => change.type === 'story' ? `story:${foldName(change.text)}`
+        : change.type === 'item' && !change.id ? `new:${foldName(change.set.name ?? '')}` : `item:${change.id}`;
+      const older = pending.find((row) => about(row.change) === about(asked));
+      const change = older?.change.type === 'item' && asked.type === 'item' ? { ...asked, set: { ...older.change.set, ...asked.set } } : asked;
+      if (older && JSON.stringify(profileChangeSchema.parse(older.change)) === JSON.stringify(profileChangeSchema.parse(change))) return { waiting: true as const };
+      const { title, text } = await this.describe(tx, brandId, change);
+      if (older) await tx.actionCard.update({ where: { id: older.id }, data: { state: 'expired' } });
+      await createAssistantCard(tx, brandId, 'fact_review', { title, body: { change, text } }, 'Đội ghi như thế này vào hồ sơ, đúng không bạn?', new Date(now.getTime() + this.config.CARD_TTL_HOURS * 3_600_000));
+      return { waiting: false as const, text };
     });
+  }
+
+  /** What the card says; refuses a change the profile would refuse. */
+  private async describe(tx: Tx, brandId: string, change: ProfileChange): Promise<{ title: string; text: string }> {
+    if (change.type === 'story') {
+      // A post waiting for a story reads it from its own card only.
+      const asking = await tx.actionCard.findFirst({ where: { brandId, kind: 'question', state: 'pending', expiresAt: { gt: new Date() }, payload: { path: ['workflowRunId'], string_contains: '' } }, select: { id: true } });
+      if (asking) throw ruleViolation('STORY_ASKED', 'Có một bài đang chờ câu chuyện ở thẻ riêng. Bạn kể vào thẻ đó để đội làm tiếp bài.');
+      await this.checkStory(tx, brandId, change.text);
+      return { title: 'Chuyện thật để làm bài', text: change.text };
+    }
+    const menu = await tx.menuItem.findMany({ where: { brandId }, select: { id: true, name: true, kind: true, priceVnd: true, note: true, archivedAt: true } });
+    const now = change.id ? menu.find((row) => row.id === change.id && !row.archivedAt) : undefined;
+    if (change.id && !now) throw notFound('Không tìm thấy mục này trong hồ sơ.');
+    if (change.type === 'item_stop') return { title: 'Ngừng dùng trong hồ sơ', text: `${now!.name}. Đội sẽ không làm bài mới về mục này nữa.` };
+    const { set } = change;
+    if (set.name) this.checkName(menu, set.name, change.id ?? undefined);
+    if (!now) {
+      const kind = set.kind ?? 'dish';
+      return { title: 'Thêm vào hồ sơ', text: [`${itemKindLabels[kind]}: ${set.name}`, ...(kind === 'topic' ? [] : [vnd(set.priceVnd ?? null)]), ...(set.note ? [set.note] : [])].join(' · ') };
+    }
+    const changes = [
+      ...(set.name && set.name !== now.name ? [`tên mới «${set.name}»`] : []),
+      ...(set.kind && set.kind !== now.kind ? [`${itemKindLabels[itemKindSchema.parse(now.kind)].toLowerCase()} → ${itemKindLabels[set.kind].toLowerCase()}`] : []),
+      ...(set.priceVnd !== undefined && set.priceVnd !== now.priceVnd ? [`giá ${vnd(now.priceVnd)} → ${vnd(set.priceVnd)}`] : []),
+      ...(set.note !== undefined && set.note !== now.note ? [`ghi chú «${set.note}»${now.note ? ` thay cho «${now.note}»` : ''}`] : []),
+    ];
+    if (!changes.length) throw ruleViolation('NO_CHANGE', `Hồ sơ đang ghi «${now.name}» đúng như vậy rồi.`);
+    return { title: 'Sửa trong hồ sơ', text: `${now.name}: ${changes.join('; ')}` };
+  }
+
+  /** The owner said yes on the card. Returns what to say back. Callers hold the brand lock. */
+  async applyChange(tx: Tx, brandId: string, change: ProfileChange, userId: string): Promise<string> {
+    if (change.type === 'story') {
+      await this.addStory(tx, brandId, change.text, userId);
+      return 'Đội đã lưu câu chuyện vào hồ sơ để dùng khi làm bài.';
+    }
+    if (change.type === 'item_stop') {
+      await this.stopDish(tx, brandId, change.id);
+      return 'Đội đã ghi vào hồ sơ và không làm bài mới về mục này nữa.';
+    }
+    const now = change.id ? await tx.menuItem.findFirst({ where: { id: change.id, brandId, archivedAt: null } }) : null;
+    if (change.id && !now) throw notFound('Mục này không còn trong hồ sơ nên chưa sửa được.');
+    const { channelType, industry } = await tx.brand.findUniqueOrThrow({ where: { id: brandId }, select: { channelType: true, industry: true } });
+    const base = now ? { name: now.name, kind: itemKindSchema.parse(now.kind), priceVnd: now.priceVnd, note: now.note } : { kind: usualItemKind(channelType, industry) };
+    await this.putDish(tx, brandId, profileDishInputSchema.parse({ ...base, ...change.set }), now?.id);
+    // A post already delivered keeps the facts it was written with; the owner is the one who can have it changed.
+    const open = now ? await tx.content.findMany({ where: { brandId, status: 'review', planItem: { idea: { menuItemId: now.id } } }, select: { planItem: { select: { topic: true } } }, take: 3 }) : [];
+    return open.length
+      ? `Đội đã sửa trong hồ sơ. Bài đang chờ duyệt (${open.map((row) => `«${row.planItem.topic}»`).join(', ')}) viết theo thông tin cũ, bạn bấm "Yêu cầu sửa" trên thẻ của bài nếu cần đổi.`
+      : 'Đội đã ghi vào hồ sơ. Từ bài sau đội làm theo thông tin này.';
   }
 
   restoreDish(brandId: string, id: string, user: SessionUser) {
@@ -170,12 +258,21 @@ export class BrandProfileService {
   }
 
   /** Same rules as the story card: scripts quote stories word for word, so a price or contact in one would fail every post. */
+  private async checkStory(tx: Tx, brandId: string, text: string) {
+    if (hasContactOrPrice(text)) throw new ApiError(400, 'INVALID_INPUT', 'Bạn chỉ cần kể chuyện, không ghi giá, số điện thoại hay địa chỉ. Mình sẽ tự thêm thông tin đúng từ hồ sơ.');
+    const banned = bannedPhraseIn(text, (await this.knowledge.resolveFor(tx, brandId, videoStream)).bannedPhrases);
+    if (banned) throw new ApiError(400, 'INVALID_INPUT', `Bạn kể lại giúp mình, tránh cụm «${banned}» vì quảng cáo không được so sánh tuyệt đối khi chưa có bằng chứng.`);
+  }
+
+  private async addStory(tx: Tx, brandId: string, text: string, userId: string) {
+    await this.checkStory(tx, brandId, text);
+    await tx.brandMaterial.create({ data: { brandId, key: `story.${randomUUID()}`, text, confirmedById: userId } });
+  }
+
   saveStory(brandId: string, { text }: ProfileStoryInput, user: SessionUser, id?: string) {
     return this.change(brandId, user, async (tx) => {
-      if (hasContactOrPrice(text)) throw new ApiError(400, 'INVALID_INPUT', 'Bạn chỉ cần kể chuyện, không ghi giá, số điện thoại hay địa chỉ. Mình sẽ tự thêm thông tin đúng từ hồ sơ.');
-      const banned = bannedPhraseIn(text, (await this.knowledge.resolveFor(tx, brandId, videoStream)).bannedPhrases);
-      if (banned) throw new ApiError(400, 'INVALID_INPUT', `Bạn kể lại giúp mình, tránh cụm «${banned}» vì quảng cáo không được so sánh tuyệt đối khi chưa có bằng chứng.`);
-      if (!id) { await tx.brandMaterial.create({ data: { brandId, key: `story.${randomUUID()}`, text, confirmedById: user.id } }); return; }
+      if (!id) { await this.addStory(tx, brandId, text, user.id); return; }
+      await this.checkStory(tx, brandId, text);
       const saved = await tx.brandMaterial.updateMany({ where: { id, brandId }, data: { text, confirmedById: user.id } });
       if (!saved.count) throw notFound('Không tìm thấy câu chuyện.');
     });

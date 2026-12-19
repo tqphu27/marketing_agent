@@ -52,6 +52,22 @@ const vague = new Set(('bài video clip caption kịch bản nội dung kế ho�
 export const ownerSaid = (quote: string, ownerMessages: string[]) =>
   Boolean(plain(quote)) && ownerMessages.some((text) => ` ${plain(text)} `.includes(` ${plain(quote)} `));
 
+/** True when nearly every word of `text` is in `sources`: spelling may be fixed, nothing may be added. */
+export function wordsFrom(text: string, sources: string[]) {
+  const known = new Set(sources.flatMap((source) => unmarked(plain(source)).split(' ')));
+  const said = unmarked(plain(text)).split(' ').filter(Boolean);
+  return said.length > 0 && said.filter((word) => known.has(word)).length / said.length >= 0.85;
+}
+
+const bareLink = (link: string) => link.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[/.,;!?)]+$/, '');
+
+/** The link as the owner sent it, with a scheme; null when it is not in their own messages, so none is ever made up. */
+export function ownerLink(link: string, ownerMessages: string[]): string | null {
+  const wanted = bareLink(link);
+  const sent = ownerMessages.flatMap((text) => text.split(/[\s<>"']+/)).map((word) => word.replace(/^[(]+|[.,;!?)]+$/g, '')).find((word) => wanted.includes('.') && bareLink(word) === wanted);
+  return sent ? (/^https?:\/\//i.test(sent) ? sent : `https://${sent}`) : null;
+}
+
 /** True when `quote` is really in the owner's own messages and says more than "bài đó". */
 export function ownerNamedIt(quote: string, ownerMessages: string[]) {
   if (!ownerSaid(quote, ownerMessages)) return false;

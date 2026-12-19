@@ -14,6 +14,7 @@ const toolNames: Record<string, string> = {
   xem_thuong_hieu: 'Xem hồ sơ', xem_ke_hoach: 'Xem kế hoạch', xem_noi_dung: 'Xem bài', xem_chi_phi: 'Xem chi phí',
   xem_viec_can_lam: 'Xem việc chờ', de_xuat_nap_credit: 'Tạo thẻ nạp',
   gan_chu_de: 'Gắn chủ đề', tao_bai_moi: 'Giao bài mới', tu_len_bai: 'Tự lên bài', yeu_cau_sua: 'Ghi yêu cầu sửa', de_xuat_ghi_nho: 'Tạo thẻ ghi nhớ', hoi_tiep_ho_so: 'Hỏi tiếp hồ sơ',
+  xem_so_lieu: 'Xem số liệu', de_xuat_sua_ho_so: 'Tạo thẻ sửa hồ sơ', de_xuat_luu_chuyen: 'Tạo thẻ lưu chuyện', tao_ho_so_tu_link: 'Đọc link',
 };
 const statusTone: Record<string, string> = { ok: 'ok', refused: 'warning', error: 'critical' };
 

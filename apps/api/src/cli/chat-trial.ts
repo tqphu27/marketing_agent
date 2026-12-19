@@ -14,7 +14,7 @@ const option = (name: string) => {
   const at = process.argv.indexOf(`--${name}`);
   return at < 0 ? undefined : process.argv[at + 1];
 };
-const changing: ChatToolName[] = ['de_xuat_nap_credit', 'tao_bai_moi', 'tu_len_bai', 'yeu_cau_sua', 'de_xuat_ghi_nho', 'hoi_tiep_ho_so'];
+const changing: ChatToolName[] = ['de_xuat_nap_credit', 'tao_bai_moi', 'tu_len_bai', 'yeu_cau_sua', 'de_xuat_ghi_nho', 'hoi_tiep_ho_so', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'tao_ho_so_tu_link'];
 const demoBrand = 'f7f73a41-6a1a-40ba-b648-c956ee894e0b';
 
 async function main() {
@@ -30,13 +30,13 @@ async function main() {
   const { AppModule } = await import('../app.module.js');
   const { Database } = await import('../core/database.js');
   const { ChatAgent } = await import('../modules/owner-chat/chat-agent.js');
-  const { IdeasService } = await import('../modules/assistant/ideas.js');
+  const { AssistantService } = await import('../modules/assistant/assistant.module.js');
   const { findSubject } = await import('../modules/owner-chat/chat-subject.js');
 
   const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error'] });
   const db = app.get(Database);
   const agent = app.get(ChatAgent, { strict: false });
-  const ideas = app.get(IdeasService, { strict: false });
+  const assistant = app.get(AssistantService, { strict: false });
   const brandIds: string[] = [];
 
   async function shop(sample: TrialCase) {
@@ -88,8 +88,7 @@ async function main() {
     const started = Date.now();
     const reply = await agent.answer({
       brandId, user, messageId: message.id, text: sample.say, subject, keepBrand: false,
-      createPost: (input, day) => ideas.create(brandId, input, user, { day, fromChat: true }),
-      createAutoPost: (options) => ideas.createAuto(brandId, {}, user, { ...options, fromChat: true }),
+      ...assistant.chatActions(brandId, user),
     });
     const ms = Date.now() - started;
     const tools = await db.chatToolCall.findMany({ where: { brandId }, orderBy: { createdAt: 'asc' } });
@@ -134,6 +133,7 @@ async function main() {
   } finally {
     await db.aiRoute.deleteMany({ where: { brandId: { in: brandIds } } });
     await db.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.video_workflow' AND state = 'created'`;
+    await db.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.brand_extract' AND state = 'created'`;
     await app.close();
   }
 }

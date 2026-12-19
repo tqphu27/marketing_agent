@@ -28,6 +28,16 @@ export const cardLabels: Record<CardKind, Labels> = {
 };
 
 const line = z.string().max(300);
+/** A change to the profile the owner asked for in the chat. `set` holds only what changes, so a later edit elsewhere is kept. */
+export const profileChangeSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('item'), id: z.uuid().nullable(),
+    set: z.object({ name: z.string().min(1).max(120), kind: itemKindSchema, priceVnd: z.int().min(1000).max(100_000_000).nullable(), note: z.string().max(300).nullable() }).partial(),
+  }),
+  z.object({ type: z.literal('item_stop'), id: z.uuid() }),
+  z.object({ type: z.literal('story'), text: z.string().min(20).max(2000) }),
+]);
+export type ProfileChange = z.infer<typeof profileChangeSchema>;
 export const cardBodySchemas = {
   /** `reading`: the team is still opening the links. */
   link_input: z.object({ reading: z.boolean().default(false) }),
@@ -48,7 +58,7 @@ export const cardBodySchemas = {
   budget_raise: z.object({ need: z.number().int().nonnegative(), have: z.number().int().nonnegative() }),
   weekly_report: z.object({ headline: line, views: z.number(), engagement: z.number(), credits: z.number(), suggestion: line, series: z.array(z.object({ label: z.string(), views: z.number() })).optional() }),
   /** A loose note (`factId`) or an answer for the profile (`answerId`). */
-  fact_review: z.object({ factId: z.uuid().optional(), answerId: z.uuid().optional(), text: line }),
+  fact_review: z.object({ factId: z.uuid().optional(), answerId: z.uuid().optional(), change: profileChangeSchema.optional(), text: z.string().max(2000) }),
   /** What the pasted links say. `id` is the waiting answer's id, or the row's own for an `item` to put on the list. */
   link_review: z.object({
     hosts: z.array(line).max(5),

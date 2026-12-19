@@ -1,14 +1,16 @@
 import { z } from 'zod';
 import { brandAnswerLimit, brandFields, brandFieldSchema } from './brand-fields';
+import { itemKindSchema } from './video';
 
 /**
  * Tools the chat may call (plan 10.4, steps 6a and 6b). Read tools return short JSON. `tao_bai_moi` and `tu_len_bai` hand the team a post
- * (nothing is charged, and the owner approves its plan on a card); the rest only prepare cards the owner taps. Brand and
+ * (nothing is charged, and the owner approves its plan on a card); `tao_ho_so_tu_link` opens links the owner sent; the rest only prepare cards the owner taps. Brand and
  * user always come from the session, never from a tool's input; a `ma` is looked up inside the brand.
  */
 export const chatToolNames = [
   'xem_thuong_hieu', 'xem_ke_hoach', 'xem_noi_dung', 'xem_chi_phi', 'xem_viec_can_lam', 'de_xuat_nap_credit',
   'gan_chu_de', 'tao_bai_moi', 'tu_len_bai', 'yeu_cau_sua', 'de_xuat_ghi_nho', 'hoi_tiep_ho_so',
+  'xem_so_lieu', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'tao_ho_so_tu_link',
 ] as const;
 export type ChatToolName = (typeof chatToolNames)[number];
 
@@ -30,6 +32,7 @@ export const chatToolInputSchemas = {
   tao_bai_moi: z.object({
     mon: z.string().trim().min(1).max(120), chu_de: z.string().trim().min(5).max(200), y_chinh: z.string().trim().min(10).max(300),
     ngay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày viết dạng YYYY-MM-DD.').nullable(), chi_nhanh: z.string().trim().max(500).nullable(),
+    chuyen: z.string().trim().min(20, 'Câu chuyện cần ít nhất 20 ký tự.').max(1000).nullable(),
   }).strict(),
   tu_len_bai: z.object({
     so_bai: z.int().min(1).max(3), mon: z.string().trim().min(1).max(120).nullable(),
@@ -39,6 +42,13 @@ export const chatToolInputSchemas = {
   de_xuat_ghi_nho: z.object({ loai: chatNoteTopicSchema, noi_dung: z.string().trim().min(2).max(brandAnswerLimit) }).strict()
     .refine((row) => row.noi_dung.length <= 300 || brandFieldSchema.safeParse(row.loai).success, 'Ghi chú lẻ tối đa 300 ký tự.'),
   hoi_tiep_ho_so: z.object({}).strict(),
+  xem_so_lieu: z.object({ khoang: z.enum(['7_ngay', '30_ngay', '90_ngay']).nullable() }).strict(),
+  de_xuat_sua_ho_so: z.object({
+    viec: z.enum(['them', 'sua', 'ngung']), muc: z.string().trim().min(1).max(120), ten_moi: z.string().trim().min(1).max(120).nullable(),
+    loai: itemKindSchema.nullable(), gia: z.int().min(1000, 'Giá tính bằng đồng, tối thiểu 1.000.').max(100_000_000).nullable(), ghi_chu: z.string().trim().min(1).max(300).nullable(),
+  }).strict(),
+  de_xuat_luu_chuyen: z.object({ chuyen: z.string().trim().min(20, 'Câu chuyện cần ít nhất 20 ký tự.').max(2000) }).strict(),
+  tao_ho_so_tu_link: z.object({ link: z.array(z.string().trim().min(4).max(500)).min(1).max(5) }).strict(),
 } satisfies Record<ChatToolName, z.ZodType>;
 
 /** Words the reply must not show the owner (CLAUDE.md: never mention AI, models or internal systems). */
@@ -56,7 +66,8 @@ export const chatDoneClaims: readonly { pattern: RegExp; tools: readonly ChatToo
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (sửa|viết lại) (xong|bài|video|clip|caption|kịch bản)/i, tools: [] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)* (gửi|tạo|làm) (thẻ|yêu cầu) nạp/i, tools: ['de_xuat_nap_credit'] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (giao|xếp|lên|tạo|thêm) (thêm )?(\d+ )?(bài|video|clip)/i, tools: ['tao_bai_moi', 'tu_len_bai'] },
-  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (ghi lại|ghi sẵn|ghi nhớ|ghi chú|lưu)/i, tools: ['de_xuat_ghi_nho', 'yeu_cau_sua'] },
+  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (ghi lại|ghi sẵn|ghi nhớ|ghi chú|lưu)/i, tools: ['de_xuat_ghi_nho', 'yeu_cau_sua', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen'] },
+  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (sửa|đổi|cập nhật|thêm|bỏ|ngừng) (lại )?(giá|tên|món|sản phẩm|dịch vụ)/i, tools: [] },
 ];
 
 const iso = z.iso.datetime();

@@ -6,7 +6,7 @@ const wordStart = String.raw`(?<![\p{L}\p{N}])`;
 // "đường 50%" is a sugar level in drink orders, not a street.
 const notPercent = String.raw`(?![\d.,]*\s*%)`;
 const contactOrPrice = new RegExp([
-  String.raw`\d[\d., ]*\s*(?:₫|đồng|vnd|k|nghìn|ngàn)${wordEnd}`,
+  String.raw`\d[\d., ]*\s*(?:₫|đ|đồng|vnd|k|nghìn|ngàn)${wordEnd}`,
   String.raw`${wordStart}0\d{8,10}(?!\d)`,
   String.raw`(?:địa chỉ|số nhà|tại số|ở số|đường|phố|hẻm|ngõ)\s*\d${notPercent}`,
   String.raw`\d+\s+(?:đường|phố|hẻm|ngõ)${wordEnd}`,

@@ -437,3 +437,10 @@
 - Điều chủ thương hiệu nói trong yêu cầu (ví dụ năm mở quán) được coi là đúng; riêng giá, địa chỉ, số điện thoại vẫn theo Hồ sơ.
 - Không có mô hình thì chờ nhân viên, không gửi lại bản cũ như thể đã sửa.
 - Điểm chấm dùng để đoán việc chủ bắt sửa là điểm của bản giao lần đầu, không phải bản viết lại.
+
+## 19/12/2026 · Chat sửa hồ sơ, lưu chuyện, đọc link, xem số liệu
+
+- Mọi thay đổi hồ sơ từ chat đều chờ chủ bấm "Đúng" trên thẻ: hiểu nhầm một con số giá sẽ sai mọi bài sau đó. Riêng đọc link chạy ngay, vì kết quả vẫn phải được chọn trên thẻ.
+- Đổi giá không tự viết lại bài đang chờ duyệt: lần sửa có thể tốn credit nên để chủ quyết định; đội chỉ nhắc.
+- Chuyện chủ kể kèm lời nhờ làm bài thì dùng luôn cho bài, không cần thẻ riêng, giống form "Làm bài mới"; code kiểm tra đó là lời của chủ.
+- Có bài đang chờ câu chuyện thì chuyện mới phải kể vào thẻ của bài đó, để bài chạy tiếp.

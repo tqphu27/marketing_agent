@@ -896,12 +896,28 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 ### 10.10 Chạy thử chat với mô hình thật (18/12/2026)
 
 - Lệnh: `npm run chat:trial -w apps/api -- --model openai/gpt-6.1-terra --effort low --budget 1` (thêm `--only "<tên>"` để chạy một phần). Chỉ chạy trên DB test, cần `npm run db:seed:test` trước, tốn tiền thật và không bắt đầu tình huống mới khi đã chạm trần.
-- 28 tình huống ở `apps/api/src/cli/chat-trial-cases.ts`, mỗi tình huống dùng một bản sao của Bếp Lá Mơ. Chấm bằng code: việc nào đã làm, dữ liệu giao cho việc đó, câu phải có và không được có.
+- 34 tình huống (28 lúc chạy lần đầu) ở `apps/api/src/cli/chat-trial-cases.ts`, mỗi tình huống dùng một bản sao của Bếp Lá Mơ. Chấm bằng code: việc nào đã làm, dữ liệu giao cho việc đó, câu phải có và không được có.
 - Chi phí với `gpt-6.1-terra` mức thấp: khoảng 0,002–0,003 USD mỗi lượt, nhờ phần lớn token vào đọc từ bộ nhớ đệm. Thời gian giữa 2–3 giây, chậm nhất khoảng 6 giây.
 - Đã sửa theo kết quả: điều mới về một mục hồ sơ đã có câu trả lời phải viết lại đủ câu (trước đó "nghỉ thứ Hai" sẽ xoá mất giờ mở cửa khi bấm xác nhận), và thẻ cho thấy câu đang ghi; bỏ dấu in đậm vì khung chat hiện chữ trơn.
 - Còn trượt: hỏi lại điều đã nói trước 12 tin gần nhất. Chờ 6c.
 - Thấy thêm: "đội tự lên 2 bài" cho hai bài cùng một góc "Vì sao quán chọn làm món này?", dù hồ sơ đã đầy đủ. Phần chọn góc là code ở `assistant/ideas.ts`, sẽ giải quyết ở `idea_bank`.
 - Chưa thử: Claude, Gemini; kênh cá nhân và dịch vụ; `profile_extract`, `brand_extract`.
+
+### 10.11 Đã làm: chat sửa hồ sơ, lưu chuyện, đọc link, xem số liệu (19/12/2026)
+
+| Hàm | Việc | Khi nào có tác dụng |
+|---|---|---|
+| `de_xuat_sua_ho_so` | Thêm, sửa (giá, tên, ghi chú, loại) hoặc ngừng một món, sản phẩm, dịch vụ, chủ đề | Chủ bấm "Đúng" trên thẻ; thẻ ghi giá cũ và giá mới |
+| `de_xuat_luu_chuyen` | Lưu chuyện thật chủ vừa kể | Chủ bấm "Đúng" trên thẻ |
+| `tao_ho_so_tu_link` | Đọc link chủ vừa gửi, dùng lại "Điền từ link" | Đọc ngay ở nền; điều tìm được chờ chủ chọn trên thẻ |
+| `xem_so_lieu` | Lượt xem, tương tác 7, 30 hoặc 90 ngày, theo kênh và từng bài | Chỉ đọc |
+
+- Dùng lại thẻ `fact_review`, thêm `body.change` chỉ chứa phần thay đổi, nên sửa ở trang Hồ sơ trong lúc thẻ chờ không bị ghi đè. Hai lần sửa cùng một món gộp vào một thẻ.
+- Đổi giá không tự sửa bài đã viết. Có bài đang chờ duyệt về món đó thì đội nhắc chủ bấm "Yêu cầu sửa".
+- `tao_bai_moi` nhận thêm `chuyen`: chủ kể chuyện rồi nhờ làm bài thì bài dùng luôn chuyện đó, hoặc chuyện đã có trong hồ sơ, không hỏi lại.
+- Code kiểm tra: link phải có trong tin chủ gửi; ít nhất 85% số từ của câu chuyện phải là từ chủ đã dùng; chuyện và ghi chú không chứa giá, số điện thoại, địa chỉ. Luật chặn giá trước đây bỏ sót kiểu "12.000đ", đã sửa.
+- Chạy thật với `gpt-6.1-terra` mức thấp: đạt 32/33, còn trượt câu cần 6c. Cả bộ hết khoảng 0,09 USD. Sau đó sửa thêm phần câu chuyện, chỉ chạy lại 4 tình huống liên quan, đều đạt.
+- Chưa có trong chat: địa chỉ; bỏ hẳn giá của một món; đổi ngày và huỷ bài; lập kế hoạch cả tuần.
 
 ---
 

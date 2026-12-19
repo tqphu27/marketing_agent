@@ -8,7 +8,7 @@ const { CONFIG, loadConfig } = require('../dist/core/config');
 const { Database } = require('../dist/core/database');
 const { CHAT_MODEL, MODEL_CLIENT, ModelWriteError } = require('../dist/modules/knowledge/model-client');
 const { capReply, failReply, replyProblem, ReplyGate } = require('../dist/modules/owner-chat/chat-agent');
-const { ownerNamedIt, wrongBrandOf } = require('../dist/modules/owner-chat/owner-words');
+const { ownerLink, ownerNamedIt, wrongBrandOf } = require('../dist/modules/owner-chat/owner-words');
 const { setup } = require('../dist/setup');
 
 jest.setTimeout(30_000);
@@ -40,6 +40,7 @@ afterEach(() => jest.restoreAllMocks());
 afterAll(async () => {
   // Posts these tests start without waiting for them would hold up the next file: the worker takes one job every two seconds.
   if (database) await database.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.video_workflow' AND state = 'created'`;
+  if (database) await database.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.brand_extract' AND state = 'created'`;
   await app?.close();
 });
 
@@ -308,7 +309,7 @@ test('plan 10.3: one message becomes a post for next week and a note the owner c
   const sample = await shop();
   const day = inDays(6);
   jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
-    const post = { mon: 'bánh cuốn trứng', chu_de: 'Bánh cuốn tráng tại chỗ', y_chinh: 'Bánh cuốn tráng tại chỗ, ăn nóng', ngay: day, chi_nhanh: null };
+    const post = { mon: 'bánh cuốn trứng', chu_de: 'Bánh cuốn tráng tại chỗ', y_chinh: 'Bánh cuốn tráng tại chỗ, ăn nóng', ngay: day, chi_nhanh: null, chuyen: null };
     expect(await tool(req, 'tao_bai_moi').run(post)).toMatchObject({ da_nhan: true, mon: 'Bánh cuốn trứng' });
     expect(await tool(req, 'tao_bai_moi').run(post)).toEqual({ da_giao_truoc_do: true });
     await expect(tool(req, 'tao_bai_moi').run({ ...post, mon: 'Bún chả' })).rejects.toThrow(/không có «Bún chả»/);
@@ -348,6 +349,144 @@ test('an owner without an idea leaves it to the team, which picks the dish and t
   expect(await say(sample, 'Mình chưa có ý gì, đội tự lên 2 bài giúp mình')).toContain('Đội đã lên 2 bài');
   expect(await database.contentIdea.count({ where: { brandId: sample.brand.id } })).toBe(2);
   expect(await database.chatMessage.count({ where: { brandId: sample.brand.id, role: 'user' } })).toBe(1);
+});
+
+const settle = (sample, card, action) => sample.agent.post(`/api/v1/cards/${card.id}/act`).set('Origin', config.WEB_ORIGIN).set('Idempotency-Key', randomUUID()).send({ action });
+const changeCards = (sample, state = 'pending') => database.actionCard.findMany({ where: { brandId: sample.brand.id, kind: 'fact_review', state }, orderBy: { createdAt: 'asc' } });
+const lastText = async (sample) => (await database.chatMessage.findFirstOrThrow({ where: { brandId: sample.brand.id }, orderBy: { createdAt: 'desc' } })).text;
+const itemChange = (viec, muc, rest = {}) => ({ viec, muc, ten_moi: null, loai: null, gia: null, ghi_chu: null, ...rest });
+
+test('a new price waits on a card, joins a later change to the same dish, and is saved only on the owner\'s yes', async () => {
+  const sample = await shop();
+  const dish = () => database.menuItem.findFirstOrThrow({ where: { brandId: sample.brand.id } });
+  const { id } = await dish();
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    const change = tool(req, 'de_xuat_sua_ho_so');
+    await expect(change.run(itemChange('sua', 'Phở bò', { gia: 50000 }))).rejects.toThrow(/Hồ sơ không có/);
+    await expect(change.run(itemChange('sua', 'Bánh cuốn trứng'))).rejects.toThrow(/Chưa rõ đổi gì/);
+    await expect(change.run(itemChange('sua', 'Bánh cuốn trứng', { gia: 35000 }))).rejects.toThrow(/đúng như vậy rồi/);
+    expect(await change.run(itemChange('sua', 'banh cuon trung', { gia: 45000 }))).toMatchObject({ da_tao_the: true, tren_the: 'Bánh cuốn trứng: giá 35.000đ → 45.000đ' });
+    expect(await change.run(itemChange('sua', 'Bánh cuốn trứng', { gia: 45000 }))).toEqual({ da_co_the_dang_cho: true });
+    await change.run(itemChange('sua', 'Bánh cuốn trứng', { ghi_chu: 'Hai trứng' }));
+    return answer('Bạn xem thẻ rồi bấm Đúng giúp mình nhé.');
+  });
+  await say(sample, 'Bánh cuốn trứng lên 45k, giờ có hai trứng');
+  expect(await dish()).toMatchObject({ priceVnd: 35000, note: null });
+  const [card, ...others] = await changeCards(sample);
+  expect(others).toEqual([]);
+  expect(card.payload.body.text).toBe('Bánh cuốn trứng: giá 35.000đ → 45.000đ; ghi chú «Hai trứng»');
+  const refused = await database.chatToolCall.findMany({ where: { brandId: sample.brand.id, status: { not: 'ok' } } });
+  expect(refused.map((row) => row.status)).toEqual(['refused', 'refused', 'refused']);
+
+  // Renamed on the profile page meanwhile: the card changes only what it names.
+  await database.menuItem.update({ where: { id }, data: { name: 'Bánh cuốn hai trứng' } });
+  const post = await waitingPost(sample, 'Trứng đập tại chỗ');
+  const idea = await database.contentIdea.create({ data: { brandId: sample.brand.id, menuItemId: id, personaName: 'Lan', materialKey: 'x', topic: 'Trứng đập tại chỗ', keyMessage: 'Trứng đập tại chỗ cho khách xem.', scheduledAt: new Date(), credits: 10 } });
+  await database.planItem.update({ where: { id: post.item.id }, data: { ideaId: idea.id } });
+  await settle(sample, card, 'primary').expect(200);
+  await settle(sample, card, 'primary').expect(200);
+  expect(await dish()).toMatchObject({ id, name: 'Bánh cuốn hai trứng', priceVnd: 45000, note: 'Hai trứng' });
+  expect(await lastText(sample)).toContain('«Trứng đập tại chỗ») viết theo thông tin cũ');
+});
+
+test('a dish is added and stopped through cards; "Không đúng" leaves the profile alone', async () => {
+  const sample = await shop();
+  const names = async () => (await database.menuItem.findMany({ where: { brandId: sample.brand.id, archivedAt: null }, orderBy: { name: 'asc' } })).map((row) => [row.name, row.kind, row.priceVnd]);
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    const change = tool(req, 'de_xuat_sua_ho_so');
+    await expect(change.run(itemChange('them', 'bánh cuốn TRỨNG'))).rejects.toThrow(/Hồ sơ đã có/);
+    await expect(change.run(itemChange('them', 'Nước sâm', { gia: 12000, ghi_chu: '12.000đ một ly' }))).rejects.toThrow(/không ghi giá/);
+    await change.run(itemChange('them', 'Nước sâm', { gia: 12000 }));
+    await change.run(itemChange('them', 'Trà đá', { gia: 3000 }));
+    await change.run(itemChange('ngung', 'Bánh cuốn trứng'));
+    return answer('Bạn xem các thẻ nhé.');
+  });
+  await say(sample, 'Thêm nước sâm 12k, trà đá 3k, nghỉ bán bánh cuốn trứng');
+  const [sam, tea, stop] = await changeCards(sample);
+  await settle(sample, sam, 'primary').expect(200);
+  await settle(sample, tea, 'secondary').expect(200);
+  expect(await names()).toEqual([['Bánh cuốn trứng', 'dish', 35000], ['Nước sâm', 'dish', 12000]]);
+  await settle(sample, stop, 'primary').expect(200);
+  expect(await names()).toEqual([['Nước sâm', 'dish', 12000]]);
+});
+
+test('a true story is kept after the owner\'s yes, under the same rules as the profile page', async () => {
+  const sample = await shop();
+  const text = 'Hôm qua có chú xe ôm ghé ăn, kể hồi nhỏ má chú cũng tráng bánh cuốn.';
+  const stories = () => database.brandMaterial.findMany({ where: { brandId: sample.brand.id } });
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    const story = tool(req, 'de_xuat_luu_chuyen');
+    await expect(story.run({ chuyen: `${text} Chú trả 35k.` })).rejects.toThrow(/không ghi giá/);
+    expect(await story.run({ chuyen: text })).toMatchObject({ da_tao_the: true });
+    expect(await story.run({ chuyen: text })).toEqual({ da_co_the_dang_cho: true });
+    return answer('Bạn bấm Đúng để đội lưu nhé.');
+  });
+  await say(sample, text);
+  expect(await stories()).toEqual([]);
+  const [card] = await changeCards(sample);
+  await settle(sample, card, 'primary').expect(200);
+  expect(await stories()).toMatchObject([{ text, confirmedById: sample.owner.id }]);
+
+  // While a post waits for its own story, that card is the place for it.
+  await database.actionCard.create({ data: { brandId: sample.brand.id, kind: 'question', expiresAt: new Date(Date.now() + 86_400_000), payload: { title: 'Chuyện', workflowRunId: randomUUID(), body: { question: 'Kể giúp mình', options: [] } } } });
+  fakeChat.converse.mockImplementation(async (req) => {
+    await expect(tool(req, 'de_xuat_luu_chuyen').run({ chuyen: 'Một chuyện khác, hôm nay mưa mà khách vẫn ngồi chờ bánh.' })).rejects.toThrow(/thẻ riêng/);
+    return answer('Bạn kể vào thẻ đang chờ giúp mình nhé.');
+  });
+  await say(sample, 'Kể thêm chuyện khác nè');
+});
+
+test('a post asked for with a story carries it, in the owner\'s words only, and a story on file is reused', async () => {
+  const sample = await shop();
+  const post = (chuyen, rest = {}) => ({ mon: 'Bánh cuốn trứng', chu_de: 'Bé gái mua bánh cho cô giáo', y_chinh: 'Một bé gái xin mua thêm đĩa bánh cho cô giáo.', ngay: null, chi_nhanh: null, chuyen, ...rest });
+  const told = 'Sáng nay có bé gái xin má mua thêm dĩa bánh cuốn mang cho cô giáo.';
+  const filed = await database.brandMaterial.create({ data: { brandId: sample.brand.id, key: `story.${randomUUID()}`, text: 'Ông nội tráng bánh từ hồi còn gánh hàng rong quanh chợ.', confirmedById: sample.owner.id } });
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    const make = tool(req, 'tao_bai_moi');
+    await expect(make.run(post(`${told} Thầy hiệu trưởng xúc động đến rơi nước mắt, cả lớp vỗ tay rần rần.`))).rejects.toThrow(/chưa nói/);
+    expect(await make.run(post(told))).toMatchObject({ da_nhan: true });
+    expect(await make.run(post('Ông nội tráng bánh từ hồi còn gánh hàng rong.', { ngay: inDays(5) }))).toMatchObject({ da_nhan: true });
+    return answer('Đội đã nhận hai bài, sẽ gửi kế hoạch để bạn duyệt.');
+  });
+  await say(sample, `${told} Làm bài về chuyện này, với bài ông nội gánh hàng rong nữa`);
+  const ideas = await database.contentIdea.findMany({ where: { brandId: sample.brand.id }, orderBy: { scheduledAt: 'asc' } });
+  const stories = await database.brandMaterial.findMany({ where: { brandId: sample.brand.id } });
+  expect(ideas.map((idea) => stories.find((row) => row.key === idea.materialKey)?.text)).toEqual([told, filed.text]);
+  expect(stories).toHaveLength(2);
+});
+
+test('links are read only as the owner sent them, and one reading runs at a time', async () => {
+  expect(ownerLink('https://beplamo.vn/', ['trang của mình là beplamo.vn, xem giúp'])).toBe('https://beplamo.vn');
+  expect(ownerLink('https://facebook.com/Lan', ['(https://www.facebook.com/Lan)'])).toBe('https://www.facebook.com/Lan');
+  expect(ownerLink('https://khac.vn', ['beplamo.vn'])).toBeNull();
+  expect(ownerLink('lan', ['quán lan'])).toBeNull();
+  const sample = await shop();
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    const read = tool(req, 'tao_ho_so_tu_link');
+    await expect(read.run({ link: ['https://noi-khac.vn'] })).rejects.toThrow(/đúng như chủ thương hiệu đã gửi/);
+    expect(await read.run({ link: ['https://banhcuonlan.vn'] })).toMatchObject({ da_nhan: true });
+    await expect(read.run({ link: ['https://banhcuonlan.vn'] })).rejects.toThrow(/đang đọc/);
+    return answer('Đội đang đọc, xong sẽ gửi thẻ cho bạn.');
+  });
+  await say(sample, 'Trang của mình nè banhcuonlan.vn');
+  const card = await database.actionCard.findFirstOrThrow({ where: { brandId: sample.brand.id, kind: 'link_input' } });
+  expect(card).toMatchObject({ state: 'confirmed', payload: { body: { reading: true } }, result: { data: { links: ['https://banhcuonlan.vn'] } } });
+});
+
+test('results come from the numbers on file; a post without any says so', async () => {
+  const sample = await shop();
+  for (const [topic, views] of [['Bài A', 1200], ['Bài B', null]]) {
+    const { content } = await waitingPost(sample, topic);
+    await database.content.update({ where: { id: content.id }, data: { status: 'posted', postedAt: new Date(Date.now() - 3 * 86_400_000) } });
+    if (views) await database.contentMetric.create({ data: { brandId: sample.brand.id, contentId: content.id, checkpointHours: 24, views, likes: 30, comments: 2, shares: 1, saves: 0, source: 'manual' } });
+  }
+  let seen;
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    seen = await tool(req, 'xem_so_lieu').run({ khoang: null });
+    return answer('Bài A được 1.200 lượt xem.');
+  });
+  await say(sample, 'Bài nào nhiều view nhất?');
+  expect(seen).toMatchObject({ so_ngay: 30, tong: { bai_da_dang: 2, luot_xem: 1200 }, bai_chua_co_so_lieu: 1, bai: [{ chu_de: 'Bài A', luot_xem: 1200, do_sau_gio: 24 }, { chu_de: 'Bài B', chua_co_so_lieu: true }] });
 });
 
 test('turning a note down rejects it', async () => {

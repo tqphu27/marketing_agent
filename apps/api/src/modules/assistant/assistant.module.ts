@@ -20,7 +20,7 @@ import { BrandsService } from '../brands/brands.service';
 import { AuditModule } from '../audit/audit.module';
 import { FilesModule } from '../files/files.module';
 import { OwnerChatModule } from '../owner-chat/owner-chat.module';
-import { ChatAgent } from '../owner-chat/chat-agent';
+import { ChatAgent, type ChatActions } from '../owner-chat/chat-agent';
 import { findSubject, openSubjects, subjectColumns, subjectOfRow, subjectViews } from '../owner-chat/chat-subject';
 import { BrandAnswerService } from '../knowledge/brand-answers';
 import { FactService } from '../knowledge/facts';
@@ -94,6 +94,7 @@ export class AssistantService {
     private readonly videoWorkflow: VideoWorkflow, @Inject(CONFIG) private readonly config: Config,
     private readonly chatAgent: ChatAgent, private readonly ideas: IdeasService, private readonly facts: FactService, private readonly answers: BrandAnswerService,
     private readonly questions: ProfileQuestions, private readonly links: LinkProfileService,
+    private readonly profile: BrandProfileService, private readonly insights: InsightsService,
   ) {}
 
   /** Members act on their brand whatever their system role; ops and admin read any other brand (BrandsService.access). */
@@ -258,8 +259,7 @@ export class AssistantService {
     // a tool made are already saved as their own messages; the client picks them up with the conversation.
     const answer = await this.chatAgent.answer({
       brandId, user, messageId: userRow.id, text, subject: chip, keepBrand: input.keepBrand ?? false,
-      createPost: (idea, day) => this.ideas.create(brandId, idea, user, { day, fromChat: true }),
-      createAutoPost: (options) => this.ideas.createAuto(brandId, {}, user, { ...options, fromChat: true }),
+      ...this.chatActions(brandId, user),
     }, send).catch((error: unknown) => {
       this.logger.error(`Chat của thương hiệu ${brandId} lỗi: ${error instanceof Error ? error.message : String(error)}`);
       send({ type: 'reset' });
@@ -281,6 +281,17 @@ export class AssistantService {
     });
     send({ type: 'done', message: this.toMessage(reply, user.id, names, undefined, known(subject)) });
     response.end();
+  }
+
+  /** The services of this module the chat may use, with the brand and the member already set. */
+  chatActions(brandId: string, user: SessionUser): ChatActions {
+    return {
+      createPost: (idea, options) => this.ideas.create(brandId, idea, user, { ...options, fromChat: true }),
+      createAutoPost: (options) => this.ideas.createAuto(brandId, {}, user, { ...options, fromChat: true }),
+      proposeChange: (change) => this.profile.proposeChange(brandId, change),
+      readLinks: async (links) => { await this.profile.readLinks(brandId, { links }, user); },
+      results: (days) => this.insights.results(brandId, user, days),
+    };
   }
 
   /** "Trả lời tiếp": the next profile question, or the one still waiting. */
@@ -365,6 +376,8 @@ export class AssistantService {
         const link = (payload.body ?? {}) as { contentId?: string; checkpointHours?: number; factId?: string; answerId?: string };
         if (kind === 'fact_review' && link.factId) await this.facts.answer(tx, card.brandId, link.factId, input.action === 'primary', user.id);
         if (kind === 'fact_review' && link.answerId) await this.answers.settle(tx, card.brandId, link.answerId, input.action === 'primary', user.id);
+        const change = kind === 'fact_review' && input.action === 'primary' ? cardBodySchemas.fact_review.parse(payload.body).change : undefined;
+        if (change) text = await this.profile.applyChange(tx, card.brandId, change, user.id);
         if (input.action === 'primary' && link.contentId && data) {
           if (kind === 'publish_pack') await this.recordPost(tx, card.brandId, link.contentId, (data.postUrl as string | null) ?? null);
           if (kind === 'metrics_request') await this.recordMetrics(tx, card.brandId, link.contentId, link.checkpointHours ?? 24, data);

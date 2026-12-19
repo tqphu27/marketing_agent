@@ -21,7 +21,7 @@ function Body({ card }: { card: ActionCard }) {
   const data = parsed.data as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- validated per kind above
   switch (card.kind) {
     case 'question': return <p>{data.question}</p>;
-    case 'fact_review': return <p>{data.text}</p>;
+    case 'fact_review': return <p className="whitespace-pre-line">{data.text}</p>;
     case 'link_input': return data.reading ? <p className="ai-muted" role="status">Đội đang đọc link…</p> : null;
     // A waiting card lists them with ticks instead.
     case 'link_review': return <ul className="ai-found">{(data.found as Found[]).map((row) => <li key={row.id}><span><small>{row.label}</small>{row.text}</span></li>)}</ul>;
@@ -122,6 +122,7 @@ function resultSummary(card: ActionCard): string | null {
   const data = card.result?.data as Record<string, unknown> | null | undefined;
   // Names the part of the profile, so an answer still makes sense once the question is folded away.
   if (card.kind === 'question' && card.body.field) return data ? `${card.title}: ${String(data.answer)}` : card.title;
+  if (card.kind === 'fact_review') return String(card.body.text);
   if (!data) return card.result?.note ?? null;
   switch (card.kind) {
     case 'link_input': return (data.links as string[]).join('\n');
