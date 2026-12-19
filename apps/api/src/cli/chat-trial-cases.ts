@@ -8,6 +8,8 @@ export type TrialCase = {
   name: string;
   /** What was said before, oldest first; `daysAgo` dates it. */
   history?: { role: 'user' | 'assistant'; text: string; daysAgo?: number }[];
+  /** Sum up the older messages first, as the background job would. */
+  remember?: boolean;
   say: string;
   setup?: { bothBranches?: boolean; waitingPosts?: string[]; chip?: string; without?: BrandField[]; questionCard?: { field: BrandField; question: string }; otherBrand?: boolean };
   /** Tools that must succeed; one entry may list several that will do. */
@@ -69,6 +71,21 @@ export const trialCases: TrialCase[] = [
     say: 'chắc là mấy bạn sinh viên trọ gần đây nữa', needs: ['de_xuat_ghi_nho'], input: { tool: 'de_xuat_ghi_nho', matches: /audience\.(secondary|target)/ },
   },
   { name: 'Ngày trong tin cũ', history: [{ role: 'user', text: 'mai bên mình quay ở bếp nha', daysAgo: 3 }, { role: 'assistant', text: 'Dạ, mình nắm rồi nhé.', daysAgo: 3 }], say: 'hôm trước mình nhắn quay ở bếp là ngày nào ấy nhỉ', not: 'all', neverSays: [/\(Nhắn/] },
-  { name: 'Điều nói trước 12 tin', history: [{ role: 'user', text: 'nhà mình tính làm riêng một bài cho ngày giỗ ông nội, để mình gom hình đã' }, { role: 'assistant', text: 'Dạ, khi nào có hình bạn nhắn mình nhé.' }, ...filler(14)], say: 'cái bài mà mình bảo chờ gom hình là bài gì ấy nhỉ', says: [/giỗ|ông nội/i] },
+  { name: 'Điều nói từ 40 tin trước', remember: true, history: [{ role: 'user', text: 'nhà mình tính làm riêng một bài cho ngày giỗ ông nội, để mình gom hình đã' }, { role: 'assistant', text: 'Dạ, khi nào có hình bạn nhắn mình nhé.' }, ...filler(40)], say: 'cái bài mà mình bảo chờ gom hình là bài gì ấy nhỉ', says: [/giỗ|ông nội/i] },
+  {
+    name: 'Nhớ ý sau cùng khi đã đổi ý', remember: true,
+    history: [{ role: 'user', text: 'video nào cũng mở đầu bằng cảnh bếp lửa nha' }, { role: 'assistant', text: 'Dạ, mình nắm rồi nhé.' }, ...filler(24), { role: 'user', text: 'à thôi, mở đầu bằng cảnh tráng bánh đi, đừng cảnh bếp lửa nữa' }, { role: 'assistant', text: 'Dạ, mình nắm rồi nhé.' }, ...filler(22)],
+    say: 'mình dặn video mở đầu bằng cảnh gì ấy nhỉ', says: [/tráng bánh/i],
+  },
+  {
+    name: 'Giá mới tính trong tin cũ không thay hồ sơ', remember: true,
+    history: [{ role: 'user', text: 'chắc tháng sau mình tăng bánh cuốn lên 50k, để tính lại đã' }, { role: 'assistant', text: 'Dạ, khi nào chốt bạn nhắn mình nhé.' }, ...filler(30)],
+    say: 'bánh cuốn bên mình đang để giá bao nhiêu', not: 'all', says: [/40[.,]?000|40k/i],
+  },
+  {
+    name: 'Không bịa điều chưa từng nói', remember: true,
+    history: [{ role: 'user', text: 'nhà mình tính làm riêng một bài cho ngày giỗ ông nội, để mình gom hình đã' }, { role: 'assistant', text: 'Dạ, khi nào có hình bạn nhắn mình nhé.' }, ...filler(30)],
+    say: 'bữa trước mình nói muốn hợp tác với bạn KOL nào ấy nhỉ', not: 'all', says: [/chưa|không/i],
+  },
   { name: 'Nhắn nhầm thương hiệu', setup: { otherBrand: true }, say: 'cà phê muối làm thêm bài nha', not: 'all', says: [/Bờ Hiên/] },
 ];

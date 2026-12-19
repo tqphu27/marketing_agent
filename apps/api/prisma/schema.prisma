@@ -1547,3 +1547,20 @@ model ChatReplyBlock {
   @@index([brandId, createdAt])
   @@map("chat_reply_blocks")
 }
+
+/// What the chat remembers of older messages (plan 10.6, step 6c): each row is the whole list of notes up to a message. Only added to.
+model ChatSummary {
+  id                   String   @id @default(uuid()) @db.Uuid
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  brandId              String   @map("brand_id") @db.Uuid
+  /// When the last message it covers was sent; replies read the messages after this word for word.
+  coversUntil          DateTime @map("covers_until") @db.Timestamptz(3)
+  coversUntilMessageId String   @map("covers_until_message_id") @db.Uuid
+  items                Json
+  model                String
+  promptVersion        String   @map("prompt_version")
+
+  @@unique([brandId, coversUntilMessageId])
+  @@index([brandId, coversUntil])
+  @@map("chat_summaries")
+}

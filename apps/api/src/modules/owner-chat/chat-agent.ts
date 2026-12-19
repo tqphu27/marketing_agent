@@ -20,6 +20,8 @@ import { FactService } from '../knowledge/facts';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { hasContactOrPrice } from '../knowledge/text-rules';
 import { CHAT_MODEL, ModelWriteError, type ChatModel, type ChatTool, type ConverseReply } from '../knowledge/model-client';
+import { ChatBudget } from './chat-budget';
+import { ChatMemory } from './chat-memory';
 import { stateText, statusText, weekdayOf } from './chat-context';
 import { ProfileQuestions } from './profile-questions';
 import { SettingsService } from '../settings/settings.service';
@@ -31,8 +33,6 @@ export const capReply = 'Hôm nay đã hết lượt trò chuyện, bạn vẫn 
 /** Said when the model cannot give a usable answer; nothing has been done on the owner's behalf. */
 export const failReply = 'Mình chưa trả lời được câu này. Bạn nhắn lại sau ít phút, hoặc dùng các thẻ trong danh sách việc nhé.';
 
-/** Turns kept word for word (plan 10.6); summaries of older turns come with step 6c. */
-const recentTurns = 12;
 /** An older message is cut here; the newest is always whole. */
 const maxOldChars = 1_500;
 const uuidPattern = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
@@ -152,6 +152,8 @@ export class ChatAgent {
     private readonly facts: FactService,
     private readonly questions: ProfileQuestions,
     private readonly settings: SettingsService,
+    private readonly budget: ChatBudget,
+    private readonly memory: ChatMemory,
     @Inject(CHAT_MODEL) private readonly model: ChatModel,
     @Inject(CONFIG) private readonly config: Config,
   ) {}
@@ -184,34 +186,23 @@ export class ChatAgent {
   private async reply(turn: ChatTurn, emit: ChatEmit): Promise<ChatAnswer | null> {
     const route = await this.routes.routeOf('chat_reply', turn.brandId);
     if (!route || route.executor !== 'api' || !this.model.readyFor(route.provider)) return null;
-    const day = new Date(`${vnDate(new Date())}T00:00:00Z`);
-    const [used, limit] = await Promise.all([
-      this.database.chatUsageDaily.findUnique({ where: { brandId_day: { brandId: turn.brandId, day } } }),
-      this.limitFor(turn.brandId),
-    ]);
-    if (used && used.inputTokens + used.outputTokens + used.cacheTokens >= limit.dailyTokenCap) {
+    const limit = await this.budget.today(turn.brandId);
+    if (limit.spentOut) {
       emit({ type: 'text', delta: capReply });
       return { text: capReply, by: 'cap', subject: turn.subject, action: null };
     }
 
+    const memory = await this.memory.read(turn.brandId);
+    const kept = memory.rows;
     const resolved = await this.knowledge.resolveFor(this.database, turn.brandId, videoStream);
     const built = buildPrompt('chat_reply', resolved.prompts[promptKeyOf('chat_reply')], {
       brand_profile: await this.profileText(turn.brandId),
       brand_answers: answersBlock(resolved.answers, 'chat'),
       brand_facts: resolved.memory.length ? ['Điều đội đã ghi nhớ (đã xác nhận):', ...resolved.memory.map((item) => `- ${item.text}`)].join('\n') : null,
       current_state: await stateText(this.database, this.settings, this.questions, turn.brandId, turn.user),
+      chat_summary: memory.summary,
       subject: turn.subject && await this.subjectText(turn.brandId, turn.subject),
     }, '');
-    const history = await this.database.chatMessage.findMany({
-      // A card's own line is left out: `current_state` says what each card asks and how it was answered.
-      where: { brandId: turn.brandId, role: { in: ['user', 'assistant'] }, cardId: null, createdAt: { lte: new Date() } },
-      orderBy: { createdAt: 'desc' }, take: recentTurns, select: { id: true, role: true, text: true, action: true, createdAt: true },
-    });
-    history.reverse();
-    // A message asked back as meant for another brand, and the asking, are not part of this brand's conversation.
-    const stray = new Set(history.flatMap((row, index) => (row.action as ChatMessageAction | null)?.type !== 'open_brand' ? []
-      : [row.id, history.slice(0, index).reverse().find((item) => item.role === 'user')?.id]));
-    const kept = history.filter((row) => row.text.trim() && !stray.has(row.id));
     const today = vnDate(new Date());
     // Words like "mai" in an older message count from the day it was sent. Only the owner's side is marked, so the reply does not copy it.
     const messages = kept.map((row) => {
@@ -259,18 +250,10 @@ export class ChatAgent {
       if (error instanceof ModelWriteError && error.usage) spent.push(error.usage);
       this.logger.warn(`Chat của thương hiệu ${turn.brandId} không trả lời được: ${error instanceof Error ? error.message : String(error)}`);
     }
-    await this.recordUsage(turn.brandId, day, spent);
+    await this.budget.record(turn.brandId, spent, 1);
+    if (memory.due) await this.memory.request(turn.brandId, turn.messageId);
     gate.finish(text ?? failReply);
     return { text: text ?? failReply, by: text ? 'model' : 'fallback', subject: outcome.subject, action: outcome.action };
-  }
-
-  /** The limits that apply to a brand: its own row, else the row for all brands, else the server's defaults. */
-  async limitFor(brandId: string) {
-    const rows = await this.database.chatLimit.findMany({ where: { scopeKey: { in: ['all', brandId] } } });
-    const row = rows.find((item) => item.scopeKey === brandId) ?? rows.find((item) => item.scopeKey === 'all');
-    return row
-      ? { dailyTokenCap: row.dailyTokenCap, maxToolSteps: row.maxToolSteps }
-      : { dailyTokenCap: this.config.CHAT_DAILY_TOKEN_CAP, maxToolSteps: this.config.CHAT_MAX_TOOL_STEPS };
   }
 
   /** Kept for admins to read (plan 10.7); `final` when the rewrite failed too and the owner got the safe sentence. */
@@ -278,26 +261,6 @@ export class ChatAgent {
     this.logger.warn(`Câu trả lời cho thương hiệu ${turn.brandId} bị chặn: ${reason}${final ? '; gửi câu an toàn.' : '; viết lại một lần.'}`);
     await this.database.chatReplyBlock.create({ data: { brandId: turn.brandId, messageId: turn.messageId, reason, text: text.slice(0, 4000), final } })
       .catch((error: unknown) => this.logger.error(`Không ghi được câu bị chặn: ${error instanceof Error ? error.message : String(error)}`));
-  }
-
-  /** Adds this turn's tokens and cost to the brand's day, under the brand lock like every balance write. */
-  private async recordUsage(brandId: string, day: Date, spent: ConverseReply['usage'][]) {
-    const sum = (pick: (usage: ConverseReply['usage']) => number) => spent.reduce((total, usage) => total + pick(usage), 0);
-    const add = {
-      inputTokens: sum((usage) => usage.inputTokens), outputTokens: sum((usage) => usage.outputTokens),
-      cacheTokens: sum((usage) => usage.cacheReadTokens + usage.cacheWriteTokens), costMicroUsd: sum((usage) => usage.costMicroUsd),
-    };
-    await this.database.$transaction(async (tx) => {
-      await lockBrand(tx, brandId);
-      await tx.chatUsageDaily.upsert({
-        where: { brandId_day: { brandId, day } },
-        create: { brandId, day, ...add, turns: 1 },
-        update: {
-          inputTokens: { increment: add.inputTokens }, outputTokens: { increment: add.outputTokens },
-          cacheTokens: { increment: add.cacheTokens }, costMicroUsd: { increment: add.costMicroUsd }, turns: { increment: 1 },
-        },
-      });
-    });
   }
 
   private async profile(brandId: string) {

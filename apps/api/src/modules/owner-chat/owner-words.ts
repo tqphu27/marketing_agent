@@ -52,11 +52,11 @@ const vague = new Set(('bài video clip caption kịch bản nội dung kế ho�
 export const ownerSaid = (quote: string, ownerMessages: string[]) =>
   Boolean(plain(quote)) && ownerMessages.some((text) => ` ${plain(text)} `.includes(` ${plain(quote)} `));
 
-/** True when nearly every word of `text` is in `sources`: spelling may be fixed, nothing may be added. */
-export function wordsFrom(text: string, sources: string[]) {
+/** True when nearly every word of `text` (or the given share) is in `sources`: spelling may be fixed, nothing may be added. */
+export function wordsFrom(text: string, sources: string[], share = 0.85) {
   const known = new Set(sources.flatMap((source) => unmarked(plain(source)).split(' ')));
   const said = unmarked(plain(text)).split(' ').filter(Boolean);
-  return said.length > 0 && said.filter((word) => known.has(word)).length / said.length >= 0.85;
+  return said.length > 0 && said.filter((word) => known.has(word)).length / said.length >= share;
 }
 
 const bareLink = (link: string) => link.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[/.,;!?)]+$/, '');

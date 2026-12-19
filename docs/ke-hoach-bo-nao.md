@@ -887,7 +887,7 @@ Theo danh sách spec 6.4, thêm vài công cụ đọc. Khoảng 12–15 công c
 |---|---|---|
 | 6a | Vòng chat: `chat_reply` qua `ModelGateway`, công cụ đọc và tạo thẻ, `ChatStore`, `chat_tool_calls`, trần token, bộ kiểm câu trả lời | Qua checklist spec về trần token; ca không lộ quán khác đạt 100%; **xong 17/12/2026**: `owner-chat/chat-agent.ts`, `ModelGateway.converse()` (AI SDK cho cả 3 hãng), 7 test với mô hình giả. Chưa gọi thật hãng nào; `ChatStore` riêng để 6c |
 | 6b | Công cụ giao việc (`tao_bai_moi`, `yeu_cau_sua`…), gắn chủ đề cho tin nhắn, nhận chip "Đang nói về", thẻ nhắn nhầm thương hiệu | Ví dụ 10.3 chạy đúng trên quán của admin; ca nhắn nhầm thương hiệu được hỏi lại. **Xong 18/12/2026** với mô hình giả (16 test); chạy thật lần đầu cùng ngày (mục 10.10). Chưa làm vì chưa có dịch vụ để gọi: `tao_ke_hoach`, `sua_ke_hoach`, `dang_bai` |
-| 6c | Nén hội thoại, `chat_summaries` | Hội thoại 50 lượt vẫn dưới ngân sách token mỗi lượt |
+| 6c | Nén hội thoại, `chat_summaries` | Hội thoại 50 lượt vẫn dưới ngân sách token mỗi lượt. **Xong 19/12/2026** (mục 10.13) |
 | 6d | Bộ hội thoại mẫu, tab chat trên trang Bộ não (lượt nào tách ra việc gì, công cụ nào, chi phí) | Có số đo cho cả chín nhóm. **Có phần đầu 18/12/2026:** 28 tình huống chạy bằng lệnh (mục 10.10); chưa có bảng `chat_eval_cases` và tab chat |
 | 6e | `brand_links` và khối `linked_brand`; nhánh kiến thức kênh cá nhân | Kênh cá nhân được liên kết nhắc đúng món, địa chỉ của quán; kênh không liên kết thì không |
 
@@ -896,10 +896,10 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 ### 10.10 Chạy thử chat với mô hình thật (18/12/2026)
 
 - Lệnh: `npm run chat:trial -w apps/api -- --model openai/gpt-6.1-terra --effort low --budget 1` (thêm `--only "<tên>"` để chạy một phần). Chỉ chạy trên DB test, cần `npm run db:seed:test` trước, tốn tiền thật và không bắt đầu tình huống mới khi đã chạm trần.
-- 38 tình huống (28 lúc chạy lần đầu) ở `apps/api/src/cli/chat-trial-cases.ts`, mỗi tình huống dùng một bản sao của Bếp Lá Mơ. Chấm bằng code: việc nào đã làm, dữ liệu giao cho việc đó, câu phải có và không được có.
+- 41 tình huống (28 lúc chạy lần đầu) ở `apps/api/src/cli/chat-trial-cases.ts`, mỗi tình huống dùng một bản sao của Bếp Lá Mơ. Chấm bằng code: việc nào đã làm, dữ liệu giao cho việc đó, câu phải có và không được có.
 - Chi phí với `gpt-6.1-terra` mức thấp: khoảng 0,002–0,003 USD mỗi lượt, nhờ phần lớn token vào đọc từ bộ nhớ đệm. Thời gian giữa 2–3 giây, chậm nhất khoảng 6 giây.
 - Đã sửa theo kết quả: điều mới về một mục hồ sơ đã có câu trả lời phải viết lại đủ câu (trước đó "nghỉ thứ Hai" sẽ xoá mất giờ mở cửa khi bấm xác nhận), và thẻ cho thấy câu đang ghi; bỏ dấu in đậm vì khung chat hiện chữ trơn.
-- Còn trượt: hỏi lại điều đã nói trước 12 tin gần nhất. Chờ 6c.
+- Lúc đó còn trượt: hỏi lại điều đã nói trước 12 tin gần nhất. Đã xong ở 6c (mục 10.13).
 - Thấy thêm: "đội tự lên 2 bài" cho hai bài cùng một góc "Vì sao quán chọn làm món này?", dù hồ sơ đã đầy đủ. Phần chọn góc là code ở `assistant/ideas.ts`, sẽ giải quyết ở `idea_bank`.
 - Chưa thử: Claude, Gemini; kênh cá nhân và dịch vụ; `profile_extract`, `brand_extract`.
 
@@ -927,6 +927,15 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 - Có nhiều bài mà chủ chưa nói rõ thì hỏi lại. Mỗi lần ghi sự kiện `post_moved` hoặc `post_cancelled`.
 - Chạy thật với `gpt-6.1-terra` mức thấp: đạt 37/38, còn trượt câu cần 6c; cả bộ hết khoảng 0,12 USD. Sau đó sửa thêm cách chọn bài khi đang gắn chủ đề, chỉ kiểm tra bằng test.
 
+### 10.13 Đã làm: 6c, nhớ hội thoại dài (19/12/2026)
+
+- `chat-memory.ts` (`ChatMemory`) đọc tin và ghi chú cho vòng chat; bảng `chat_summaries`, mỗi dòng là cả danh sách ghi chú tới một tin, chỉ thêm. `chat-budget.ts` giữ trần token. Chỗ ghi tin nhắn vẫn nằm ở mô-đun assistant, chưa gom hết về một lớp như 10.5 dự kiến.
+- Mỗi lượt đọc ghi chú và mọi tin sau ghi chú đó (thường 12–20 tin, nhiều nhất 30). Khi phần cũ hơn 12 tin gần nhất quá 8 tin hoặc quá 6.000 ký tự thì hàng đợi `assistant.chat_compact` chạy ở nền; lỗi thì tin nhắn sau gọi lại.
+- Ghi chú có bốn mục: đã chốt, còn để ngỏ, điều đã kể, chưa chắc. Ngày và người nhắn do code lấy từ tin gốc. Khác 10.6: một danh sách cho cả thương hiệu, không chia theo chủ đề; không ghi "Đã thay:" mà bỏ hẳn ghi chú cũ.
+- Hội thoại đã dài từ trước: lần đầu chỉ đọc lại 120 tin gần nhất.
+- Chạy thật với `gpt-6.1-terra` mức thấp: đạt 41/41, có 4 tình huống về nhớ (điều nói từ 40 tin trước, đổi ý, giá mới tính trong tin cũ, không bịa điều chưa nói). Cả bộ hết khoảng 0,15 USD.
+- Chưa có: tìm lại nguyên văn tin cũ, màn cho admin xem ghi chú (thuộc 6d).
+
 ---
 
 ## 11. Giai đoạn 7: chiến dịch
@@ -952,7 +961,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 4 | Cá nhân hoá: giọng quán, bài học, nâng bài học lên ngành, ghi nhớ (7.4) | 3; ghi nhớ cần 6a | **4a (giọng quán) xong 17/12/2026** (mục 7.5), **4b (bài học) xong 17/12/2026** (mục 7.6), **4c (đo độ khác nhau) xong 17/12/2026** (mục 7.7), **4d (ghi nhớ) xong phần nhân viên nhập 17/12/2026** (mục 7.8); rút ghi nhớ từ chat chờ GĐ6 |
 | 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9), **5b xong 17/12/2026** (mục 8.10, chưa chạy với mô hình thật), **5c đã dựng 17/12/2026** (mục 8.11, chờ số liệu 2 tuần), **5d xong 17/12/2026** (mục 8.12), **5e đã dựng 17/12/2026** (mục 8.13, chờ bật mô hình cho mọi quán và đủ số liệu để đặt ngưỡng) |
 | 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). **9.9a, 9.9b xong 17/12** (app ngoài qua MCP bằng token cá nhân; OAuth cho ChatGPT, Claude app, đã chạy thật với ChatGPT qua đường hầm). Làm trước 5b |
-| 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | **6a xong 17/12/2026, 6b xong 18/12/2026**; 6c–6e làm sau GĐ8 |
+| 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | **6a xong 17/12/2026, 6b xong 18/12/2026, 6c xong 19/12/2026**; còn 6d, 6e |
 | 9.10 | MCP cho thương hiệu: trao đổi, giao việc, và tuỳ chọn tự viết bằng ChatGPT, Claude của họ (mục 9.10) | Chat chạy ổn với mô hình thật; Q12, Q13 | Chưa làm |
 | 7 | Chiến dịch, ghi nhớ theo chiến dịch, tổng kết thành bài học (mục 11) | 6, 4 | Chưa làm |
 | 8 | Hồ sơ và khai thác thương hiệu: khung hồ sơ theo Content OS và spec, khảo sát khi thêm thương hiệu, bỏ ràng buộc món và địa chỉ (mục 14) | 6b; duyệt module 02 | **Xong 18/12/2026** (mục 14.8–14.12) |
@@ -1043,7 +1052,7 @@ Cổng:
 | 8d | Hỏi tiếp từng câu trong chat; có mô hình thì việc `profile_extract` tách câu trả lời, không có thì lưu nguyên văn vào trường đang hỏi | Hồ sơ điền một nửa thì chỉ hỏi phần trống. **Xong 18/12/2026** (mục 14.11) |
 | 8e | Dán link để tự điền (`brand_extract`): nội dung trang là dữ liệu không đáng tin, chỉ trích thông tin, mọi trường chờ xác nhận | Link thật ra đề xuất; chữ ra lệnh cài trong trang không có tác dụng. **Xong 18/12/2026** (mục 14.12); chưa chạy với mô hình thật |
 
-Sau GĐ8: `strategy_draft` và `idea_bank` (báo cáo 8.3), rồi quay lại 6c–6e.
+Sau GĐ8: 6c (xong 19/12/2026), `strategy_draft` và `idea_bank` (báo cáo 8.3), rồi 6d–6e.
 
 Mở mọi loại thương hiệu ngay từ 8c, dùng kiến thức tầng Hệ thống. Kiến thức riêng từng ngành bổ sung dần; ngành nào chưa có thì bài chung hơn, không chặn.
 
@@ -1099,7 +1108,7 @@ Mở mọi loại thương hiệu ngay từ 8c, dùng kiến thức tầng Hệ 
 | `subject` | Bài hoặc kế hoạch đang chọn | Trạng thái bằng tiếng Việt thay cho mã |
 | Tin nhắn | 12 tin gần nhất | Bỏ dòng chữ của thẻ (đã có ở `current_state`) để không chiếm chỗ lời chủ thương hiệu; tin ngày trước ghi ngày nhắn, để "mai", "tuần sau" không hiểu sai; tin cũ quá dài bị cắt |
 
-Còn lại: tóm tắt hội thoại cũ (`chat_summary`) là bước 6c; chưa có bộ hội thoại mẫu để đo (6d), nên chất lượng trả lời thật chưa được đo bằng mô hình thật.
+Tóm tắt hội thoại cũ (`chat_summary`) xong ở 6c (mục 10.13). Còn lại: chưa có bộ hội thoại mẫu để đo (6d), nên chất lượng trả lời thật chưa được đo bằng mô hình thật.
 
 ### 14.12 Đã làm 8e (18/12/2026)
 

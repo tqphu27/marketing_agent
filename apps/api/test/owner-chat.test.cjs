@@ -8,6 +8,7 @@ const { CONFIG, loadConfig } = require('../dist/core/config');
 const { Database } = require('../dist/core/database');
 const { CHAT_MODEL, MODEL_CLIENT, ModelWriteError } = require('../dist/modules/knowledge/model-client');
 const { capReply, failReply, replyProblem, ReplyGate } = require('../dist/modules/owner-chat/chat-agent');
+const { ChatMemory } = require('../dist/modules/owner-chat/chat-memory');
 const { ownerLink, ownerNamedIt, wrongBrandOf } = require('../dist/modules/owner-chat/owner-words');
 const { setup } = require('../dist/setup');
 
@@ -41,6 +42,7 @@ afterAll(async () => {
   // Posts these tests start without waiting for them would hold up the next file: the worker takes one job every two seconds.
   if (database) await database.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.video_workflow' AND state = 'created'`;
   if (database) await database.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.brand_extract' AND state = 'created'`;
+  if (database) await database.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.chat_compact' AND state = 'created'`;
   await app?.close();
 });
 
@@ -746,4 +748,106 @@ test('the chat is told what waits, what was just answered, who writes and when; 
   await act(sample, note, { action: 'primary' });
   await say(sample, 'Xong chưa?');
   expect(seen[2].context).toContain('→ Đã xác nhận');
+});
+
+/** A conversation of `count` messages in turns, one a minute, the last one an hour ago. */
+async function talked(sample, texts) {
+  const start = Date.now() - 3_600_000 - texts.length * 60_000;
+  const rows = [];
+  for (const [index, text] of texts.entries()) {
+    rows.push(await database.chatMessage.create({ data: { brandId: sample.brand.id, role: index % 2 ? 'assistant' : 'user', authorId: index % 2 ? null : sample.owner.id, text, createdAt: new Date(start + index * 60_000) } }));
+  }
+  return rows;
+}
+const chatter = (count, from = 0) => Array.from({ length: count }, (_, index) => (index % 2 ? `Dạ, đội nắm rồi ${from + index}` : `Khách ghé đều ${from + index}`));
+const summaries = (sample) => database.chatSummary.findMany({ where: { brandId: sample.brand.id }, orderBy: { coversUntil: 'asc' } });
+const compactJobs = async (sample) => (await database.$queryRaw`SELECT data FROM pgboss.job WHERE name = 'assistant.chat_compact' AND data->>'brandId' = ${sample.brand.id}`).length;
+
+test('6c: older messages become notes the reply reads, and nothing between the notes and the latest messages is lost', async () => {
+  const sample = await shop();
+  const rows = await talked(sample, ['Bài giỗ ông nội để mình gom hình đã', 'Dạ, có hình bạn nhắn đội nhé', ...chatter(18, 2)]);
+  let seen;
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => { seen = req; return answer('Dạ, bạn nhé.'); });
+  // Before any summary the whole stretch is still read word for word, and the reply asks for one.
+  await say(sample, 'Chào đội');
+  expect(seen.messages).toHaveLength(21);
+  expect(seen.context).not.toContain('<chat_summary>');
+  expect(await compactJobs(sample)).toBe(1);
+
+  const requests = [];
+  const complete = jest.spyOn(app.get(MODEL_CLIENT), 'complete').mockImplementation(async (req) => {
+    requests.push(req);
+    return { data: { bo: [], them: [
+      { muc: 'viec_mo', noi_dung: 'Bài giỗ ông nội: chờ gom hình', tin: 1 },
+      { muc: 'du_kien', noi_dung: 'Giỗ ông nội ngày 25', tin: 1 },
+      { muc: 'du_kien', noi_dung: 'Muốn hợp tác cùng ca sĩ nổi tiếng', tin: 1 },
+      { muc: 'du_kien', noi_dung: 'Bài giỗ ông nội', tin: 99 },
+    ] }, usage: usage(40) };
+  });
+  jest.spyOn(app.get(MODEL_CLIENT), 'readyFor').mockReturnValue(true);
+  const memory = app.get(ChatMemory, { strict: false });
+  await memory.compact(sample.brand.id);
+  // The chat's model stands in without a route of its own; messages go in numbered and dated.
+  expect(requests[0]).toMatchObject({ task: 'chat_compact', model: 'claude-sonnet-5-5' });
+  expect(requests[0].prompt).toMatch(/\[1\] \(.+ \d{4}-\d{2}-\d{2}\) Chủ: Bài giỗ ông nội/);
+  const [first] = await summaries(sample);
+  // A made-up number, made-up words and a message that does not exist are left out.
+  expect(first.items).toEqual([{ section: 'viec_mo', text: 'Bài giỗ ông nội: chờ gom hình', day: expect.any(String), by: 'owner' }]);
+  expect(first.coversUntilMessageId).toBe(rows[9].id);
+  const day = await database.chatUsageDaily.findFirstOrThrow({ where: { brandId: sample.brand.id } });
+  expect(day).toMatchObject({ inputTokens: 50, turns: 1 });
+  // Running it again has nothing to do.
+  await memory.compact(sample.brand.id);
+  expect(complete).toHaveBeenCalledTimes(1);
+
+  await say(sample, 'Bài chờ hình là bài gì?');
+  expect(seen.context).toMatch(/<chat_summary>[\s\S]*Còn để ngỏ:\n- \(.+, bạn ấy nhắn\) Bài giỗ ông nội: chờ gom hình/);
+  expect(seen.messages[0].text).toContain(rows[10].text);
+  expect(seen.messages).toHaveLength(13);
+  expect(await compactJobs(sample)).toBe(1);
+  // The messages themselves stay, and another brand reads none of this.
+  expect(await database.chatMessage.count({ where: { id: { in: rows.map((row) => row.id) } } })).toBe(20);
+  const other = await shop();
+  await say(other, 'Chào đội');
+  expect(seen.context).not.toContain('giỗ');
+});
+
+test('6c: a newer note replaces the old one, kept notes stay word for word, and a long backlog is read in parts', async () => {
+  const sample = await shop();
+  await talked(sample, ['Mở đầu bằng cảnh bếp lửa nha', 'Dạ', 'Bà ngoại tên Tư', 'Dạ', ...chatter(46, 4), 'Thôi mở đầu bằng cảnh tráng bánh', 'Dạ', ...chatter(12, 52)]);
+  jest.spyOn(app.get(MODEL_CLIENT), 'readyFor').mockReturnValue(true);
+  const prompts = [];
+  jest.spyOn(app.get(MODEL_CLIENT), 'complete').mockImplementation(async (req) => {
+    prompts.push(req.prompt);
+    return { data: prompts.length === 1
+      ? { bo: [], them: [{ muc: 'da_chot', noi_dung: 'Mở đầu bằng cảnh bếp lửa', tin: 1 }, { muc: 'du_kien', noi_dung: 'Bà ngoại tên Tư', tin: 3 }] }
+      : { bo: [1], them: [{ muc: 'da_chot', noi_dung: 'Mở đầu bằng cảnh tráng bánh', tin: 11 }] }, usage: usage(40) };
+  });
+  const memory = app.get(ChatMemory, { strict: false });
+  await memory.compact(sample.brand.id);
+  expect(prompts).toHaveLength(2);
+  expect(prompts[1]).toContain('1. [Đã chốt]');
+  const stored = await summaries(sample);
+  expect(stored.map((row) => row.items.map((item) => item.text))).toEqual([
+    ['Mở đầu bằng cảnh bếp lửa', 'Bà ngoại tên Tư'], ['Bà ngoại tên Tư', 'Mở đầu bằng cảnh tráng bánh'],
+  ]);
+  expect((await memory.read(sample.brand.id)).rows).toHaveLength(12);
+});
+
+test('6c: a failed summary changes nothing, and none is made once the day\'s tokens are spent or the chat is off', async () => {
+  const sample = await shop();
+  await talked(sample, chatter(24));
+  jest.spyOn(app.get(MODEL_CLIENT), 'readyFor').mockReturnValue(true);
+  const complete = jest.spyOn(app.get(MODEL_CLIENT), 'complete').mockRejectedValue(new ModelWriteError('hỏng', usage(40)));
+  const memory = app.get(ChatMemory, { strict: false });
+  await memory.compact(sample.brand.id);
+  expect(await summaries(sample)).toHaveLength(0);
+  expect((await memory.read(sample.brand.id)).rows).toHaveLength(24);
+  expect(await database.chatUsageDaily.findFirstOrThrow({ where: { brandId: sample.brand.id } })).toMatchObject({ inputTokens: 40, turns: 0 });
+  await database.chatUsageDaily.updateMany({ where: { brandId: sample.brand.id }, data: { inputTokens: 1000 } });
+  await memory.compact(sample.brand.id);
+  const off = await shop({ route: false });
+  await talked(off, chatter(24));
+  await memory.compact(off.brand.id);
+  expect(complete).toHaveBeenCalledTimes(1);
 });

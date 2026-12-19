@@ -31,11 +31,13 @@ async function main() {
   const { Database } = await import('../core/database.js');
   const { ChatAgent } = await import('../modules/owner-chat/chat-agent.js');
   const { AssistantService } = await import('../modules/assistant/assistant.module.js');
+  const { ChatMemory } = await import('../modules/owner-chat/chat-memory.js');
   const { findSubject } = await import('../modules/owner-chat/chat-subject.js');
 
   const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error'] });
   const db = app.get(Database);
   const agent = app.get(ChatAgent, { strict: false });
+  const memory = app.get(ChatMemory, { strict: false });
   const assistant = app.get(AssistantService, { strict: false });
   const brandIds: string[] = [];
 
@@ -77,6 +79,11 @@ async function main() {
     const start = Date.now() - 3_600_000;
     for (const [index, row] of (sample.history ?? []).entries()) {
       await db.chatMessage.create({ data: { brandId, role: row.role, text: row.text, authorId: row.role === 'user' ? owner.id : null, createdAt: new Date(start - (row.daysAgo ?? 0) * 86_400_000 + index * 1000) } });
+    }
+    if (sample.remember) {
+      await memory.compact(brandId);
+      const notes = await memory.read(brandId);
+      console.log(`\n[${sample.name}] ${notes.rows.length} tin còn nguyên văn. ${notes.summary ?? 'Không có ghi chú.'}`);
     }
     return { brandId, owner, subject: chip ? await findSubject(db, brandId, { type: 'post', id: chip }) : null };
   }
@@ -134,6 +141,7 @@ async function main() {
     await db.aiRoute.deleteMany({ where: { brandId: { in: brandIds } } });
     await db.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.video_workflow' AND state = 'created'`;
     await db.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.brand_extract' AND state = 'created'`;
+    await db.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.chat_compact' AND state = 'created'`;
     await app.close();
   }
 }

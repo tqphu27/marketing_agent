@@ -20,8 +20,9 @@ export const queues = {
   videoWorkflow: 'assistant.video_workflow',
   brandExtract: 'assistant.brand_extract',
   pipelineSweep: 'assistant.pipeline_sweep',
+  chatCompact: 'assistant.chat_compact',
 } as const;
-const coreQueues = new Set<string>([queues.notification, queues.cleanup, queues.cardExpire, queues.videoWorkflow, queues.brandExtract, queues.pipelineSweep]);
+const coreQueues = new Set<string>([queues.notification, queues.cleanup, queues.cardExpire, queues.videoWorkflow, queues.brandExtract, queues.pipelineSweep, queues.chatCompact]);
 type Queue = (typeof queues)[keyof typeof queues];
 
 @Injectable()

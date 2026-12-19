@@ -12,7 +12,7 @@ import { Cells, changedFrom, Sameness, Side } from './knowledge';
 
 const providerLabels: Record<AiProvider, string> = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google Gemini' };
 const effortLabels: Record<AiEffort, string> = { low: 'Thấp', medium: 'Vừa', high: 'Cao' };
-const fallbackLabels = { template: 'Theo khung', fixed_reply: 'Câu trả lời cố định', skip: 'Tắt' } as const;
+const fallbackLabels = { template: 'Theo khung', fixed_reply: 'Câu trả lời cố định', skip: 'Tắt', chat_model: 'Theo Trả lời chủ thương hiệu' } as const;
 const usd = (micro: number) => (micro === 0 ? '$0' : micro < 10_000 ? `$${(micro / 1_000_000).toFixed(4)}` : `$${(micro / 1_000_000).toFixed(2)}`);
 const percent = (part: number, whole: number) => (whole ? `${Math.round((part / whole) * 100)}%` : '—');
 const routeText = (route: Pick<AiRouteValue, 'executor' | 'provider' | 'model' | 'effort' | 'enabled'>) =>

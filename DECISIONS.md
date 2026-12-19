@@ -452,3 +452,10 @@
 - Bài vừa được giao trong lúc thẻ huỷ đang chờ thì hỏi lại, vì điều thẻ nói về credit không còn đúng.
 - Đổi ngày không phải duyệt lại kế hoạch và không viết lại bài. Giờ mới phải sau lúc bấm và trong 60 ngày.
 - Bài gọi tên rõ trong tin được ưu tiên hơn ô "Đang nói về", vì ô đó còn giữ từ tin trước; chỉ áp dụng cho đổi ngày và huỷ.
+
+## 19/12/2026 · Chat nhớ hội thoại dài
+
+- Tin cũ hơn 12 tin gần nhất được rút thành tối đa 30 ghi chú ngắn. Mỗi lần chỉ bỏ hoặc thêm ghi chú, không viết lại cả bản, để ghi chú cũ không bị lệch dần. Tin gốc vẫn giữ nguyên trong DB.
+- Một danh sách ghi chú cho mỗi thương hiệu, không chia theo từng bài như kế hoạch ban đầu: ghi chú đã nói rõ bài nào, còn ngày và trạng thái bài thì chat đọc thẳng từ DB.
+- Ghi chú chỉ là dữ liệu tham khảo: khác hồ sơ hoặc tình hình hiện tại thì theo hồ sơ. Code bỏ ghi chú có con số hoặc phần lớn chữ không có trong tin nhắn.
+- Chưa chọn mô hình riêng cho "Tóm tắt hội thoại" thì dùng mô hình của "Trả lời chủ thương hiệu", để bật chat là có trí nhớ ngay. Token tóm tắt tính vào trần chat trong ngày.
