@@ -1554,6 +1554,15 @@ model ChatReplyBlock {
 }
 
 /// What the chat remembers of older messages (plan 10.6, step 6c): each row is the whole list of notes up to a message. Only added to.
+/// The reply being written for a brand right now: one at a time, held until `until`.
+model ChatTurn {
+  brandId String   @id @map("brand_id") @db.Uuid
+  holder  String   @db.Uuid
+  until   DateTime @db.Timestamptz(3)
+
+  @@map("chat_turns")
+}
+
 model ChatSummary {
   id                   String   @id @default(uuid()) @db.Uuid
   createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)

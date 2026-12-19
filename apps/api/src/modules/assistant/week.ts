@@ -2,6 +2,9 @@
 const OFFSET_MS = 7 * 3_600_000;
 const DAY_MS = 86_400_000;
 
+/** A week's draft still waiting after this long was lost with its job. */
+export const draftLostAfterMs = 15 * 60_000;
+
 export const vnDate = (at: Date) => new Date(at.getTime() + OFFSET_MS).toISOString().slice(0, 10);
 export const startOfVnDay = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) - OFFSET_MS);
 

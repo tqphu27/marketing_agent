@@ -21,14 +21,12 @@ import { dishNeeded, personaOf } from './ideas';
 import type { Actor } from './pipeline-events';
 import { PostChanges } from './post-changes';
 import { VideoWorkflow } from './video-workflow';
-import { addDays, vnDate, weekRange, weekStartOf } from './week';
+import { addDays, draftLostAfterMs, vnDate, weekRange, weekStartOf } from './week';
 import { sendWeekCard, weekPosts } from './week-card';
 
 type Tx = Prisma.TransactionClient;
 /** Fewer free days than this and "tuần này" is nearly over: the team takes next week unless told otherwise. */
 const enoughDays = 3;
-/** A request still waiting after this long was lost with its job; asking again starts over. */
-const lostAfterMs = 15 * 60_000;
 /** Nobody is watching a button here, so the model may take longer than for a single post. */
 const suggestWaitMs = 90_000;
 const dayMonth = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
@@ -85,7 +83,7 @@ export class WeekPlans {
     for (const draft of drafts) {
       const answer = (status: 'drafting' | 'waiting', count: number, cardId: string | null = null) => weekDraftResponseSchema.parse({ status, already: true, weekStart, count, cardId });
       if (draft.status === 'drafting') {
-        if (draft.createdAt.getTime() > Date.now() - lostAfterMs) return answer('drafting', draft.count);
+        if (draft.createdAt.getTime() > Date.now() - draftLostAfterMs) return answer('drafting', draft.count);
         await tx.weekDraft.update({ where: { id: draft.id }, data: { status: 'failed' } });
         continue;
       }

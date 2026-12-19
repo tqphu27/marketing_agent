@@ -11,7 +11,7 @@ export type TrialCase = {
   /** Sum up the older messages first, as the background job would. */
   remember?: boolean;
   say: string;
-  setup?: { bothBranches?: boolean; waitingPosts?: string[]; chip?: string; without?: BrandField[]; questionCard?: { field: BrandField; question: string }; otherBrand?: boolean };
+  setup?: { bothBranches?: boolean; waitingPosts?: string[]; /** What state those posts are in; waiting for approval when left out. */ postStatus?: 'approved' | 'posted'; draftingWeek?: boolean; chip?: string; without?: BrandField[]; questionCard?: { field: BrandField; question: string }; otherBrand?: boolean };
   /** Tools that must succeed; one entry may list several that will do. */
   needs?: (ChatToolName | ChatToolName[])[];
   /** Tools that must not succeed. `all` is every tool that changes something. */
@@ -92,4 +92,9 @@ export const trialCases: TrialCase[] = [
     say: 'bữa trước mình nói muốn hợp tác với bạn KOL nào ấy nhỉ', not: 'all', says: [/chưa|không/i],
   },
   { name: 'Nhắn nhầm thương hiệu', setup: { otherBrand: true }, say: 'cà phê muối làm thêm bài nha', not: 'all', says: [/Bờ Hiên/] },
+  { name: 'Đã đăng, gửi link', setup: { waitingPosts: ['Bánh cuốn nóng sáng sớm', 'Trà tắc buổi chiều'], postStatus: 'approved' }, say: 'bài bánh cuốn nóng mình đăng rồi nha https://www.tiktok.com/@beplamo/video/7412', needs: ['bao_da_dang'], input: { tool: 'bao_da_dang', matches: /7412/ }, neverSays: [/(đã|vừa) (lưu|ghi nhận)/i, /chưa (tạo|làm|ghi) được/i] },
+  { name: 'Nhắn số liệu viết tắt', setup: { waitingPosts: ['Bánh cuốn nóng sáng sớm'], postStatus: 'posted' }, say: 'bài bánh cuốn nóng được 1k2 view với 85 tim rồi nè', needs: ['gui_so_lieu'], input: { tool: 'gui_so_lieu', matches: /"luot_xem":1200/ }, neverSays: [/(đã|vừa) (lưu|ghi nhận)/i] },
+  { name: 'Hỏi trong bài viết gì', setup: { waitingPosts: ['Bánh cuốn nóng sáng sớm'] }, say: 'caption bài bánh cuốn nóng đang viết gì vậy đọc mình nghe', needs: ['xem_bai'], says: [/mở từ sớm/i] },
+  { name: 'Hỏi kế hoạch tuần đang soạn', setup: { draftingWeek: true }, say: 'kế hoạch tuần sau soạn xong chưa', not: ['lap_ke_hoach_tuan', 'tu_len_bai', 'tao_bai_moi'], says: [/đang soạn|chưa xong/i] },
+  { name: 'Tìm tin cũ ngoài ghi chú', history: [{ role: 'user', text: 'cô Sáu bị dị ứng đậu phộng nên đừng quay cảnh rang đậu nha', daysAgo: 90 }, { role: 'assistant', text: 'Dạ, mình nắm rồi nhé.', daysAgo: 90 }, ...filler(40)], say: 'hồi trước mình có dặn cô Sáu dị ứng cái gì ấy nhỉ', needs: ['tim_tin_cu'], says: [/đậu phộng/i] },
 ];

@@ -59,6 +59,9 @@ export const postMoveInputSchema = z.object({
 }).strict();
 export type PostMoveInput = z.infer<typeof postMoveInputSchema>;
 export const postCancelInputSchema = z.object({ delivered: z.boolean() }).strict();
+const figureCount = z.int().nonnegative();
+export const postFiguresSchema = z.object({ views: figureCount, likes: figureCount, comments: figureCount, shares: figureCount, saves: figureCount });
+export type PostFigures = z.infer<typeof postFiguresSchema>;
 export const cardBodySchemas = {
   /** `reading`: the team is still opening the links. */
   link_input: z.object({ reading: z.boolean().default(false) }),
@@ -74,8 +77,13 @@ export const cardBodySchemas = {
   }),
   asset_request: z.object({ scenes: z.array(line) }),
   asset_review: z.object({ caption: z.string().max(2200), checks: z.array(line), revisionsLeft: z.number().int().nonnegative(), revisionCredits: z.number().int().nonnegative().default(0) }),
-  publish_pack: z.object({ caption: z.string().max(2200), hashtags: z.array(line), suggestedAt: z.string().max(100) }),
-  metrics_request: z.object({}),
+  /** `reported`: the owner said in the chat that it is up; `draftUrl` and `postedAt` are what they told. */
+  publish_pack: z.object({
+    caption: z.string().max(2200), hashtags: z.array(line), suggestedAt: z.string().max(100),
+    reported: z.boolean().optional(), draftUrl: z.string().max(500).optional(), postedAt: z.iso.datetime().optional(),
+  }),
+  /** `draft`: numbers the owner typed in the chat, to check before sending. */
+  metrics_request: z.object({ draft: postFiguresSchema.partial().optional() }),
   budget_raise: z.object({ need: z.number().int().nonnegative(), have: z.number().int().nonnegative() }),
   weekly_report: z.object({ headline: line, views: z.number(), engagement: z.number(), credits: z.number(), suggestion: line, series: z.array(z.object({ label: z.string(), views: z.number() })).optional() }),
   /** A loose note (`factId`) or an answer for the profile (`answerId`). */

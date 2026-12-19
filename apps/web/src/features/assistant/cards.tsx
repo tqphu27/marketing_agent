@@ -224,6 +224,7 @@ function Inputs({ card, fields, set, revealed }: { card: ActionCard; fields: Fie
       <p className="ai-muted">Số bạn nhập được gắn nhãn &ldquo;Khách nhập&rdquo;. Tải ảnh chụp thống kê sẽ có ở bản sau.</p>
     </div>;
     case 'publish_pack': return revealed ? <label className="ai-inputs" htmlFor={id('postUrl')}>
+      {typeof card.body.postedAt === 'string' && <span className="ai-muted">Đăng lúc {dateTime(card.body.postedAt)}</span>}
       <span className="ai-muted">Link bài đã đăng (nên có để đo kết quả)</span>
       <input id={id('postUrl')} className="control" type="url" inputMode="url" value={fields.postUrl ?? ''} onChange={(e) => set('postUrl', e.currentTarget.value)} placeholder="https://www.tiktok.com/@quan/video/..." />
     </label> : null;
@@ -256,6 +257,15 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
   // What the owner asked to change in the chat is already written in; they read it over and send it from here.
   const draftNote = typeof card.body.draftNote === 'string' ? card.body.draftNote : null;
   useEffect(() => { if (draftNote) { setNote(draftNote); setAsking(true); } }, [draftNote]);
+  // A link or numbers told in the chat are filled in the same way. Read as text, so a refresh with the same words keeps what they typed since.
+  const told = JSON.stringify(card.kind === 'metrics_request' ? cardBodySchemas.metrics_request.safeParse(card.body).data?.draft ?? null
+    : card.kind === 'publish_pack' && card.body.reported ? { postUrl: String(card.body.draftUrl ?? '') } : null);
+  useEffect(() => {
+    const values = JSON.parse(told) as Record<string, string | number> | null;
+    if (!values) return;
+    setFields((current) => ({ ...current, ...Object.fromEntries(Object.entries(values).map(([name, value]) => [name, String(value)])) }));
+    setRevealed(true);
+  }, [told]);
   const act = useMutation({
     mutationFn: (input: { action: 'primary' | 'secondary'; data?: unknown }) => api(`/cards/${card.id}/act`, {
       method: 'POST', key: key.current, body: { action: input.action, note: note.trim() || undefined, data: input.data },

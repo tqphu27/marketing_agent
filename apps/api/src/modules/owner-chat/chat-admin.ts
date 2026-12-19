@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Injectable, Inject, Param, Post, Query, Req } from '@nestjs/common';
 import {
-  aiUsageSchema, brandAiUsageSchema, chatLimitInputSchema, type ChatLimitInput, type ChatLimitValue,
+  aiUsageSchema, brandAiUsageSchema, chatLimitInputSchema, chatTokensCounted, type ChatLimitInput, type ChatLimitValue,
 } from '@campaign/shared';
 import { z } from 'zod';
 import { CONFIG, type Config } from '../../core/config';
@@ -59,7 +59,7 @@ export class ChatAdminService {
         const chat = chatToday.find((row) => row.brandId === brand.id);
         return {
           brandId: brand.id, brandName: brand.name, ...sum(calls.filter((row) => row.brandId === brand.id)),
-          chatTokensToday: chat ? chat.inputTokens + chat.outputTokens + chat.cacheTokens : 0, chatTurnsToday: chat?.turns ?? 0,
+          chatTokensToday: chat ? chatTokensCounted(chat) : 0, chatTurnsToday: chat?.turns ?? 0,
           dailyTokenCap: capOf(brand.id), blockedReplies: blocked.find((row) => row.brandId === brand.id)?._count._all ?? 0,
         };
       }).sort((a, b) => b.costMicroUsd - a.costMicroUsd || b.chatTokensToday - a.chatTokensToday),

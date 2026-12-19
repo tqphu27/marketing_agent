@@ -14,7 +14,7 @@ const option = (name: string) => {
   const at = process.argv.indexOf(`--${name}`);
   return at < 0 ? undefined : process.argv[at + 1];
 };
-const changing: ChatToolName[] = ['de_xuat_nap_credit', 'tao_bai_moi', 'tu_len_bai', 'yeu_cau_sua', 'de_xuat_ghi_nho', 'hoi_tiep_ho_so', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'tao_ho_so_tu_link', 'de_xuat_doi_ngay', 'de_xuat_huy_bai', 'lap_ke_hoach_tuan', 'de_xuat_sua_dia_chi'];
+const changing: ChatToolName[] = ['de_xuat_nap_credit', 'tao_bai_moi', 'tu_len_bai', 'yeu_cau_sua', 'de_xuat_ghi_nho', 'hoi_tiep_ho_so', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'tao_ho_so_tu_link', 'de_xuat_doi_ngay', 'de_xuat_huy_bai', 'lap_ke_hoach_tuan', 'de_xuat_sua_dia_chi', 'bao_da_dang', 'gui_so_lieu'];
 const demoBrand = 'f7f73a41-6a1a-40ba-b648-c956ee894e0b';
 
 async function main() {
@@ -70,10 +70,14 @@ async function main() {
       const plan = await db.plan.create({ data: { brandId, weekStart: new Date(`${weekStartOf(new Date())}T00:00:00Z`), status: 'approved' } });
       for (const topic of setup.waitingPosts) {
         const item = await db.planItem.create({ data: { brandId, planId: plan.id, type: 'video', channel: 'tiktok', topic, scheduledAt: new Date(Date.now() + 86_400_000), status: 'approved' } });
-        const content = await db.content.create({ data: { brandId, planItemId: item.id, status: 'review', caption: `${topic}. Sáng nay quán mở từ sớm, mời cả nhà ghé ăn sáng.` } });
-        await db.actionCard.create({ data: { brandId, kind: 'asset_review', expiresAt, payload: { title: `Video "${topic}"`, body: { contentId: content.id, caption: content.caption, checks: [], revisionsLeft: 2 } } } });
+        const content = await db.content.create({ data: { brandId, planItemId: item.id, status: setup.postStatus ?? 'review', ...(setup.postStatus === 'posted' ? { postedAt: new Date(Date.now() - 30 * 3_600_000) } : {}), caption: `${topic}. Sáng nay quán mở từ sớm, mời cả nhà ghé ăn sáng.` } });
+        if (!setup.postStatus) await db.actionCard.create({ data: { brandId, kind: 'asset_review', expiresAt, payload: { title: `Video "${topic}"`, body: { contentId: content.id, caption: content.caption, checks: [], revisionsLeft: 2 } } } });
         if (topic === setup.chip) chip = item.id;
       }
+    }
+    if (setup.draftingWeek) {
+      const { addDays, weekStartOf } = await import('../modules/assistant/week.js');
+      await db.weekDraft.create({ data: { brandId, weekStart: new Date(`${addDays(weekStartOf(new Date()), 7)}T00:00:00Z`), count: 3, requestedById: owner.id } });
     }
     if (setup.questionCard) await db.actionCard.create({ data: { brandId, kind: 'question', expiresAt, payload: { title: 'Hồ sơ', body: { ...setup.questionCard, options: [] } } } });
     const start = Date.now() - 3_600_000;

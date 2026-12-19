@@ -5,9 +5,10 @@ import { ChatAdminController, ChatAdminService } from './chat-admin';
 import { ChatAgent } from './chat-agent';
 import { ChatBudget } from './chat-budget';
 import { ChatMemory } from './chat-memory';
+import { ChatTurns } from './chat-turns';
 import { ProfileQuestions } from './profile-questions';
 import { SettingsModule } from '../settings/settings.module';
 
 /** The owner's chat with a model (plan section 10). The chat UI and its SSE route stay in the assistant module. */
-@Module({ imports: [KnowledgeModule, AuditModule, SettingsModule], controllers: [ChatAdminController], providers: [ChatAgent, ChatAdminService, ChatBudget, ChatMemory, ProfileQuestions], exports: [ChatAgent, ProfileQuestions] })
+@Module({ imports: [KnowledgeModule, AuditModule, SettingsModule], controllers: [ChatAdminController], providers: [ChatAgent, ChatAdminService, ChatBudget, ChatMemory, ChatTurns, ProfileQuestions], exports: [ChatAgent, ChatTurns, ProfileQuestions] })
 export class OwnerChatModule {}

@@ -35,6 +35,8 @@ const envSchema = z.object({
   CARD_TTL_HOURS: z.coerce.number().int().positive().default(24),
   /** Spec 6.5: tokens one brand may spend in chat per Vietnam day, and tool steps per message. */
   CHAT_DAILY_TOKEN_CAP: z.coerce.number().int().positive().default(200_000),
+  /** Messages one brand may send in a minute. */
+  CHAT_MESSAGES_PER_MINUTE: z.coerce.number().int().min(1).max(120).default(10),
   CHAT_MAX_TOOL_STEPS: z.coerce.number().int().min(1).max(20).default(8),
   VIDEO_MATERIAL_TTL_HOURS: z.coerce.number().int().positive().default(168),
   FEATURE_CREATOR_MARKET: flag,

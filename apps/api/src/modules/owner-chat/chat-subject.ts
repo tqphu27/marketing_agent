@@ -55,7 +55,7 @@ export async function openSubjects(db: Db, brandId: string, now = new Date()): P
   const day = 86_400_000;
   const [posts, plans] = await Promise.all([
     db.planItem.findMany({
-      where: { brandId, status: { notIn: ['posted', 'cancelled'] }, scheduledAt: { gte: new Date(now.getTime() - 14 * day) } },
+      where: { brandId, status: { notIn: ['posted', 'cancelled'] }, NOT: { content: { status: 'posted' } }, scheduledAt: { gte: new Date(now.getTime() - 14 * day) } },
       orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }], take: 12, select: { id: true },
     }),
     db.plan.findMany({ where: { brandId, weekStart: { gt: new Date(now.getTime() - 8 * day) } }, orderBy: { weekStart: 'asc' }, take: 3, select: { id: true } }),

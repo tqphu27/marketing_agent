@@ -59,6 +59,24 @@ export function wordsFrom(text: string, sources: string[], share = 0.85) {
   return said.length > 0 && said.filter((word) => known.has(word)).length / said.length >= share;
 }
 
+/** The words to look for in old messages, without marks. */
+export const searchWords = (text: string) => [...new Set(unmarked(plain(text)).split(' ').filter(Boolean))];
+
+const units: Record<string, number> = { k: 1e3, nghìn: 1e3, nghin: 1e3, ngàn: 1e3, ngan: 1e3, tr: 1e6, triệu: 1e6, trieu: 1e6 };
+/** Every number the owner wrote, as they mean it: "1.250", "12,5k", "1k2", "3 nghìn". */
+export function ownerNumbers(texts: string[]) {
+  const said = new Set<number>();
+  for (const text of texts) {
+    for (const [, digits, unit, rest] of text.normalize('NFC').toLowerCase().matchAll(/(\d{1,3}(?:[.,]\d{3})+(?!\d)|\d+(?:[.,]\d+)?)(?:\s*(nghìn|nghin|ngàn|ngan|triệu|trieu|tr|k)(\d{1,3})?(?![\p{L}\p{N}]))?/gu)) {
+      const grouped = /^\d{1,3}([.,]\d{3})+$/.test(digits) && !unit;
+      const value = Number(grouped ? digits.replace(/[.,]/g, '') : digits.replace(',', '.'));
+      const size = unit ? units[unit] : 1;
+      said.add(Math.round(value * size + (rest ? Number(rest) * size / 10 ** rest.length : 0)));
+    }
+  }
+  return said;
+}
+
 const bareLink = (link: string) => link.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[/.,;!?)]+$/, '');
 
 /** The link as the owner sent it, with a scheme; null when it is not in their own messages, so none is ever made up. */

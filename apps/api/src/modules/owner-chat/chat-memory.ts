@@ -26,6 +26,8 @@ const maxBacklog = 120;
 const chunkSize = 40;
 const maxMessageChars = 3_000;
 const maxItems = 30;
+/** Decisions are kept longest, up to this many; the rest of the list is for everything else. */
+const maxDecisions = 15;
 const maxItemChars = 240;
 
 const sections = { da_chot: 'Đã chốt', viec_mo: 'Còn để ngỏ', du_kien: 'Điều đã kể', chua_ro: 'Chưa chắc' } as const;
@@ -43,6 +45,16 @@ const replySchema = z.object({
 
 type Row = { id: string; role: string; text: string; action: unknown; createdAt: Date };
 const itemsOf = (value: unknown): MemoryItem[] => z.array(itemSchema).safeParse(value).data ?? [];
+/** Over the limit, what they were unsure of goes first, then the oldest of the rest. A dropped note can still be found in the messages. */
+function trimmed(items: MemoryItem[]) {
+  const kept = [...items];
+  const drop = (test: (item: MemoryItem) => boolean) => { const at = kept.findIndex(test); if (at >= 0) kept.splice(at, 1); return at >= 0; };
+  while (kept.length > maxItems) {
+    if (kept.filter((item) => item.section === 'da_chot').length > maxDecisions) drop((item) => item.section === 'da_chot');
+    else if (!drop((item) => item.section === 'chua_ro')) drop((item) => item.section !== 'da_chot');
+  }
+  return kept;
+}
 const numbers = (text: string): string[] => text.match(/\d+/g) ?? [];
 const when = (day: string) => `${weekdayOf(day)} ${day}`;
 
@@ -178,7 +190,7 @@ export class ChatMemory implements OnApplicationBootstrap {
       const last = chunk[chunk.length - 1];
       await this.database.chatSummary.create({ data: {
         brandId, coversUntil: last.createdAt, coversUntilMessageId: last.id, model: reply.usage.model, promptVersion: built.promptVersion,
-        items: [...kept, ...added].slice(-maxItems),
+        items: trimmed([...kept, ...added]),
       } });
       return true;
     } catch (error) {

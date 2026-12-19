@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { chatTokensCounted } from '@campaign/shared';
 import { CONFIG, type Config } from '../../core/config';
 import { Database } from '../../core/database';
 import { lockBrand } from '../assistant/credit-balance';
@@ -26,7 +27,7 @@ export class ChatBudget {
       this.database.chatUsageDaily.findUnique({ where: { brandId_day: { brandId, day: today() } } }),
       this.limitFor(brandId),
     ]);
-    return { ...limit, spentOut: Boolean(used && used.inputTokens + used.outputTokens + used.cacheTokens >= limit.dailyTokenCap) };
+    return { ...limit, spentOut: Boolean(used && chatTokensCounted(used) >= limit.dailyTokenCap) };
   }
 
   /** Adds tokens and cost to the brand's day, under the brand lock like every balance write. A summary is no turn. */
@@ -34,8 +35,9 @@ export class ChatBudget {
     const day = today();
     const sum = (pick: (usage: ModelUsage) => number) => spent.reduce((total, usage) => total + pick(usage), 0);
     const add = {
-      inputTokens: sum((usage) => usage.inputTokens), outputTokens: sum((usage) => usage.outputTokens),
-      cacheTokens: sum((usage) => usage.cacheReadTokens + usage.cacheWriteTokens), costMicroUsd: sum((usage) => usage.costMicroUsd),
+      // Writing to the cache costs at least as much as plain input, so only reading from it counts as cached.
+      inputTokens: sum((usage) => usage.inputTokens + usage.cacheWriteTokens), outputTokens: sum((usage) => usage.outputTokens),
+      cacheTokens: sum((usage) => usage.cacheReadTokens), costMicroUsd: sum((usage) => usage.costMicroUsd),
     };
     await this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);

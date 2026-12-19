@@ -476,3 +476,11 @@
 ## 19/12/2026 · Bộ quét cảnh báo đọc lượt chạy một lần
 
 - Luật "bản phát hành làm tăng tỉ lệ trượt" trước đây đọc lại bảng lượt chạy cho từng bản phát hành, mỗi phút một lần; DB test có 100 bản thì một lần quét mất 9 giây. Nay gộp thành một câu truy vấn, kết quả không đổi, còn dưới 1 giây.
+
+## 19/12/2026 · Hoàn thiện chat trước khi chạy thử
+
+- Phần đọc lại từ bộ nhớ đệm của hãng tính bằng 1/10 vào trần token ngày, gần với giá thật. Trước đây tính đủ nên trần 200.000 chỉ được khoảng 15–20 tin. Ghi vào bộ nhớ đệm vẫn tính đủ.
+- Mỗi thương hiệu chỉ có một câu trả lời được viết tại một thời điểm; tin gửi sau chờ tin trước xong, để không giao trùng việc và không vượt trần. Tối đa 10 tin mỗi phút (`CHAT_MESSAGES_PER_MINUTE`); tin bị từ chối không được lưu.
+- Báo đã đăng và nhắn số liệu qua chat vẫn chờ chủ bấm trên thẻ. Link và con số phải đúng là điều chủ đã nhắn; bài chưa duyệt thì không ghi nhận đã đăng. Ghi nhận đã đăng thì bài ở Kế hoạch cũng chuyển sang "đã đăng".
+- Tìm tin cũ bằng chữ, bỏ qua dấu, không dùng vector: đoạn chat của một thương hiệu còn nhỏ. Cần extension `unaccent` của Postgres.
+- Quá 30 ghi chú thì bỏ điều chưa chắc trước, rồi điều cũ nhất; điều đã chốt giữ lâu nhất. Ghi chú bị bỏ vẫn tìm lại được trong tin cũ.

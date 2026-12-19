@@ -9,7 +9,7 @@ const { Database } = require('../dist/core/database');
 const { CHAT_MODEL, MODEL_CLIENT, ModelWriteError } = require('../dist/modules/knowledge/model-client');
 const { capReply, failReply, replyProblem, ReplyGate } = require('../dist/modules/owner-chat/chat-agent');
 const { ChatMemory } = require('../dist/modules/owner-chat/chat-memory');
-const { ownerLink, ownerNamedIt, wrongBrandOf } = require('../dist/modules/owner-chat/owner-words');
+const { ownerLink, ownerNamedIt, ownerNumbers, wrongBrandOf } = require('../dist/modules/owner-chat/owner-words');
 const { setup } = require('../dist/setup');
 
 jest.setTimeout(30_000);
@@ -169,6 +169,16 @@ test('a failed model call still counts its tokens, and the day cap stops the cha
   // 990 + 20 tokens is past the test cap of 1000: the next message does not reach the model.
   expect(await say(sample, 'Còn đó không?')).toBe(capReply);
   expect(converse).toHaveBeenCalledTimes(1);
+});
+
+test('a reply written again is told what the turn already did', async () => {
+  const sample = await shop();
+  const converse = jest.spyOn(fakeChat, 'converse').mockImplementationOnce(async (req) => {
+    await tool(req, 'de_xuat_nap_credit').run({ so_credit: 200, ly_do: 'Làm thêm video' });
+    return answer('Mình đã nạp 200 credit.');
+  }).mockResolvedValueOnce(answer('Mình đã tạo thẻ nạp, bạn bấm nhé.'));
+  expect(await say(sample, 'Nạp 200 credit')).toBe('Mình đã tạo thẻ nạp, bạn bấm nhé.');
+  expect(converse.mock.calls[1][0].messages.at(-1).text).toMatch(/đã làm được trong lượt này.*da_tao_the/);
 });
 
 test('the chat route cannot run through an outside app', async () => {
@@ -909,4 +919,184 @@ test('a week asked for in the chat is queued once, with what the owner said', as
   await say(sample, 'lên kế hoạch tuần sau 4 bài, ưu tiên món mới nha');
   expect(await database.weekDraft.findMany({ where: { brandId } })).toMatchObject([{ count: 4, note: 'ưu tiên món mới', status: 'drafting' }]);
   expect(replyProblem('Đội đã soạn xong kế hoạch tuần rồi.', new Set(['lap_ke_hoach_tuan']))).toMatch(/chưa xảy ra/);
+});
+
+const until = async (check) => { for (let tries = 0; tries < 100 && !await check(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50)); };
+
+test('two messages sent at once are answered one after the other, and a message sent again waits for its own answer', async () => {
+  const sample = await shop();
+  const seen = [];
+  let open;
+  const gate = new Promise((resolve) => { open = resolve; });
+  let running = 0;
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    running += 1;
+    expect(running).toBe(1);
+    seen.push(req.messages.map((row) => row.text));
+    if (seen.length === 1) await gate;
+    running -= 1;
+    return { ...answer(`Dạ, câu ${seen.length}.`), usage: usage(10) };
+  });
+  const clientId = randomUUID();
+  const first = ask(sample, 'Tin thứ nhất', { clientId });
+  await until(() => seen.length === 1);
+  const second = ask(sample, 'Tin thứ hai');
+  const again = ask(sample, 'Tin thứ nhất', { clientId });
+  await until(async () => await database.chatMessage.count({ where: { brandId: sample.brand.id, role: 'user', text: 'Tin thứ hai' } }) === 1);
+  open();
+  const [a, b, c] = await Promise.all([first, second, again]);
+  expect(seen).toHaveLength(2);
+  expect(c.id).toBe(a.id);
+  // The second turn reads the first answer, and its own message still comes last.
+  expect(seen[1].slice(-3)).toEqual(['Tin thứ nhất', a.text, 'Tin thứ hai']);
+  expect(b.text).not.toBe(a.text);
+  expect(await database.chatTurn.count({ where: { brandId: sample.brand.id } })).toBe(0);
+});
+
+test('a hold left by a server that died runs out, and too many messages in a minute are turned away before they are stored', async () => {
+  const sample = await shop();
+  const brandId = sample.brand.id;
+  jest.spyOn(fakeChat, 'converse').mockResolvedValue(answer('Dạ.'));
+  await database.chatTurn.create({ data: { brandId, holder: randomUUID(), until: new Date(Date.now() + 800) } });
+  expect(await say(sample, 'Chào')).toBe('Dạ.');
+  await database.chatMessage.createMany({ data: Array.from({ length: config.CHAT_MESSAGES_PER_MINUTE - 1 }, (_, index) => ({ brandId, role: 'user', text: `Tin ${index}`, authorId: sample.owner.id })) });
+  const refused = await sample.agent.post(`/api/v1/brands/${brandId}/chat`).set('Origin', config.WEB_ORIGIN).send({ text: 'Một tin nữa' }).expect(429);
+  expect(refused.body.error.message).toMatch(/nhắn hơi nhanh/);
+  expect(await database.chatMessage.count({ where: { brandId, text: 'Một tin nữa' } })).toBe(0);
+});
+
+test('text read from the cache counts as a tenth of the day\'s limit', async () => {
+  const sample = await shop();
+  jest.spyOn(fakeChat, 'converse').mockResolvedValueOnce({ text: 'Dạ.', toolCalls: [], usage: { ...usage(100), cacheReadTokens: 5000, cacheWriteTokens: 200 } }).mockResolvedValue(answer('Dạ, còn.'));
+  await say(sample, 'Chào');
+  // 100 + 200 + 20 + 500 = 820 of 1000.
+  expect(await database.chatUsageDaily.findFirstOrThrow({ where: { brandId: sample.brand.id } })).toMatchObject({ inputTokens: 300, cacheTokens: 5000 });
+  expect(await say(sample, 'Còn không?')).toBe('Dạ, còn.');
+});
+
+test('the chat sees a week still being drafted, and reads one post whole', async () => {
+  const sample = await shop();
+  const brandId = sample.brand.id;
+  const weekStart = new Date('2027-01-04T00:00:00Z');
+  await database.weekDraft.create({ data: { brandId, weekStart, count: 3, note: 'ưu tiên món mới', requestedById: sample.owner.id } });
+  await database.weekDraft.create({ data: { brandId, weekStart, count: 5, requestedById: sample.owner.id, createdAt: new Date(Date.now() - 3_600_000) } });
+  const { item, content } = await waitingPost(sample, 'Bánh cuốn sáng sớm');
+  const foreign = await waitingPost(await shop(), 'Bài quán khác');
+  const beat = (section, line) => ({ section, seconds: 3, line });
+  await database.content.update({ where: { id: content.id }, data: { caption: `${'Dài '.repeat(100)}hết caption`, script: {
+    keyMessage: 'Tráng tại chỗ', personaName: 'Cô Sáu', materialRefs: [randomUUID()],
+    facts: { menuItemId: randomUUID(), dish: 'Bánh cuốn', priceVnd: null, branchId: null, address: null },
+    beats: [beat('hook', 'Bốn giờ sáng bếp đã đỏ lửa'), beat('story', 'Má dạy tráng bánh'), beat('visit', 'Ghé ăn nha')],
+  } } });
+  let seen;
+  let post;
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    seen = req.context;
+    post = await tool(req, 'xem_bai').run({ ma: item.id });
+    await expect(tool(req, 'xem_bai').run({ ma: foreign.item.id })).rejects.toThrow(/Không tìm thấy/);
+    return answer('Dạ, mở đầu là cảnh bếp đỏ lửa.');
+  });
+  await say(sample, 'Kịch bản bài bánh cuốn viết gì?');
+  expect(seen).toMatch(/Đội đang soạn kế hoạch tuần, chưa có thẻ:\n- tuần bắt đầu 2027-01-04, 3 bài, lời dặn: «ưu tiên món mới»\n(?!- tuần bắt đầu)/);
+  expect(post.caption).toMatch(/hết caption$/);
+  expect(post.kich_ban.map((row) => row.loi)).toEqual(['Bốn giờ sáng bếp đã đỏ lửa', 'Má dạy tráng bánh', 'Ghé ăn nha']);
+});
+
+test('old messages are found word for word, with or without marks, by day, and only in this brand', async () => {
+  const sample = await shop();
+  const other = await shop();
+  const brandId = sample.brand.id;
+  const old = new Date('2026-06-10T03:00:00Z');
+  await database.chatMessage.create({ data: { brandId, role: 'user', text: 'Cô Sáu dị ứng ĐẬU PHỘNG nên đừng quay cảnh rang đậu', createdAt: old } });
+  await database.chatMessage.create({ data: { brandId, role: 'assistant', text: 'Dạ, đội nắm rồi.', createdAt: new Date(old.getTime() + 1000) } });
+  await database.chatMessage.create({ data: { brandId: other.brand.id, role: 'user', text: 'Quán này cũng dị ứng đậu phộng', createdAt: old } });
+  await talked(sample, chatter(40));
+  const find = {};
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    const search = (tu_khoa, tu_ngay = null, den_ngay = null) => tool(req, 'tim_tin_cu').run({ tu_khoa, tu_ngay, den_ngay });
+    find.plain = await search('di ung dau phong');
+    find.marked = await search('dị ứng đậu phộng');
+    find.day = await search(null, '2026-06-10', '2026-06-10');
+    find.none = await search('khuyến mãi mùa hè');
+    await expect(search(null)).rejects.toThrow(/Cần từ khoá/);
+    // Found words are the owner's own, so a story told long ago can be kept now.
+    await tool(req, 'de_xuat_luu_chuyen').run({ chuyen: 'Cô Sáu dị ứng đậu phộng nên đừng quay cảnh rang đậu' });
+    return answer('Dạ, bạn từng nhắn cô Sáu dị ứng đậu phộng.');
+  });
+  await say(sample, 'Hồi trước mình dặn cô Sáu bị gì ấy nhỉ?');
+  expect(find.plain.tin).toEqual([{ ai: 'chủ', ngay: 'thứ Tư 2026-06-10', noi_dung: 'Cô Sáu dị ứng ĐẬU PHỘNG nên đừng quay cảnh rang đậu' }]);
+  expect(find.marked).toEqual(find.plain);
+  expect(find.day.tin).toHaveLength(2);
+  expect(find.none).toMatchObject({ khong_thay: true });
+});
+
+test('over the limit, notes about decisions outlast the rest', async () => {
+  const sample = await shop();
+  const rows = await talked(sample, chatter(24));
+  const item = (section, text) => ({ section, text, day: '2026-12-01', by: 'owner' });
+  await database.chatSummary.create({ data: {
+    brandId: sample.brand.id, coversUntil: new Date(rows[0].createdAt.getTime() - 1000), coversUntilMessageId: randomUUID(), model: 'x', promptVersion: 'x',
+    items: [item('da_chot', 'Không quay mặt khách'), item('du_kien', 'Điều cũ nhất'), ...Array.from({ length: 27 }, (_, index) => item('du_kien', `Điều ${index}`)), item('chua_ro', 'Chắc mở thêm chỗ')],
+  } });
+  jest.spyOn(app.get(MODEL_CLIENT), 'readyFor').mockReturnValue(true);
+  jest.spyOn(app.get(MODEL_CLIENT), 'complete').mockResolvedValue({ data: { bo: [], them: [{ muc: 'du_kien', noi_dung: 'Khách ghé đều', tin: 1 }, { muc: 'du_kien', noi_dung: 'Khách ghé đều 2', tin: 3 }] }, usage: usage(10) });
+  await app.get(ChatMemory, { strict: false }).compact(sample.brand.id);
+  const texts = (await summaries(sample)).at(-1).items.map((row) => row.text);
+  expect(texts).toHaveLength(30);
+  expect(texts).toContain('Không quay mặt khách');
+  expect(texts).not.toContain('Chắc mở thêm chỗ');
+  expect(texts).not.toContain('Điều cũ nhất');
+});
+
+test('"đăng rồi" and its numbers go on cards filled with the owner\'s own link and numbers, saved only when tapped', async () => {
+  const sample = await shop();
+  const brandId = sample.brand.id;
+  const done = await waitingPost(sample, 'Bánh cuốn sáng sớm');
+  const waiting = await waitingPost(sample, 'Trà tắc chiều');
+  await database.content.update({ where: { id: done.content.id }, data: { status: 'approved', createdAt: new Date(Date.now() - 5 * 86_400_000) } });
+  const told = { can_cu: 'bài bánh cuốn', ma: done.item.id };
+  const numbers = { luot_xem: 1200, thich: 85, binh_luan: null, chia_se: null, luu: null };
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    const posted = tool(req, 'bao_da_dang');
+    await expect(posted.run({ ...told, link: 'https://tiktok.com/@khac/video/9', ngay: null })).rejects.toThrow(/đúng như chủ thương hiệu/);
+    await expect(posted.run({ ...told, ma: waiting.item.id, link: null, ngay: null })).rejects.toThrow(/Không làm được/);
+    await expect(posted.run({ ...told, link: null, ngay: inDays(2) })).rejects.toThrow(/tới hôm nay/);
+    await expect(tool(req, 'gui_so_lieu').run({ ...told, ...numbers })).rejects.toThrow(/Chưa có bài nào/);
+    expect(await posted.run({ ...told, link: null, ngay: null })).toMatchObject({ da_tao_the: true });
+    // Told again with the link: the same card, filled in.
+    expect(await posted.run({ ...told, link: 'tiktok.com/@lan/video/1', ngay: inDays(-3) })).toMatchObject({ da_dien_vao_the_dang_cho: true });
+    return answer('Mình gửi thẻ, bạn xem lại rồi bấm lưu nhé.');
+  });
+  await say(sample, 'bài bánh cuốn mình đăng rồi nè tiktok.com/@lan/video/1, được 1k2 view 85 tim');
+  const [pack, ...more] = await database.actionCard.findMany({ where: { brandId, kind: 'publish_pack' } });
+  expect(more).toHaveLength(0);
+  expect(pack.payload.body).toMatchObject({ reported: true, draftUrl: 'https://tiktok.com/@lan/video/1', contentId: done.content.id });
+  expect(await database.content.findUniqueOrThrow({ where: { id: done.content.id } })).toMatchObject({ status: 'approved' });
+  await settleCard(sample, pack, 'primary', { postUrl: pack.payload.body.draftUrl }).expect(200);
+  const saved = await database.content.findUniqueOrThrow({ where: { id: done.content.id }, include: { planItem: true } });
+  expect(saved).toMatchObject({ status: 'posted', postUrl: 'https://tiktok.com/@lan/video/1', planItem: { status: 'posted' } });
+  expect(saved.postedAt.toISOString()).toBe(pack.payload.body.postedAt);
+
+  await database.content.update({ where: { id: done.content.id }, data: { postedAt: new Date(Date.now() - 80 * 3_600_000) } });
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    const send = tool(req, 'gui_so_lieu');
+    await expect(send.run({ ...told, ...numbers, binh_luan: 40 })).rejects.toThrow(/chưa nói/);
+    expect(await send.run({ ...told, ...numbers })).toMatchObject({ da_tao_the: true });
+    return answer('Mình điền sẵn số vào thẻ, bạn xem lại rồi bấm gửi nhé.');
+  });
+  await say(sample, 'bài bánh cuốn được 1k2 view 85 tim');
+  const figures = await database.actionCard.findFirstOrThrow({ where: { brandId, kind: 'metrics_request' } });
+  expect(figures.payload.body).toMatchObject({ checkpointHours: 72, draft: { views: 1200, likes: 85 } });
+  expect(await database.contentMetric.count({ where: { brandId } })).toBe(0);
+  await settleCard(sample, figures, 'primary', figures.payload.body.draft).expect(200);
+  expect(await database.contentMetric.findFirstOrThrow({ where: { brandId } })).toMatchObject({ checkpointHours: 72, views: 1200, likes: 85 });
+});
+
+test('numbers are read the way owners write them, and the team never claims to have recorded them', () => {
+  const has = (text, value) => expect([...ownerNumbers([text])]).toContain(value);
+  has('1k2 view', 1200); has('12,5k lượt', 12500); has('1.250 view', 1250); has('3 nghìn xem', 3000); has('1tr2', 1_200_000); has('85 tim', 85); has('10 khách', 10); has('2 triệu view', 2_000_000);
+  expect(replyProblem('Mình đã lưu số liệu rồi nhé.', new Set(['gui_so_lieu']))).toMatch(/chưa xảy ra/);
+  expect(replyProblem('Mình đã ghi sẵn link vào thẻ, bạn bấm lưu nhé.', new Set(['bao_da_dang']))).toBeNull();
+  expect(replyProblem('Mình đã ghi sẵn link vào thẻ, bạn bấm lưu nhé.', new Set())).toMatch(/chưa xảy ra/);
+  expect(replyProblem('Mình đã điền sẵn số vào thẻ, bạn bấm gửi nhé.', new Set(['gui_so_lieu']))).toBeNull();
 });

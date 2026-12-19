@@ -8,7 +8,6 @@ import {
 } from '@campaign/shared';
 import type { ActionCard as CardRow, ChatMessage as MessageRow, Prisma } from '@prisma/client';
 import type { Response } from 'express';
-import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { CONFIG, type Config } from '../../core/config';
 import { Database } from '../../core/database';
@@ -44,12 +43,14 @@ const contentOf = (card: { payload: unknown }) => {
   const id = ((card.payload as { body?: { contentId?: unknown } } | null)?.body ?? {}).contentId;
   return typeof id === 'string' ? id : null;
 };
+import { ChatTurns } from '../owner-chat/chat-turns';
 import { ProfileQuestions } from '../owner-chat/profile-questions';
 import { InsightsController, InsightsService } from './insights';
 import { BrandProfileController, BrandProfileService } from './brand-profile';
 import { LinkProfileService } from './link-profile';
 import { IdeasController, IdeasService } from './ideas';
 import { PostChanges } from './post-changes';
+import { PostReports } from './post-reports';
 import { IdeaBank } from './idea-bank';
 import { addDays, weekStartOf } from './week';
 import { WeekPlans, WeekPlansController } from './week-plans';
@@ -104,6 +105,7 @@ export class AssistantService {
     private readonly chatAgent: ChatAgent, private readonly ideas: IdeasService, private readonly facts: FactService, private readonly answers: BrandAnswerService,
     private readonly questions: ProfileQuestions, private readonly links: LinkProfileService,
     private readonly profile: BrandProfileService, private readonly insights: InsightsService, private readonly posts: PostChanges, private readonly weeks: WeekPlans, private readonly settings: SettingsService,
+    private readonly reports: PostReports, private readonly turns: ChatTurns,
   ) {}
 
   /** Members act on their brand whatever their system role; ops and admin read any other brand (BrandsService.access). */
@@ -248,26 +250,51 @@ export class AssistantService {
     if (input.subject && !chip) throw new ApiError(400, 'INVALID_SUBJECT', 'Bài hoặc kế hoạch đang chọn không còn nữa. Bỏ chọn rồi gửi lại nhé.');
     const names = new Map([[user.id, user.name]]);
     const replyKey = clientId ? `${clientId}:reply` : undefined;
-    const existing = clientId ? await this.database.chatMessage.findUnique({ where: { brandId_clientId: { brandId, clientId } }, include: { card: true } }) : null;
-    const userRow = existing ?? await this.database.chatMessage.upsert({
-      where: { brandId_clientId: { brandId, clientId: clientId ?? randomUUID() } }, update: {},
-      create: { brandId, role: 'user', text, authorId: user.id, clientId, subjectType: chip?.type, subjectId: chip?.id }, include: { card: true },
+    const userRow = await this.database.$transaction(async (tx) => {
+      await lockBrand(tx, brandId);
+      const existing = clientId ? await tx.chatMessage.findUnique({ where: { brandId_clientId: { brandId, clientId } }, include: { card: true } }) : null;
+      if (existing) return existing;
+      await this.turns.checkRate(tx, brandId);
+      return tx.chatMessage.create({ data: { brandId, role: 'user', text, authorId: user.id, clientId, subjectType: chip?.type, subjectId: chip?.id }, include: { card: true } });
     });
     const known = (subject: ChatSubjectView | null | undefined) => new Map(subject ? [[subject.id, subject]] : []);
-    const earlier = replyKey ? await this.database.chatMessage.findUnique({ where: { brandId_clientId: { brandId, clientId: replyKey } }, include: { card: true } }) : null;
     const send = (event: object) => { if (!aborted()) response.write(`data: ${JSON.stringify(event)}\n\n`); };
     response.status(200).set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     response.flushHeaders();
     send({ type: 'user', message: this.toMessage(userRow, user.id, names, undefined, known(chip)) });
-    if (earlier) {
-      send({ type: 'done', message: this.toMessage(earlier, user.id, names, undefined, known(chip)) });
+    // Two messages at once are answered one after the other, so neither misses nor repeats what the other did.
+    const release = await this.turns.take(brandId).catch((error: unknown) => {
+      this.logger.error(`Không giữ được lượt chat của ${brandId}: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    });
+    if (!release) {
+      send({ type: 'error', message: 'Đội đang trả lời tin trước. Bạn bấm thử lại sau ít giây nhé.' });
       response.end();
       return;
     }
+    try {
+      // Looked up after the wait: the same message sent again may have been answered meanwhile.
+      const earlier = replyKey ? await this.database.chatMessage.findUnique({ where: { brandId_clientId: { brandId, clientId: replyKey } }, include: { card: true } }) : null;
+      const message = earlier ? this.toMessage(earlier, user.id, names, undefined, known(chip)) : await this.writeReply({ brandId, user, userRow, text, chip, replyKey, keepBrand: input.keepBrand ?? false, names }, send, aborted);
+      send({ type: 'done', message });
+    } catch (error) {
+      this.logger.error(`Không lưu được câu trả lời cho ${brandId}: ${error instanceof Error ? error.message : String(error)}`);
+      send({ type: 'error', message: 'Không gửi được. Thử lại.' });
+    } finally {
+      await release();
+      response.end();
+    }
+  }
+
+  private async writeReply(
+    turn: { brandId: string; user: SessionUser; userRow: { id: string }; text: string; chip: ChatSubjectView | null; replyKey: string | undefined; keepBrand: boolean; names: Map<string, string> },
+    send: (event: object) => void, aborted: () => boolean,
+  ) {
+    const { brandId, user, userRow, text, chip, replyKey, names } = turn;
     // The model's answer when the chat is on for this brand (plan 10), shown as it is written; else the fixed reply. Cards
     // a tool made are already saved as their own messages; the client picks them up with the conversation.
     const answer = await this.chatAgent.answer({
-      brandId, user, messageId: userRow.id, text, subject: chip, keepBrand: input.keepBrand ?? false,
+      brandId, user, messageId: userRow.id, text, subject: chip, keepBrand: turn.keepBrand,
       ...this.chatActions(brandId, user),
     }, send).catch((error: unknown) => {
       this.logger.error(`Chat của thương hiệu ${brandId} lỗi: ${error instanceof Error ? error.message : String(error)}`);
@@ -288,8 +315,7 @@ export class AssistantService {
     const reply = await this.database.chatMessage.create({
       data: { brandId, role: 'assistant', text: answer?.text ?? FIXED_REPLY, clientId: replyKey, ...about, ...(answer?.action ? { action: answer.action } : {}) }, include: { card: true },
     });
-    send({ type: 'done', message: this.toMessage(reply, user.id, names, undefined, known(subject)) });
-    response.end();
+    return this.toMessage(reply, user.id, names, undefined, new Map(subject ? [[subject.id, subject]] : []));
   }
 
   /** The services of this module the chat may use, with the brand and the member already set. */
@@ -300,6 +326,8 @@ export class AssistantService {
       proposeChange: (change) => this.profile.proposeChange(brandId, change),
       readLinks: async (links) => { await this.profile.readLinks(brandId, { links }, user); },
       changePost: (postId, asked) => this.posts.propose(brandId, postId, asked),
+      reportPosted: (postId, told) => this.reports.proposePosted(brandId, postId, told),
+      reportFigures: (postId, told) => this.reports.proposeFigures(brandId, postId, told),
       results: (days) => this.insights.results(brandId, user, days),
       planWeek: (input) => this.weeks.ask(brandId, input, user, { fromChat: true }),
       areas: async () => (await this.settings.get(this.database)).meta.areas,
@@ -326,10 +354,6 @@ export class AssistantService {
     const schema = (cardActionDataSchemas as Partial<Record<ActionCard['kind'], z.ZodType<Record<string, unknown>>>>)[kind];
     if (!schema) return null;
     return new ZodBody(schema).transform(input.data ?? {});
-  }
-
-  private async recordPost(tx: Prisma.TransactionClient, brandId: string, contentId: string, postUrl: string | null) {
-    await tx.content.updateMany({ where: { id: contentId, brandId }, data: { status: 'posted', postedAt: new Date(), postUrl } });
   }
 
   private async recordMetrics(tx: Prisma.TransactionClient, brandId: string, contentId: string, hours: number, data: Record<string, unknown>) {
@@ -389,7 +413,7 @@ export class AssistantService {
           text = `Đã nạp ${number.format(Number(data.credits))} credit (giả lập, không thu tiền). Số dư mới: ${number.format(balance)} credit.`;
         }
         // Cards made for a planned post carry its contentId: settling them updates the post and its numbers (spec 8.1, 8.2).
-        const link = (payload.body ?? {}) as { contentId?: string; checkpointHours?: number; factId?: string; answerId?: string };
+        const link = (payload.body ?? {}) as { contentId?: string; postedAt?: string; checkpointHours?: number; factId?: string; answerId?: string };
         if (kind === 'fact_review' && link.factId) await this.facts.answer(tx, card.brandId, link.factId, input.action === 'primary', user.id);
         if (kind === 'fact_review' && link.answerId) await this.answers.settle(tx, card.brandId, link.answerId, input.action === 'primary', user.id);
         const change = kind === 'fact_review' && input.action === 'primary' ? cardBodySchemas.fact_review.parse(payload.body).change : undefined;
@@ -401,7 +425,7 @@ export class AssistantService {
         if (kind === 'week_review') text = await this.weeks.settle(tx, card, input.action, { drop: (data?.drop as string[] | undefined) ?? [], note: input.note }, user.id);
         if (kind === 'weekly_report' && input.action === 'primary') await this.weeks.request(tx, card.brandId, { weekStart: addDays(weekStartOf(new Date()), 7) }, user.id);
         if (input.action === 'primary' && link.contentId && data) {
-          if (kind === 'publish_pack') await this.recordPost(tx, card.brandId, link.contentId, (data.postUrl as string | null) ?? null);
+          if (kind === 'publish_pack') await this.reports.recordPosted(tx, card.brandId, link.contentId, (data.postUrl as string | null) ?? null, link.postedAt);
           if (kind === 'metrics_request') await this.recordMetrics(tx, card.brandId, link.contentId, link.checkpointHours ?? 24, data);
         }
         if (payload.workflowRunId) {
@@ -528,5 +552,5 @@ class AssistantWorker implements OnApplicationBootstrap {
   }
 }
 
-@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, IdeaBank, WeekPlans, AppExecutor], exports: [AppExecutor] })
+@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, PostReports, IdeaBank, WeekPlans, AppExecutor], exports: [AppExecutor] })
 export class AssistantModule {}

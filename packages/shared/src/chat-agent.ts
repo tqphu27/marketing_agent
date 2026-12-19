@@ -14,11 +14,15 @@ export const chatToolNames = [
   'xem_so_lieu', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'tao_ho_so_tu_link',
   'de_xuat_doi_ngay', 'de_xuat_huy_bai',
   'lap_ke_hoach_tuan', 'de_xuat_sua_dia_chi',
+  'xem_bai', 'tim_tin_cu', 'bao_da_dang', 'gui_so_lieu',
 ] as const;
 export type ChatToolName = (typeof chatToolNames)[number];
 
 /** The owner's own words that name a post; checked against what they wrote, so "bài đó" is asked back, not guessed. */
 const canCu = z.string().trim().min(1).max(200);
+
+const ngay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày viết dạng YYYY-MM-DD.').refine((value) => !Number.isNaN(Date.parse(value)), 'Ngày không có thật.');
+const figure = z.int().min(0).max(1_000_000_000);
 
 /** Where something the owner said is kept: a part of the profile, or a loose note for what has no part there. */
 export const chatLooseTopics = ['tone', 'promotion', 'branch', 'other'] as const;
@@ -65,6 +69,13 @@ export const chatToolInputSchemas = {
     viec: z.enum(['them', 'sua', 'ngung']), dia_chi_cu: z.string().trim().min(1).max(500).nullable(), dia_chi_moi: z.string().trim().min(5, 'Địa chỉ cần đủ số nhà và tên đường.').max(500).nullable(),
     ten: z.string().trim().min(1).max(180).nullable(), khu_vuc: z.string().trim().min(1).max(80).nullable(),
   }).strict(),
+  xem_bai: z.object({ ma: z.uuid() }).strict(),
+  tim_tin_cu: z.object({ tu_khoa: z.string().trim().min(2).max(100).nullable(), tu_ngay: ngay.nullable(), den_ngay: ngay.nullable() }).strict()
+    .refine((row) => row.tu_khoa || row.tu_ngay || row.den_ngay, 'Cần từ khoá hoặc ngày.'),
+  bao_da_dang: z.object({ ma: z.uuid(), can_cu: canCu, link: z.string().trim().min(4).max(500).nullable(), ngay: ngay.nullable() }).strict(),
+  gui_so_lieu: z.object({
+    ma: z.uuid(), can_cu: canCu, luot_xem: figure, thich: figure.nullable(), binh_luan: figure.nullable(), chia_se: figure.nullable(), luu: figure.nullable(),
+  }).strict(),
 } satisfies Record<ChatToolName, z.ZodType>;
 
 /** Words the reply must not show the owner (CLAUDE.md: never mention AI, models or internal systems). */
@@ -79,14 +90,20 @@ export const chatBannedWords = [
  */
 export const chatDoneClaims: readonly { pattern: RegExp; tools: readonly ChatToolName[] }[] = [
   { pattern: /(mình|đội|bên mình)( vừa| đã)* (nạp|duyệt|đăng|trừ)\b/i, tools: [] },
+  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (ghi nhận|lưu|cập nhật) (xong )?(bài|link|số liệu|lượt xem|số)/i, tools: [] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (sửa|viết lại) (xong|bài|video|clip|caption|kịch bản)/i, tools: [] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)* (gửi|tạo|làm) (thẻ|yêu cầu) nạp/i, tools: ['de_xuat_nap_credit'] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (giao|xếp|lên|tạo|thêm) (thêm )?(\d+ )?(bài|video|clip)/i, tools: ['tao_bai_moi', 'tu_len_bai'] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (lập|soạn|lên) xong (kế hoạch|lịch)/i, tools: ['xem_ke_hoach'] },
-  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (ghi lại|ghi sẵn|ghi nhớ|ghi chú|lưu)/i, tools: ['de_xuat_ghi_nho', 'yeu_cau_sua', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen'] },
+  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (ghi lại|ghi nhớ|ghi chú|lưu)/i, tools: ['de_xuat_ghi_nho', 'yeu_cau_sua', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen'] },
+  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (ghi|điền) sẵn/i, tools: ['de_xuat_ghi_nho', 'yeu_cau_sua', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'lap_ke_hoach_tuan', 'bao_da_dang', 'gui_so_lieu'] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (sửa|đổi|cập nhật|thêm|bỏ|ngừng) (lại )?(giá|tên|món|sản phẩm|dịch vụ|địa chỉ|chi nhánh)/i, tools: [] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (dời|chuyển|đổi|lùi|huỷ|hủy|bỏ) (xong |lại )?(ngày|lịch|giờ|bài|video|clip)/i, tools: [] },
 ];
+
+/** Text read again from the provider's cache costs about a tenth, so it counts as a tenth of the day's limit. */
+export const chatTokensCounted = (used: { inputTokens: number; outputTokens: number; cacheTokens: number }) =>
+  used.inputTokens + used.outputTokens + Math.ceil(used.cacheTokens / 10);
 
 const iso = z.iso.datetime();
 

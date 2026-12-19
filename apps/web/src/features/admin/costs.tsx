@@ -14,6 +14,7 @@ const toolNames: Record<string, string> = {
   xem_thuong_hieu: 'Xem hồ sơ', xem_ke_hoach: 'Xem kế hoạch', xem_noi_dung: 'Xem bài', xem_chi_phi: 'Xem chi phí',
   xem_viec_can_lam: 'Xem việc chờ', de_xuat_nap_credit: 'Tạo thẻ nạp',
   gan_chu_de: 'Gắn chủ đề', tao_bai_moi: 'Giao bài mới', tu_len_bai: 'Tự lên bài', yeu_cau_sua: 'Ghi yêu cầu sửa', de_xuat_ghi_nho: 'Tạo thẻ ghi nhớ', hoi_tiep_ho_so: 'Hỏi tiếp hồ sơ',
+  xem_bai: 'Đọc trọn một bài', tim_tin_cu: 'Tìm tin cũ', bao_da_dang: 'Tạo thẻ bài đã đăng', gui_so_lieu: 'Tạo thẻ số liệu',
   xem_so_lieu: 'Xem số liệu', de_xuat_sua_ho_so: 'Tạo thẻ sửa hồ sơ', de_xuat_luu_chuyen: 'Tạo thẻ lưu chuyện', tao_ho_so_tu_link: 'Đọc link', de_xuat_doi_ngay: 'Tạo thẻ đổi ngày', de_xuat_huy_bai: 'Tạo thẻ huỷ bài',
   lap_ke_hoach_tuan: 'Soạn kế hoạch tuần', de_xuat_sua_dia_chi: 'Tạo thẻ sửa địa chỉ',
 };
@@ -45,7 +46,7 @@ function LimitEditor({ data, brandId, done }: { data: AiUsage; brandId: string |
       {brandId ? (own ? 'Thương hiệu này đang có mức riêng.' : 'Thương hiệu này đang theo mức chung.') : all ? 'Mức chung do admin đặt.' : 'Đang theo mặc định của máy chủ.'}
       {' '}Mặc định: {count.format(data.defaults.dailyTokenCap)} token/ngày, {data.defaults.maxToolSteps} bước.
     </p>
-    <Field label="Token mỗi ngày" hint="Tính theo ngày giờ Việt Nam, gồm cả lượt hỏng. Hết thì chủ thương hiệu nhận câu báo hết lượt và vẫn dùng được các thẻ.">
+    <Field label="Token mỗi ngày" hint="Tính theo ngày giờ Việt Nam, gồm cả lượt hỏng. Phần đọc lại từ bộ nhớ đệm tính bằng 1/10. Hết thì chủ thương hiệu nhận câu báo hết lượt và vẫn dùng được các thẻ.">
       {(props) => <input {...props} className="control" inputMode="numeric" value={cap} onChange={(event) => setCap(event.currentTarget.value.replace(/\D/g, ''))} />}
     </Field>
     <Field label="Số bước tối đa mỗi lượt" hint="Mỗi lần đọc dữ liệu hoặc tạo thẻ là một bước. Từ 1 đến 20.">

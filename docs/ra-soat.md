@@ -28,7 +28,7 @@ Nguyên tắc: làm trước thứ chặn việc khác và thứ mất dữ li�
 | Mức | Việc | Vùng |
 |---|---|---|
 | P0 | Bộ gửi OTP thật **qua email** (đã chốt 17/12: chỉ email, không SMS); hiện mọi mã là `DEV_OTP_CODE` | chung |
-| P0 | Giới hạn tần suất chung cho API (theo IP và theo người), hiện chỉ có cho OTP. Chat và các đường gọi mô hình cần giới hạn riêng | chung · não cho chat |
+| P0 | Giới hạn tần suất chung cho API (theo IP và theo người), hiện chỉ có cho OTP. Chat đã có từ 19/12: 10 tin mỗi phút mỗi thương hiệu. Các đường khác gọi mô hình chưa có | chung · não cho chat |
 | P0 | Header bảo mật cho web và API (CSP, HSTS, chống nhúng khung) | chung |
 | P1 | Khoá của các hãng: chỗ cất bí mật khi chạy thật (secret manager), cách đổi khoá không phải khởi động lại, hạn mức chi tiêu đặt ở trang của hãng | chung |
 | P1 | Admin thu hồi phiên đăng nhập, khoá tài khoản, xem phiên đang mở | chung |

@@ -947,6 +947,18 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 - Chạy thật với `gpt-6.1-terra` mức thấp: 4 tình huống mới và 3 tình huống liên quan, mô hình làm đúng cả 7 (một câu bị chấm trượt vì mẫu chấm sai, đã sửa mẫu, chưa chạy lại); chưa chạy lại cả bộ 45. Soạn thử một tuần có lời dặn trên trình duyệt: 3 bài đúng lời dặn, khác góc.
 - Còn thiếu: đặt bài đúng ngày mà lời dặn nhắc tới (bài "cuối tuần họp mặt" vẫn có thể rơi vào thứ Năm; chủ đổi ngày được); tự soạn mỗi tuần mà không cần nhờ.
 
+### 10.15 Đã làm: hoàn thiện chat trước khi chạy thử (19/12/2026)
+
+- **Trần token**: phần đọc lại từ bộ nhớ đệm tính 1/10 (`chatTokensCounted`, dùng chung cho chặn và màn Chi phí).
+- **Lần lượt và tần suất** (`chat-turns.ts`, bảng `chat_turns`): mỗi thương hiệu một câu trả lời tại một thời điểm, dùng được khi chạy nhiều máy chủ; giữ chỗ 45 giây và tự gia hạn, nên máy chủ chết thì tự nhả. Tin sau chờ tối đa 90 giây. Tối đa 10 tin mỗi phút.
+- **Đọc thêm**: `current_state` và `xem_ke_hoach` có tuần đang soạn ở nền; `xem_bai` đọc trọn caption, kịch bản, cảnh quay, các lần yêu cầu sửa; `tim_tin_cu` tìm nguyên văn tin cũ theo chữ (không cần dấu) hoặc theo ngày, chỉ trong thương hiệu đó.
+- **Ghi chú hội thoại**: quá 30 thì giữ điều đã chốt lâu nhất (tối đa 15).
+- **Báo kết quả** (`post-reports.ts`): `bao_da_dang` và `gui_so_lieu` tạo thẻ điền sẵn, hoặc điền vào thẻ đang chờ. Số viết tắt ("1k2", "12,5k") được kiểm bằng code với lời chủ nhắn. Số liệu ghi vào mốc gần nhất đã qua (lúc đăng, 24, 72, 168 giờ).
+- Chat giờ có 24 hàm.
+- Câu trả lời bị chặn và phải viết lại thì được cho biết lượt đó đã làm xong việc gì; trước đó câu viết lại có thể nói nhầm là chưa làm được.
+- Chạy thật với `gpt-6.1-terra` mức thấp: 5 tình huống mới, mô hình gọi đúng hàm cả 5. Một câu bị bộ kiểm chặn nhầm, đã sửa và chạy lại đạt 2/2. Chưa chạy lại cả bộ 50. Một lượt tính vào trần khoảng 3.000 token, nên trần 200.000 được khoảng 70 tin mỗi ngày.
+- Còn thiếu: đội chưa tự gửi thẻ đăng bài hay thẻ xin số liệu theo lịch, chủ phải tự báo; 6d (bảng hội thoại mẫu, tab chat cho admin); 6e.
+
 ---
 
 ## 11. Giai đoạn 7: chiến dịch
