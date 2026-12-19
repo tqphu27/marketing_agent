@@ -153,7 +153,7 @@ function Output({ kind, output }: { kind: JobRunKind; output: unknown }) {
   }
   if (kind === 'edit_spec_write') {
     const spec = videoEditSpecSchema.safeParse(output).data;
-    if (spec) return <ol className="run-list">{spec.shots.map((shot) => <li key={shot.description}><strong>{shot.seconds} giây.</strong> {shot.description} <span className="text-muted">Chữ trên màn hình «{shot.onScreen}»</span></li>)}</ol>;
+    if (spec) return <ol className="run-list">{spec.shots.map((shot) => <li key={shot.description}><strong>{shot.seconds} giây.</strong> {shot.description}{shot.camera ? ` Góc máy: ${shot.camera}.` : ''} <span className="text-muted">Chữ trên màn hình «{shot.onScreen}»</span></li>)}</ol>;
   }
   if (kind === 'plan_draft') {
     const plan = videoPlanSchema.safeParse(output).data;

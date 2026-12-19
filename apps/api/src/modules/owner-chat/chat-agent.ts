@@ -21,6 +21,7 @@ import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { hasContactOrPrice } from '../knowledge/text-rules';
 import { CHAT_MODEL, ModelWriteError, type ChatModel, type ChatTool, type ConverseReply } from '../knowledge/model-client';
 import { ChatFiles } from './chat-files';
+import { copiesSecret, secretGrams, type Secret } from './reply-guard';
 import { ChatBudget } from './chat-budget';
 import { ChatMemory } from './chat-memory';
 import { stateText, statusText, weekdayOf, weeksInProgress } from './chat-context';
@@ -88,9 +89,10 @@ class ToolRefusal extends Error {}
  * The reply's own check before it is saved (plan 10.7): no banned words, no tool names or ids, no claim that something
  * was done unless the tool that does it succeeded in this turn. Returns the first problem, or null.
  */
-export function replyProblem(text: string, succeeded: ReadonlySet<string>): string | null {
+export function replyProblem(text: string, succeeded: ReadonlySet<string>, secret?: Secret): string | null {
   const banned = chatBannedWords.find((pattern) => pattern.test(text));
   if (banned) return `nhắc tới điều nội bộ (${banned.source})`;
+  if (secret && copiesSecret(text, secret)) return 'chép lại chỉ dẫn nội bộ của đội';
   const tool = chatToolNames.find((name) => text.includes(name));
   if (tool) return `nhắc tên hàm ${tool}`;
   if (uuidPattern.test(text)) return 'để lộ mã nội bộ';
@@ -111,7 +113,7 @@ export class ReplyGate {
   private buffer = '';
   private held = false;
 
-  constructor(private readonly emit: ChatEmit, private readonly succeeded: ReadonlySet<string>) {}
+  constructor(private readonly emit: ChatEmit, private readonly succeeded: ReadonlySet<string>, private readonly secret?: Secret) {}
 
   push(delta: string | null) {
     if (delta === null) {
@@ -124,7 +126,7 @@ export class ReplyGate {
     const ends = [...this.buffer.matchAll(/[.!?…](?=\s)|\n/g)];
     const ready = this.buffer.slice(0, ends.length ? ends[ends.length - 1].index + 1 : 0);
     if (ready.length <= this.shown.length) return;
-    if (replyProblem(ready, this.succeeded)) {
+    if (replyProblem(ready, this.succeeded, this.secret)) {
       this.held = true;
       return;
     }
@@ -234,7 +236,8 @@ export class ChatAgent {
     const outcome: Outcome = { succeeded: new Set(), changed: new Set(), results: [], subject: turn.subject, action: null, ownerMessages: [...kept.filter((row) => row.role === 'user').map((row) => row.text), turn.text] };
     const { succeeded } = outcome;
     const tools = this.tools(turn, outcome);
-    const gate = new ReplyGate(emit, succeeded);
+    const secret = secretGrams(built.system);
+    const gate = new ReplyGate(emit, succeeded, secret);
     const base = {
       task: 'chat_reply', brandId: turn.brandId, provider: route.provider, model: route.model, effort: route.effort,
       system: built.system, context: built.prompt, maxTokens: 4_000, maxSteps: limit.maxToolSteps,
@@ -247,7 +250,7 @@ export class ChatAgent {
       const first = await this.model.converse({ ...base, messages });
       first.text = plain(first.text);
       spent.push(first.usage);
-      const problem = replyProblem(first.text, succeeded);
+      const problem = replyProblem(first.text, succeeded, secret);
       if (!problem) text = first.text;
       else {
         await this.recordBlock(turn, problem, first.text, false);
@@ -259,7 +262,7 @@ export class ChatAgent {
         });
         second.text = plain(second.text);
         spent.push(second.usage);
-        const again = replyProblem(second.text, succeeded);
+        const again = replyProblem(second.text, succeeded, secret);
         if (!again) text = second.text;
         else await this.recordBlock(turn, again, second.text, true);
       }

@@ -190,7 +190,7 @@ export class InsightsService {
           earlier: row.versions.filter((version) => version.state === 'ready' && version.id !== row.currentVersionId).map((version) => ({
             version: version.version, at: (version.finishedAt ?? version.createdAt).toISOString(), caption: version.caption,
             lines: videoScriptSchema.safeParse(version.script).data?.beats.map((beat) => beat.line) ?? [],
-            shots: videoEditSpecSchema.safeParse(version.editSpec).data?.shots.map((shot) => `${shot.seconds} giây. ${shot.description}`) ?? [],
+            shots: videoEditSpecSchema.safeParse(version.editSpec).data?.shots.map((shot) => `${shot.seconds} giây. ${shot.description}${shot.camera ? ` Góc máy: ${shot.camera}.` : ''}`) ?? [],
             // What the owner asked after reading this version.
             request: row.versions.filter((later) => later.state === 'ready' && later.version > version.version).at(-1)?.request ?? null,
           })),

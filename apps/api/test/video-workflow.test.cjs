@@ -1537,6 +1537,39 @@ test('a judge marks each passed script against script_qc and records it, stoppin
   }
 });
 
+test('the brief says what each shot needs to be filmed and edited, and what the code sets must match the script', () => {
+  const generator = new VideoGenerator();
+  const context = {
+    plan: { ideaId: randomUUID(), topic: 'Bánh cuốn nóng', keyMessage: 'Tráng từng mẻ nhỏ nên bánh luôn nóng.', personaName: 'Chị Mai', scheduledAt: '2026-01-05T01:30:00.000Z', channel: 'tiktok', type: 'video' },
+    facts: { menuItemId: randomUUID(), kind: 'dish', note: null, dish: 'Bánh cuốn nóng', priceVnd: 39000, address: '24 Nguyễn Thiện Thuật', branchId: randomUUID() },
+    material: { id: randomUUID(), text: story }, script: null,
+    knowledge: { template: knowledgePayloadExamples.script_template, question: null, bannedPhrases: ['ngon nhất'], refs: [] },
+  };
+  context.script = generator.generate('script_write', context);
+  const brief = generator.generate('edit_spec_write', context);
+  // The template's brief carries every field: the line said over each shot is the script's own, and the frame is vertical.
+  expect(brief.shots.map((shot) => shot.voice)).toEqual(context.script.beats.map((beat) => beat.line));
+  expect(brief.shots.every((shot) => shot.camera && shot.transition && shot.textFrom < shot.textTo && shot.textTo <= shot.seconds)).toBe(true);
+  expect(brief.format).toEqual({ ratio: '9:16', width: 1080, height: 1920, seconds: 30 });
+  expect(brief.music).toMatch(/không dùng bài có bản quyền/);
+  expect(brief.needs.join(' ')).toContain('Bánh cuốn nóng');
+  expect(checkVideoOutput('edit_spec_write', brief, context, 'template')).toMatchObject({ status: 'passed' });
+  // An older brief, with only the first three fields, still reads and passes.
+  const older = { shots: brief.shots.map(({ description, onScreen, seconds }) => ({ description, onScreen, seconds })) };
+  expect(checkVideoOutput('edit_spec_write', older, context, 'template')).toMatchObject({ status: 'passed' });
+
+  const model = (output) => checkVideoOutput('edit_spec_write', output, context, 'model');
+  const mine = { ...brief, shots: brief.shots.map((shot, index) => ({ ...shot, description: ['Cận cảnh tay tráng bánh.', 'Chị Mai kể chuyện bên bếp.', 'Dĩa bánh lên bàn.'][index], camera: ['Cận cảnh, từ trên xuống, giữ yên', 'Trung cảnh, cầm tay nhẹ', 'Cận cảnh, giữ yên'][index] })),
+    music: 'Nhạc nhẹ không lời', extras: ['Hơi nước bốc lên từ nồi'], needs: ['Bánh vừa tráng xong', 'Chị Mai có mặt'] };
+  expect(model(mine)).toMatchObject({ status: 'passed' });
+  expect(model({ ...mine, shots: [{ ...mine.shots[0], voice: 'Lời khác với kịch bản' }, mine.shots[1], mine.shots[2]] })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+  expect(model({ ...mine, shots: [{ ...mine.shots[0], textTo: 9 }, mine.shots[1], mine.shots[2]] })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+  expect(model({ ...mine, format: { ...mine.format, seconds: 45 } })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+  expect(model({ ...mine, music: 'Nhạc của ca sĩ nổi tiếng, 39.000 đồng' })).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  expect(model({ ...mine, extras: ['Quay 7 khách xếp hàng'] })).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  expect(model({ ...mine, needs: ['Bánh ngon nhất phố'] })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+});
+
 test('a caption and a brief from the model are checked for what they say, keeping the team\'s hashtags and the shot frame', () => {
   const generator = new VideoGenerator();
   const context = {

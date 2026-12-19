@@ -101,6 +101,37 @@ const caption = (context: VideoContext) => renderTemplate(templateOf(context).ca
 const onScreen = (context: VideoContext, slot: 'dish' | 'persona' | 'address') =>
   slot === 'dish' ? context.facts.dish : slot === 'persona' ? context.plan.personaName : context.facts.address ?? context.facts.dish;
 
+const defaultCameras = ['Cận cảnh, ngang tầm mắt, máy giữ yên', 'Trung cảnh, cầm tay nhẹ, người kể nhìn vào ống kính', 'Cận cảnh, máy giữ yên'] as const;
+const defaultMusic = 'Nhạc nền nhẹ, không lời, nhịp vừa; chọn trong thư viện nhạc của nền tảng, không dùng bài có bản quyền.';
+
+/**
+ * The whole brief from what to film in each shot. The code sets what the script already decides: the line said over each shot
+ * (the script's own), when the words on screen show, how the shots join, and the frame. `written` is what a writer chose
+ * for the shots: camera, music, extra shots, things to prepare; whatever it leaves out takes the default.
+ */
+export function briefOf(
+  context: VideoContext, script: VideoScript, descriptions: string[],
+  cameras: (string | undefined)[], extra: { music?: string; extras?: string[]; needs?: string[] } = {},
+): VideoEditSpec {
+  const frame = templateOf(context).shots;
+  const shots = script.beats.map((beat, index) => ({
+    description: descriptions[index], onScreen: onScreen(context, frame[index].onScreen), seconds: beat.seconds,
+    camera: cameras[index] ?? defaultCameras[index], voice: beat.line,
+    textFrom: beat.seconds > 1 ? 0.5 : 0, textTo: beat.seconds,
+    transition: index < 2 ? 'Cắt thẳng sang cảnh sau' : 'Giữ khung hình đến hết video',
+  }));
+  const kind = itemKindLabels[context.facts.kind].toLowerCase();
+  const needs = [
+    `${kind} ${context.facts.dish} sẵn sàng để quay, sạch và đủ sáng`, `${context.plan.personaName} có mặt để kể`,
+    ...(context.facts.address ? ['Bảng hiệu hoặc cửa quán để quay chữ địa chỉ'] : []),
+  ];
+  return {
+    shots: [shots[0], shots[1], shots[2]],
+    format: { ratio: '9:16', width: 1080, height: 1920, seconds: script.beats.reduce((sum, beat) => sum + beat.seconds, 0) },
+    music: extra.music ?? defaultMusic, extras: extra.extras ?? [], needs: extra.needs?.length ? extra.needs : needs,
+  };
+}
+
 /** Fills the published template from typed facts. Its outputs go through the same checks as any future generator. */
 @Injectable()
 export class VideoGenerator {
@@ -121,7 +152,7 @@ export class VideoGenerator {
         const shots = templateOf(context).shots.map((shot, index) => ({
           description: shot.description, onScreen: onScreen(context, shot.onScreen), seconds: script.beats[index].seconds,
         }));
-        return { shots: [shots[0], shots[1], shots[2]] } satisfies VideoEditSpec;
+        return briefOf(context, script, shots.map((shot) => shot.description), []) satisfies VideoEditSpec;
       }
     }
   }
@@ -322,10 +353,21 @@ export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context:
       if (shots.some((shot, index) => shot.onScreen !== onScreen(context, template.shots[index].onScreen) || hasContactOrPrice(shot.description))) {
         return invalid('fact_match', 'Thông tin trên brief quay và dựng phải khớp kịch bản.');
       }
-      // The model writes only what to film (plan 8.5); timing and on-screen words are checked above as for the template.
-      const unknown = writer !== 'template' ? unknownNumber(shots.map((shot) => shot.description), context, 'shoot') : undefined;
+      // What the code sets must be what the script says and fit the shot, whoever wrote the brief.
+      if (shots.some((shot, index) => (shot.voice !== undefined && shot.voice !== context.script?.beats[index].line)
+        || (shot.textTo !== undefined && shot.textTo > shot.seconds) || (shot.textFrom !== undefined && shot.textTo !== undefined && shot.textFrom >= shot.textTo))) {
+        return invalid('hard_rule', 'Lời nói và thời điểm hiện chữ phải khớp kịch bản và độ dài cảnh.');
+      }
+      if (parsed.data.format && parsed.data.format.seconds !== shots.reduce((sum, shot) => sum + shot.seconds, 0)) return invalid('hard_rule', 'Độ dài video phải bằng tổng các cảnh.');
+      // The writer chooses what to film, the angle, the sound and what to prepare (plan 8.5); each is held to the same rules as the description.
+      const written = [
+        ...shots.flatMap((shot) => [shot.description, shot.camera, shot.transition]), parsed.data.music, ...(parsed.data.extras ?? []), ...(parsed.data.needs ?? []),
+      ].filter((text): text is string => text !== undefined);
+      // The template's own lines name the dish, which can carry a number, so only a writer's words are checked for prices and numbers.
+      if (writer !== 'template' && written.some((text) => hasContactOrPrice(text))) return invalid('fact_match', 'Thông tin trên brief quay và dựng phải khớp kịch bản.');
+      const unknown = writer !== 'template' ? unknownNumber(written, context, 'shoot') : undefined;
       if (unknown) return invalid('fact_match', `Brief quay và dựng có con số ${unknown} không có trong hồ sơ, câu chuyện hay kịch bản.`);
-      return bannedIn(context, shots.map((shot) => shot.description)) ?? pass(parsed.data);
+      return bannedIn(context, written) ?? pass(parsed.data);
     }
   }
 }

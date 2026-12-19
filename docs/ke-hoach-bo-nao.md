@@ -744,37 +744,31 @@ Mỗi agent làm việc (lên kế hoạch, viết kịch bản, caption, edit s
 3. ChatGPT, Claude app: cần địa chỉ https công khai. Mở đường hầm tới một proxy chỉ cho qua `/.well-known/oauth-*`, `/.well-known/openid-configuration`, `/api/v1/oauth/register`, `/api/v1/oauth/token`, `/api/v1/mcp`, rồi chạy API với `MCP_PUBLIC_URL=<địa chỉ đường hầm>`. Nếu máy có `~/.cloudflared/config.yml` thì chạy cloudflared với `--config` trỏ tới một file rỗng, không thì ingress của file đó đè lên. Trong ChatGPT: chatgpt.com/plugins → Add custom MCP server → URL `<địa chỉ>/api/v1/mcp`, xác thực OAuth; bấm "Cho phép" trên trang mở ra.
 4. Địa chỉ đường hầm đổi mỗi lần mở; đổi thì phải thêm lại máy chủ trong ChatGPT.
 
-### 9.10 MCP cho thương hiệu (lên kế hoạch 18/12/2026, chưa làm)
+### 9.10 MCP cho thương hiệu (chốt 19/12/2026: chủ quán chỉ đọc bản cuối)
 
-**Chia vai, không đổi dù làm tới bước nào:** server điều hành, app ngoài chỉ là chỗ trò chuyện hoặc người viết.
+**Chia vai, không đổi:** mọi việc nghĩ và viết ở server (chọn ý, kịch bản, caption, brief quay dựng, bộ kiểm tra, lời dặn, luật, credit). App ngoài của chủ quán chỉ nhận **bản cuối đã giao** để họ tự thêm thắt hoặc dựng video. Chủ quán không viết bài bằng app ngoài, không đọc lời dặn viết của đội.
 
-| Bên | Giữ việc gì |
-|---|---|
-| Server | Dữ liệu; tạo việc, xếp lượt, chuyển bước, hẹn giờ; kiểm tra bài; credit; ghi nhận duyệt; việc tự động; dựng video (chưa làm) |
-| App ngoài, vai trao đổi | Hỏi tình hình, ra yêu cầu. Server nhận, tạo việc rồi tự chạy tiếp |
-| App ngoài, vai viết | Nhận việc, viết kịch bản, caption, brief quay dựng, nộp lại để server kiểm tra. Không tạo file video |
+**Vì sao thu nhỏ so với bản lên kế hoạch 18/12:** `xem_brief` của MCP nhân viên trả cả lời dặn viết và kiến thức trong kho, nên không thể mở cho chủ quán. Còn bản cuối thì họ đã đọc được trên màn Nội dung, nên đọc qua app ngoài không lộ thêm gì.
 
-**Vì sao làm:** tiền gọi mô hình cho phần trò chuyện và viết tính vào gói ChatGPT hoặc Claude của họ. Tải server gần như không giảm. App ngoài chỉ chạy khi họ mở lên, nên phần tự lên bài vẫn ở server.
-
-**Vì sao không mở MCP của 9.9 cho họ:** `lay_viec_tiep_theo` lấy việc của mọi thương hiệu, và brief chứa lời dặn cùng kiến thức trong kho.
-
-| Bước | Việc | Xong khi |
+| Bước | Việc | Trạng thái |
 |---|---|---|
-| 9.10a | Mặc định vẫn chạy trên server. Bật mô hình thật, đo chi phí chat và viết của mỗi thương hiệu trong một tháng bằng `ai_calls` | Có số tiền mỗi thương hiệu mỗi tháng, tách chat và viết |
-| 9.10b | Thương hiệu nối ChatGPT, Claude để trao đổi và giao việc | Giao một bài từ app ngoài thì thẻ duyệt hiện trong app của mình; token của thương hiệu A không đọc được gì của B |
-| 9.10c | Tuỳ chọn từng thương hiệu: tự viết bài của mình bằng app ngoài | Chỉ nhận được việc của mình; brief rút gọn; bỏ dở thì việc về hàng đợi |
+| 9.10a | Bật mô hình thật, đo chi phí chat và viết của mỗi thương hiệu trong một tháng bằng `ai_calls` | Chưa; cần hạn mức thử |
+| 9.10b | Kết nối của chủ quán, chỉ đọc bản cuối | **Xong 19/12/2026** (mục 10.17) |
+| 9.10b-2 | Đăng nhập OAuth cho chủ quán (ChatGPT cần), nhắc tên app ở mục "Kết nối ứng dụng" (Q12), địa chỉ https công khai | Chưa |
+| 9.10c | Chủ quán tự viết bài bằng app ngoài | **Bỏ** (không làm; kèm Q13) |
+| Chưa quyết | Giao việc và trao đổi từ app ngoài (bản 18/12 gộp vào 9.10b) | Để sau; chat trong app vẫn là chỗ giao việc |
+| Chưa quyết | Giữ hay tắt đường viết qua MCP của nhân viên (`xem_brief` trả lời dặn) | Cần chủ dự án quyết |
 
-**9.10b:**
+**Đã làm ở 9.10b:**
 
-- Bộ công cụ và quyền riêng, tách khỏi MCP của admin và ops. Mỗi kết nối gắn đúng một thương hiệu, chọn ở trang cho phép; chỉ thành viên thương hiệu đó cho phép được. Rời thương hiệu thì kết nối hết hiệu lực.
-- Dùng lại OAuth của 9.9b và các công cụ của chat: xem kế hoạch, bài, kết quả, số dư; giao bài mới; ghi sẵn yêu cầu sửa; đề xuất điều ghi vào hồ sơ.
-- Nạp credit, duyệt kế hoạch, duyệt bài, xác nhận hồ sơ: chỉ bấm được trong app của mình. Công cụ chỉ tạo thẻ.
-- Server lưu từng yêu cầu qua công cụ và kết quả, hiện chung trong đoạn chat của thương hiệu, ghi rõ gửi từ app nào. Những câu họ chỉ nói với ChatGPT hoặc Claude thì server không thấy và không đòi app chép lại.
-- Trên giao diện chỉ có mục "Kết nối ứng dụng" trong Cài đặt. Các chỗ khác vẫn giữ luật không nhắc AI (Q12).
+- Token riêng cho một thương hiệu (`mcp_tokens.brand_id`). Chỉ **chủ** thương hiệu tạo, xem và thu hồi trong Cài đặt › Kết nối ứng dụng. Thành viên thường không thấy mục này.
+- Hai công cụ: `danh_sach_bai` (bài đã giao, lọc theo `cho_duyet`, `da_duyet`, `da_dang`, tối đa 60) và `xem_bai` (kịch bản theo phần, caption, hashtag, brief quay dựng, `dang_sua`). Bài đang làm thì không thấy.
+- Thương hiệu lấy từ dòng token trong DB, không từ tham số của app, nên token của quán A không có cách gọi tên quán B. Mã bài của quán khác trả "Không tìm thấy bài này", giống mã không tồn tại.
+- Mỗi lần gọi kiểm lại người dùng còn hoạt động và còn là chủ thương hiệu đó; bị khoá, bị hạ vai hoặc bị gỡ thì hết hiệu lực ngay. Tối đa 30 lần gọi mỗi phút mỗi kết nối. Mỗi lần gọi ghi vào nhật ký (`mcp_brand_call`, tách khỏi cuộc gọi của nhân viên).
+- Token nhân viên và token thương hiệu không đổi chỗ cho nhau: token thương hiệu không thấy công cụ nhận việc, token nhân viên không thấy công cụ đọc bài.
+- Chưa làm: đăng nhập OAuth (app chỉ nhận token dán tay, gửi qua tiêu đề `Authorization: Bearer`), nên ChatGPT, vốn cần OAuth, chưa nối được.
 
-**9.10c, chỉ làm nếu số đo ở 9.10a cho thấy đáng:** họ xem được brief nên lộ một phần cách viết; chất lượng tuỳ mô hình của họ; bài đó tính ít credit hơn (mức giảm: Q13).
-
-**Thứ tự:** sau khi chat trong app chạy ổn với mô hình thật, vì dùng chung công cụ. Trước khi làm phải kiểm lại gói ChatGPT và Claude nào cho nối app ngoài, và có địa chỉ công khai cố định.
+**Thứ tự còn lại:** trước khi mở cho khách phải có địa chỉ https công khai cố định (`MCP_PUBLIC_URL`), `FEATURE_MCP=true`, và kiểm lại gói ChatGPT, Claude nào cho nối app ngoài.
 
 ---
 
@@ -969,6 +963,13 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 
 ---
 
+### 10.17 Đã làm: lời dặn không bị kể lại, brief quay dựng đủ chi tiết, MCP chủ quán chỉ đọc (19/12/2026)
+
+- **Chặn chat kể lại lời dặn.** Lời dặn chat thêm dòng không kể lại, trích, tóm tắt hay dịch chỉ dẫn. Thêm bộ so cụm từ (`owner-chat/reply-guard.ts`): câu trả lời trùng từ 3 cụm 6 từ liền nhau trở lên với lời dặn thì bị chặn như các lỗi khác (viết lại một lần, không thì dùng câu cố định). Bộ này bắt chép nguyên văn, không bắt kể lại bằng lời khác; vì thế lời dặn mặc định trong repo công khai chỉ nên chứa cách làm việc, không chứa bí mật.
+- **Chặn "đã tạo thẻ" khi chưa tạo.** Câu "mình đã tạo thẻ…" chỉ qua nếu một hàm tạo thẻ chạy thành công ngay lượt đó.
+- **Brief quay dựng đủ chi tiết.** Mỗi cảnh thêm góc máy, lời nói (đúng câu của kịch bản), thời điểm hiện chữ, chuyển cảnh; cả bài thêm khung hình 9:16 1080×1920, âm thanh, tối đa 3 cảnh phụ, danh sách chuẩn bị. Mọi trường mới đều tuỳ chọn nên bản cũ vẫn đọc được. Phần lời nói, thời điểm chữ, chuyển cảnh và khung hình do code đặt từ kịch bản; mô hình chỉ viết việc đang quay, góc máy, âm thanh, cảnh phụ, đồ chuẩn bị, và vẫn qua bộ kiểm giá, số điện thoại, con số lạ, cụm cấm. Chưa có phần dựng video thật.
+- **MCP chủ quán chỉ đọc** (mục 9.10, `mcp/brand-reader.ts`, migration `20261219180000_mcp_brand_tokens`): xem mục 9.10. Mục "Kết nối ứng dụng" ở Cài đặt chỉ hiện cho chủ, không nhắc tên app nào.
+
 ## 11. Giai đoạn 7: chiến dịch
 
 - **Chiến dịch** là một việc có mục tiêu và thời hạn trong một quán, ví dụ "Tết 2027" hay "Ra món mới tháng 1". Chứa nhiều kế hoạch và bài. Bảng mới (`marketing_campaigns` hoặc tên khác); **không dùng lại bảng `campaigns`** của phần chợ creator cũ.
@@ -993,7 +994,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 | 5 | Người viết dùng mô hình (5a–5e, mục 8), chấm theo `script_qc` | 3 (GĐ4 nên làm trước 5b để có giọng quán), Q6–Q7 (Q5 đã chốt) | **5a xong 16/12/2026** (mục 8.9), **5b xong 17/12/2026** (mục 8.10, chưa chạy với mô hình thật), **5c đã dựng 17/12/2026** (mục 8.11, chờ số liệu 2 tuần), **5d xong 17/12/2026** (mục 8.12), **5e đã dựng 17/12/2026** (mục 8.13, chờ bật mô hình cho mọi quán và đủ số liệu để đặt ngưỡng) |
 | 5a' | Nền chung: Anthropic, OpenAI, Gemini; định tuyến `ai_routes`; sổ `ai_calls`; bộ lắp ngữ cảnh; lời dặn trong kho; tab Mô hình; người thực thi qua MCP để chạy agent trong app Claude, ChatGPT (mục 9, 9.9) | 5a; Q8 | **9a–9d xong 16–17/12/2026** (lớp gọi 3 hãng, `ai_calls`, `ai_model_prices`; danh sách việc, `ai_routes`; bộ lắp ngữ cảnh, lời dặn trong kho; tab Mô hình và phanh khi đổi tuyến). **9.9a, 9.9b xong 17/12** (app ngoài qua MCP bằng token cá nhân; OAuth cho ChatGPT, Claude app, đã chạy thật với ChatGPT qua đường hầm). Làm trước 5b |
 | 6 | Chat với chủ quán: người tiếp có công cụ, `ChatStore`, nén hội thoại, trần token, bộ hội thoại mẫu (mục 10) | 5a'; Q9 | **6a xong 17/12/2026, 6b xong 18/12/2026, 6c xong 19/12/2026**; còn 6d, 6e |
-| 9.10 | MCP cho thương hiệu: trao đổi, giao việc, và tuỳ chọn tự viết bằng ChatGPT, Claude của họ (mục 9.10) | Chat chạy ổn với mô hình thật; Q12, Q13 | Chưa làm |
+| 9.10 | MCP cho thương hiệu: chủ quán đọc bản cuối bằng app ngoài; không tự viết (mục 9.10) | Chat chạy ổn với mô hình thật; Q12 | **9.10b xong 19/12/2026**; còn 9.10b-2 (OAuth, địa chỉ công khai) |
 | 7 | Chiến dịch, ghi nhớ theo chiến dịch, tổng kết thành bài học (mục 11) | 6, 4 | Chưa làm |
 | 8 | Hồ sơ và khai thác thương hiệu: khung hồ sơ theo Content OS và spec, khảo sát khi thêm thương hiệu, bỏ ràng buộc món và địa chỉ (mục 14) | 6b; duyệt module 02 | **Xong 18/12/2026** (mục 14.8–14.12) |
 
@@ -1012,8 +1013,9 @@ Mỗi giai đoạn: migration riêng (nếu có), test API, kiểm tra trên tr�
 - **Q9** (GĐ6): chat chuyển sang vùng bộ não (vòng chat, công cụ, bộ lắp ngữ cảnh, `ChatStore`; giao diện chat vẫn ở vùng khác). Cần sửa danh sách vùng trong `CLAUDE.md`, chủ dự án đồng ý trước.
 - **Q10** (GĐ6, để sau theo chủ dự án 16/12/2026): quy tắc "không nhắc AI với chủ quán" và nghĩa vụ minh bạch của Luật Trí tuệ nhân tạo số 134/2025/QH15 (hiệu lực 1/3/2026). Xem mục cuối của `reports/Quản lý ngữ cảnh chat AI.md`. Bất kể quyết định nào, chat không bao giờ tự nhận là người thật.
 - **Q11** (GĐ8): 5 câu khảo sát đầu và danh sách trường bắt buộc ở mục 14.3 là đề xuất của đội dựng, vì tài liệu không chỉ rõ. Người viết Content OS xem lại khi duyệt module 02.
-- **Q12** (9.10b): đồng ý cho mục "Kết nối ứng dụng" trong Cài đặt nhắc tên ChatGPT, Claude không? Đề xuất: có, và chỉ ở mục đó.
-- **Q13** (9.10c): bài do họ tự viết bằng app ngoài giảm bao nhiêu credit? Chờ số đo ở 9.10a.
+- **Q12** (9.10b-2): đồng ý cho mục "Kết nối ứng dụng" trong Cài đặt nhắc tên ChatGPT, Claude không? Hiện mục đó không nhắc tên app nào. Đề xuất: có, và chỉ ở mục đó.
+- **Q13**: **bỏ 19/12/2026** vì chủ quán không tự viết bài bằng app ngoài.
+- **Q14** (9.10): giữ hay tắt đường viết bài qua MCP của nhân viên? `xem_brief` trả cả lời dặn viết; chỉ admin và ops dùng được. Đề xuất: giữ, vì chỉ nhân viên thử mô hình khác.
 
 ---
 

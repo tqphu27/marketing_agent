@@ -93,6 +93,8 @@ test('chat to plan to script: the owner approves the plan, tells a true story, a
   expect(content.caption).toContain('35.000 đồng');
   expect(content.caption).toContain('12 Hàng Gà');
   expect(content.editSpec.shots).toHaveLength(3);
+  expect(content.editSpec.shots.map((shot) => shot.voice)).toEqual(content.script.beats.map((beat) => beat.line));
+  expect(content.editSpec).toMatchObject({ format: { ratio: '9:16', seconds: 30 }, music: expect.any(String), needs: expect.any(Array) });
   const charges = await database.creditLedger.findMany({ where: { accountId: sample.brand.id, type: 'charge' } });
   expect(charges.map((row) => [row.credits, row.balanceAfter])).toEqual([[-10, 90]]);
   await post(sample, `/cards/${review.id}/act`, { action: 'primary' }).expect(200);

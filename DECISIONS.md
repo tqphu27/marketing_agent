@@ -491,3 +491,11 @@
 - Chữ đọc từ tệp được coi là lời của chủ thương hiệu khi kiểm các hàm sửa hồ sơ, lưu chuyện (vẫn phải chờ chủ bấm thẻ). Không có mô hình để đọc thì nói thật là chưa đọc được.
 - `AI_DEFAULT_ROUTE` đặt mô hình cho việc chưa có dòng riêng, trừ Chấm kịch bản. Vì sao: để cài máy mới không phải chọn lại từng việc; admin vẫn thắng, kể cả khi tắt. Đổi lại việc chạy tốn tiền ngay với mọi quán chưa có dòng riêng.
 - "Dùng bản này" miễn phí, không tính lượt sửa, chỉ khi bài đang chờ duyệt. Vì sao: không có gì được viết lại.
+
+## 19/12/2026 · MCP cho chủ quán chỉ đọc bản cuối; chặn kể lại lời dặn; brief dựng chi tiết hơn
+
+- MCP của chủ quán chỉ đọc các bài đã giao (kịch bản, caption, hashtag, brief quay dựng). Viết và nghĩ vẫn ở server. Vì sao: brief của MCP nhân viên chứa lời dặn viết của đội, còn bản cuối chủ quán đã thấy trong app nên đọc qua app ngoài không lộ thêm. Bỏ hướng chủ quán tự viết bài bằng app ngoài và câu hỏi giảm credit cho nó.
+- Token gắn một thương hiệu, chỉ chủ thương hiệu tạo và thu hồi; thương hiệu lấy từ dòng token chứ không từ tham số của app; kiểm lại người dùng và vai trên mỗi lần gọi; 30 lần mỗi phút. Chưa có OAuth cho chủ quán nên ChatGPT chưa nối được.
+- Câu trả lời chat trùng từ 3 cụm 6 từ trở lên với lời dặn thì bị chặn. Bắt chép nguyên văn, không bắt kể lại bằng lời khác; lời dặn mặc định nằm trong repo công khai nên không chứa bí mật.
+- "Đã tạo thẻ" chỉ được nói khi hàm tạo thẻ vừa chạy thành công.
+- Brief quay dựng thêm góc máy, lời nói theo cảnh, thời điểm hiện chữ, chuyển cảnh, khung hình, âm thanh, cảnh phụ, đồ chuẩn bị; các trường mới đều tuỳ chọn. Code đặt phần suy ra được từ kịch bản; mô hình chỉ viết phần sáng tạo.

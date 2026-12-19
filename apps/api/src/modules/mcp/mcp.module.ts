@@ -1,7 +1,10 @@
-import { Body, Controller, Get, HttpCode, Inject, Injectable, Module, Param, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpException, Inject, Injectable, Module, Param, Post, Req, Res } from '@nestjs/common';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { mcpHoldMinutes, mcpOverviewSchema, mcpTokenCreatedSchema, mcpTokenInputSchema, type McpTokenInput, type SessionUser } from '@campaign/shared';
+import {
+  brandMcpCallsPerMinute, brandMcpOverviewSchema, brandMcpTokenInputSchema, mcpHoldMinutes, mcpOverviewSchema, mcpTokenCreatedSchema, mcpTokenInputSchema,
+  type BrandMcpTokenInput, type McpTokenInput, type SessionUser,
+} from '@campaign/shared';
 import type { Request, Response } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
@@ -14,6 +17,9 @@ import { AppExecutor, type AppHolder } from '../assistant/app-executor';
 import { AuditModule } from '../audit/audit.module';
 import { AuditService } from '../audit/audit.service';
 import { BearerAuth, Roles } from '../auth/access.guard';
+import { BrandsModule } from '../brands/brands.module';
+import { BrandsService } from '../brands/brands.service';
+import { BrandReader, postStates, type BrandHolder } from './brand-reader';
 import { mcpAddress, OauthController, OauthDiscoveryController, OauthService } from './oauth';
 
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -25,7 +31,51 @@ const uuid = new ZodBody(z.uuid());
  */
 @Injectable()
 export class McpTokenService {
+  /** When each brand connection called lately; a minute's worth is kept. One server, so a map is enough. */
+  private readonly recent = new Map<string, number[]>();
+
   constructor(private readonly database: Database, private readonly audit: AuditService, @Inject(CONFIG) private readonly config: Config) {}
+
+  /** True while the connection is within its calls per minute (plan 9.10b); counts this call. */
+  allow(tokenId: string, now = Date.now()) {
+    const calls = (this.recent.get(tokenId) ?? []).filter((at) => at > now - 60_000);
+    if (calls.length >= brandMcpCallsPerMinute) { this.recent.set(tokenId, calls); return false; }
+    this.recent.set(tokenId, [...calls, now]);
+    return true;
+  }
+
+  /** A connection of one brand, made by its owner. Only the owner of that brand makes, lists or revokes them. */
+  async createForBrand(brandId: string, user: Pick<SessionUser, 'id'>, input: BrandMcpTokenInput) {
+    const token = `mcp_${randomBytes(24).toString('base64url')}`;
+    return this.database.$transaction(async (tx) => {
+      const row = await tx.mcpToken.create({ data: { userId: user.id, name: input.name, tokenHash: hash(token), prefix: token.slice(0, 10), brandId } });
+      await this.audit.record(tx, { entity: 'mcp_token', entityId: row.id, to: 'active', actorId: user.id, reason: `Tạo kết nối ứng dụng «${input.name}» cho thương hiệu ${brandId}` });
+      return mcpTokenCreatedSchema.parse({ id: row.id, token });
+    });
+  }
+
+  async revokeForBrand(brandId: string, id: string, user: Pick<SessionUser, 'id'>) {
+    return this.database.$transaction(async (tx) => {
+      const row = await tx.mcpToken.findUnique({ where: { id } });
+      if (!row || row.brandId !== brandId) throw notFound();
+      if (!row.revokedAt) {
+        await tx.mcpToken.update({ where: { id }, data: { revokedAt: new Date() } });
+        await this.audit.record(tx, { entity: 'mcp_token', entityId: id, from: 'active', to: 'revoked', actorId: user.id, reason: `Thu hồi kết nối ứng dụng «${row.name}»` });
+      }
+      return { id };
+    });
+  }
+
+  async overviewForBrand(brandId: string) {
+    const rows = await this.database.mcpToken.findMany({ where: { brandId }, orderBy: { createdAt: 'desc' }, take: 50 });
+    return brandMcpOverviewSchema.parse({
+      enabled: this.config.FEATURE_MCP, url: mcpAddress(this.config).resource,
+      tokens: rows.map((row) => ({
+        id: row.id, name: row.name, prefix: row.prefix, createdAt: row.createdAt.toISOString(),
+        lastUsedAt: row.lastUsedAt?.toISOString() ?? null, revokedAt: row.revokedAt?.toISOString() ?? null,
+      })),
+    });
+  }
 
   async create(user: Pick<SessionUser, 'id'>, input: McpTokenInput) {
     const token = `mcp_${randomBytes(24).toString('base64url')}`;
@@ -50,20 +100,31 @@ export class McpTokenService {
     });
   }
 
-  /** The staff member behind a bearer token, or null: unknown, revoked, or no longer admin or ops. */
-  async verify(header: string | undefined): Promise<AppHolder | null> {
+  /**
+   * Who is behind a bearer token, or null: unknown, revoked, or the person no longer allowed. A staff token needs a staff
+   * member who is still active; a brand token needs a user who is still active and still the owner of that brand, checked
+   * on every call, so removing or locking them ends the connection at once.
+   */
+  async verify(header: string | undefined): Promise<{ kind: 'staff'; holder: AppHolder } | { kind: 'brand'; holder: BrandHolder } | null> {
     const token = header?.match(/^Bearer\s+(mcp_[\w-]+)$/)?.[1];
     if (!token) return null;
     const row = await this.database.mcpToken.findUnique({ where: { tokenHash: hash(token) } });
     if (!row || row.revokedAt || (row.expiresAt && row.expiresAt < new Date())) return null;
     const user = await this.database.user.findUnique({ where: { id: row.userId }, select: { role: true, status: true } });
-    if (!user || user.status !== 'active' || !['admin', 'ops'].includes(user.role)) return null;
+    if (!user || user.status !== 'active') return null;
+    if (row.brandId) {
+      const member = await this.database.brandMember.findUnique({ where: { brandId_userId: { brandId: row.brandId, userId: row.userId } }, select: { role: true } });
+      if (member?.role !== 'brand_owner') return null;
+      await this.database.mcpToken.update({ where: { id: row.id }, data: { lastUsedAt: new Date() } });
+      return { kind: 'brand', holder: { userId: row.userId, tokenId: row.id, brandId: row.brandId } };
+    }
+    if (!['admin', 'ops'].includes(user.role)) return null;
     await this.database.mcpToken.update({ where: { id: row.id }, data: { lastUsedAt: new Date() } });
-    return { userId: row.userId, tokenId: row.id };
+    return { kind: 'staff', holder: { userId: row.userId, tokenId: row.id } };
   }
 
   async overview(user: Pick<SessionUser, 'id' | 'role'>) {
-    const tokens = await this.database.mcpToken.findMany({ where: user.role === 'admin' ? {} : { userId: user.id }, orderBy: { createdAt: 'desc' }, take: 50 });
+    const tokens = await this.database.mcpToken.findMany({ where: { brandId: null, ...(user.role === 'admin' ? {} : { userId: user.id }) }, orderBy: { createdAt: 'desc' }, take: 50 });
     const holds = await this.database.executorHold.findMany({ orderBy: { heldAt: 'asc' }, take: 50 });
     const calls = await this.database.auditEvent.findMany({ where: { entity: 'mcp_call' }, orderBy: { at: 'desc' }, take: 20 });
     const [users, brands, runs] = await Promise.all([
@@ -148,12 +209,48 @@ function serverFor(holder: AppHolder, executor: AppExecutor, log: (tool: string,
   return server;
 }
 
+const brandAppInstructions = [
+  'Bạn đọc các bài mà đội marketing đã giao cho một thương hiệu để chủ thương hiệu tự thêm thắt hoặc dựng video.',
+  'Quy trình: danh_sach_bai → xem_bai với mã bài. Bài trả về là bản cuối: kịch bản theo từng phần, caption, hashtag và brief quay dựng.',
+  'Chỉ đọc. Không có cách viết lại, sửa, duyệt hay đăng bài từ đây; muốn sửa bài, chủ thương hiệu nhắn đội trong ứng dụng của đội.',
+  'Nếu dang_sua là true, bài đang được viết lại và bản này sắp đổi.',
+].join('\n');
+
+/** The two read tools (plan 9.10b) for one brand's connection. The brand is the token's; no argument can name another. */
+function brandServerFor(holder: BrandHolder, reader: BrandReader, log: (tool: string, detail: string) => Promise<void>) {
+  const server = new McpServer({ name: 'doi-marketing-bai-da-giao', version: '1.0.0' }, { instructions: brandAppInstructions });
+  const guard = async (tool: string, detail: string, work: () => Promise<unknown>) => {
+    try {
+      const result = await work();
+      await log(tool, detail);
+      return reply(result);
+    } catch (error) {
+      // A message the team wrote is shown; anything else (a database error, say) is not passed to an outside app.
+      const message = error instanceof HttpException ? error.message : 'Có lỗi, bạn thử lại sau.';
+      await log(tool, `lỗi: ${message}`);
+      return refuse(message);
+    }
+  };
+  server.registerTool('danh_sach_bai', {
+    title: 'Danh sách bài đã giao',
+    description: 'Các bài đội đã giao cho thương hiệu này, mới nhất trước: mã bài, chủ đề, kênh, ngày đăng và trạng thái (cho_duyet, da_duyet, da_dang). Tối đa 60 bài.',
+    inputSchema: { trang_thai: z.enum(postStates).optional().describe('Chỉ lấy bài ở trạng thái này.') },
+  }, async ({ trang_thai }) => guard('danh_sach_bai', trang_thai ?? 'tất cả', () => reader.list(holder, trang_thai)));
+  server.registerTool('xem_bai', {
+    title: 'Xem một bài',
+    description: 'Bản cuối của một bài đã giao: kịch bản theo từng phần (lời nói và số giây), caption, hashtag, brief quay dựng.',
+    inputSchema: { ma_bai: z.uuid().describe('Mã bài, lấy từ danh_sach_bai.') },
+  }, async ({ ma_bai }) => guard('xem_bai', ma_bai, () => reader.read(holder, ma_bai)));
+  return server;
+}
+
 /** The MCP endpoint, stateless: every request carries its token. Off unless `FEATURE_MCP`. */
 @Controller()
 export class McpController {
   constructor(
     private readonly tokens: McpTokenService,
     private readonly executor: AppExecutor,
+    private readonly reader: BrandReader,
     private readonly database: Database,
     private readonly audit: AuditService,
     @Inject(CONFIG) private readonly config: Config,
@@ -163,15 +260,21 @@ export class McpController {
   @Post('mcp')
   async handle(@Req() request: Request, @Res() response: Response) {
     if (!this.config.FEATURE_MCP) throw new ApiError(404, 'feature_disabled', 'Tính năng này đang tắt.');
-    const holder = await this.tokens.verify(request.headers.authorization);
-    if (!holder) {
+    const found = await this.tokens.verify(request.headers.authorization);
+    if (!found) {
       response.setHeader('WWW-Authenticate', `Bearer resource_metadata="${mcpAddress(this.config).metadata}"`);
       throw new ApiError(401, 'UNAUTHENTICATED', 'Token MCP không hợp lệ hoặc đã bị thu hồi.');
     }
+    const { holder } = found;
+    if (found.kind === 'brand' && !this.tokens.allow(holder.tokenId)) {
+      throw new ApiError(429, 'RATE_LIMITED', 'Kết nối này gọi quá nhiều lần trong một phút, bạn thử lại sau.');
+    }
+    // A brand's calls are kept apart from the staff's, so they do not crowd the staff panel's latest calls.
+    const entity = found.kind === 'brand' ? 'mcp_brand_call' : 'mcp_call';
     const log = (tool: string, detail: string) => this.database.$transaction(async (tx) => {
-      await this.audit.record(tx, { entity: 'mcp_call', entityId: holder.tokenId, to: tool, actorId: holder.userId, reason: detail.slice(0, 500) });
+      await this.audit.record(tx, { entity, entityId: holder.tokenId, to: tool, actorId: holder.userId, reason: detail.slice(0, 500) });
     }).then(() => undefined);
-    const server = serverFor(holder, this.executor, log);
+    const server = found.kind === 'brand' ? brandServerFor(found.holder, this.reader, log) : serverFor(found.holder, this.executor, log);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     response.on('close', () => { void transport.close(); void server.close(); });
     await server.connect(transport);
@@ -210,9 +313,39 @@ export class McpAdminController {
   }
 }
 
+/** The owner's side: connections to read this brand's delivered posts. Only the brand's owner, on the brand chosen in the app. */
+@Controller('brand')
+export class BrandMcpController {
+  constructor(private readonly tokens: McpTokenService, private readonly brands: BrandsService) {}
+
+  private async owned(userId: string) {
+    const { brandId, role } = await this.brands.requireMembership(userId);
+    if (role !== 'brand_owner') throw new ApiError(403, 'FORBIDDEN', 'Chỉ chủ thương hiệu quản lý được kết nối ứng dụng.');
+    return brandId;
+  }
+
+  @Roles('brand_owner', 'ops', 'admin')
+  @Get('mcp-connections')
+  async overview(@Req() request: AuthenticatedRequest) {
+    return this.tokens.overviewForBrand(await this.owned(request.session.user.id));
+  }
+
+  @Roles('brand_owner', 'ops', 'admin')
+  @Post('mcp-connections')
+  async create(@Body(new ZodBody(brandMcpTokenInputSchema)) body: BrandMcpTokenInput, @Req() request: AuthenticatedRequest) {
+    return this.tokens.createForBrand(await this.owned(request.session.user.id), request.session.user, body);
+  }
+
+  @Roles('brand_owner', 'ops', 'admin')
+  @Post('mcp-connections/:id/revoke')
+  async revoke(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.tokens.revokeForBrand(await this.owned(request.session.user.id), id, request.session.user);
+  }
+}
+
 @Module({
-  imports: [AssistantModule, AuditModule],
-  controllers: [McpController, McpAdminController, OauthDiscoveryController, OauthController],
-  providers: [McpTokenService, OauthService],
+  imports: [AssistantModule, AuditModule, BrandsModule],
+  controllers: [McpController, McpAdminController, BrandMcpController, OauthDiscoveryController, OauthController],
+  providers: [McpTokenService, OauthService, BrandReader],
 })
 export class McpModule {}

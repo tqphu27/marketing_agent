@@ -1,8 +1,8 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { itemKindLabels, promptKeyOf, voiceFieldLabels, type AiRouteValue, type RoutableAiTask, type VideoCaption, type VideoEditSpec, type VideoScript } from '@campaign/shared';
+import { itemKindLabels, promptKeyOf, voiceFieldLabels, type AiRouteValue, type RoutableAiTask, type VideoCaption, type VideoScript } from '@campaign/shared';
 import type { GenerationJobKind } from '@prisma/client';
 import { z } from 'zod';
-import { storyStops, templateFor, type StepWriter, type VideoContext, type VideoGenerator, type WritingItem, type Written } from '../assistant/video-generation';
+import { briefOf, storyStops, templateFor, type StepWriter, type VideoContext, type VideoGenerator, type WritingItem, type Written } from '../assistant/video-generation';
 import { AiRouteService } from './ai-routes';
 import { answersBlock, answersFor } from './brand-answers';
 import { buildPrompt } from './context-builder';
@@ -40,13 +40,32 @@ const captionSchema = z.object({ caption: z.string().trim().min(1).max(2000), ha
 /** The brief: what to film in each of the three shots; the code keeps their timing and the words on screen. */
 const shotsJsonSchema = {
   type: 'object',
-  properties: { shots: { type: 'array', items: { type: 'string' }, description: 'Đúng 3 mô tả cảnh quay, theo thứ tự.' } },
-  required: ['shots'],
+  properties: {
+    shots: {
+      type: 'array', description: 'Đúng 3 cảnh quay, theo thứ tự.',
+      items: {
+        type: 'object', required: ['description', 'camera'], additionalProperties: false,
+        properties: {
+          description: { type: 'string', description: 'Việc đang diễn ra trong cảnh, một hai câu.' },
+          camera: { type: 'string', description: 'Góc máy và cỡ cảnh: cận, trung hay toàn; ngang tầm mắt, từ trên xuống hay từ bên; giữ yên hay cầm tay.' },
+        },
+      },
+    },
+    music: { type: 'string', description: 'Âm thanh dưới video: kiểu nhạc, nhịp, có lời hay không.' },
+    extras: { type: 'array', maxItems: 3, items: { type: 'string' }, description: 'Tối đa 3 cảnh phụ có thể cắt xen nếu cảnh chính ngắn.' },
+    needs: { type: 'array', maxItems: 6, items: { type: 'string' }, description: 'Những thứ cần chuẩn bị trước khi quay: đồ vật, người, nơi.' },
+  },
+  required: ['shots', 'music', 'extras', 'needs'],
   additionalProperties: false,
 } as const;
 /** The prompt numbers the shots and a model sometimes copies the number back, which is not part of what to film. */
 const shot = line.transform((text) => text.replace(/^(?:-\s*)?Cảnh\s*[1-3]\s*[:.–-]\s*/iu, '')).pipe(line);
-const shotsSchema = z.object({ shots: z.tuple([shot, shot, shot]) });
+/** A shot as a writer gives it: just what to film (an older app's answer), or what to film with its camera. */
+const shotIn = z.union([shot.transform((description) => ({ description, camera: undefined as string | undefined })), z.object({ description: shot, camera: line })]);
+const shotsSchema = z.object({
+  shots: z.tuple([shotIn, shotIn, shotIn]),
+  music: line.optional(), extras: z.array(line).max(3).optional(), needs: z.array(line).max(6).optional(),
+});
 
 const onScreenNames = { dish: 'tên của điều được nhắc tới', persona: 'người kể', address: 'địa chỉ' } as const;
 
@@ -318,9 +337,9 @@ export class VideoWriter {
     const reply = await ask('edit_spec_write', built, shotsJsonSchema, 8_000);
     const parsed = shotsSchema.safeParse(reply.data);
     if (!parsed.success) throw new ModelWriteError('Mô hình trả về thiếu mô tả cho một cảnh.', reply.usage);
-    const frame = generator.generate('edit_spec_write', context) as VideoEditSpec;
-    const [first, second, third] = frame.shots.map((shot, index) => ({ ...shot, description: parsed.data.shots[index] }));
-    const generated = { shots: [first, second, third] } satisfies VideoEditSpec;
+    if (!context.script) throw new Error('Kịch bản phải được lưu trước khi lên brief quay và dựng.');
+    const { shots, music, extras, needs } = parsed.data;
+    const generated = briefOf(context, context.script, shots.map((item) => item.description), shots.map((item) => item.camera), { music, extras, needs });
     return { generated, writer: 'model', usage: reply.usage, refs: [...(built.promptRef ? [built.promptRef] : []), ...answersFor(context.knowledge.answers, 'shoot').map((row) => row.ref)] };
   }
 }

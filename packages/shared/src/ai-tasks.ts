@@ -240,6 +240,25 @@ export const mcpOverviewSchema = z.object({
   calls: z.array(z.object({ at: iso, tool: z.string(), userName: z.string().nullable(), detail: z.string() })),
 });
 export type McpOverview = z.infer<typeof mcpOverviewSchema>;
+/**
+ * A connection a brand owner makes for one brand (plan 9.10b). It lets another app read the posts the team has delivered
+ * to that brand, and nothing else: no writing, no approving, no other brand.
+ */
+export const brandMcpTokenInputSchema = z.object({ name: z.string().trim().min(2, 'Đặt tên cho kết nối, ví dụ "Máy tính của mình".').max(80) }).strict();
+export type BrandMcpTokenInput = z.infer<typeof brandMcpTokenInputSchema>;
+export const brandMcpTokenSchema = z.object({
+  id: z.uuid(), name: z.string(), prefix: z.string(), createdAt: iso, lastUsedAt: iso.nullable(), revokedAt: iso.nullable(),
+});
+export const brandMcpOverviewSchema = z.object({
+  /** False while the feature is off: the owner sees why there is nothing to connect. */
+  enabled: z.boolean(),
+  url: z.string(),
+  tokens: z.array(brandMcpTokenSchema),
+});
+export type BrandMcpOverview = z.infer<typeof brandMcpOverviewSchema>;
+/** Most calls one brand connection may make in a minute. */
+export const brandMcpCallsPerMinute = 30;
+
 /** The token itself, shown once. */
 export const mcpTokenCreatedSchema = z.object({ id: z.uuid(), token: z.string() });
 

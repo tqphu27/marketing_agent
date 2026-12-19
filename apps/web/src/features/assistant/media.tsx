@@ -130,7 +130,19 @@ function ContentDetail({ item }: { item: ContentView & { brandId: string } }) {
       {item.revising && <p role="status">Đội đang sửa theo yêu cầu: «{item.revising}». Bên dưới là bản hiện tại.</p>}
       {item.script && <section><h3>Kịch bản</h3><ol>{item.script.beats.map((beat) => <li key={beat.section}><strong>{beat.seconds} giây.</strong> {beat.line}</li>)}</ol></section>}
       {item.caption && <section><h3>Caption</h3><p className="ai-caption">{item.caption}</p><p className="ai-muted">{item.hashtags.join(' ')}</p></section>}
-      {item.editSpec && <section><h3>Brief quay và dựng</h3><ol>{item.editSpec.shots.map((shot) => <li key={shot.description}><strong>{shot.seconds} giây.</strong> {shot.description} <span className="ai-muted">Chữ trên màn hình «{shot.onScreen}»</span></li>)}</ol></section>}
+      {item.editSpec && <section><h3>Brief quay và dựng</h3>
+        {item.editSpec.format && <p className="ai-muted">Video dọc {item.editSpec.format.ratio}, {item.editSpec.format.width}×{item.editSpec.format.height}, {item.editSpec.format.seconds} giây.</p>}
+        <ol>{item.editSpec.shots.map((shot) => <li key={shot.description}>
+          <strong>{shot.seconds} giây.</strong> {shot.description}
+          {shot.camera && <span className="ai-muted"> Góc máy: {shot.camera}.</span>}
+          {shot.voice && <span className="ai-muted"> Lời nói: «{shot.voice}».</span>}
+          <span className="ai-muted"> Chữ trên màn hình «{shot.onScreen}»{shot.textFrom !== undefined && shot.textTo !== undefined ? ` từ giây ${shot.textFrom} đến giây ${shot.textTo}` : ''}.</span>
+          {shot.transition && <span className="ai-muted"> {shot.transition}.</span>}
+        </li>)}</ol>
+        {item.editSpec.music && <p><strong>Âm thanh.</strong> {item.editSpec.music}</p>}
+        {item.editSpec.needs && item.editSpec.needs.length > 0 && <><p><strong>Chuẩn bị trước khi quay</strong></p><ul>{item.editSpec.needs.map((text) => <li key={text}>{text}</li>)}</ul></>}
+        {item.editSpec.extras && item.editSpec.extras.length > 0 && <><p><strong>Cảnh phụ có thể cắt xen</strong></p><ul>{item.editSpec.extras.map((text) => <li key={text}>{text}</li>)}</ul></>}
+      </section>}
       {item.checks.length > 0 && <section><h3>Đã kiểm tra</h3><ul className="ai-checks">{item.checks.map((check) => <li key={check}>{check}</li>)}</ul></section>}
       {item.revisionCount > 0 && <p className="ai-muted">Đã sửa {item.revisionCount} lần.</p>}
       {item.earlier.map((version) => <details key={version.version} className="ai-version">

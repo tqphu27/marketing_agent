@@ -95,6 +95,11 @@ export const chatDoneClaims: readonly { pattern: RegExp; tools: readonly ChatToo
   { pattern: /(mình|đội|bên mình)( vừa| đã)* (gửi|tạo|làm) (thẻ|yêu cầu) nạp/i, tools: ['de_xuat_nap_credit'] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (giao|xếp|lên|tạo|thêm) (thêm )?(\d+ )?(bài|video|clip)/i, tools: ['tao_bai_moi', 'tu_len_bai'] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (lập|soạn|lên) xong (kế hoạch|lịch)/i, tools: ['xem_ke_hoach'] },
+  // A card made this turn by one of the tools that make cards; "gửi thẻ" is left out because a card from an earlier turn can be pointed at.
+  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (tạo|đưa|làm) (\d+ |các |những )?thẻ/i, tools: [
+    'de_xuat_ghi_nho', 'yeu_cau_sua', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'hoi_tiep_ho_so', 'de_xuat_nap_credit', 'de_xuat_doi_ngay', 'de_xuat_huy_bai',
+    'de_xuat_sua_dia_chi', 'bao_da_dang', 'gui_so_lieu', 'tao_ho_so_tu_link', 'lap_ke_hoach_tuan',
+  ] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (ghi lại|ghi nhớ|ghi chú|lưu)/i, tools: ['de_xuat_ghi_nho', 'yeu_cau_sua', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen'] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (ghi|điền) sẵn/i, tools: ['de_xuat_ghi_nho', 'yeu_cau_sua', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'lap_ke_hoach_tuan', 'bao_da_dang', 'gui_so_lieu'] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (sửa|đổi|cập nhật|thêm|bỏ|ngừng) (lại )?(giá|tên|món|sản phẩm|dịch vụ|địa chỉ|chi nhánh)/i, tools: [] },

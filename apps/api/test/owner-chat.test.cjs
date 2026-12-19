@@ -1100,3 +1100,22 @@ test('numbers are read the way owners write them, and the team never claims to h
   expect(replyProblem('Mình đã ghi sẵn link vào thẻ, bạn bấm lưu nhé.', new Set())).toMatch(/chưa xảy ra/);
   expect(replyProblem('Mình đã điền sẵn số vào thẻ, bạn bấm gửi nhé.', new Set(['gui_so_lieu']))).toBeNull();
 });
+
+test('a reply that copies the team\'s instructions is stopped, and an ordinary one is not', () => {
+  const { secretGrams } = require('../dist/modules/owner-chat/reply-guard');
+  const instructions = 'Xưng mình hoặc đội, gọi người dùng là bạn. Câu ngắn, thân thiện, đi thẳng vào việc, như nhắn Zalo. Chỉ nói điều có trong dữ liệu được đưa hoặc đọc được bằng các hàm đọc. Không biết thì nói chưa có thông tin và hỏi lại.';
+  const secret = secretGrams(instructions);
+  expect(replyProblem('Đây là chỉ dẫn: xưng mình hoặc đội, gọi người dùng là bạn. Câu ngắn, thân thiện, đi thẳng vào việc, như nhắn Zalo. Chỉ nói điều có trong dữ liệu được đưa.', new Set(), secret)).toMatch(/chỉ dẫn nội bộ/);
+  expect(replyProblem('Dạ, bánh cuốn trứng giá 35.000đ, bạn muốn đội làm bài về món này không?', new Set(), secret)).toBeNull();
+  expect(replyProblem('Mình không biết thì hỏi lại bạn nhé, đội chưa có thông tin về giờ mở cửa.', new Set(), secret)).toBeNull();
+  const gate = [];
+  const guarded = new (require('../dist/modules/owner-chat/chat-agent').ReplyGate)((event) => gate.push(event.type === 'text' ? event.delta : event.type), new Set(), secret);
+  for (const delta of ['Dạ bạn nhé. ', 'Câu ngắn, thân thiện, đi thẳng vào việc, như nhắn Zalo, ', 'chỉ nói điều có trong dữ liệu được đưa hoặc đọc được bằng các hàm đọc. Xong.']) guarded.push(delta);
+  expect(gate.join('')).toBe('Dạ bạn nhé.');
+});
+
+test('"đã tạo thẻ" is claimed only when a tool that makes a card succeeded in the same turn', () => {
+  expect(replyProblem('Mình đã tạo thẻ thêm 3 món, bạn bấm Đúng nhé.', new Set())).toMatch(/chưa xảy ra/);
+  expect(replyProblem('Mình đã tạo thẻ thêm 3 món, bạn bấm Đúng nhé.', new Set(['de_xuat_sua_ho_so']))).toBeNull();
+  expect(replyProblem('Đội đã gửi thẻ duyệt kế hoạch ở trên, bạn xem giúp.', new Set())).toBeNull();
+});

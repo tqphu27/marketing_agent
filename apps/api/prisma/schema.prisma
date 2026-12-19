@@ -1447,8 +1447,11 @@ model McpToken {
   expiresAt        DateTime? @map("expires_at") @db.Timestamptz(3)
   refreshHash      String?   @unique @map("refresh_hash")
   refreshExpiresAt DateTime? @map("refresh_expires_at") @db.Timestamptz(3)
+  /// Set for a token a brand owner made for one brand (plan 9.10b): it reads that brand's delivered posts and nothing else.
+  brandId          String?   @map("brand_id") @db.Uuid
 
   @@index([userId])
+  @@index([brandId])
   @@map("mcp_tokens")
 }
 
