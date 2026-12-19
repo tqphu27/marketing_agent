@@ -156,6 +156,9 @@ export const chatMessageActionSchema = z.discriminatedUnion('type', [
 /** The question card "Trả lời tiếp" opened; null when the profile has nothing left to ask. */
 export const nextQuestionSchema = z.object({ cardId: z.uuid().nullable() });
 export type ChatMessageAction = z.infer<typeof chatMessageActionSchema>;
+/** What the owner attached to a message: a photo or a PDF they uploaded for the chat. The team reads it; the file itself is not shown back. */
+export const chatAttachmentKindSchema = z.enum(['image', 'pdf']);
+export const chatAttachmentViewSchema = z.object({ name: z.string(), kind: chatAttachmentKindSchema });
 export const assistantMessageSchema = z.object({
   id: z.uuid(),
   role: z.enum(['user', 'assistant']),
@@ -167,6 +170,7 @@ export const assistantMessageSchema = z.object({
   card: actionCardSchema.nullable(),
   subject: chatSubjectViewSchema.nullable(),
   action: chatMessageActionSchema.nullable(),
+  attachments: z.array(chatAttachmentViewSchema).default([]),
 });
 export const journeyStages = ['profile', 'plan', 'content', 'publish', 'results'] as const;
 export const assistantThreadSchema = z.object({
@@ -192,13 +196,19 @@ export const assistantTodoSchema = z.object({
   actionLabel: z.string(),
 });
 /** clientId lets a retry after a dropped stream reuse the stored message instead of sending it twice. */
+/** Files sent with a message: uploaded first for the purpose `chat`, then named here. */
+export const chatAttachmentInputSchema = z.object({ fileId: z.uuid(), name: z.string().trim().min(1).max(80) });
+export const chatAttachmentLimit = 3;
+/** Put an earlier version of a delivered post back as the one the owner reviews. */
+export const useVersionInputSchema = z.object({ version: z.int().min(1).max(1000) }).strict();
 export const assistantChatInputSchema = z.object({
-  text: z.string().trim().min(1, 'Nhập nội dung tin nhắn.').max(2000), clientId: z.uuid().optional(),
+  text: z.string().trim().max(2000), clientId: z.uuid().optional(),
+  attachments: z.array(chatAttachmentInputSchema).max(chatAttachmentLimit, `Mỗi tin nhắn gửi tối đa ${chatAttachmentLimit} tệp.`).default([]),
   /** The "Đang nói về" chip as the owner saw it when sending; it wins over what the team would guess. */
   subject: chatSubjectSchema.nullish(),
   /** The owner was asked "Bạn muốn nhắn cho …?" and said no: this message is for this brand. */
   keepBrand: z.boolean().optional(),
-});
+}).refine((value) => value.text.length > 0 || value.attachments.length > 0, { path: ['text'], message: 'Nhập nội dung tin nhắn.' });
 export type AssistantChatInput = z.infer<typeof assistantChatInputSchema>;
 export const creditEntrySchema = z.object({
   id: z.uuid(), type: z.enum(['topup', 'hold', 'charge', 'release', 'refund']), credits: z.number().int(), balanceAfter: z.number().int(),
@@ -369,7 +379,11 @@ export const contentViewSchema = z.object({
   /** The change being made right now, in the owner's words. */
   revising: z.string().nullable(),
   /** Versions before the current one, newest first; `request` is what the owner asked that led to the next one. */
-  earlier: z.array(z.object({ version: z.int(), at: z.iso.datetime(), caption: z.string(), lines: z.array(z.string()), request: z.string().nullable() })),
+  earlier: z.array(z.object({
+    version: z.int(), at: z.iso.datetime(), caption: z.string(), lines: z.array(z.string()), request: z.string().nullable(),
+    /** That version's brief for filming: one line per shot. */
+    shots: z.array(z.string()).default([]),
+  })),
   media: z.array(mediaViewSchema),
   /** Latest numbers when posted. */
   views: z.int().nonnegative().nullable(),

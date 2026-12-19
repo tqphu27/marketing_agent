@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Headers, HttpCode, Inject, Injectable, Logger, Module, type OnApplicationBootstrap, Param, Post, Query, Req, Res } from '@nestjs/common';
 import {
-  actionCardSchema, assistantChatInputSchema, chatMessageActionSchema, chatSubjectListSchema, assistantMessageSchema, assistantThreadSchema, assistantTodoSchema,
+  actionCardSchema, assistantChatInputSchema, useVersionInputSchema, chatMessageActionSchema, chatSubjectListSchema, assistantMessageSchema, assistantThreadSchema, assistantTodoSchema,
   billingSchema, cardActionDataSchemas, cardActionInputSchema, noteRequiredOnSecondary, cardKindSchema, cardLabels, creditEntrySchema, idempotencyKeySchema,
   postCancelInputSchema, postMoveInputSchema, type PostMoveInput,
   type ActionCard, type AssistantChatInput, type AssistantMessage, type ChatSubjectView, type SessionUser,
@@ -19,8 +19,10 @@ import { BrandsModule } from '../brands/brands.module';
 import { BrandsService } from '../brands/brands.service';
 import { AuditModule } from '../audit/audit.module';
 import { FilesModule } from '../files/files.module';
+import { FilesService } from '../files/files.service';
 import { OwnerChatModule } from '../owner-chat/owner-chat.module';
 import { ChatAgent, type ChatActions } from '../owner-chat/chat-agent';
+import { attachmentKindOf, storedAttachments } from '../owner-chat/chat-files';
 import { findSubject, openSubjects, subjectColumns, subjectOfRow, subjectViews } from '../owner-chat/chat-subject';
 import { BrandAnswerService } from '../knowledge/brand-answers';
 import { FactService } from '../knowledge/facts';
@@ -57,6 +59,7 @@ import { WeekPlans, WeekPlansController } from './week-plans';
 
 const uuid = new ZodBody(z.uuid());
 const chatInput = new ZodBody(assistantChatInputSchema);
+const useVersionInput = new ZodBody(useVersionInputSchema);
 const moveInput = new ZodBody(postMoveInputSchema);
 const cancelInput = new ZodBody(postCancelInputSchema);
 const actInput = new ZodBody(cardActionInputSchema);
@@ -105,7 +108,7 @@ export class AssistantService {
     private readonly chatAgent: ChatAgent, private readonly ideas: IdeasService, private readonly facts: FactService, private readonly answers: BrandAnswerService,
     private readonly questions: ProfileQuestions, private readonly links: LinkProfileService,
     private readonly profile: BrandProfileService, private readonly insights: InsightsService, private readonly posts: PostChanges, private readonly weeks: WeekPlans, private readonly settings: SettingsService,
-    private readonly reports: PostReports, private readonly turns: ChatTurns,
+    private readonly reports: PostReports, private readonly turns: ChatTurns, private readonly files: FilesService,
   ) {}
 
   /** Members act on their brand whatever their system role; ops and admin read any other brand (BrandsService.access). */
@@ -129,12 +132,27 @@ export class AssistantService {
     });
   }
 
+  /** The files named in a message, checked and stored as what the message keeps of them. */
+  private async attachFiles(brandId: string, named: AssistantChatInput['attachments'], user: SessionUser) {
+    const unique = [...new Map(named.map((item) => [item.fileId, item])).values()];
+    const stored = [];
+    for (const item of unique) {
+      const file = await this.files.requireOwnedReady(item.fileId, user.id, 'chat');
+      if (await this.database.chatMessage.count({ where: { brandId, attachments: { array_contains: [{ fileId: item.fileId }] } } })) {
+        throw new ApiError(400, 'FILE_ALREADY_SENT', 'Tệp này đã được gửi trước đó. Chọn lại tệp để gửi.');
+      }
+      stored.push({ fileId: file.id, name: item.name, mime: file.mime });
+    }
+    return stored;
+  }
+
   private toMessage(row: MessageRow & { card: CardRow | null }, viewerId: string, names: Map<string, string>, media: Map<string, MediaView[]> = new Map(), subjects: Map<string, ChatSubjectView> = new Map()): AssistantMessage {
     return assistantMessageSchema.parse({
       id: row.id, role: row.role, text: row.text, createdAt: row.createdAt.toISOString(),
       author: row.authorId ? names.get(row.authorId) ?? null : null, mine: row.authorId === viewerId,
       card: row.card ? this.toCard(row.card, names, media) : null,
       subject: subjects.get(row.subjectId ?? '') ?? null, action: chatMessageActionSchema.safeParse(row.action).data ?? null,
+      attachments: storedAttachments(row.attachments).map((file) => ({ name: file.name, kind: attachmentKindOf(file.mime) })),
     });
   }
 
@@ -246,6 +264,9 @@ export class AssistantService {
     await this.brands.requireMember(user, brandId);
     await this.start(brandId);
     const { text, clientId } = input;
+    // Each file must be one this member uploaded for the chat and finished; a file can go with one message only.
+    const retry = clientId ? await this.database.chatMessage.count({ where: { brandId, clientId } }) : 0;
+    const attached = retry ? [] : await this.attachFiles(brandId, input.attachments, user);
     const chip = input.subject ? await findSubject(this.database, brandId, input.subject) : null;
     if (input.subject && !chip) throw new ApiError(400, 'INVALID_SUBJECT', 'Bài hoặc kế hoạch đang chọn không còn nữa. Bỏ chọn rồi gửi lại nhé.');
     const names = new Map([[user.id, user.name]]);
@@ -255,7 +276,7 @@ export class AssistantService {
       const existing = clientId ? await tx.chatMessage.findUnique({ where: { brandId_clientId: { brandId, clientId } }, include: { card: true } }) : null;
       if (existing) return existing;
       await this.turns.checkRate(tx, brandId);
-      return tx.chatMessage.create({ data: { brandId, role: 'user', text, authorId: user.id, clientId, subjectType: chip?.type, subjectId: chip?.id }, include: { card: true } });
+      return tx.chatMessage.create({ data: { brandId, role: 'user', text, authorId: user.id, clientId, subjectType: chip?.type, subjectId: chip?.id, attachments: attached }, include: { card: true } });
     });
     const known = (subject: ChatSubjectView | null | undefined) => new Map(subject ? [[subject.id, subject]] : []);
     const send = (event: object) => { if (!aborted()) response.write(`data: ${JSON.stringify(event)}\n\n`); };
@@ -275,7 +296,7 @@ export class AssistantService {
     try {
       // Looked up after the wait: the same message sent again may have been answered meanwhile.
       const earlier = replyKey ? await this.database.chatMessage.findUnique({ where: { brandId_clientId: { brandId, clientId: replyKey } }, include: { card: true } }) : null;
-      const message = earlier ? this.toMessage(earlier, user.id, names, undefined, known(chip)) : await this.writeReply({ brandId, user, userRow, text, chip, replyKey, keepBrand: input.keepBrand ?? false, names }, send, aborted);
+      const message = earlier ? this.toMessage(earlier, user.id, names, undefined, known(chip)) : await this.writeReply({ brandId, user, userRow, text, chip, replyKey, keepBrand: input.keepBrand ?? false, files: storedAttachments(userRow.attachments).length, names }, send, aborted);
       send({ type: 'done', message });
     } catch (error) {
       this.logger.error(`Không lưu được câu trả lời cho ${brandId}: ${error instanceof Error ? error.message : String(error)}`);
@@ -287,14 +308,14 @@ export class AssistantService {
   }
 
   private async writeReply(
-    turn: { brandId: string; user: SessionUser; userRow: { id: string }; text: string; chip: ChatSubjectView | null; replyKey: string | undefined; keepBrand: boolean; names: Map<string, string> },
+    turn: { brandId: string; user: SessionUser; userRow: { id: string }; text: string; chip: ChatSubjectView | null; replyKey: string | undefined; keepBrand: boolean; files: number; names: Map<string, string> },
     send: (event: object) => void, aborted: () => boolean,
   ) {
     const { brandId, user, userRow, text, chip, replyKey, names } = turn;
     // The model's answer when the chat is on for this brand (plan 10), shown as it is written; else the fixed reply. Cards
     // a tool made are already saved as their own messages; the client picks them up with the conversation.
     const answer = await this.chatAgent.answer({
-      brandId, user, messageId: userRow.id, text, subject: chip, keepBrand: turn.keepBrand,
+      brandId, user, messageId: userRow.id, text, subject: chip, keepBrand: turn.keepBrand, files: turn.files,
       ...this.chatActions(brandId, user),
     }, send).catch((error: unknown) => {
       this.logger.error(`Chat của thương hiệu ${brandId} lỗi: ${error instanceof Error ? error.message : String(error)}`);
@@ -332,6 +353,15 @@ export class AssistantService {
       planWeek: (input) => this.weeks.ask(brandId, input, user, { fromChat: true }),
       areas: async () => (await this.settings.get(this.database)).meta.areas,
     };
+  }
+
+  /** "Dùng bản này": an earlier version of a post waiting for approval goes back on top. */
+  async useVersion(brandId: string, contentId: string, version: number, user: SessionUser) {
+    await this.brands.requireMember(user, brandId);
+    await this.database.$transaction(async (tx) => {
+      await lockBrand(tx, brandId);
+      await this.videoWorkflow.useVersion(tx, brandId, contentId, version, { actor: 'owner', actorId: user.id });
+    });
   }
 
   changePost(brandId: string, postId: string, user: SessionUser, asked: Parameters<PostChanges['change']>[3]) {
@@ -500,6 +530,13 @@ class AssistantController {
   @Get('brands/:id/billing')
   billing(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
     return this.assistant.billing(id, request.session.user);
+  }
+
+  @Roles('brand_owner', 'brand_member', 'ops', 'admin')
+  @Post('brands/:id/contents/:contentId/use-version')
+  @HttpCode(204)
+  useVersion(@Param('id', uuid) id: string, @Param('contentId', uuid) contentId: string, @Body(useVersionInput) body: { version: number }, @Req() request: AuthenticatedRequest) {
+    return this.assistant.useVersion(id, contentId, body.version, request.session.user);
   }
 
   @Roles('brand_owner', 'brand_member', 'ops', 'admin')

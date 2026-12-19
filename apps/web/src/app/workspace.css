@@ -1830,3 +1830,16 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .week-ideas strong { font-weight: var(--fw-strong); }
 .week-ideas small { color: var(--text-secondary); font-size: var(--fs-small); }
 .ai-week-sum { margin-top: 8px; font-size: 14px; }
+
+/* Chat: ảnh và PDF đính kèm */
+.ai-attach { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 6px; padding: 0; list-style: none; }
+.ai-attach li { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 8px; border: 1px solid var(--border); border-radius: 999px; font-size: var(--fs-small); background: var(--bg); }
+.ai-attach li > span { max-width: 180px; }
+.ai-attach li small { color: var(--text-secondary); }
+.ai-attach li[data-state='failed'] small { color: var(--danger, #b42318); }
+.ai-attach-remove { display: inline-grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 50%; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.ai-attach-remove:hover { background: var(--hover); color: var(--text); }
+.ai-attach-button { display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; border: 0; border-radius: 10px; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.ai-attach-button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.ai-attach-button:disabled { opacity: 0.4; cursor: default; }
+.ai-attach-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

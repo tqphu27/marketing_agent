@@ -23,6 +23,8 @@ export type ModelRequest = {
   /** From `buildPrompt`: which instructions and context blocks made this prompt; written to `ai_calls`. */
   promptVersion?: string;
   contextReads?: string[];
+  /** Photos and PDFs the model reads with the prompt (the chat's attachment reading). Not stored in `ai_calls`. */
+  files?: { mime: string; data: Buffer }[];
 };
 
 export type ModelUsage = {

@@ -959,6 +959,14 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 - Chạy thật với `gpt-6.1-terra` mức thấp: 5 tình huống mới, mô hình gọi đúng hàm cả 5. Một câu bị bộ kiểm chặn nhầm, đã sửa và chạy lại đạt 2/2. Chưa chạy lại cả bộ 50. Một lượt tính vào trần khoảng 3.000 token, nên trần 200.000 được khoảng 70 tin mỗi ngày.
 - Còn thiếu: đội chưa tự gửi thẻ đăng bài hay thẻ xin số liệu theo lịch, chủ phải tự báo; 6d (bảng hội thoại mẫu, tab chat cho admin); 6e.
 
+### 10.16 Đã làm: chat nhận ảnh và PDF, mô hình mặc định, dùng lại bản cũ (19/12/2026)
+
+- **Mô hình mặc định** (`AI_DEFAULT_ROUTE`, `AiRouteService.defaultRoute`): việc đã dựng mà không có dòng nào trong `ai_routes` chạy trên mô hình này; dòng của admin, kể cả dòng tắt việc, luôn thắng. Chấm kịch bản không bao giờ dùng mặc định. Trang Mô hình ghi "(mặc định)". Jest xoá biến này (`test/no-default-route.cjs`) để các test cũ vẫn kiểm đường lui.
+- **Chat nhận file**: tải lên mục đích `chat` (JPG, PNG, WebP, PDF; tối đa 10 MB, 3 tệp mỗi tin, mỗi tệp gửi một lần), tin nhắn giữ `attachments` (cột mới trên `chat_messages`). Việc mới `chat_attachment` (`owner-chat/chat-files.ts`, không có hàm nào, chỉ có sơ đồ đọc) đọc tệp thành `kind`, `summary`, `text` nguyên văn **một lần, trước khi chat trả lời**. Chat chỉ thấy chữ đó, trong khối `tep_dinh_kem` đánh dấu là dữ liệu; tóm tắt hội thoại và tin sau cũng làm việc từ chữ. Nhờ vậy lời trong ảnh không gọi được hàm nào, và các hàm kiểm "đúng lời chủ nhắn" cho phép dùng chữ đọc được từ tệp. Không đọc được (chưa chọn mô hình, lỗi) thì tin ghi "Đội chưa đọc được tệp này" và chat nói thật. Lượt đọc tính vào trần token ngày và vào `ai_calls`.
+- **Dùng lại bản** (`VideoWorkflow.useVersion`, `POST /brands/:id/contents/:contentId/use-version`): chỉ khi bài đang chờ duyệt và không có bản đang viết; đổi `currentVersionId` và chép chữ về bài, cập nhật caption trên thẻ duyệt đang chờ, không trừ credit, không tính lượt sửa, ghi nhật ký. Màn Nội dung hiện thêm brief quay của bản cũ và nút "Dùng bản này"; cửa sổ chi tiết giờ đọc bài từ danh sách nên đổi xong thấy ngay.
+- **Chạy thật** (`gpt-6.1-terra`, mức thấp): ảnh thực đơn 4 món được đọc đúng từng món và giá (0,0018 USD), chat tạo thẻ thêm 3 món chưa có, giao bài, rồi kịch bản, caption, brief quay viết đúng câu chuyện và giá (tổng 0,023 USD cho vòng sau; vòng trước 0,013 USD). Test mới: `chat-files.test.cjs`, `chat-to-script.test.cjs` (luồng chat → kế hoạch → câu chuyện → bài, có và không đủ credit).
+- Còn thiếu: nhận Word và HEIC; xem lại ảnh đã gửi trong chat (thread chỉ hiện tên tệp); PDF dài chưa cắt trang; lưu tệp vẫn ở ổ đĩa máy chủ (chờ R2, `docs/ra-soat.md`); so sánh hai bản cạnh nhau.
+
 ---
 
 ## 11. Giai đoạn 7: chiến dịch

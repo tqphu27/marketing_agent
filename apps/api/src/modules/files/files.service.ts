@@ -16,6 +16,7 @@ const scopes: Record<UploadRequest['purpose'], SessionUser['role'][]> = {
   draft: ['creator'],
   metrics: ['creator'],
   dispute: ['creator', 'brand_owner', 'brand_member', 'ops', 'admin'],
+  chat: ['brand_owner', 'brand_member', 'ops', 'admin'],
 };
 
 @Injectable()
@@ -60,6 +61,15 @@ export class FilesService {
       throw notFound('Không tìm thấy tệp đã tải lên phù hợp.');
     }
     return file;
+  }
+
+  /** The bytes of a file its owner uploaded, for the server to read; `maxBytes` guards memory. */
+  async readOwned(id: string, ownerId: string, purpose: UploadRequest['purpose']) {
+    const file = await this.requireOwnedReady(id, ownerId, purpose);
+    if (!await this.storage.exists(file.storageKey, file.size)) throw notFound('Không tìm thấy tệp đã tải lên phù hợp.');
+    const chunks: Buffer[] = [];
+    for await (const chunk of this.storage.read(file.storageKey)) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    return { mime: file.mime, size: file.size, data: Buffer.concat(chunks) };
   }
 
   async getUrl(id: string, ownerId: string) {
@@ -115,7 +125,7 @@ export class FilesService {
     const image = mime.startsWith('image/');
     const video = mime.startsWith('video/');
     const document = mime === 'application/pdf';
-    const allowed = image || (video && purpose === 'draft') || (document && ['brand_verification', 'creator_verification'].includes(purpose));
+    const allowed = image || (video && purpose === 'draft') || (document && ['brand_verification', 'creator_verification', 'chat'].includes(purpose));
     if (!allowed) throw ruleViolation('INVALID_FILE_TYPE', 'Định dạng tệp này không dùng được ở bước hiện tại.');
     const maxMb = image ? this.config.STORAGE_IMAGE_MAX_MB : video ? this.config.STORAGE_VIDEO_MAX_MB : this.config.STORAGE_DOCUMENT_MAX_MB;
     if (size > maxMb * 1024 * 1024) throw ruleViolation('FILE_TOO_LARGE', `Tệp phải nhỏ hơn hoặc bằng ${maxMb} MB.`);

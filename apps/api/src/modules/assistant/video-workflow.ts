@@ -312,6 +312,33 @@ export class VideoWorkflow {
     await this.dispatch(tx, run.id);
   }
 
+  /**
+   * Puts an earlier version back as the one the owner reviews. Nothing is written again, so it costs nothing and counts as
+   * no revision; the version that was on top becomes one of the earlier ones. Only while the owner is still deciding.
+   */
+  async useVersion(tx: Prisma.TransactionClient, brandId: string, contentId: string, version: number, by: Actor) {
+    const content = await tx.content.findFirst({ where: { id: contentId, brandId } });
+    if (!content) throw notFound('Không tìm thấy bài này.');
+    if (content.status !== 'review') throw new ApiError(409, 'INVALID_STATE', 'Chỉ đổi lại được bản khi bài đang chờ bạn duyệt.');
+    if (await tx.contentVersion.count({ where: { contentId, state: 'making' } })) throw new ApiError(409, 'INVALID_STATE', 'Đội đang sửa bài này. Bạn đợi bản mới rồi hãy chọn lại nhé.');
+    const wanted = await tx.contentVersion.findUnique({ where: { contentId_version: { contentId, version } } });
+    if (!wanted || wanted.state !== 'ready') throw notFound('Không tìm thấy bản này.');
+    if (wanted.id === content.currentVersionId) throw new ApiError(409, 'INVALID_STATE', 'Đây đang là bản bạn xem.');
+    await tx.content.update({
+      where: { id: contentId },
+      data: {
+        caption: wanted.caption, hashtags: wanted.hashtags as Prisma.InputJsonArray, currentVersionId: wanted.id,
+        script: wanted.script ?? undefined, editSpec: wanted.editSpec ?? undefined,
+      },
+    });
+    // The card still waiting shows the caption the owner is about to approve.
+    for (const card of await tx.actionCard.findMany({ where: { brandId, kind: 'asset_review', state: 'pending' } })) {
+      const payload = card.payload as { body?: { contentId?: string } & Record<string, unknown> };
+      if (payload.body?.contentId === contentId) await tx.actionCard.update({ where: { id: card.id }, data: { payload: { ...payload, body: { ...payload.body, caption: wanted.caption } } as Prisma.InputJsonObject } });
+    }
+    await this.audit.record(tx, { entity: 'content', entityId: contentId, from: `bản ${content.currentVersionId ?? '?'}`, to: `bản ${version}`, actorId: by.actorId, reason: `Chủ thương hiệu dùng lại bản ${version}` });
+  }
+
   private keepVersion(tx: Prisma.TransactionClient, content: Content, version: number) {
     return tx.contentVersion.create({
       data: {

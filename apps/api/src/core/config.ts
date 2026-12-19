@@ -49,6 +49,13 @@ const envSchema = z.object({
   ANTHROPIC_API_KEY: z.string().optional().transform((value) => value?.trim() || undefined),
   OPENAI_API_KEY: z.string().optional().transform((value) => value?.trim() || undefined),
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().optional().transform((value) => value?.trim() || undefined),
+  /**
+   * The model every task runs on until an admin sets one in Bộ não › Mô hình, written `provider/model/effort`, for example
+   * `openai/gpt-6.1-terra/low`. Empty: a task with no route of its own uses its fallback. An admin's row, including one that
+   * turns the task off, always wins. The judge never takes it: it only records a score and costs a call for each script.
+   */
+  AI_DEFAULT_ROUTE: z.preprocess((value) => (typeof value === 'string' && value.trim() === '' ? undefined : value), z.string().trim()
+    .regex(/^(anthropic|openai|google)\/[a-z0-9][a-z0-9.-]{1,79}\/(low|medium|high)$/, 'AI_DEFAULT_ROUTE viết dạng nhà-cung-cấp/mô-hình/mức, ví dụ openai/gpt-6.1-terra/low.').optional()),
 });
 
 export const CONFIG = Symbol('campaign.config');

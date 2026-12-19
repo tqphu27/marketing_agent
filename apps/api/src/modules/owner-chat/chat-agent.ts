@@ -20,6 +20,7 @@ import { FactService } from '../knowledge/facts';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { hasContactOrPrice } from '../knowledge/text-rules';
 import { CHAT_MODEL, ModelWriteError, type ChatModel, type ChatTool, type ConverseReply } from '../knowledge/model-client';
+import { ChatFiles } from './chat-files';
 import { ChatBudget } from './chat-budget';
 import { ChatMemory } from './chat-memory';
 import { stateText, statusText, weekdayOf, weeksInProgress } from './chat-context';
@@ -50,6 +51,8 @@ export type ChatTurn = {
   subject: ChatSubjectView | null;
   /** The owner already said this message is for this brand. */
   keepBrand: boolean;
+  /** Files sent with the message; they are read into text before the reply. */
+  files?: number;
 } & ChatActions;
 /** What the assistant module does for the chat, bound to the brand and the member writing. */
 export type ChatActions = {
@@ -162,6 +165,7 @@ export class ChatAgent {
     private readonly settings: SettingsService,
     private readonly budget: ChatBudget,
     private readonly memory: ChatMemory,
+    private readonly files: ChatFiles,
     @Inject(CHAT_MODEL) private readonly model: ChatModel,
     @Inject(CONFIG) private readonly config: Config,
   ) {}
@@ -200,6 +204,8 @@ export class ChatAgent {
       return { text: capReply, by: 'cap', subject: turn.subject, action: null };
     }
 
+    // Photos and PDFs become text first, so everything after this reads the message the way the owner meant it.
+    const readSpent = turn.files ? await this.files.read(turn.brandId, turn.user.id, turn.messageId) : [];
     const memory = await this.memory.read(turn.brandId);
     // A message sent while the one before was being answered is stored ahead of that answer. The one being answered now goes
     // last, and any still waiting for their own turn are left out.
@@ -261,7 +267,7 @@ export class ChatAgent {
       if (error instanceof ModelWriteError && error.usage) spent.push(error.usage);
       this.logger.warn(`Chat của thương hiệu ${turn.brandId} không trả lời được: ${error instanceof Error ? error.message : String(error)}`);
     }
-    await this.budget.record(turn.brandId, spent, 1);
+    await this.budget.record(turn.brandId, [...readSpent, ...spent], 1);
     if (memory.due) await this.memory.request(turn.brandId, turn.messageId);
     gate.finish(text ?? failReply);
     return { text: text ?? failReply, by: text ? 'model' : 'fallback', subject: outcome.subject, action: outcome.action };

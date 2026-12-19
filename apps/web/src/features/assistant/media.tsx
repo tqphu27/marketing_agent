@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { Button, Empty, LinkButton, Load, Modal, PageHeader, TabStrip } from '@/components/ui';
 import { BrandFilter, BrandTag, useBrandQueries, useBrandScope } from '@/features/brand/brand-switch';
+import { useApiAction } from '@/lib/use-api';
 
 const number = new Intl.NumberFormat('vi-VN');
 const parts = new Intl.DateTimeFormat('vi-VN', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Ho_Chi_Minh' });
@@ -72,11 +73,13 @@ const sumCounts = (all: Counts[]) => all.reduce<Counts>((sum, counts) => {
 export function ContentScreen({ brand }: { brand?: string }) {
   const scope = useBrandScope(brand);
   const [filter, setFilter] = useState<Filter>('all');
-  const [open, setOpen] = useState<(ContentView & { brandId: string }) | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
   const lists = useBrandQueries(scope.ids, (id) => `/brands/${id}/contents${filter === 'all' ? '' : `?status=${filter}`}`, contentListSchema);
   const items = lists.results.flatMap(({ brandId, data }) => data.data.map((item) => ({ ...item, brandId })));
   const counts = lists.results.length ? sumCounts(lists.results.map(({ data }) => data.counts)) : undefined;
   const list = { data: lists.results.length || !lists.isLoading ? { data: items } : undefined };
+  // Read from the list each time, so a change made inside the window (a version put back) shows at once.
+  const open = items.find((item) => item.id === openId) ?? null;
   return <>
     <PageHeader title="Nội dung" compact />
     <BrandFilter brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />
@@ -87,7 +90,7 @@ export function ContentScreen({ brand }: { brand?: string }) {
     ]} />
     <Load loading={scope.list.isLoading || lists.isLoading} error={scope.list.error ?? lists.error} retry={lists.refetch}>
       {list.data && (list.data.data.length ? <ul className="ai-media-grid">{list.data.data.map((item) => <li key={item.id} className="ai-media-card">
-        <MediaThumb media={item.media} label={item.topic} onOpen={() => setOpen(item)} />
+        <MediaThumb media={item.media} label={item.topic} onOpen={() => setOpenId(item.id)} />
         <span className="ai-post-status ai-media-status" data-status={item.status}>{statusLabels[item.status]}</span>
         <div className="ai-media-meta">
           {scope.tagged && <BrandTag name={scope.nameOf(item.brandId)} />}
@@ -97,13 +100,13 @@ export function ContentScreen({ brand }: { brand?: string }) {
             {item.status === 'posted' && item.views !== null
               ? <span><strong>{number.format(item.views)}</strong> lượt xem</span>
               : <span>{dayTime.format(new Date(item.postedAt ?? item.scheduledAt))}</span>}
-            {item.script && <button type="button" className="inline-link" onClick={() => setOpen(item)}>Xem nội dung</button>}
+            {item.script && <button type="button" className="inline-link" onClick={() => setOpenId(item.id)}>Xem nội dung</button>}
             {item.cardId && <Link className="inline-link" href={`/brand?brand=${item.brandId}&card=${item.cardId}`}>{cardAction[item.status]}</Link>}
           </span>
         </div>
       </li>)}</ul> : <Empty text="Chưa có nội dung nào ở mục này." action={openChat} />)}
     </Load>
-    <Modal open={open !== null} setOpen={(value) => { if (!value) setOpen(null); }} title={open?.topic ?? ''}
+    <Modal open={open !== null} setOpen={(value) => { if (!value) setOpenId(null); }} title={open?.topic ?? ''}
       description={open ? `${scope.tagged ? `${scope.nameOf(open.brandId)} · ` : ''}${postTypeLabels[open.type]} · ${channelLabels[open.channel]} · ${statusLabels[open.status]}` : undefined}>
       {open && <ContentDetail item={open} />}
     </Modal>
@@ -111,6 +114,9 @@ export function ContentScreen({ brand }: { brand?: string }) {
 }
 
 function ContentDetail({ item }: { item: ContentView & { brandId: string } }) {
+  const reuse = useApiAction();
+  // Only while the owner is still deciding, and not while the team is rewriting.
+  const canReuse = item.status === 'review' && !item.revising;
   return <div className="ai-detail">
     {item.media.length > 0
       ? <MediaViewer media={item.media} title={item.topic} autoPlay />
@@ -132,7 +138,11 @@ function ContentDetail({ item }: { item: ContentView & { brandId: string } }) {
         {version.request && <p className="ai-muted">Bạn đã yêu cầu: «{version.request}»</p>}
         {version.lines.length > 0 && <ol>{version.lines.map((line, index) => <li key={index}>{line}</li>)}</ol>}
         <p className="ai-caption">{version.caption}</p>
+        {version.shots.length > 0 && <><p className="ai-muted">Brief quay</p><ol>{version.shots.map((shot, index) => <li key={index}>{shot}</li>)}</ol></>}
+        {canReuse && <div><Button variant="secondary" pending={reuse.isPending && reuse.variables?.path.endsWith('/use-version') && (reuse.variables.body as { version: number }).version === version.version}
+          onClick={() => reuse.mutate({ path: `/brands/${item.brandId}/contents/${item.id}/use-version`, body: { version: version.version } })}>Dùng bản này</Button></div>}
       </details>)}
+      {reuse.error && <p className="ai-failed" role="alert">{reuse.error.message}</p>}
       <div className="ai-detail-actions">
         {item.cardId && <LinkButton href={`/brand?brand=${item.brandId}&card=${item.cardId}`} variant="primary">Mở trong chat</LinkButton>}
         {item.postUrl && <a className="inline-link" href={item.postUrl} target="_blank" rel="noreferrer">Xem bài đã đăng<ExternalLink className="size-3" aria-hidden /></a>}

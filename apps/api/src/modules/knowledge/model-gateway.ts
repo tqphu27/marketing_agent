@@ -60,7 +60,12 @@ class AnthropicAdapter implements ModelAdapter {
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
       system: [{ type: 'text', text: request.system, cache_control: { type: 'ephemeral' } }],
-      messages: [{ role: 'user', content: request.prompt }],
+      messages: [{ role: 'user', content: [
+        ...(request.files ?? []).map((file) => file.mime === 'application/pdf'
+          ? { type: 'document' as const, source: { type: 'base64' as const, media_type: 'application/pdf' as const, data: file.data.toString('base64') } }
+          : { type: 'image' as const, source: { type: 'base64' as const, media_type: file.mime as 'image/jpeg' | 'image/png' | 'image/webp', data: file.data.toString('base64') } }),
+        { type: 'text' as const, text: request.prompt },
+      ] }],
       output_config: { effort: request.effort, format: { type: 'json_schema', schema: request.schema } },
     });
     const tokens: Tokens = {
@@ -113,7 +118,12 @@ class AiSdkAdapter implements ModelAdapter {
       const result = await generateText({
         model: this.modelOf(sdk, this.apiKey, request.model),
         system: request.system,
-        prompt: request.prompt,
+        ...(request.files?.length
+          ? { messages: [{ role: 'user' as const, content: [
+            ...request.files.map((file) => ({ type: 'file' as const, data: file.data, mediaType: file.mime })),
+            { type: 'text' as const, text: request.prompt },
+          ] }] }
+          : { prompt: request.prompt }),
         output: Output.object({ schema: jsonSchema(request.schema) }),
         maxOutputTokens: request.maxTokens,
         maxRetries: 2,

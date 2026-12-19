@@ -484,3 +484,10 @@
 - Báo đã đăng và nhắn số liệu qua chat vẫn chờ chủ bấm trên thẻ. Link và con số phải đúng là điều chủ đã nhắn; bài chưa duyệt thì không ghi nhận đã đăng. Ghi nhận đã đăng thì bài ở Kế hoạch cũng chuyển sang "đã đăng".
 - Tìm tin cũ bằng chữ, bỏ qua dấu, không dùng vector: đoạn chat của một thương hiệu còn nhỏ. Cần extension `unaccent` của Postgres.
 - Quá 30 ghi chú thì bỏ điều chưa chắc trước, rồi điều cũ nhất; điều đã chốt giữ lâu nhất. Ghi chú bị bỏ vẫn tìm lại được trong tin cũ.
+
+## 19/12/2026 · Chat nhận ảnh và PDF, mô hình mặc định, dùng lại bản cũ
+
+- Ảnh và PDF trong chat được một việc riêng (`chat_attachment`) đọc thành chữ trước khi chat trả lời; chat không bao giờ nhận tệp. Vì sao: lời viết trong ảnh không được gọi hàm, chữ đọc một lần dùng lại cho các tin sau và cho bản tóm tắt, và chi phí ghi riêng.
+- Chữ đọc từ tệp được coi là lời của chủ thương hiệu khi kiểm các hàm sửa hồ sơ, lưu chuyện (vẫn phải chờ chủ bấm thẻ). Không có mô hình để đọc thì nói thật là chưa đọc được.
+- `AI_DEFAULT_ROUTE` đặt mô hình cho việc chưa có dòng riêng, trừ Chấm kịch bản. Vì sao: để cài máy mới không phải chọn lại từng việc; admin vẫn thắng, kể cả khi tắt. Đổi lại việc chạy tốn tiền ngay với mọi quán chưa có dòng riêng.
+- "Dùng bản này" miễn phí, không tính lượt sửa, chỉ khi bài đang chờ duyệt. Vì sao: không có gì được viết lại.

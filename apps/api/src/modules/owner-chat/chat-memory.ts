@@ -12,6 +12,7 @@ import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { MODEL_CLIENT, ModelWriteError, type ModelClient, type ModelUsage } from '../knowledge/model-client';
 import { ChatBudget } from './chat-budget';
 import { weekdayOf } from './chat-context';
+import { textWithFiles } from './chat-files';
 import { wordsFrom } from './owner-words';
 
 /** Messages always kept word for word; only older ones are summed up. */
@@ -119,9 +120,10 @@ export class ChatMemory implements OnApplicationBootstrap {
     const rows = await this.database.chatMessage.findMany({
       // A card's own line is left out: `current_state` says what each card asks and how it was answered.
       where: { brandId, role: { in: ['user', 'assistant'] }, cardId: null, createdAt: { lte: new Date(), ...(last && { gt: last.coversUntil }) } },
-      orderBy: { createdAt: 'desc' }, take: maxBacklog, select: { id: true, role: true, text: true, action: true, createdAt: true },
+      orderBy: { createdAt: 'desc' }, take: maxBacklog, select: { id: true, role: true, text: true, action: true, createdAt: true, attachments: true },
     });
-    return { items: itemsOf(last?.items), rows: conversation(rows.reverse()) };
+    // A file counts as what was read in it, so a later turn and a summary work from text.
+    return { items: itemsOf(last?.items), rows: conversation(rows.reverse().map(({ attachments, ...row }) => ({ ...row, text: textWithFiles(row.text, attachments) }))) };
   }
 
   private textOf(items: MemoryItem[]) {

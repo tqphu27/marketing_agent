@@ -5,6 +5,7 @@ import {
   type AiRouteInput, type AiRouteValue, type AiTaskKey,
 } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
+import { CONFIG, type Config } from '../../core/config';
 import { Database } from '../../core/database';
 import { notFound } from '../../core/domain-error';
 import { ApiError } from '../../core/http';
@@ -58,6 +59,7 @@ export class AiRouteService {
     private readonly database: Database,
     private readonly audit: AuditService,
     @Inject(MODEL_CLIENT) private readonly client: ModelClient,
+    @Inject(CONFIG) private readonly config: Config,
   ) {}
 
   /**
@@ -67,10 +69,18 @@ export class AiRouteService {
   async routeOf(task: AiTaskKey, brandId: string | null): Promise<AiRouteValue | null> {
     const rows = await this.database.aiRoute.findMany({ where: { task, scopeKey: { in: brandId ? ['all', brandId] : ['all'] } } });
     const row = rows.find((item) => item.scopeKey === brandId) ?? rows.find((item) => item.scopeKey === 'all');
-    if (!row?.enabled) return null;
+    if (!row) return this.defaultRoute(task);
+    if (!row.enabled) return null;
     return {
       executor: aiExecutorSchema.parse(row.executor), provider: aiProviderSchema.parse(row.provider), model: row.model, effort: aiEffortSchema.parse(row.effort), enabled: true,
     };
+  }
+
+  /** What a task runs on when no admin row covers it: the server's default, for the tasks that call a model and are worth the cost. */
+  defaultRoute(task: AiTaskKey): AiRouteValue | null {
+    if (!this.config.AI_DEFAULT_ROUTE || !aiTaskOf(task).wired || task === 'script_judge') return null;
+    const [provider, model, effort] = this.config.AI_DEFAULT_ROUTE.split('/');
+    return { executor: 'api', provider: aiProviderSchema.parse(provider), model, effort: aiEffortSchema.parse(effort), enabled: true };
   }
 
   /** The score below which the judge holds a model-written script for review, or null: it only records (plan 5e). */
@@ -155,7 +165,7 @@ export class AiRouteService {
     ]);
     return aiRoutesSchema.parse({
       providers: modelProviders.map((provider) => ({ provider, ready: this.client.readyFor(provider) })),
-      tasks: aiTasks.map((task) => ({ ...task, reads: [...task.reads] })),
+      tasks: aiTasks.map((task) => ({ ...task, reads: [...task.reads], defaultRoute: (() => { const route = this.defaultRoute(task.key); return route && { provider: route.provider, model: route.model, effort: route.effort }; })() })),
       data: rows.map((row) => ({
         task: row.task, brandId: row.brandId, brandName: brands.find((brand) => brand.id === row.brandId)?.name ?? null,
         executor: row.executor, provider: row.provider, model: row.model, effort: row.effort, enabled: row.enabled,

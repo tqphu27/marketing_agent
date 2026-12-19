@@ -1,7 +1,7 @@
 import { Controller, Delete, Get, HttpCode, Injectable, Param, Post, Query, Req } from '@nestjs/common';
 import {
   checkpointHours, contentListQuerySchema, contentListSchema, contentStatuses, contentViewSchema, libraryItemViewSchema, libraryListSchema, libraryQuerySchema,
-  planChannels, planItemViewSchema, planWeekSchema, postTypes, resultsQuerySchema, resultsSchema, weekOverviewSchema, videoScriptSchema,
+  planChannels, planItemViewSchema, planWeekSchema, postTypes, resultsQuerySchema, resultsSchema, weekOverviewSchema, videoEditSpecSchema, videoScriptSchema,
   type MediaView, type PlanItemView, type SessionUser,
 } from '@campaign/shared';
 import type { Content, ContentMetric, Plan, PlanItem } from '@prisma/client';
@@ -190,6 +190,7 @@ export class InsightsService {
           earlier: row.versions.filter((version) => version.state === 'ready' && version.id !== row.currentVersionId).map((version) => ({
             version: version.version, at: (version.finishedAt ?? version.createdAt).toISOString(), caption: version.caption,
             lines: videoScriptSchema.safeParse(version.script).data?.beats.map((beat) => beat.line) ?? [],
+            shots: videoEditSpecSchema.safeParse(version.editSpec).data?.shots.map((shot) => `${shot.seconds} giây. ${shot.description}`) ?? [],
             // What the owner asked after reading this version.
             request: row.versions.filter((later) => later.state === 'ready' && later.version > version.version).at(-1)?.request ?? null,
           })),

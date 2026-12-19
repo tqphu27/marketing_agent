@@ -25,7 +25,7 @@ type Brands = { id: string; name: string }[];
 function TaskRow({ task, routes, stats, open }: { task: AiRoutes['tasks'][number]; routes: AiRoute[]; stats?: AiTaskStats; open: () => void }) {
   const all = routes.find((row) => row.brandId === null);
   const own = routes.filter((row) => row.brandId !== null).length;
-  const current = !task.wired ? 'Chưa dùng mô hình' : all ? routeText(all) : fallbackLabels[task.fallback];
+  const current = !task.wired ? 'Chưa dùng mô hình' : all ? routeText(all) : task.defaultRoute ? `${task.defaultRoute.model} · ${effortLabels[task.defaultRoute.effort]} (mặc định)` : fallbackLabels[task.fallback];
   const body = <>
     <span className="models-name">{task.label}</span>
     <span className="models-route">{current}{own > 0 && <span className="text-muted"> · {own} thương hiệu riêng</span>}</span>
@@ -78,7 +78,7 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
     <section className="grid gap-2">
       <h3 className="text-sm font-semibold">Đang dùng</h3>
       <ul className="models-current">
-        {!data.data.some((row) => row.task === task.key && row.brandId === null) && <li><span>Mọi thương hiệu</span><span className="text-sm">{fallbackLabels[task.fallback]}</span></li>}
+        {!data.data.some((row) => row.task === task.key && row.brandId === null) && <li><span>Mọi thương hiệu</span><span className="text-sm">{task.defaultRoute ? `${task.defaultRoute.model} · ${effortLabels[task.defaultRoute.effort]} (mặc định của máy chủ)` : fallbackLabels[task.fallback]}</span></li>}
         {data.data.filter((row) => row.task === task.key).map((row) => <li key={row.brandId ?? 'all'}>
           <span>{row.brandName ?? 'Mọi thương hiệu'}</span>
           <span className="text-sm">{routeText(row)}{!row.priced && row.enabled && <span className="text-warning"> · chưa có giá</span>}</span>

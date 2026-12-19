@@ -737,6 +737,8 @@ model ChatMessage {
   subjectId String?     @map("subject_id") @db.Uuid
   /// A button under the message: {type: open_brand | open_card, ...}
   action    Json?
+  /// Photos and PDFs sent with the message: [{fileId, name, mime, reading?}]. `reading` is what the team read in the file, kept so later turns and summaries work from text.
+  attachments Json      @default("[]")
   tokens    Int         @default(0)
   isDemo    Boolean     @default(false) @map("is_demo")
   brand     Brand       @relation(fields: [brandId], references: [id])

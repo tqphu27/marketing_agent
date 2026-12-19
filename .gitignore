@@ -14,3 +14,6 @@ apps/web/next-env.d.ts
 .claude/settings.local.json
 # Tài liệu gốc của bên thứ ba, không đưa lên repo công khai
 reports/sources/
+
+# Bản dựng web của các lần kiểm tra bằng trình duyệt
+.next-check/

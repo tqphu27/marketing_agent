@@ -2,16 +2,16 @@
 
 import { SidebarThreads } from '@/components/page-actions';
 import {
-  journeyStages, nextQuestionSchema, type AssistantMessage, type ChatMessageAction, type ChatSubjectView, type MyBrand, type AssistantThread, type JourneyStage,
+  chatAttachmentLimit, journeyStages, nextQuestionSchema, type AssistantMessage, type ChatMessageAction, type ChatSubjectView, type MyBrand, type AssistantThread, type JourneyStage,
 } from '@campaign/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ListChecks, Megaphone, PanelRightClose, Square, Store } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, FileText, Image as ImageIcon, ListChecks, Megaphone, PanelRightClose, Paperclip, Square, Store, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useMedia } from '@/components/page-actions';
 import { Button, ErrorText, Load, Modal } from '@/components/ui';
-import { api } from '@/lib/api';
+import { api, uploadFile } from '@/lib/api';
 import { ActionCardView } from './cards';
 import { DueChip, groupByDue, useMinute } from './due';
 import { WeekSummary } from './insights';
@@ -123,7 +123,23 @@ export function TodoPanel({ brandId, links = brandLinks, balance, onClose, hidde
   </aside>;
 }
 
-type Draft = { user: AssistantMessage | null; text: string; waiting: boolean; failed: string | null; sent: string; clientId: string; subject: ChatSubjectView | null; keepBrand: boolean };
+type Draft = { user: AssistantMessage | null; text: string; waiting: boolean; failed: string | null; sent: string; clientId: string; subject: ChatSubjectView | null; keepBrand: boolean; attachments: Attached[] };
+/** A photo or PDF picked for the next message: uploaded as soon as it is picked, sent with the message. */
+type Attached = { key: string; name: string; kind: 'image' | 'pdf'; state: 'uploading' | 'ready' | 'failed'; fileId?: string; error?: string };
+const attachTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+const attachMaxMb = 10;
+const kindOfFile = (type: string): 'image' | 'pdf' => (type === 'application/pdf' ? 'pdf' : 'image');
+
+function AttachmentList({ files, onRemove }: { files: { name: string; kind: 'image' | 'pdf'; state?: Attached['state']; error?: string }[]; onRemove?: (index: number) => void }) {
+  if (!files.length) return null;
+  return <ul className="ai-attach" aria-label="Tệp đính kèm">{files.map((file, index) => <li key={`${file.name}-${index}`} data-state={file.state}>
+    {file.kind === 'pdf' ? <FileText className="size-4" aria-hidden /> : <ImageIcon className="size-4" aria-hidden />}
+    <span className="truncate">{file.name}</span>
+    {file.state === 'uploading' && <small>Đang tải…</small>}
+    {file.state === 'failed' && <small role="alert">{file.error ?? 'Không tải được'}</small>}
+    {onRemove && <button type="button" className="ai-attach-remove" aria-label={`Bỏ tệp ${file.name}`} onClick={() => onRemove(index)}><X className="size-3.5" aria-hidden /></button>}
+  </li>)}</ul>;
+}
 
 /**
  * The owner's chat: one conversation per brand. With several brands a list of conversations sits on the left, like a
@@ -196,6 +212,8 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   const [draft, setDraft] = useState<Draft | null>(null);
   const [profile, setProfile] = useState<ProfileView | null>(null);
   const [text, setText] = useState('');
+  const [attached, setAttached] = useState<Attached[]>([]);
+  const picker = useRef<HTMLInputElement>(null);
   // undefined: follow the conversation; null: the owner took the chip off for the next message.
   const [picked, setPicked] = useState<ChatSubjectView | null | undefined>(undefined);
   const router = useRouter();
@@ -275,19 +293,43 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   }, [text]);
 
   /** A retry passes the failed draft's clientId so the server reuses the stored message instead of storing it twice. */
+  async function pick(list: FileList | null) {
+    const room = chatAttachmentLimit - attached.length;
+    const files = Array.from(list ?? []);
+    if (picker.current) picker.current.value = '';
+    const entries = files.slice(0, Math.max(0, room)).map((file): [File, Attached] => {
+      const key = crypto.randomUUID();
+      const bad = !attachTypes.includes(file.type) ? 'Chỉ gửi được ảnh JPG, PNG, WebP hoặc PDF.' : file.size > attachMaxMb * 1024 * 1024 ? `Tệp tối đa ${attachMaxMb} MB.` : undefined;
+      return [file, { key, name: file.name.slice(0, 80), kind: kindOfFile(file.type), state: bad ? 'failed' : 'uploading', ...(bad && { error: bad }) }];
+    });
+    setAttached((current) => [...current, ...entries.map(([, item]) => item)]);
+    await Promise.all(entries.filter(([, item]) => item.state === 'uploading').map(async ([file, item]) => {
+      try {
+        const fileId = await uploadFile(file, 'chat', () => undefined);
+        setAttached((current) => current.map((row) => (row.key === item.key ? { ...row, state: 'ready', fileId } : row)));
+      } catch (error) {
+        setAttached((current) => current.map((row) => (row.key === item.key ? { ...row, state: 'failed', error: error instanceof Error ? error.message : 'Không tải được' } : row)));
+      }
+    }));
+  }
+  const ready = attached.filter((item) => item.state === 'ready');
+  const uploading = attached.some((item) => item.state === 'uploading');
+
   async function send(body: string, retryOf?: Draft, keepBrand = retryOf?.keepBrand ?? false) {
     const value = body.trim();
-    if (!value || streaming) return;
+    const files = retryOf ? retryOf.attachments : ready;
+    if ((!value && !files.length) || streaming || (!retryOf && uploading)) return;
     const clientId = retryOf?.clientId ?? crypto.randomUUID();
     const about = retryOf ? retryOf.subject : subject;
     controller.current = new AbortController();
     setText('');
+    if (!retryOf) setAttached(attached.filter((item) => item.state === 'uploading'));
     setAway(false);
-    setDraft({ user: null, text: '', waiting: true, failed: null, sent: value, clientId, subject: about, keepBrand });
+    setDraft({ user: null, text: '', waiting: true, failed: null, sent: value, clientId, subject: about, keepBrand, attachments: files });
     const buffered = reducedMotion();
     let reply = '';
     try {
-      await streamChat(brandId, { text: value, clientId, subject: about && { type: about.type, id: about.id }, ...(keepBrand ? { keepBrand } : {}) }, {
+      await streamChat(brandId, { text: value, clientId, attachments: files.flatMap((item) => (item.fileId ? [{ fileId: item.fileId, name: item.name }] : [])), subject: about && { type: about.type, id: about.id }, ...(keepBrand ? { keepBrand } : {}) }, {
         onUser: (message) => setDraft((current) => current && { ...current, user: message }),
         onText: (delta) => { reply += delta; if (!buffered) setDraft((current) => current && { ...current, text: reply }); },
         onReset: () => { reply = ''; if (!buffered) setDraft((current) => current && { ...current, text: '' }); },
@@ -366,7 +408,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
             </div>;
           })}
           {draft && <>
-            {!draft.user && <div className="ai-msg" data-role="user"><p>{draft.sent}</p></div>}
+            {!draft.user && <div className="ai-msg" data-role="user">{draft.sent && <p>{draft.sent}</p>}<AttachmentList files={draft.attachments} /></div>}
             {draft.user && <Bubble message={draft.user} brandId={brandId} readOnly={!canWrite} showTime />}
             {draft.waiting && <div className="ai-msg" data-role="assistant">
               {draft.text ? <p>{draft.text}</p> : <p className="ai-progress">Đang soạn câu trả lời<span className="ai-bar" aria-hidden /></p>}
@@ -381,13 +423,16 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
         <ul className="ai-chips" aria-label="Gợi ý nhanh"><li className="ai-subject-item"><SubjectChip brandId={brandId} value={subject} onChange={setPicked} disabled={streaming} /></li><li><NewPostButton brandId={brandId} disabled={streaming} /></li>{chips[stage].slice(0, 3).map((chip) => <li key={chip}>
           <button type="button" className="ai-chip" disabled={streaming} onClick={() => chip === ADD_DISH ? setProfile('dishes') : void send(chip)}>{chip}</button>
         </li>)}</ul>
-        <form className="ai-composer" onSubmit={(event) => { event.preventDefault(); if (!text.trim()) { box.current?.focus(); return; } void send(text); }}>
+        <AttachmentList files={attached} onRemove={(index) => setAttached((current) => current.filter((_, at) => at !== index))} />
+        <form className="ai-composer" onSubmit={(event) => { event.preventDefault(); if (!text.trim() && !ready.length) { box.current?.focus(); return; } void send(text); }}>
+          <input ref={picker} type="file" hidden multiple accept={attachTypes.join(',')} onChange={(event) => void pick(event.currentTarget.files)} />
+          <button type="button" className="ai-attach-button" aria-label="Đính kèm ảnh hoặc PDF" title="Đính kèm ảnh hoặc PDF" disabled={streaming || attached.length >= chatAttachmentLimit} onClick={() => picker.current?.click()}><Paperclip className="size-4" aria-hidden /></button>
           <textarea ref={box} className="ai-composer-input" rows={1} value={text} aria-label="Nội dung tin nhắn" placeholder={thread.data ? `Nhắn cho đội của ${thread.data.brandName}` : 'Nhắn cho đội'}
             onChange={(e) => setText(e.currentTarget.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(text); } }} />
           {streaming
             ? <Button type="button" className="ai-send" onClick={() => controller.current?.abort()}><Square className="size-3.5" aria-hidden />Dừng</Button>
-            : <Button type="submit" variant="primary" className="ai-send" data-empty={text.trim() ? undefined : ''} aria-label="Gửi"><ArrowUp className="size-4" aria-hidden /></Button>}
+            : <Button type="submit" variant="primary" className="ai-send" data-empty={text.trim() || ready.length ? undefined : ''} disabled={uploading} aria-label="Gửi"><ArrowUp className="size-4" aria-hidden /></Button>}
         </form>
         <ErrorText error={thread.error} />
       </div></div> : thread.data && <p className="ai-muted ai-readonly">Chế độ chỉ đọc: bạn xem được cuộc trò chuyện nhưng không gửi tin hay xử lý thẻ thay họ.</p>}
@@ -422,6 +467,7 @@ function Bubble({ message, brandId, readOnly, showTime, first = true }: { messag
   return <div className="ai-msg" data-role={message.role} id={message.card ? `card-${message.card.id}` : undefined}>
     {message.role === 'assistant' && first && <div className="ai-msg-head"><span className="ai-avatar" data-team aria-hidden><Megaphone className="size-3.5" /></span><strong>Đội marketing</strong></div>}
     {message.text && <p>{message.text}</p>}
+    <AttachmentList files={message.attachments} />
     {message.card && <ActionCardView card={message.card} brandId={brandId} readOnly={readOnly} />}
     {showTime && <time className="ai-time" dateTime={message.createdAt}>{who ? `${who} · ` : ''}{clock.format(new Date(message.createdAt))}</time>}
   </div>;

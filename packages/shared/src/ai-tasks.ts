@@ -12,7 +12,7 @@ export type AiEffort = z.infer<typeof aiEffortSchema>;
 /** Every task that will call a model (plan section 9.2). Only the ones marked `wired` call one so far. */
 export const aiTaskKeySchema = z.enum([
   'plan_draft', 'script_write', 'caption_write', 'edit_spec_write', 'script_judge',
-  'idea_suggest', 'chat_reply', 'profile_extract', 'brand_extract', 'chat_compact', 'fact_extract', 'campaign_recap',
+  'idea_suggest', 'chat_reply', 'chat_attachment', 'profile_extract', 'brand_extract', 'chat_compact', 'fact_extract', 'campaign_recap',
 ]);
 export type AiTaskKey = z.infer<typeof aiTaskKeySchema>;
 
@@ -59,6 +59,8 @@ export const aiTasks: readonly AiTask[] = [
   { key: 'idea_suggest', label: 'Tự chọn bài mới', reads: ['rules', 'brand_profile', 'brand_answers', 'brand_lessons', 'brand_facts', 'post'], fallback: 'template', wired: true, trial: false, suggested: { ...sonnet, effort: 'low' } },
   // No sample conversations yet (plan 10.8, step 6d): turning the chat on needs a reason until they exist.
   { key: 'chat_reply', label: 'Trả lời chủ thương hiệu', reads: ['rules', 'tools', 'brand_profile', 'brand_answers', 'brand_facts', 'current_state', 'chat_summary', 'subject'], fallback: 'fixed_reply', wired: true, trial: false, suggested: sonnet },
+  // Reads a photo or PDF the owner sent in the chat into text; the chat then works from that text, never from the file.
+  { key: 'chat_attachment', label: 'Đọc ảnh và file chủ gửi', reads: ['rules', 'attachment'], fallback: 'skip', wired: true, trial: false, suggested: sonnet },
   // The answer is kept word for word either way; this only finds more in it, and the owner confirms each find.
   { key: 'profile_extract', label: 'Tách câu trả lời hồ sơ', reads: ['rules', 'profile_fields', 'profile_reply'], fallback: 'skip', wired: true, trial: false, suggested: cheap },
   // A page is untrusted text: code checks every quote against it, and the owner picks what is kept.
@@ -71,7 +73,7 @@ export const aiTasks: readonly AiTask[] = [
 
 export const aiTaskOf = (key: AiTaskKey) => aiTasks.find((task) => task.key === key)!;
 /** The tasks a route can be saved for. Grows as tasks are wired. */
-export const routableAiTaskSchema = z.enum(['script_write', 'caption_write', 'edit_spec_write', 'script_judge', 'idea_suggest', 'chat_reply', 'chat_compact', 'profile_extract', 'brand_extract']);
+export const routableAiTaskSchema = z.enum(['script_write', 'caption_write', 'edit_spec_write', 'script_judge', 'idea_suggest', 'chat_reply', 'chat_attachment', 'chat_compact', 'profile_extract', 'brand_extract']);
 /** Tasks a route can be tried for on the sample posts; the chat has no sample posts. */
 export const trialAiTaskSchema = z.enum(['script_write', 'caption_write', 'edit_spec_write', 'script_judge']);
 export type RoutableAiTask = z.infer<typeof routableAiTaskSchema>;
@@ -115,7 +117,7 @@ export const aiRouteInputSchema = z.object({
   blockBelow: z.int().min(1).max(100).nullable().default(null),
 }).strict().refine((value) => value.blockBelow === null || (value.task === 'script_judge' && value.route?.enabled), {
   path: ['blockBelow'], message: 'Chỉ đặt ngưỡng chặn cho việc Chấm kịch bản đang dùng mô hình.',
-}).refine((value) => !['chat_reply', 'chat_compact', 'idea_suggest', 'profile_extract', 'brand_extract'].includes(value.task) || value.route?.executor !== 'mcp', {
+}).refine((value) => !['chat_reply', 'chat_attachment', 'chat_compact', 'idea_suggest', 'profile_extract', 'brand_extract'].includes(value.task) || value.route?.executor !== 'mcp', {
   path: ['route', 'executor'], message: 'Việc này không chạy qua app ngoài.',
 });
 export type AiRouteInput = z.infer<typeof aiRouteInputSchema>;
@@ -174,6 +176,8 @@ export const aiRoutesSchema = z.object({
   tasks: z.array(z.object({
     key: aiTaskKeySchema, label: z.string(), reads: z.array(z.string()), fallback: aiFallbackSchema, wired: z.boolean(), trial: z.boolean(),
     suggested: z.object({ provider: aiProviderSchema, model: z.string(), effort: aiEffortSchema }),
+    /** What the task runs on while no row covers it, from the server's AI_DEFAULT_ROUTE; null when it has none. */
+    defaultRoute: z.object({ provider: aiProviderSchema, model: z.string(), effort: aiEffortSchema }).nullable(),
   })),
   data: z.array(aiRouteSchema),
   stats: z.array(aiTaskStatsSchema),

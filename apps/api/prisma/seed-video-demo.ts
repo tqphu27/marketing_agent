@@ -29,7 +29,7 @@ async function main() {
   const settings = new SettingsService(new SettingsRepository(database));
   const knowledge = new KnowledgeService(database, audit, settings);
   const model = new ModelGateway(config, database);
-  const routes = new AiRouteService(database, audit, model);
+  const routes = new AiRouteService(database, audit, model, config);
   const writer = new VideoWriter(routes, model);
   const workflow = new VideoWorkflow(database, jobs, new VideoGenerator(), audit, knowledge, writer, new ScriptJudgeService(routes, model), settings, config);
   await jobs.onModuleInit();
