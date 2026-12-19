@@ -459,3 +459,20 @@
 - Một danh sách ghi chú cho mỗi thương hiệu, không chia theo từng bài như kế hoạch ban đầu: ghi chú đã nói rõ bài nào, còn ngày và trạng thái bài thì chat đọc thẳng từ DB.
 - Ghi chú chỉ là dữ liệu tham khảo: khác hồ sơ hoặc tình hình hiện tại thì theo hồ sơ. Code bỏ ghi chú có con số hoặc phần lớn chữ không có trong tin nhắn.
 - Chưa chọn mô hình riêng cho "Tóm tắt hội thoại" thì dùng mô hình của "Trả lời chủ thương hiệu", để bật chat là có trí nhớ ngay. Token tóm tắt tính vào trần chat trong ngày.
+
+## 19/12/2026 · Kho ý tưởng và kế hoạch cả tuần
+
+- Đội tự soạn cả tuần, chủ chỉ duyệt một thẻ: bỏ bài chưa ưng, hoặc "Soạn lại" kèm lời dặn. Kho ý tưởng là phần phụ, không bắt chủ phải chọn.
+- Duyệt thẻ tuần giống hệt duyệt từng bài: bắt đầu viết, chưa trừ credit. Credit vẫn trừ khi giao từng bài.
+- Mỗi ngày một bài lúc 7:30, mặc định 3 bài một tuần, tối đa 7. Một tuần chỉ có một bản đang soạn hoặc đang chờ; nhờ lại thì lời dặn được ghi sẵn vào thẻ đang chờ, chủ bấm gửi mới soạn lại.
+- Ý do mô hình viết, không có mô hình thì lấy từ mẫu. Mẫu không đọc được lời dặn nên thẻ nói rõ là chưa theo hết.
+- "Soạn lại" huỷ các bài của bản cũ; chủ đề đã huỷ không được đưa lại.
+
+## 19/12/2026 · Sửa địa chỉ, bỏ giá trong chat
+
+- Chờ chủ bấm "Đúng" như mọi thay đổi hồ sơ khác. Địa chỉ phải là lời chủ đã nhắn; chưa rõ khu vực thì hỏi, không đoán.
+- Ngừng một địa chỉ đã có bài thì ẩn đi chứ không xoá. Bài đang chờ duyệt không tự viết lại, đội chỉ nhắc.
+
+## 19/12/2026 · Bộ quét cảnh báo đọc lượt chạy một lần
+
+- Luật "bản phát hành làm tăng tỉ lệ trượt" trước đây đọc lại bảng lượt chạy cho từng bản phát hành, mỗi phút một lần; DB test có 100 bản thì một lần quét mất 9 giây. Nay gộp thành một câu truy vấn, kết quả không đổi, còn dưới 1 giây.

@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   addressableCardKinds, cardLabels, cardKindSchema, chatBannedWords, chatDoneClaims, chatToolInputSchemas, brandFieldLabels, brandFieldSchema, chatToolNames, factInputTopicSchema, maxPostDaysAhead, subIndustryLabels, itemKindLabels, itemKindSchema, promptKeyOf,
   type ChatMessageAction, type ChatSubjectView, type ChatToolName, type AutoIdeaResponse, type NewIdeaInput, type SessionUser,
-  checkpointHours, linksInputSchema, usualItemKind, type ProfileChange, type Results,
+  checkpointHours, linksInputSchema, usualItemKind, type ProfileChange, type Results, type WeekDraftInput, type WeekDraftResponse,
 } from '@campaign/shared';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -63,6 +63,10 @@ export type ChatActions = {
   /** Puts a post's new day, or its cancelling, on a card for the owner's yes; nothing changes yet. */
   changePost: (postId: string, asked: { type: 'cancel' } | { type: 'move'; day: string; time: string | null }) => Promise<{ waiting: true } | { waiting: false; text: string }>;
   results: (days: 7 | 30 | 90) => Promise<Results>;
+  /** "Soạn kế hoạch tuần": drafted in the background, then one card for the whole week. */
+  planWeek: (input: WeekDraftInput) => Promise<WeekDraftResponse>;
+  /** The areas an address can be in, as set by the admin. */
+  areas: () => Promise<{ id: string; label: string }[]>;
 };
 export type ChatAnswer = { text: string; by: 'model' | 'cap' | 'fallback' | 'wrong_brand'; subject: ChatSubjectView | null; action: ChatMessageAction | null };
 /** The reply as the owner sees it grow; `reset` drops what was shown. */
@@ -401,7 +405,7 @@ export class ChatAgent {
   /** Adds, changes or stops a dish, product, service or topic: on a card, for the owner's yes. */
   private async changeItem(turn: ChatTurn, input: z.infer<(typeof chatToolInputSchemas)['de_xuat_sua_ho_so']>) {
     const set = {
-      ...(input.gia === null ? {} : { priceVnd: input.gia }), ...(input.ghi_chu === null ? {} : { note: input.ghi_chu }), ...(input.loai === null ? {} : { kind: input.loai }),
+      ...(input.bo_gia ? { priceVnd: null } : input.gia === null ? {} : { priceVnd: input.gia }), ...(input.ghi_chu === null ? {} : { note: input.ghi_chu }), ...(input.loai === null ? {} : { kind: input.loai }),
     };
     if (input.ghi_chu && hasContactOrPrice(input.ghi_chu)) throw new ToolRefusal('ghi_chu không ghi giá, số điện thoại hay địa chỉ: giá để ở gia. Không còn gì để ghi thì để null.');
     let change: ProfileChange;
@@ -415,6 +419,50 @@ export class ChatAgent {
       change = input.viec === 'ngung' ? { type: 'item_stop', id } : { type: 'item', id, set: { ...set, ...(input.ten_moi ? { name: input.ten_moi } : {}) } };
     }
     return this.proposed(await turn.proposeChange(change));
+  }
+
+  /** Adds, corrects or stops an address: on a card, for the owner's yes. The address is theirs, never made up. */
+  private async changeAddress(turn: ChatTurn, outcome: Outcome, input: z.infer<(typeof chatToolInputSchemas)['de_xuat_sua_dia_chi']>) {
+    const branches = await this.database.branch.findMany({ where: { brandId: turn.brandId, archivedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, name: true, address: true } });
+    if (input.dia_chi_moi && !wordsFrom(input.dia_chi_moi, outcome.ownerMessages)) throw new ToolRefusal('dia_chi_moi phải đúng như chủ thương hiệu đã nhắn. Thiếu số nhà hay tên đường thì hỏi lại.');
+    const areas = await turn.areas();
+    const area = input.khu_vuc ? pickByName(input.khu_vuc, areas, (row) => row.label) ?? areas.find((row) => row.id === input.khu_vuc) : null;
+    const choices = areas.map((row) => row.label).join(', ');
+    if (input.khu_vuc && !area) throw new ToolRefusal(`Không có khu vực «${input.khu_vuc}». Chọn một trong: ${choices}. Không thuộc nơi nào thì nói là chưa phục vụ khu vực đó.`);
+    const set = { ...(input.dia_chi_moi ? { address: input.dia_chi_moi } : {}), ...(input.ten ? { name: input.ten } : {}), ...(area ? { areaCode: area.id } : {}) };
+    if (input.viec === 'them') {
+      if (!input.dia_chi_moi) throw new ToolRefusal('Chưa có địa chỉ. Hỏi chủ thương hiệu số nhà và tên đường.');
+      if (!area) throw new ToolRefusal(`Chưa rõ khu vực. Hỏi chủ thương hiệu địa chỉ này ở đâu: ${choices}.`);
+      return this.proposed(await turn.proposeChange({ type: 'address', id: null, set }));
+    }
+    if (!branches.length) throw new ToolRefusal('Hồ sơ chưa có địa chỉ nào. Họ muốn thêm thì dùng viec là them.');
+    const branch = branches.length === 1 && !input.dia_chi_cu ? branches[0]
+      : input.dia_chi_cu ? pickByName(input.dia_chi_cu, branches, (row) => row.name) ?? pickByName(input.dia_chi_cu, branches, (row) => row.address) : null;
+    if (!branch) throw new ToolRefusal(`Chưa rõ địa chỉ nào. Đang có: ${branches.map((row) => `${row.name} (${row.address})`).join('; ')}. Hỏi lại, đừng tự chọn.`);
+    if (input.viec === 'ngung') return this.proposed(await turn.proposeChange({ type: 'address_stop', id: branch.id }));
+    if (!Object.keys(set).length) throw new ToolRefusal('Chưa rõ đổi gì. Hỏi chủ thương hiệu địa chỉ mới.');
+    return this.proposed(await turn.proposeChange({ type: 'address', id: branch.id, set }));
+  }
+
+  /** A whole week, drafted in the background. Asked again while its card waits, the request is written onto that card. */
+  private async planWeek(turn: ChatTurn, outcome: Outcome, input: z.infer<(typeof chatToolInputSchemas)['lap_ke_hoach_tuan']>) {
+    const monday = weekStartOf(new Date());
+    const asked = await turn.planWeek({
+      weekStart: input.tuan === 'tuan_nay' ? monday : input.tuan === 'tuan_sau' ? addDays(monday, 7) : undefined, count: input.so_bai ?? undefined, note: input.dan_do ?? undefined,
+    });
+    const week = { tuan_bat_dau: asked.weekStart, so_bai: asked.count };
+    if (asked.status === 'waiting') {
+      outcome.action = asked.cardId ? { type: 'open_card', cardId: asked.cardId, label: 'Mở kế hoạch tuần' } : null;
+      return {
+        ...week, da_co_the_dang_cho: true,
+        tiep_theo: input.dan_do ? 'Tuần này đã có thẻ chờ duyệt. Lời dặn đã ghi sẵn vào thẻ; chủ thương hiệu bấm "Soạn lại" để gửi thì đội mới soạn lại.' : 'Tuần này đã có thẻ chờ duyệt. Mời chủ thương hiệu xem thẻ, bỏ bài chưa ưng rồi duyệt, hoặc bấm "Soạn lại".',
+      };
+    }
+    if (asked.already) return { ...week, dang_soan_tu_truoc: true, tiep_theo: 'Đội đang soạn tuần này, xong sẽ gửi thẻ.' };
+    return {
+      ...week, da_nhan: true, ...(input.so_bai && asked.count < input.so_bai ? { ly_do_it_hon: 'Tuần đó không còn đủ ngày trống, mỗi ngày một bài.' } : {}),
+      tiep_theo: 'Đội đang soạn, xong sẽ gửi một thẻ để duyệt cả tuần. Chưa có bài nào để kể, chưa trừ credit.',
+    };
   }
 
   private proposed(made: Awaited<ReturnType<ChatActions['proposeChange']>>) {
@@ -578,6 +626,7 @@ export class ChatAgent {
       }),
       define('tao_bai_moi', 'Giao đội làm một video mới về một món, sản phẩm, dịch vụ hoặc chủ đề có trong hồ sơ. mon: tên đúng như hồ sơ. chu_de và y_chinh viết từ lời chủ thương hiệu, không thêm giá, số điện thoại, địa chỉ hay điều họ chưa nói. ngay: ngày đăng YYYY-MM-DD; họ chỉ nói tuần thì chọn một ngày trong tuần đó, tránh ngày họ nghỉ; không nói gì thì để null. chi_nhanh: chỉ điền khi có nhiều địa chỉ. chuyen: câu chuyện thật để kể trong bài, khi họ vừa kể hoặc nhắc tới một chuyện đã có trong hồ sơ; giữ lời họ, không thêm chi tiết, không giá hay địa chỉ; không có thì null, đội sẽ hỏi sau. Mỗi video gọi một lần.', (input) => this.newPost(turn, outcome, input)),
       define('tu_len_bai', 'Đội tự đọc hồ sơ, các bài đã làm và chuyện chủ thương hiệu từng kể rồi tự chọn món (hoặc sản phẩm, dịch vụ, chủ đề), góc kể và lên bài. Dùng khi chủ thương hiệu chưa có ý, hoặc nhờ đội tự nghĩ. so_bai: số bài họ muốn, không nói thì 1. mon: chỉ điền khi họ nói rõ món, sản phẩm, dịch vụ hay chủ đề nào. ngay: ngày đăng YYYY-MM-DD, không nói thì null. Mỗi tin nhắn gọi một lần.', (input) => this.autoPosts(turn, input)),
+      define('lap_ke_hoach_tuan', 'Nhờ đội tự soạn bài cho cả một tuần từ hồ sơ, chuyện đã kể và kết quả các bài trước, rồi gửi một thẻ duyệt chung. Dùng khi chủ thương hiệu muốn kế hoạch tuần, lịch đăng cả tuần, hoặc nhiều bài trải trong tuần mà không nêu từng bài; muốn một vài bài lẻ thì dùng tu_len_bai hoặc tao_bai_moi. tuan: họ không nói thì null. so_bai: họ không nói thì null. dan_do: điều họ dặn cho tuần đó (ưu tiên món nào, dịp gì, tránh gì), giữ lời họ; không có thì null. Mỗi tin nhắn gọi một lần.', (input) => this.planWeek(turn, outcome, input)),
       define('yeu_cau_sua', 'Ghi sẵn điều chủ thương hiệu muốn sửa vào thẻ đang chờ duyệt của một bài. Không sửa gì; chủ thương hiệu mở thẻ và bấm gửi. ma lấy từ khối current_state, subject, xem_ke_hoach hoặc xem_noi_dung; can_cu là nguyên văn chữ chủ thương hiệu dùng để chỉ bài đó.', (input) => this.draftRevision(turn, outcome, input)),
       define('de_xuat_ghi_nho', `Tạo thẻ "Đúng không?" để chủ thương hiệu xác nhận một điều đúng lâu dài mà họ vừa nói, rồi ghi vào đúng mục hồ sơ. Không dùng cho giá, địa chỉ hay việc chỉ đúng một lần. noi_dung: ngắn gọn, giữ lời họ. Mục đã có trong khối brand_answers thì câu mới thay cả câu cũ: viết lại đủ, giữ phần vẫn đúng và sửa phần họ vừa đổi (ví dụ đang ghi "Mở 8:00 đến 20:00 mỗi ngày", họ báo nghỉ Chủ nhật thì ghi "Mở 8:00 đến 20:00, nghỉ Chủ nhật"); riêng facts.avoid và audience.target thì chỉ ghi điều mới. Điều họ không muốn quay hay nhắc tới là facts.avoid. loai là mã mục: ${Object.entries(brandFieldLabels).map(([field, label]) => `${field} ${label.toLowerCase()}`).join(', ')}; không thuộc mục nào thì tone giọng văn, promotion khuyến mãi, branch chi nhánh, other khác. Mỗi điều gọi một lần.`, async ({ loai, noi_dung }) => {
         return this.database.$transaction(async (tx) => {
@@ -605,7 +654,8 @@ export class ChatAgent {
         return asked.question ? { da_dua_the: true, cau_hoi: asked.question } : { con_the_chua_tra_loi: true };
       }),
       define('xem_so_lieu', 'Đọc kết quả các bài đã đăng trong 7, 30 (mặc định) hoặc 90 ngày: tổng lượt xem, tương tác, so với khoảng trước đó, theo kênh, và từng bài (nhiều lượt xem nhất trước). Bài chưa có số liệu thì nói chưa có, không coi là 0.', ({ khoang }) => this.figures(turn, khoang === '7_ngay' ? 7 : khoang === '90_ngay' ? 90 : 30)),
-      define('de_xuat_sua_ho_so', 'Tạo thẻ để chủ thương hiệu xác nhận thêm (them), sửa (sua) hoặc ngừng (ngung) một món, sản phẩm, dịch vụ, chủ đề trong hồ sơ, kể cả đổi giá. muc: tên đang có trong hồ sơ, hoặc tên mục mới khi thêm. ten_moi: chỉ khi đổi tên. gia: giá mới bằng đồng ("45k" là 45000), chỉ ghi con số họ nói hoặc tính ra được từ lời họ. ghi_chu: mô tả ngắn theo lời họ, không nhắc lại giá. loai: dish món, product sản phẩm, service dịch vụ, topic chủ đề. Điều họ không nói thì để null. Mỗi mục gọi một lần.', (input) => this.changeItem(turn, input)),
+      define('de_xuat_sua_ho_so', 'Tạo thẻ để chủ thương hiệu xác nhận thêm (them), sửa (sua) hoặc ngừng (ngung) một món, sản phẩm, dịch vụ, chủ đề trong hồ sơ, kể cả đổi giá. muc: tên đang có trong hồ sơ, hoặc tên mục mới khi thêm. ten_moi: chỉ khi đổi tên. gia: giá mới bằng đồng ("45k" là 45000), chỉ ghi con số họ nói hoặc tính ra được từ lời họ. ghi_chu: mô tả ngắn theo lời họ, không nhắc lại giá. loai: dish món, product sản phẩm, service dịch vụ, topic chủ đề. bo_gia: true chỉ khi họ nói bỏ giá, không ghi giá nữa; còn lại false. Điều họ không nói thì để null. Mỗi mục gọi một lần.', (input) => this.changeItem(turn, input)),
+      define('de_xuat_sua_dia_chi', 'Tạo thẻ để chủ thương hiệu xác nhận thêm (them), sửa (sua) hoặc ngừng (ngung) một địa chỉ trong hồ sơ. dia_chi_cu: tên hoặc địa chỉ đang có trong hồ sơ, khi sửa hoặc ngừng; chỉ có một địa chỉ thì có thể để null. dia_chi_moi: số nhà, tên đường đúng như họ nhắn. ten: tên chi nhánh nếu họ đặt. khu_vuc: tỉnh, thành phố họ nói hoặc thấy rõ trong địa chỉ; không rõ thì null. Chuyển chỗ là sua, mở thêm chỗ là them.', (input) => this.changeAddress(turn, outcome, input)),
       define('de_xuat_luu_chuyen', 'Tạo thẻ để chủ thương hiệu xác nhận lưu một câu chuyện thật họ vừa kể, dùng làm chất liệu cho bài sau. chuyen: giữ lời họ và ngôi kể của họ, chỉ sửa chính tả và bỏ chữ thừa; không thêm chi tiết; không có giá, số điện thoại, địa chỉ. Chỉ dùng khi họ kể một chuyện đã xảy ra, có người hoặc việc cụ thể, và chưa nhờ làm bài; đã nhờ làm bài thì đưa chuyện vào tao_bai_moi.', async ({ chuyen }) => {
         if (!wordsFrom(chuyen, outcome.ownerMessages)) throw new ToolRefusal(notTheirWords);
         return this.proposed(await turn.proposeChange({ type: 'story', text: chuyen }));

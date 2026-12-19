@@ -1818,3 +1818,15 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 /* Kế hoạch: đổi ngày, huỷ bài */
 .cal-change { display: grid; gap: 12px; width: 100%; }
 .cal-change-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+
+/* Kế hoạch tuần: nút soạn, ý tưởng đang giữ, thẻ duyệt cả tuần */
+.week-draft { display: grid; gap: 12px; }
+.week-draft-open { white-space: nowrap; }
+.week-ideas { border-top: 1px solid var(--border); padding-top: 10px; }
+.week-ideas summary { cursor: pointer; font-size: 14px; }
+.week-ideas ul { display: grid; max-height: 260px; margin-top: 6px; overflow-y: auto; }
+.week-ideas li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.week-ideas li > span { display: grid; gap: 1px; font-size: 14px; overflow-wrap: anywhere; }
+.week-ideas strong { font-weight: var(--fw-strong); }
+.week-ideas small { color: var(--text-secondary); font-size: var(--fs-small); }
+.ai-week-sum { margin-top: 8px; font-size: 14px; }

@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Injectable, Param, Post, Req } from '@nestjs/common';
 import {
-  autoIdeaInputSchema, autoIdeaResponseSchema, ideaOptionsSchema, itemKindLabels, itemKindSchema, mainItemField, newIdeaInputSchema, newIdeaResponseSchema, postFields, usualItemKind, brandFieldQuestion,
-  type AutoIdeaInput, type IdeaSuggestion, type NewIdeaInput, type SessionUser,
+  autoIdeaInputSchema, autoIdeaResponseSchema, ideaOptionsSchema, itemKindLabels, mainItemField, newIdeaInputSchema, newIdeaResponseSchema, postFields, usualItemKind, brandFieldQuestion,
+  type AutoIdeaInput, type NewIdeaInput, type SessionUser,
 } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
@@ -12,12 +12,12 @@ import { ApiError, ZodBody, type AuthenticatedRequest } from '../../core/http';
 import { Roles } from '../auth/access.guard';
 import { BrandsService } from '../brands/brands.service';
 import { BrandAnswerService } from '../knowledge/brand-answers';
-import { IdeaSuggester, type PickedIdea } from '../knowledge/idea-suggester';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { bannedPhraseIn, hasContactOrPrice } from '../knowledge/text-rules';
 import { SettingsService } from '../settings/settings.service';
 import { lockBrand } from './credit-balance';
-import { dishInSentence, templateIdeas, unnamedItem } from './idea-templates';
+import { IdeaBank, restOf } from './idea-bank';
+import { unnamedItem } from './idea-templates';
 import { VideoWorkflow } from './video-workflow';
 import { addDays, vnDate } from './week';
 
@@ -26,6 +26,12 @@ const ideaInput = new ZodBody(newIdeaInputSchema);
 const autoInput = new ZodBody(autoIdeaInputSchema);
 
 const fieldLabels = { topic: 'Chủ đề', keyMessage: 'Thông điệp chính', story: 'Câu chuyện' } as const;
+
+export const dishNeeded = () => ruleViolation('DISH_NEEDED', 'Hồ sơ chưa có gì để làm bài. Bạn thêm một món, sản phẩm, dịch vụ hoặc chủ đề trước nhé.');
+
+/** Who tells the story. On a personal channel it is the person, not somebody who works there. */
+export const personaOf = (brand: { name: string; channelType: string }, role: string | undefined, name: string) =>
+  brand.channelType === 'personal' && role === 'brand_owner' ? name : `${name}, ${role === 'brand_owner' ? 'chủ' : 'người của'} ${brand.name}`;
 
 /**
  * "Làm bài mới": a brand member asks for one storytelling video. The idea is stored and handed to the content line
@@ -36,7 +42,7 @@ export class IdeasService {
   constructor(
     private readonly database: Database, private readonly brands: BrandsService, private readonly settings: SettingsService,
     private readonly knowledge: KnowledgeService, private readonly workflow: VideoWorkflow,
-    private readonly suggester: IdeaSuggester, private readonly answers: BrandAnswerService,
+    private readonly bank: IdeaBank, private readonly answers: BrandAnswerService,
   ) {}
 
   async options(brandId: string, user: SessionUser) {
@@ -65,44 +71,16 @@ export class IdeasService {
       await lockBrand(tx, brandId);
       await this.answers.fill(tx, brandId, input.answers ?? [], user.id);
     });
-    const [brand, menu, branches, ideas, materials, knowledge] = await Promise.all([
-      this.database.brand.findUniqueOrThrow({ where: { id: brandId }, select: { id: true, name: true, channelType: true, industry: true } }),
-      this.database.menuItem.findMany({ where: { brandId, archivedAt: null, id: options.menuItemId }, orderBy: { name: 'asc' }, take: 200, select: { id: true, name: true, kind: true, note: true } }),
+    // A dish typed in the form is what the owner wants the post to be about.
+    const [known, branches] = await Promise.all([
+      this.bank.read(brandId, { menuItemId: options.menuItemId, newDish: input.newDish }),
       this.database.branch.findMany({ where: { brandId, archivedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true } }),
-      this.database.contentIdea.findMany({
-        where: { brandId }, orderBy: [{ scheduledAt: 'desc' }, { id: 'asc' }],
-        select: {
-          id: true, topic: true, scheduledAt: true, menuItemId: true, branchId: true, materialKey: true, menuItem: { select: { name: true } },
-          planItem: { select: { status: true, content: { select: { metrics: { orderBy: { checkpointHours: 'desc' }, take: 1, select: { views: true } } } } } },
-        },
-      }),
-      this.database.brandMaterial.findMany({ where: { brandId }, orderBy: { key: 'asc' }, take: 50, select: { key: true, text: true } }),
-      this.knowledge.resolveFor(this.database, brandId, videoStream),
     ]);
-    // Typed in the form, so it is what the owner wants the post to be about.
-    const dishes = (input.newDish ? [{ id: null, ...input.newDish }] : menu).map((row) => ({ ...row, kind: itemKindSchema.parse(row.kind) }));
-    if (!dishes.length) throw ruleViolation('DISH_NEEDED', 'Hồ sơ chưa có gì để làm bài. Bạn thêm một món, sản phẩm, dịch vụ hoặc chủ đề trước nhé.');
-
-    const usable = (text: string) => !hasContactOrPrice(text) && !bannedPhraseIn(text, knowledge.bannedPhrases);
-    const toldFor = new Map(ideas.map((row) => [row.materialKey, row.menuItem.name]));
-    const stories = materials.filter((row) => usable(row.text)).slice(0, 20).map((row) => ({ ...row, dish: toldFor.get(row.key) ?? null, used: toldFor.has(row.key) }));
-    const picked = await this.suggester.pick({
-      brand, stories,
-      dishes: dishes.map((row) => `${row.name}${row.kind === 'dish' ? '' : ` (${itemKindLabels[row.kind].toLowerCase()})`}${row.note ? `: ${row.note}` : ''}`),
-      posts: ideas.slice(0, 30).map((row) => ({ topic: row.topic, dish: row.menuItem.name, day: vnDate(row.scheduledAt), views: row.planItem?.content?.metrics[0]?.views ?? null })),
-    }, knowledge) ?? [];
-
-    // Ideas come newest first, so a later position means longer ago; -1 is a dish never posted.
-    const rest = (id: string | null) => { const at = ideas.findIndex((row) => row.menuItemId === id); return at < 0 ? Infinity : at; };
-    const restedFirst = dishes.map((_, index) => index).sort((a, b) => { const [x, y] = [rest(dishes[a].id), rest(dishes[b].id)]; return x === y ? a - b : y > x ? 1 : -1; });
-    const ready = restedFirst.flatMap((dish): PickedIdea[] => {
-      // A dish whose own name holds a price ("Combo 99k") is called "món này": a post's topic may not carry one.
-      const angles = [dishInSentence(dishes[dish].name), unnamedItem[dishes[dish].kind]].flatMap((name) => templateIdeas(name, dishes[dish].kind, brand.channelType));
-      return angles.map((angle) => ({ ...angle, dish, story: null }));
-    });
-    const taken = new Set(ideas.map((row) => row.topic.toLocaleLowerCase('vi-VN')));
-    const allowed = [...picked, ...ready].filter((idea: IdeaSuggestion) => usable(idea.topic) && usable(idea.keyMessage));
-    const chosen = allowed.find((idea) => !taken.has(idea.topic.toLocaleLowerCase('vi-VN'))) ?? allowed[0];
+    const { dishes, posts: ideas, stories } = known;
+    if (!dishes.length) throw dishNeeded();
+    const picked = await this.bank.suggest(known) ?? [];
+    const { fresh, repeated } = this.bank.allowed(known, [...picked, ...this.bank.byRule(known)]);
+    const chosen = fresh[0] ?? repeated[0];
     const dish = dishes[chosen.dish];
 
     const uses = (id: string) => ideas.filter((row) => row.branchId === id).length;
@@ -112,7 +90,7 @@ export class IdeasService {
     let day = options.day ?? addDays(vnDate(new Date()), 1);
     while (!options.day && busy.has(day)) day = addDays(day, 1);
 
-    const why = input.newDish ? '' : rest(dish.id) === Infinity ? ` vì ${unnamedItem[dish.kind]} chưa có bài nào` : '';
+    const why = input.newDish ? '' : restOf(known, dish.id) === Infinity ? ` vì ${unnamedItem[dish.kind]} chưa có bài nào` : '';
     const made = await this.create(brandId, {
       ...(dish.id ? { menuItemId: dish.id } : { newDish: input.newDish }), ...(branchId ? { branchId } : input.newBranch ? { newBranch: input.newBranch } : {}),
       topic: chosen.topic, keyMessage: chosen.keyMessage, story: undefined,
@@ -180,8 +158,7 @@ export class IdeasService {
       await tx.contentIdea.create({
         data: {
           id: ideaId, brandId, menuItemId, branchId, topic: input.topic, keyMessage: input.keyMessage, materialKey, scheduledAt,
-          // On a personal channel the teller is the person, not somebody who works there.
-          personaName: brand.channelType === 'personal' && role === 'brand_owner' ? user.name : `${user.name}, ${role === 'brand_owner' ? 'chủ' : 'người của'} ${brand.name}`, credits: business.VIDEO_IDEA_CREDITS,
+          personaName: personaOf(brand, role, user.name), credits: business.VIDEO_IDEA_CREDITS,
         },
       });
       if (!options.fromChat) {

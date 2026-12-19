@@ -284,10 +284,14 @@ export class PipelineMonitorService {
       }
     }
     const releases = await db.knowledgeItem.findMany({ where: { status: 'published', version: { gt: 1 }, publishedAt: { gte: before(7 * day) } } });
+    const older = await db.knowledgeItem.findMany({
+      where: { OR: releases.map(({ scope, key, version }) => ({ scope, key, version: { lt: version } })) }, orderBy: { version: 'desc' }, select: { id: true, scope: true, key: true },
+    });
+    const previousOf = (item: { scope: string; key: string }) => older.find((row) => row.scope === item.scope && row.key === item.key)?.id ?? null;
+    const releaseStats = await this.knowledge.releasesStats(releases.flatMap((item) => (item.publishedAt ? [{ id: item.id, previousId: previousOf(item), publishedAt: item.publishedAt }] : [])));
     for (const item of releases) {
-      if (!item.publishedAt) continue;
-      const previous = await db.knowledgeItem.findFirst({ where: { scope: item.scope, key: item.key, version: { lt: item.version } }, orderBy: { version: 'desc' }, select: { id: true } });
-      const stats = await this.knowledge.releaseStats(item.id, previous?.id ?? null, item.publishedAt);
+      const stats = releaseStats.get(item.id);
+      if (!stats) continue;
       const rate = (part: { runs: number; failed: number }) => (part.runs ? part.failed / part.runs : 0);
       if (stats.after.runs >= 10 && rate(stats.after) - rate(stats.before) >= 0.1) {
         found.push({ rule: 'release_regression', subject: item.id, detail: `${item.title} v${item.version}: trượt ${Math.round(rate(stats.after) * 100)}% (trước ${Math.round(rate(stats.before) * 100)}%)` });

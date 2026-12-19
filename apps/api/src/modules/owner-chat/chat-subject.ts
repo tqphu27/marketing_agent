@@ -45,6 +45,8 @@ export async function postOfCard(db: Db, brandId: string, payload: unknown): Pro
 /** Columns for a message that belongs to a card: its subject comes from the card, never from a guess. */
 export async function subjectColumns(db: Db, brandId: string, payload: unknown) {
   const id = await postOfCard(db, brandId, payload);
+  const { planId } = ((payload ?? {}) as { body?: { planId?: unknown } }).body ?? {};
+  if (!id && typeof planId === 'string') return { subjectType: 'plan', subjectId: planId };
   return id ? { subjectType: 'post', subjectId: id } : {};
 }
 

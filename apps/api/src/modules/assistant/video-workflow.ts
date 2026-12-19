@@ -11,6 +11,7 @@ import { notFound } from '../../core/domain-error';
 import { ApiError } from '../../core/http';
 import { AuditService } from '../audit/audit.service';
 import { JobsService, queues } from '../jobs/jobs.service';
+import { sendWeekCard } from './week-card';
 import { createAssistantCard, planCardDays } from './assistant-cards';
 import { lockBrand, nextCreditEntry } from './credit-balance';
 import { activePause, recordAttempt, recordCreated, recordEvent, transition, type Actor } from './pipeline-events';
@@ -197,6 +198,10 @@ export class VideoWorkflow {
         }
         await transition(tx, run, 'needs_review', { data: { checkResults }, detail: { rule: result.rule } });
         await this.message(tx, run.brandId, context.revision ? 'Đội cần thêm thời gian để sửa bài theo ý bạn. Xong sẽ gửi ngay ở đây.' : 'Bản nháp cần được kiểm tra thêm trước khi gửi cho bạn. Chưa trừ credit.');
+        if (run.kind === 'plan_draft') {
+          const { weekDraftId } = await tx.contentIdea.findUniqueOrThrow({ where: { id: run.ideaId }, select: { weekDraftId: true } });
+          if (weekDraftId) await sendWeekCard(tx, weekDraftId, this.config.CARD_TTL_HOURS);
+        }
         return 'saved';
       }
 
@@ -367,6 +372,11 @@ export class VideoWorkflow {
     await tx.planItem.create({
       data: { brandId: run.brandId, planId: plan.id, ideaId: draft.ideaId, scheduledAt, type: draft.type, channel: draft.channel, topic: draft.topic, estimateCredits: idea.credits, status: 'review' },
     });
+    // A post of a drafted week waits for the week's one card; once that is out, a plan that came late has its own.
+    if (idea.weekDraftId && (await tx.weekDraft.findUniqueOrThrow({ where: { id: idea.weekDraftId } })).status === 'planned') {
+      await sendWeekCard(tx, idea.weekDraftId, this.config.CARD_TTL_HOURS);
+      return;
+    }
     const { balance } = await nextCreditEntry(tx, run.brandId);
     // The first video of a brand is introduced as such; later ones, made from "Làm bài mới", by their topic.
     const first = await tx.planItem.count({ where: { brandId: run.brandId, ideaId: { not: null } } }) === 1;
@@ -469,6 +479,19 @@ export class VideoWorkflow {
     return { id: current.id, state: 'queued' as const };
   }
 
+  /** The owner approved this post's plan: writing starts. Doing it twice changes nothing. */
+  async approvePlan(tx: Prisma.TransactionClient, run: JobRun, by: Actor) {
+    const item = await tx.planItem.findFirstOrThrow({ where: { ideaId: run.ideaId, brandId: run.brandId } });
+    // Approval belongs to this idea's item; the week counts as approved once no item is left to review.
+    const approved = await tx.planItem.updateMany({ where: { id: item.id, status: 'review' }, data: { status: 'approved' } });
+    if (!approved.count) return;
+    if (!await tx.planItem.count({ where: { planId: item.planId, status: 'review' } })) {
+      await tx.plan.updateMany({ where: { id: item.planId, status: 'review' }, data: { status: 'approved' } });
+    }
+    await recordEvent(tx, { brandId: run.brandId, ideaId: run.ideaId, run, by, step: 'plan_approval', event: 'plan_approved' });
+    await this.enqueue(tx, run.brandId, run.ideaId, 'script_write', run.id, by);
+  }
+
   async act(tx: Prisma.TransactionClient, input: {
     runId: string; brandId: string; kind: CardKind; action: 'primary' | 'secondary'; userId: string; answer?: string;
     /** The change asked for on a review card, and the price that card showed for it. */
@@ -481,15 +504,7 @@ export class VideoWorkflow {
     const event = { brandId: run.brandId, ideaId: run.ideaId, run, by };
 
     if (input.kind === 'plan_review' && run.kind === 'plan_draft' && input.action === 'primary') {
-      // Approval belongs to this idea's item; the week counts as approved once no item is left to review.
-      const approved = await tx.planItem.updateMany({ where: { id: item.id, status: 'review' }, data: { status: 'approved' } });
-      if (approved.count) {
-        if (!await tx.planItem.count({ where: { planId: item.planId, status: 'review' } })) {
-          await tx.plan.updateMany({ where: { id: item.planId, status: 'review' }, data: { status: 'approved' } });
-        }
-        await recordEvent(tx, { ...event, step: 'plan_approval', event: 'plan_approved' });
-        await this.enqueue(tx, run.brandId, run.ideaId, 'script_write', run.id, by);
-      }
+      await this.approvePlan(tx, run, by);
     } else if (input.kind === 'question' && run.kind === 'script_write') {
       const resume = input.action === 'primary';
       if (!resume && run.state === 'waiting_user' && await this.pendingVersion(tx, run)) {

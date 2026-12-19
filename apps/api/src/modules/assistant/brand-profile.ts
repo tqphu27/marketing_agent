@@ -163,10 +163,12 @@ export class BrandProfileService {
           const change = cardBodySchemas.fact_review.safeParse((card.payload as { body?: unknown }).body).data?.change;
           return change ? [{ id: card.id, change }] : [];
         });
-      const about = (change: ProfileChange) => change.type === 'story' ? `story:${foldName(change.text)}`
+      const about = (change: ProfileChange) => change.type === 'address' || change.type === 'address_stop' ? `address:${change.id ?? foldName(change.type === 'address' ? change.set.address ?? '' : '')}`
+        : change.type === 'story' ? `story:${foldName(change.text)}`
         : change.type === 'item' && !change.id ? `new:${foldName(change.set.name ?? '')}` : `item:${change.id}`;
       const older = pending.find((row) => about(row.change) === about(asked));
-      const change = older?.change.type === 'item' && asked.type === 'item' ? { ...asked, set: { ...older.change.set, ...asked.set } } : asked;
+      const change = older?.change.type === 'item' && asked.type === 'item' ? { ...asked, set: { ...older.change.set, ...asked.set } }
+        : older?.change.type === 'address' && asked.type === 'address' ? { ...asked, set: { ...older.change.set, ...asked.set } } : asked;
       if (older && JSON.stringify(profileChangeSchema.parse(older.change)) === JSON.stringify(profileChangeSchema.parse(change))) return { waiting: true as const };
       const { title, text } = await this.describe(tx, brandId, change);
       if (older) await tx.actionCard.update({ where: { id: older.id }, data: { state: 'expired' } });
@@ -184,6 +186,7 @@ export class BrandProfileService {
       await this.checkStory(tx, brandId, change.text);
       return { title: 'Chuyện thật để làm bài', text: change.text };
     }
+    if (change.type === 'address' || change.type === 'address_stop') return this.describeAddress(tx, brandId, change);
     const menu = await tx.menuItem.findMany({ where: { brandId }, select: { id: true, name: true, kind: true, priceVnd: true, note: true, archivedAt: true } });
     const now = change.id ? menu.find((row) => row.id === change.id && !row.archivedAt) : undefined;
     if (change.id && !now) throw notFound('Không tìm thấy mục này trong hồ sơ.');
@@ -204,6 +207,25 @@ export class BrandProfileService {
     return { title: 'Sửa trong hồ sơ', text: `${now.name}: ${changes.join('; ')}` };
   }
 
+  private async describeAddress(tx: Tx, brandId: string, change: Extract<ProfileChange, { type: 'address' | 'address_stop' }>): Promise<{ title: string; text: string }> {
+    const branches = await tx.branch.findMany({ where: { brandId, archivedAt: null }, select: { id: true, name: true, address: true, areaCode: true } });
+    const now = branches.find((row) => row.id === change.id);
+    if (change.id && !now) throw notFound('Không tìm thấy địa chỉ này trong hồ sơ.');
+    if (change.type === 'address_stop') return { title: 'Ngừng dùng địa chỉ', text: `${now!.address}. Bài mới sẽ không nhắc địa chỉ này nữa.` };
+    const { areas } = (await this.settings.get(tx)).meta;
+    const area = (code?: string) => areas.find((row) => row.id === code)?.label ?? 'chưa rõ khu vực';
+    const { set } = change;
+    if (set.address && branches.some((row) => row.id !== change.id && foldName(row.address) === foldName(set.address!))) throw ruleViolation('ADDRESS_EXISTS', 'Hồ sơ đã có địa chỉ này.');
+    if (!now) return { title: 'Thêm địa chỉ', text: [...(set.name ? [set.name] : []), set.address, area(set.areaCode)].join(' · ') };
+    const changes = [
+      ...(set.address && set.address !== now.address ? [`${now.address} → ${set.address}`] : []),
+      ...(set.name && set.name !== now.name ? [`tên «${now.name}» → «${set.name}»`] : []),
+      ...(set.areaCode && set.areaCode !== now.areaCode ? [`khu vực ${area(now.areaCode)} → ${area(set.areaCode)}`] : []),
+    ];
+    if (!changes.length) throw ruleViolation('NO_CHANGE', 'Hồ sơ đang ghi địa chỉ đúng như vậy rồi.');
+    return { title: 'Sửa địa chỉ', text: set.address && set.address !== now.address ? changes.join('; ') : `${now.address}: ${changes.join('; ')}` };
+  }
+
   /** The owner said yes on the card. Returns what to say back. Callers hold the brand lock. */
   async applyChange(tx: Tx, brandId: string, change: ProfileChange, userId: string): Promise<string> {
     if (change.type === 'story') {
@@ -213,6 +235,21 @@ export class BrandProfileService {
     if (change.type === 'item_stop') {
       await this.stopDish(tx, brandId, change.id);
       return 'Đội đã ghi vào hồ sơ và không làm bài mới về mục này nữa.';
+    }
+    if (change.type === 'address_stop') {
+      await this.stopAddress(tx, brandId, change.id);
+      return 'Đội đã ghi vào hồ sơ. Bài mới sẽ không nhắc địa chỉ này nữa.';
+    }
+    if (change.type === 'address') {
+      const [now, brand] = await Promise.all([
+        change.id ? tx.branch.findFirst({ where: { id: change.id, brandId, archivedAt: null } }) : null,
+        tx.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true } }),
+      ]);
+      if (change.id && !now) throw notFound('Địa chỉ này không còn trong hồ sơ nên chưa sửa được.');
+      const base = now ? { name: now.name, address: now.address, areaCode: now.areaCode } : { name: brand.name };
+      await this.putAddress(tx, brandId, profileAddressInputSchema.parse({ ...base, ...change.set }), now?.id);
+      const open = now ? await tx.content.count({ where: { brandId, status: 'review', planItem: { idea: { branchId: now.id } } } }) : 0;
+      return open ? `Đội đã sửa địa chỉ trong hồ sơ. Có ${open} bài đang chờ duyệt viết theo địa chỉ cũ, bạn bấm "Yêu cầu sửa" trên thẻ của bài nếu cần đổi.` : 'Đội đã ghi địa chỉ vào hồ sơ. Từ bài sau đội làm theo địa chỉ này.';
     }
     const now = change.id ? await tx.menuItem.findFirst({ where: { id: change.id, brandId, archivedAt: null } }) : null;
     if (change.id && !now) throw notFound('Mục này không còn trong hồ sơ nên chưa sửa được.');
@@ -233,22 +270,26 @@ export class BrandProfileService {
   }
 
   saveAddress(brandId: string, input: ProfileAddressInput, user: SessionUser, id?: string) {
-    return this.change(brandId, user, async (tx) => {
-      const { meta } = await this.settings.get(tx);
-      if (!meta.areas.some((area) => area.id === input.areaCode)) throw ruleViolation('UNKNOWN_AREA', 'Chọn lại khu vực.');
-      if (!id) { await tx.branch.create({ data: { brandId, ...input } }); return; }
-      const saved = await tx.branch.updateMany({ where: { id, brandId, archivedAt: null }, data: input });
-      if (!saved.count) throw notFound('Không tìm thấy địa chỉ.');
-    });
+    return this.change(brandId, user, (tx) => this.putAddress(tx, brandId, input, id));
+  }
+
+  private async putAddress(tx: Tx, brandId: string, input: ProfileAddressInput, id?: string) {
+    const { meta } = await this.settings.get(tx);
+    if (!meta.areas.some((area) => area.id === input.areaCode)) throw ruleViolation('UNKNOWN_AREA', 'Chọn lại khu vực.');
+    if (!id) { await tx.branch.create({ data: { brandId, ...input } }); return; }
+    const saved = await tx.branch.updateMany({ where: { id, brandId, archivedAt: null }, data: input });
+    if (!saved.count) throw notFound('Không tìm thấy địa chỉ.');
   }
 
   removeAddress(brandId: string, id: string, user: SessionUser) {
-    return this.change(brandId, user, async (tx) => {
-      const branch = await tx.branch.findFirst({ where: { id, brandId }, select: { archivedAt: true, _count: { select: { contentIdeas: true, campaigns: true } } } });
-      if (!branch) throw notFound('Không tìm thấy địa chỉ.');
-      if (!branch._count.contentIdeas && !branch._count.campaigns) await tx.branch.delete({ where: { id } });
-      else if (!branch.archivedAt) await tx.branch.update({ where: { id }, data: { archivedAt: new Date() } });
-    });
+    return this.change(brandId, user, (tx) => this.stopAddress(tx, brandId, id));
+  }
+
+  private async stopAddress(tx: Tx, brandId: string, id: string) {
+    const branch = await tx.branch.findFirst({ where: { id, brandId }, select: { archivedAt: true, _count: { select: { contentIdeas: true, campaigns: true } } } });
+    if (!branch) throw notFound('Không tìm thấy địa chỉ.');
+    if (!branch._count.contentIdeas && !branch._count.campaigns) await tx.branch.delete({ where: { id } });
+    else if (!branch.archivedAt) await tx.branch.update({ where: { id }, data: { archivedAt: new Date() } });
   }
 
   restoreAddress(brandId: string, id: string, user: SessionUser) {

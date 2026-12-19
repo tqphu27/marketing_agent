@@ -63,7 +63,7 @@ const designed: BlueprintStep[] = [
     step: 'plan_draft', type: 'job',
     purpose: 'Biến một ý tưởng đã chọn thành một mục trong kế hoạch tuần của thương hiệu.',
     reads: [{ label: 'Ý tưởng: chủ đề, thông điệp, người kể, giờ đăng', source: 'facts' }, template],
-    makes: 'Một mục kế hoạch video TikTok, gộp vào kế hoạch tuần, kèm thẻ để chủ thương hiệu duyệt.',
+    makes: 'Một mục kế hoạch video TikTok, gộp vào kế hoạch tuần, kèm thẻ để chủ thương hiệu duyệt. Bài thuộc một tuần đội tự soạn thì cả tuần chung một thẻ.',
     checks: [knowledgeReady, structure('Đủ chủ đề, thông điệp, người kể, giờ đăng, kênh.'),
       { rule: 'hard_rule', label: 'Bám ý tưởng', what: 'Mục kế hoạch phải đúng từng chữ với ý tưởng được chọn.', built: true }],
     branches: [
@@ -76,14 +76,14 @@ const designed: BlueprintStep[] = [
   {
     step: 'plan_approval', type: 'gate',
     purpose: 'Chủ thương hiệu quyết định bài này có được làm tiếp không. Chưa duyệt thì không viết, không tốn credit.',
-    reads: [{ label: 'Thẻ "Duyệt kế hoạch" gồm lịch đăng, số credit dự kiến và số dư', source: 'owner' }],
+    reads: [{ label: 'Thẻ "Duyệt kế hoạch" gồm lịch đăng, số credit dự kiến và số dư; hoặc thẻ cả tuần, bỏ được từng bài', source: 'owner' }],
     makes: 'Mục kế hoạch được duyệt; cả tuần được duyệt khi không còn mục nào chờ.',
     checks: [],
     branches: [
       { when: 'Chủ thương hiệu bấm duyệt', then: 'Bắt đầu viết kịch bản', by: 'owner', outcome: 'next', moves: [], event: 'plan_approved' },
     ],
     people: 'Chủ thương hiệu duyệt trong thẻ chat.',
-    gaps: ['Chủ thương hiệu không duyệt thì bài nằm chờ, chưa có hạn tự dừng (thẻ hết hạn sau thời gian của thẻ).', 'Chưa có nút từ chối kèm lý do để sửa kế hoạch.'],
+    gaps: ['Chủ thương hiệu không duyệt thì bài nằm chờ, chưa có hạn tự dừng (thẻ hết hạn sau thời gian của thẻ).', 'Nút "Soạn lại" kèm lời dặn mới có ở thẻ cả tuần, chưa có ở thẻ của từng bài.'],
   },
   {
     step: 'script_write', type: 'job',

@@ -886,7 +886,7 @@ Theo danh sách spec 6.4, thêm vài công cụ đọc. Khoảng 12–15 công c
 | Bước | Việc | Xong khi |
 |---|---|---|
 | 6a | Vòng chat: `chat_reply` qua `ModelGateway`, công cụ đọc và tạo thẻ, `ChatStore`, `chat_tool_calls`, trần token, bộ kiểm câu trả lời | Qua checklist spec về trần token; ca không lộ quán khác đạt 100%; **xong 17/12/2026**: `owner-chat/chat-agent.ts`, `ModelGateway.converse()` (AI SDK cho cả 3 hãng), 7 test với mô hình giả. Chưa gọi thật hãng nào; `ChatStore` riêng để 6c |
-| 6b | Công cụ giao việc (`tao_bai_moi`, `yeu_cau_sua`…), gắn chủ đề cho tin nhắn, nhận chip "Đang nói về", thẻ nhắn nhầm thương hiệu | Ví dụ 10.3 chạy đúng trên quán của admin; ca nhắn nhầm thương hiệu được hỏi lại. **Xong 18/12/2026** với mô hình giả (16 test); chạy thật lần đầu cùng ngày (mục 10.10). Chưa làm vì chưa có dịch vụ để gọi: `tao_ke_hoach`, `sua_ke_hoach`, `dang_bai` |
+| 6b | Công cụ giao việc (`tao_bai_moi`, `yeu_cau_sua`…), gắn chủ đề cho tin nhắn, nhận chip "Đang nói về", thẻ nhắn nhầm thương hiệu | Ví dụ 10.3 chạy đúng trên quán của admin; ca nhắn nhầm thương hiệu được hỏi lại. **Xong 18/12/2026** với mô hình giả (16 test); chạy thật lần đầu cùng ngày (mục 10.10). Kế hoạch tuần có từ 19/12 (mục 10.14). Chưa làm vì chưa có dịch vụ để gọi: `dang_bai` |
 | 6c | Nén hội thoại, `chat_summaries` | Hội thoại 50 lượt vẫn dưới ngân sách token mỗi lượt. **Xong 19/12/2026** (mục 10.13) |
 | 6d | Bộ hội thoại mẫu, tab chat trên trang Bộ não (lượt nào tách ra việc gì, công cụ nào, chi phí) | Có số đo cho cả chín nhóm. **Có phần đầu 18/12/2026:** 28 tình huống chạy bằng lệnh (mục 10.10); chưa có bảng `chat_eval_cases` và tab chat |
 | 6e | `brand_links` và khối `linked_brand`; nhánh kiến thức kênh cá nhân | Kênh cá nhân được liên kết nhắc đúng món, địa chỉ của quán; kênh không liên kết thì không |
@@ -896,11 +896,11 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 ### 10.10 Chạy thử chat với mô hình thật (18/12/2026)
 
 - Lệnh: `npm run chat:trial -w apps/api -- --model openai/gpt-6.1-terra --effort low --budget 1` (thêm `--only "<tên>"` để chạy một phần). Chỉ chạy trên DB test, cần `npm run db:seed:test` trước, tốn tiền thật và không bắt đầu tình huống mới khi đã chạm trần.
-- 41 tình huống (28 lúc chạy lần đầu) ở `apps/api/src/cli/chat-trial-cases.ts`, mỗi tình huống dùng một bản sao của Bếp Lá Mơ. Chấm bằng code: việc nào đã làm, dữ liệu giao cho việc đó, câu phải có và không được có.
+- 45 tình huống (28 lúc chạy lần đầu) ở `apps/api/src/cli/chat-trial-cases.ts`, mỗi tình huống dùng một bản sao của Bếp Lá Mơ. Chấm bằng code: việc nào đã làm, dữ liệu giao cho việc đó, câu phải có và không được có.
 - Chi phí với `gpt-6.1-terra` mức thấp: khoảng 0,002–0,003 USD mỗi lượt, nhờ phần lớn token vào đọc từ bộ nhớ đệm. Thời gian giữa 2–3 giây, chậm nhất khoảng 6 giây.
 - Đã sửa theo kết quả: điều mới về một mục hồ sơ đã có câu trả lời phải viết lại đủ câu (trước đó "nghỉ thứ Hai" sẽ xoá mất giờ mở cửa khi bấm xác nhận), và thẻ cho thấy câu đang ghi; bỏ dấu in đậm vì khung chat hiện chữ trơn.
 - Lúc đó còn trượt: hỏi lại điều đã nói trước 12 tin gần nhất. Đã xong ở 6c (mục 10.13).
-- Thấy thêm: "đội tự lên 2 bài" cho hai bài cùng một góc "Vì sao quán chọn làm món này?", dù hồ sơ đã đầy đủ. Phần chọn góc là code ở `assistant/ideas.ts`, sẽ giải quyết ở `idea_bank`.
+- Thấy thêm: "đội tự lên 2 bài" cho hai bài cùng một góc "Vì sao quán chọn làm món này?", dù hồ sơ đã đầy đủ. Đã sửa ở mục 10.14.
 - Chưa thử: Claude, Gemini; kênh cá nhân và dịch vụ; `profile_extract`, `brand_extract`.
 
 ### 10.11 Đã làm: chat sửa hồ sơ, lưu chuyện, đọc link, xem số liệu (19/12/2026)
@@ -917,7 +917,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 - `tao_bai_moi` nhận thêm `chuyen`: chủ kể chuyện rồi nhờ làm bài thì bài dùng luôn chuyện đó, hoặc chuyện đã có trong hồ sơ, không hỏi lại.
 - Code kiểm tra: link phải có trong tin chủ gửi; ít nhất 85% số từ của câu chuyện phải là từ chủ đã dùng; chuyện và ghi chú không chứa giá, số điện thoại, địa chỉ. Luật chặn giá trước đây bỏ sót kiểu "12.000đ", đã sửa.
 - Chạy thật với `gpt-6.1-terra` mức thấp: đạt 32/33, còn trượt câu cần 6c. Cả bộ hết khoảng 0,09 USD. Sau đó sửa thêm phần câu chuyện, chỉ chạy lại 4 tình huống liên quan, đều đạt.
-- Chưa có trong chat: địa chỉ; bỏ hẳn giá của một món; lập kế hoạch cả tuần.
+- Lúc đó chưa có địa chỉ, bỏ giá, kế hoạch cả tuần; đã làm ở mục 10.14.
 
 ### 10.12 Đã làm: đổi ngày, huỷ bài (19/12/2026)
 
@@ -935,6 +935,17 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 - Hội thoại đã dài từ trước: lần đầu chỉ đọc lại 120 tin gần nhất.
 - Chạy thật với `gpt-6.1-terra` mức thấp: đạt 41/41, có 4 tình huống về nhớ (điều nói từ 40 tin trước, đổi ý, giá mới tính trong tin cũ, không bịa điều chưa nói). Cả bộ hết khoảng 0,15 USD.
 - Chưa có: tìm lại nguyên văn tin cũ, màn cho admin xem ghi chú (thuộc 6d).
+
+### 10.14 Đã làm: kho ý tưởng, kế hoạch cả tuần, địa chỉ và bỏ giá trong chat (19/12/2026)
+
+- **Kho ý tưởng** (`idea_bank`, `idea-bank.ts`): mỗi ý gắn một món, một góc kể (lý do, cách làm, người thật, lần đầu, hậu trường, hỏi đáp) và có thể một chuyện thật đã có. Ý do mô hình của việc `idea_suggest` viết, thiếu thì lấy từ mẫu. Trạng thái: mới, ưu tiên, đã bỏ, đã dùng; ý đã bỏ không quay lại. Chưa có chiến lược, trụ cột nội dung.
+- **Soạn tuần** (`week_drafts`, `week-plans.ts`, hàng đợi `assistant.week_draft`): chạy ở nền, chọn ý ít trùng món, góc và chuyện nhất, rải vào ngày trống lúc 7:30, mỗi ngày một bài. Không nói số bài thì 3; tuần này còn dưới 3 ngày trống thì lấy tuần sau.
+- **Một thẻ** (`week_review`): bỏ chọn bài chưa ưng rồi duyệt một lần, hoặc "Soạn lại" kèm lời dặn. Bài nào kế hoạch phải chờ nhân viên thì không giữ các bài khác, sau đó có thẻ riêng. Đổi ngày hoặc huỷ một bài ở nơi khác thì thẻ cập nhật theo.
+- **Đường vào**: hàm chat `lap_ke_hoach_tuan`; nút "Soạn kế hoạch tuần" ở màn Kế hoạch (kèm danh sách ý đang giữ để ưu tiên hoặc bỏ); nút "Lập kế hoạch tuần sau" trên thẻ báo cáo tuần.
+- **Chat sửa hồ sơ thêm**: `de_xuat_sua_dia_chi` (thêm, sửa, ngừng) và `bo_gia` trong `de_xuat_sua_ho_so`; đều chờ chủ bấm "Đúng". Địa chỉ phải là lời chủ; khu vực phải có trong Cài đặt.
+- "Lên bài giúp mình" khi chọn theo mẫu thì ưu tiên góc ít dùng, nên hai bài liền nhau không cùng một góc.
+- Chạy thật với `gpt-6.1-terra` mức thấp: 4 tình huống mới và 3 tình huống liên quan, mô hình làm đúng cả 7 (một câu bị chấm trượt vì mẫu chấm sai, đã sửa mẫu, chưa chạy lại); chưa chạy lại cả bộ 45. Soạn thử một tuần có lời dặn trên trình duyệt: 3 bài đúng lời dặn, khác góc.
+- Còn thiếu: đặt bài đúng ngày mà lời dặn nhắc tới (bài "cuối tuần họp mặt" vẫn có thể rơi vào thứ Năm; chủ đổi ngày được); tự soạn mỗi tuần mà không cần nhờ.
 
 ---
 

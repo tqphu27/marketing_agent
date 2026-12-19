@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { ideaSuggestionSchema, promptKeyOf, type IdeaSuggestion } from '@campaign/shared';
+import { ideaAngleLabels, ideaAngles, ideaAngleSchema, ideaSuggestionSchema, promptKeyOf, type IdeaAngle, type IdeaSuggestion } from '@campaign/shared';
 import { z } from 'zod';
 import { Database } from '../../core/database';
 import { AiRouteService } from './ai-routes';
@@ -20,8 +20,9 @@ const ideasJsonSchema = {
           topic: { type: 'string', description: 'Chủ đề của video, một câu ngắn, dưới 100 ký tự.' },
           keyMessage: { type: 'string', description: 'Một câu khách cần nhớ sau khi xem, dưới 150 ký tự.' },
           story: { type: 'integer', description: 'Số của chuyện đã kể dùng cho bài này; 0 nếu không có chuyện hợp.' },
+          angle: { type: 'string', enum: [...ideaAngles], description: `Góc kể: ${ideaAngles.map((angle) => `${angle} ${ideaAngleLabels[angle].toLowerCase()}`).join(', ')}.` },
         },
-        required: ['dish', 'topic', 'keyMessage', 'story'],
+        required: ['dish', 'topic', 'keyMessage', 'story', 'angle'],
         additionalProperties: false,
       },
     },
@@ -30,7 +31,7 @@ const ideasJsonSchema = {
   additionalProperties: false,
 } as const;
 const answerSchema = z.object({ ideas: z.array(z.unknown()) });
-const pickSchema = ideaSuggestionSchema.extend({ dish: z.int(), story: z.int() });
+const pickSchema = ideaSuggestionSchema.extend({ dish: z.int(), story: z.int(), angle: ideaAngleSchema.nullish().catch(null) });
 
 /** What the team knows about a brand when it picks the next post by itself. Dishes and stories are answered by position. */
 export type BrandHistory = {
@@ -38,11 +39,11 @@ export type BrandHistory = {
   /** Dishes, products, services or topics, each as the model reads it. */
   dishes: string[];
   /** Newest first. */
-  posts: { topic: string; dish: string; day: string; views: number | null }[];
+  posts: { topic: string; dish: string; day: string; views: number | null; cancelled: boolean }[];
   stories: { text: string; dish: string | null; used: boolean }[];
 };
 /** `story` is null when no story told before fits: the owner is then asked for one, as for any post. */
-export type PickedIdea = IdeaSuggestion & { dish: number; story: number | null };
+export type PickedIdea = IdeaSuggestion & { dish: number; story: number | null; angle: IdeaAngle | null };
 
 /** Asking for a post costs the shop nothing yet, so the calls are capped: past this many in 24 hours it gets the templates. */
 export const suggestCallsPerDay = 20;
@@ -59,7 +60,9 @@ export class IdeaSuggester {
     @Inject(MODEL_CLIENT) private readonly client: ModelClient,
   ) {}
 
-  async pick({ brand, dishes, posts, stories }: BrandHistory, knowledge: ResolvedKnowledge): Promise<PickedIdea[] | null> {
+  /** `note`: what the owner asked for this time; `waiting`: ideas already kept for this brand, not to be given again. */
+  async pick({ brand, dishes, posts, stories }: BrandHistory, knowledge: ResolvedKnowledge, options: { count?: number; note?: string; waiting?: string[]; waitMs?: number } = {}): Promise<PickedIdea[] | null> {
+    const count = options.count ?? 3;
     const route = await this.routes.routeOf('idea_suggest', brand.id);
     if (!route || !this.client.readyFor(route.provider)) return null;
     const calls = await this.database.aiCall.count({ where: { task: 'idea_suggest', brandId: brand.id, createdAt: { gt: new Date(Date.now() - 24 * 3_600_000) } } });
@@ -76,18 +79,22 @@ export class IdeaSuggester {
         brand_answers: answersBlock(knowledge.answers, 'idea'),
         brand_lessons: list('Bài học từ các bài trước:', knowledge.lessons.map((row) => row.text)),
         brand_facts: list('Điều đã xác nhận:', knowledge.memory.map((row) => row.text)),
-        post: list('Các bài đã làm, mới nhất trước:', posts.map((row) => `${row.day}, ${row.dish}: ${row.topic}${row.views === null ? '' : ` (${row.views} lượt xem)`}`)) ?? 'Chưa làm bài nào.',
-      }, 'Chọn bài tiếp theo: đúng 3 phương án, tốt nhất đứng đầu.');
+        post: list('Các bài đã làm, mới nhất trước:', posts.map((row) => `${row.day}, ${row.dish}: ${row.topic}${row.views === null ? '' : ` (${row.views} lượt xem)`}${row.cancelled ? ' (đã bỏ, không làm)' : ''}`)) ?? 'Chưa làm bài nào.',
+      }, [
+        options.waiting?.length ? list('Ý đã có sẵn, đừng đưa lại:', options.waiting) : null,
+        options.note ? `Chủ thương hiệu dặn cho lần này (làm theo khi không trái luật bắt buộc): "${options.note}"` : null,
+        `Chọn bài tiếp theo: đúng ${count} phương án, tốt nhất đứng đầu.${count > 3 ? ' Các phương án sẽ đăng gần nhau nên trải ra nhiều mục và nhiều góc kể, không có hai chủ đề na ná.' : ''}`,
+      ].filter(Boolean).join('\n\n'));
       const call = this.client.complete({
         task: 'idea_suggest', brandId: brand.id, provider: route.provider, model: route.model, system: built.system, prompt: built.prompt,
         schema: ideasJsonSchema, maxTokens: 4_000, effort: route.effort, promptVersion: built.promptVersion, contextReads: built.reads,
       });
-      const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('Quá thời gian chờ.')), waitMs); });
+      const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('Quá thời gian chờ.')), options.waitMs ?? waitMs); });
       const parsed = answerSchema.parse((await Promise.race([call, late])).data);
       return parsed.ideas.flatMap((raw) => {
         const row = pickSchema.safeParse(raw).data;
         if (!row || !dishes[row.dish - 1]) return [];
-        return [{ topic: row.topic, keyMessage: row.keyMessage, dish: row.dish - 1, story: stories[row.story - 1] ? row.story - 1 : null }];
+        return [{ topic: row.topic, keyMessage: row.keyMessage, dish: row.dish - 1, story: stories[row.story - 1] ? row.story - 1 : null, angle: row.angle ?? null }];
       });
     } catch (error) {
       this.logger.warn(`Không tự chọn được bài mới: ${error instanceof Error ? error.message : String(error)}`);

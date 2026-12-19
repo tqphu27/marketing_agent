@@ -1,0 +1,205 @@
+require('reflect-metadata');
+
+const { randomUUID } = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
+const { Test } = require('@nestjs/testing');
+const request = require('supertest');
+const { AppModule } = require('../dist/app.module');
+const { CONFIG, loadConfig } = require('../dist/core/config');
+const { Database } = require('../dist/core/database');
+const { setup } = require('../dist/setup');
+const { spread, pickWeek } = require('../dist/modules/assistant/idea-bank');
+const { sendWeekCard } = require('../dist/modules/assistant/week-card');
+const { addDays, vnDate, weekStartOf } = require('../dist/modules/assistant/week');
+const { MODEL_CLIENT } = require('../dist/modules/knowledge/model-client');
+
+jest.setTimeout(40_000);
+
+let app;
+let config;
+let database;
+
+const story = 'Mẹ chỉ mình đợi khách gọi mới tráng bánh. Hôm ấy, một khách ngồi gần bếp khen chiếc bánh còn nghi ngút khói.';
+
+beforeAll(async () => {
+  config = loadConfig();
+  if (!config.TEST_DATABASE_URL || config.TEST_DATABASE_URL === config.DATABASE_URL) throw new Error('Cần database kiểm thử riêng.');
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(CONFIG).useValue({ ...config, DATABASE_URL: config.TEST_DATABASE_URL, WORKERS_ENABLED: true, FEATURE_CREATOR_MARKET: false })
+    .compile();
+  app = moduleRef.createNestApplication();
+  setup(app);
+  await app.init();
+  database = app.get(Database);
+});
+
+afterAll(async () => {
+  // Posts these tests start without waiting for them would hold up the next file: the worker takes one job every two seconds.
+  if (database) await database.$executeRaw`DELETE FROM pgboss.job WHERE name IN ('assistant.video_workflow', 'assistant.week_draft') AND state = 'created'`;
+  await app?.close();
+});
+
+async function until(read, label) {
+  const deadline = Date.now() + 18_000;
+  while (Date.now() < deadline) {
+    const result = await read();
+    if (result) return result;
+    await delay(75);
+  }
+  throw new Error(`Không quan sát được ${label} từ worker pg-boss.`);
+}
+
+async function signIn(role, name = 'Người dùng') {
+  const email = `${randomUUID()}@own-brand.test`;
+  const user = await database.user.create({ data: { name, email, role } });
+  const agent = request.agent(app.getHttpAdapter().getInstance());
+  await agent.post('/api/v1/auth/otp/request').set('Origin', config.WEB_ORIGIN).send({ identifier: email }).expect(200);
+  await agent.post('/api/v1/auth/otp/verify').set('Origin', config.WEB_ORIGIN).send({ identifier: email, code: config.DEV_OTP_CODE }).expect(200);
+  return { user, agent };
+}
+
+const post = (agent, url, body, key) => {
+  const call = agent.post(`/api/v1${url}`).set('Origin', config.WEB_ORIGIN);
+  return (key ? call.set('Idempotency-Key', key) : call).send(body);
+};
+const act = (agent, card, action, rest = {}) => post(agent, `/cards/${card.id}/act`, { action, ...rest }, randomUUID());
+const pending = (brandId, kind) => until(() => database.actionCard.findFirst({ where: { brandId, kind, state: 'pending' } }), `thẻ ${kind}`);
+const nextMonday = () => addDays(weekStartOf(new Date()), 7);
+
+async function ownerBrand() {
+  const owner = await signIn('brand_owner', 'Chị Mai');
+  const brand = await database.brand.create({ data: { name: 'Bếp Mộc', industry: 'fnb', members: { create: { userId: owner.user.id, role: 'brand_owner' } } } });
+  await database.branch.create({ data: { brandId: brand.id, name: 'Bếp Mộc', address: '24 Nguyễn Thiện Thuật', areaCode: 'hcm' } });
+  for (const name of ['Bánh cuốn nóng', 'Cơm thịt kho']) await database.menuItem.create({ data: { brandId: brand.id, name, priceVnd: 39000 } });
+  await database.creditLedger.create({ data: { accountId: brand.id, type: 'topup', credits: 100, balanceAfter: 100 } });
+  return { ...owner, brand, url: `/brands/${brand.id}/week-drafts` };
+}
+const items = (brandId) => database.planItem.findMany({ where: { brandId }, orderBy: { scheduledAt: 'asc' }, include: { idea: true } });
+
+test('a week picks varied ideas, the kept one first, and spreads over the free days', () => {
+  const row = (id, menuItemId, angle, rest = {}) => ({ id, menuItemId, angle, materialKey: null, kept: false, ...rest });
+  const week = pickWeek([row('1', 'a', 'why'), row('2', 'a', 'craft'), row('3', 'b', 'why'), row('4', 'b', 'people'), row('5', 'a', 'why', { kept: true })], 3);
+  expect(week.map((idea) => idea.id)).toEqual(['5', '4', '2']);
+  const days = ['1', '2', '3', '4', '5', '6', '7'];
+  expect(spread(days, 3)).toEqual(['1', '4', '7']);
+  expect(spread(days, 1)).toEqual(['4']);
+  expect(spread(['1', '2'], 5)).toEqual(['1', '2']);
+});
+
+test('a week is drafted once, sent as one card, and approving it starts only the posts kept; nothing is charged', async () => {
+  const { agent, brand, url } = await ownerBrand();
+  const weekStart = nextMonday();
+  const asked = (await post(agent, url, { weekStart, count: 3 }).expect(200)).body;
+  expect(asked).toMatchObject({ status: 'drafting', already: false, weekStart, count: 3 });
+  expect((await post(agent, url, { weekStart }).expect(200)).body).toMatchObject({ status: 'drafting', already: true });
+  const card = await pending(brand.id, 'week_review');
+  const { posts, balance } = card.payload.body;
+  expect(posts).toHaveLength(3);
+  expect(balance).toBe(100);
+  expect(new Set(posts.map((row) => vnDate(new Date(row.at)))).size).toBe(3);
+  expect(posts.every((row) => weekStartOf(new Date(row.at)) === weekStart)).toBe(true);
+  expect(new Set(posts.map((row) => row.about)).size).toBe(2);
+  expect(new Set(posts.map((row) => row.angle)).size).toBe(3);
+  expect(posts.map((row) => row.topic).join()).not.toMatch(/\d+k|đồng/);
+  expect(await database.actionCard.count({ where: { brandId: brand.id, kind: 'plan_review' } })).toBe(0);
+  expect((await post(agent, url, { weekStart, note: 'ưu tiên bánh cuốn' }).expect(200)).body).toMatchObject({ status: 'waiting', cardId: card.id });
+  expect((await database.actionCard.findUniqueOrThrow({ where: { id: card.id } })).payload.body.draftNote).toBe('ưu tiên bánh cuốn');
+
+  await act(agent, card, 'primary', { data: { drop: posts.map((row) => row.postId) } }).expect(400);
+  await act(agent, card, 'primary', { data: { drop: [posts[0].postId] } }).expect(200);
+  const after = await items(brand.id);
+  expect(after.map((row) => row.status)).toEqual(['cancelled', 'approved', 'approved']);
+  expect(await database.jobRun.count({ where: { brandId: brand.id, kind: 'script_write' } })).toBe(2);
+  expect(await database.creditLedger.count({ where: { accountId: brand.id, type: 'charge' } })).toBe(0);
+  expect(await database.plan.findFirstOrThrow({ where: { brandId: brand.id } })).toMatchObject({ status: 'approved' });
+});
+
+test('a post moved or cancelled elsewhere changes the waiting week card, and the last one closes it', async () => {
+  const { agent, brand, url } = await ownerBrand();
+  await post(agent, url, { weekStart: nextMonday(), count: 2 }).expect(200);
+  const card = await pending(brand.id, 'week_review');
+  const [first, second] = card.payload.body.posts;
+  const read = () => database.actionCard.findUniqueOrThrow({ where: { id: card.id } });
+  await post(agent, `/brands/${brand.id}/posts/${first.postId}/move`, { day: vnDate(new Date(first.at)), time: '11:00' }).expect((res) => expect(res.status).toBeLessThan(300));
+  expect((await read()).payload.body.posts[0].at).toBe(new Date(`${vnDate(new Date(first.at))}T11:00:00+07:00`).toISOString());
+  await post(agent, `/brands/${brand.id}/posts/${first.postId}/cancel`, { delivered: false });
+  expect((await read()).payload.body.posts.map((row) => row.postId)).toEqual([second.postId]);
+  await post(agent, `/brands/${brand.id}/posts/${second.postId}/cancel`, { delivered: false });
+  expect((await read()).state).toBe('expired');
+});
+
+test('"Soạn lại" drops the draft and writes a new one that follows the note; dropped topics do not return', async () => {
+  const { agent, brand, url, user } = await ownerBrand();
+  await post(agent, url, { weekStart: nextMonday(), count: 2 }).expect(200);
+  const card = await pending(brand.id, 'week_review');
+  await database.brandMaterial.create({ data: { brandId: brand.id, key: 'story.1', text: story, confirmedById: user.id } });
+  const client = app.get(MODEL_CLIENT);
+  await database.aiRoute.create({ data: { task: 'idea_suggest', scopeKey: brand.id, brandId: brand.id, provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', updatedById: user.id } });
+  jest.spyOn(client, 'readyFor').mockReturnValue(true);
+  const complete = jest.spyOn(client, 'complete').mockImplementation(async (input) => {
+    if (input.task !== 'idea_suggest') throw new Error('Không dùng trong test này.');
+    return { data: { ideas: [
+      { dish: 1, topic: 'Mâm bánh cho khách đoàn', keyMessage: 'Khách đi đông được dọn chung một mâm.', story: 1, angle: 'people' },
+      { dish: 2, topic: 'Nồi cơm buổi trưa cuối tuần', keyMessage: 'Cơm thịt kho nấu cho nhóm khách ghé cuối tuần.', story: 0, angle: 'behind' },
+    ] }, usage: {} };
+  });
+  try {
+    await act(agent, card, 'secondary').expect(400);
+    await act(agent, card, 'secondary', { note: 'cuối tuần có khách đoàn' }).expect(200);
+    const again = await until(() => database.actionCard.findFirst({ where: { brandId: brand.id, kind: 'week_review', state: 'pending' } }), 'thẻ tuần mới');
+    expect(again.payload.body.note).toBeUndefined();
+    expect(again.payload.body.posts.map((row) => row.topic).sort()).toEqual(['Mâm bánh cho khách đoàn', 'Nồi cơm buổi trưa cuối tuần']);
+    expect(again.payload.body.posts.find((row) => row.topic.startsWith('Mâm'))).toMatchObject({ hasStory: true, angle: 'people' });
+    expect(complete.mock.calls.map(([input]) => input).find((input) => input.task === 'idea_suggest').prompt).toContain('cuối tuần có khách đoàn');
+    const all = await items(brand.id);
+    expect(all.filter((row) => row.status === 'cancelled')).toHaveLength(2);
+    expect(all.filter((row) => row.status === 'review')).toHaveLength(2);
+  } finally { jest.restoreAllMocks(); }
+});
+
+test('the idea bank is shown to members, who keep or drop ideas; staff and strangers cannot change it', async () => {
+  const { agent, brand, url } = await ownerBrand();
+  await post(agent, url, { weekStart: nextMonday(), count: 1 }).expect(200);
+  await pending(brand.id, 'week_review');
+  const path = `/brands/${brand.id}/idea-bank`;
+  const ideas = (await agent.get(`/api/v1${path}`).expect(200)).body.data;
+  expect(ideas.length).toBeGreaterThanOrEqual(2);
+  await post(agent, `${path}/${ideas[1].id}`, { status: 'kept' }).expect(204);
+  await post(agent, `${path}/${ideas[0].id}`, { status: 'dropped' }).expect(204);
+  const left = (await agent.get(`/api/v1${path}`).expect(200)).body.data;
+  expect(left[0]).toMatchObject({ id: ideas[1].id, status: 'kept' });
+  expect(left.some((idea) => idea.id === ideas[0].id)).toBe(false);
+  const used = await database.ideaBankItem.findFirstOrThrow({ where: { brandId: brand.id, status: 'used' } });
+  await post(agent, `${path}/${used.id}`, { status: 'new' }).expect(404);
+  const [admin, stranger] = [await signIn('admin'), await signIn('brand_owner')];
+  await post(admin.agent, `${path}/${ideas[1].id}`, { status: 'new' }).expect(403);
+  await stranger.agent.get(`/api/v1${path}`).expect((res) => expect([403, 404]).toContain(res.status));
+  await post(admin.agent, url, {}).expect(403);
+
+  const empty = await database.brand.create({ data: { name: 'Mới', industry: 'fnb', members: { create: { userId: stranger.user.id, role: 'brand_owner' } } } });
+  expect((await post(stranger.agent, `/brands/${empty.id}/week-drafts`, {}).expect(422)).body.error.code).toBe('DISH_NEEDED');
+  expect((await post(agent, url, { weekStart: addDays(nextMonday(), -14) }).expect(422)).body.error.code).toBe('INVALID_WEEK');
+});
+
+test('an expired week card comes back with the same posts; a plan held by staff does not hold up the others', async () => {
+  const { agent, brand, url } = await ownerBrand();
+  await post(agent, url, { weekStart: nextMonday(), count: 2 }).expect(200);
+  const card = await pending(brand.id, 'week_review');
+  const draft = await database.weekDraft.findFirstOrThrow({ where: { brandId: brand.id } });
+  expect(draft).toMatchObject({ status: 'sent', cardId: card.id });
+  // An expired card: asking again brings the same posts back instead of drafting others.
+  await database.actionCard.update({ where: { id: card.id }, data: { state: 'expired' } });
+  const back = (await post(agent, url, { weekStart: nextMonday() }).expect(200)).body;
+  expect(back).toMatchObject({ status: 'waiting', already: true, count: 2 });
+  expect(back.cardId).not.toBe(card.id);
+  const [held, fine] = await items(brand.id);
+
+  // As if one plan had stopped for staff to look at: the card goes out with the other.
+  await database.planItem.delete({ where: { id: held.id } });
+  await database.weekDraft.update({ where: { id: draft.id }, data: { status: 'planned' } });
+  expect(await database.$transaction((tx) => sendWeekCard(tx, draft.id, 24))).toBeNull();
+  await database.jobRun.updateMany({ where: { ideaId: held.ideaId }, data: { state: 'needs_review' } });
+  const sent = await database.$transaction((tx) => sendWeekCard(tx, draft.id, 24));
+  expect(sent.payload.body.posts.map((row) => row.postId)).toEqual([fine.id]);
+  expect(await database.$transaction((tx) => sendWeekCard(tx, draft.id, 24))).toBeNull();
+});

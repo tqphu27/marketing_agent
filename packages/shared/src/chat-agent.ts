@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { brandAnswerLimit, brandFields, brandFieldSchema } from './brand-fields';
 import { itemKindSchema } from './video';
+import { maxWeekPosts } from './week-plan';
 
 /**
  * Tools the chat may call (plan 10.4, steps 6a and 6b). Read tools return short JSON. `tao_bai_moi` and `tu_len_bai` hand the team a post
@@ -12,6 +13,7 @@ export const chatToolNames = [
   'gan_chu_de', 'tao_bai_moi', 'tu_len_bai', 'yeu_cau_sua', 'de_xuat_ghi_nho', 'hoi_tiep_ho_so',
   'xem_so_lieu', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'tao_ho_so_tu_link',
   'de_xuat_doi_ngay', 'de_xuat_huy_bai',
+  'lap_ke_hoach_tuan', 'de_xuat_sua_dia_chi',
 ] as const;
 export type ChatToolName = (typeof chatToolNames)[number];
 
@@ -47,7 +49,8 @@ export const chatToolInputSchemas = {
   de_xuat_sua_ho_so: z.object({
     viec: z.enum(['them', 'sua', 'ngung']), muc: z.string().trim().min(1).max(120), ten_moi: z.string().trim().min(1).max(120).nullable(),
     loai: itemKindSchema.nullable(), gia: z.int().min(1000, 'Giá tính bằng đồng, tối thiểu 1.000.').max(100_000_000).nullable(), ghi_chu: z.string().trim().min(1).max(300).nullable(),
-  }).strict(),
+    bo_gia: z.boolean(),
+  }).strict().refine((row) => !(row.bo_gia && row.gia !== null), 'Đã bỏ giá thì để gia là null.'),
   de_xuat_luu_chuyen: z.object({ chuyen: z.string().trim().min(20, 'Câu chuyện cần ít nhất 20 ký tự.').max(2000) }).strict(),
   tao_ho_so_tu_link: z.object({ link: z.array(z.string().trim().min(4).max(500)).min(1).max(5) }).strict(),
   de_xuat_doi_ngay: z.object({
@@ -55,6 +58,13 @@ export const chatToolInputSchemas = {
     gio: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Giờ viết dạng HH:MM.').nullable(), can_cu: canCu,
   }).strict(),
   de_xuat_huy_bai: z.object({ ma: z.uuid(), can_cu: canCu }).strict(),
+  lap_ke_hoach_tuan: z.object({
+    tuan: z.enum(['tuan_nay', 'tuan_sau']).nullable(), so_bai: z.int().min(1).max(maxWeekPosts).nullable(), dan_do: z.string().trim().min(3).max(500).nullable(),
+  }).strict(),
+  de_xuat_sua_dia_chi: z.object({
+    viec: z.enum(['them', 'sua', 'ngung']), dia_chi_cu: z.string().trim().min(1).max(500).nullable(), dia_chi_moi: z.string().trim().min(5, 'Địa chỉ cần đủ số nhà và tên đường.').max(500).nullable(),
+    ten: z.string().trim().min(1).max(180).nullable(), khu_vuc: z.string().trim().min(1).max(80).nullable(),
+  }).strict(),
 } satisfies Record<ChatToolName, z.ZodType>;
 
 /** Words the reply must not show the owner (CLAUDE.md: never mention AI, models or internal systems). */
@@ -72,8 +82,9 @@ export const chatDoneClaims: readonly { pattern: RegExp; tools: readonly ChatToo
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (sửa|viết lại) (xong|bài|video|clip|caption|kịch bản)/i, tools: [] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)* (gửi|tạo|làm) (thẻ|yêu cầu) nạp/i, tools: ['de_xuat_nap_credit'] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (giao|xếp|lên|tạo|thêm) (thêm )?(\d+ )?(bài|video|clip)/i, tools: ['tao_bai_moi', 'tu_len_bai'] },
+  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (lập|soạn|lên) xong (kế hoạch|lịch)/i, tools: ['xem_ke_hoach'] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (ghi lại|ghi sẵn|ghi nhớ|ghi chú|lưu)/i, tools: ['de_xuat_ghi_nho', 'yeu_cau_sua', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen'] },
-  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (sửa|đổi|cập nhật|thêm|bỏ|ngừng) (lại )?(giá|tên|món|sản phẩm|dịch vụ)/i, tools: [] },
+  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (sửa|đổi|cập nhật|thêm|bỏ|ngừng) (lại )?(giá|tên|món|sản phẩm|dịch vụ|địa chỉ|chi nhánh)/i, tools: [] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (dời|chuyển|đổi|lùi|huỷ|hủy|bỏ) (xong |lại )?(ngày|lịch|giờ|bài|video|clip)/i, tools: [] },
 ];
 

@@ -14,7 +14,7 @@ const option = (name: string) => {
   const at = process.argv.indexOf(`--${name}`);
   return at < 0 ? undefined : process.argv[at + 1];
 };
-const changing: ChatToolName[] = ['de_xuat_nap_credit', 'tao_bai_moi', 'tu_len_bai', 'yeu_cau_sua', 'de_xuat_ghi_nho', 'hoi_tiep_ho_so', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'tao_ho_so_tu_link', 'de_xuat_doi_ngay', 'de_xuat_huy_bai'];
+const changing: ChatToolName[] = ['de_xuat_nap_credit', 'tao_bai_moi', 'tu_len_bai', 'yeu_cau_sua', 'de_xuat_ghi_nho', 'hoi_tiep_ho_so', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'tao_ho_so_tu_link', 'de_xuat_doi_ngay', 'de_xuat_huy_bai', 'lap_ke_hoach_tuan', 'de_xuat_sua_dia_chi'];
 const demoBrand = 'f7f73a41-6a1a-40ba-b648-c956ee894e0b';
 
 async function main() {
@@ -141,7 +141,7 @@ async function main() {
     await db.aiRoute.deleteMany({ where: { brandId: { in: brandIds } } });
     await db.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.video_workflow' AND state = 'created'`;
     await db.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.brand_extract' AND state = 'created'`;
-    await db.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.chat_compact' AND state = 'created'`;
+    await db.$executeRaw`DELETE FROM pgboss.job WHERE name IN ('assistant.chat_compact', 'assistant.week_draft') AND state = 'created'`;
     await app.close();
   }
 }

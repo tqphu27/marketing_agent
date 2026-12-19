@@ -1,0 +1,239 @@
+import { Body, Controller, Get, HttpCode, Inject, Injectable, Param, Post, Req } from '@nestjs/common';
+import {
+  cardBodySchemas, defaultWeekPosts, ideaBankChangeSchema, ideaBankSchema, maxPostDaysAhead, weekDraftInputSchema, weekDraftResponseSchema,
+  type IdeaBankChange, type SessionUser, type WeekDraftInput, type WeekDraftResponse,
+} from '@campaign/shared';
+import type { ActionCard, Prisma, WeekDraft } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { CONFIG, type Config } from '../../core/config';
+import { Database } from '../../core/database';
+import { ruleViolation } from '../../core/domain-error';
+import { ApiError, ZodBody, type AuthenticatedRequest } from '../../core/http';
+import { Roles } from '../auth/access.guard';
+import { BrandsService } from '../brands/brands.service';
+import { JobsService, queues } from '../jobs/jobs.service';
+import { SettingsService } from '../settings/settings.service';
+import type { CardPayload } from './assistant-cards';
+import { lockBrand } from './credit-balance';
+import { IdeaBank, pickWeek, spread } from './idea-bank';
+import { dishNeeded, personaOf } from './ideas';
+import type { Actor } from './pipeline-events';
+import { PostChanges } from './post-changes';
+import { VideoWorkflow } from './video-workflow';
+import { addDays, vnDate, weekRange, weekStartOf } from './week';
+import { sendWeekCard, weekPosts } from './week-card';
+
+type Tx = Prisma.TransactionClient;
+/** Fewer free days than this and "tuần này" is nearly over: the team takes next week unless told otherwise. */
+const enoughDays = 3;
+/** A request still waiting after this long was lost with its job; asking again starts over. */
+const lostAfterMs = 15 * 60_000;
+/** Nobody is watching a button here, so the model may take longer than for a single post. */
+const suggestWaitMs = 90_000;
+const dayMonth = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
+
+/**
+ * "Soạn kế hoạch tuần" (plan 10.14): the team drafts a whole week from its idea bank in the background and sends one card.
+ * Approving the card approves every post left on it; nothing is charged until each post is delivered.
+ */
+@Injectable()
+export class WeekPlans {
+  constructor(
+    private readonly database: Database, private readonly brands: BrandsService, private readonly settings: SettingsService,
+    private readonly jobs: JobsService, private readonly workflow: VideoWorkflow, private readonly bank: IdeaBank,
+    private readonly posts: PostChanges, @Inject(CONFIG) private readonly config: Config,
+  ) {}
+
+  /** From the plan screen the team also says it in the chat, where the card will arrive. */
+  async ask(brandId: string, input: WeekDraftInput, user: SessionUser, options: { fromChat?: boolean } = {}): Promise<WeekDraftResponse> {
+    await this.brands.requireMember(user, brandId);
+    return this.database.$transaction(async (tx) => {
+      await lockBrand(tx, brandId);
+      const asked = await this.request(tx, brandId, input, user.id);
+      if (!options.fromChat && !asked.already) {
+        const now = Date.now();
+        await tx.chatMessage.create({ data: { brandId, role: 'user', authorId: user.id, createdAt: new Date(now), text: `Soạn kế hoạch tuần ${dayMonth(asked.weekStart)}${input.note ? `: ${input.note}` : ''}` } });
+        await tx.chatMessage.create({ data: { brandId, role: 'assistant', createdAt: new Date(now + 1), text: `Đội đang soạn ${asked.count} bài cho tuần ${dayMonth(asked.weekStart)}. Xong đội gửi một thẻ ở đây để bạn duyệt cả tuần.` } });
+      }
+      return asked;
+    });
+  }
+
+  /** Queues a draft, or says what that week already has. Callers hold the brand lock. */
+  async request(tx: Tx, brandId: string, input: WeekDraftInput, userId: string): Promise<WeekDraftResponse> {
+    const today = vnDate(new Date());
+    const thisWeek = weekStartOf(new Date());
+    let weekStart = input.weekStart ? weekStartOf(new Date(`${input.weekStart}T00:00:00+07:00`)) : thisWeek;
+    if (!input.weekStart && (await this.freeDays(tx, brandId, thisWeek)).length < enoughDays) weekStart = addDays(thisWeek, 7);
+    if (weekStart < thisWeek || weekStart > addDays(today, maxPostDaysAhead)) throw ruleViolation('INVALID_WEEK', `Đội chỉ soạn được từ tuần này tới ${maxPostDaysAhead} ngày nữa.`);
+    if (!await tx.menuItem.count({ where: { brandId, archivedAt: null } })) throw dishNeeded();
+
+    const open = await this.open(tx, brandId, weekStart, input.note);
+    if (open) return open;
+    const free = await this.freeDays(tx, brandId, weekStart);
+    if (!free.length) throw ruleViolation('WEEK_FULL', `Tuần ${dayMonth(weekStart)} không còn ngày trống. Bạn chọn tuần khác, hoặc dời, huỷ bớt bài trong tuần đó.`);
+    const count = Math.min(input.count ?? defaultWeekPosts, free.length);
+    const draft = await tx.weekDraft.create({ data: { brandId, weekStart: new Date(`${weekStart}T00:00:00Z`), count, note: input.note, requestedById: userId } });
+    if (!await this.jobs.send(tx, queues.weekDraft, { draftId: draft.id })) throw new Error('Không thể xếp lịch soạn kế hoạch tuần.');
+    return weekDraftResponseSchema.parse({ status: 'drafting', already: false, weekStart, count, cardId: null });
+  }
+
+  /** A week being drafted or waiting for the owner is not drafted twice. A new request goes onto its card, for them to send. */
+  private async open(tx: Tx, brandId: string, weekStart: string, note?: string): Promise<WeekDraftResponse | null> {
+    const drafts = await tx.weekDraft.findMany({ where: { brandId, weekStart: new Date(`${weekStart}T00:00:00Z`), status: { in: ['drafting', 'planned', 'sent'] } }, orderBy: { createdAt: 'desc' } });
+    for (const draft of drafts) {
+      const answer = (status: 'drafting' | 'waiting', count: number, cardId: string | null = null) => weekDraftResponseSchema.parse({ status, already: true, weekStart, count, cardId });
+      if (draft.status === 'drafting') {
+        if (draft.createdAt.getTime() > Date.now() - lostAfterMs) return answer('drafting', draft.count);
+        await tx.weekDraft.update({ where: { id: draft.id }, data: { status: 'failed' } });
+        continue;
+      }
+      if (draft.status === 'planned') {
+        if (await tx.jobRun.count({ where: { kind: 'plan_draft', state: 'queued', idea: { weekDraftId: draft.id } } })) return answer('drafting', draft.count);
+        continue;
+      }
+      const left = (await weekPosts(tx, draft.id)).length;
+      if (!left || !draft.cardId) continue;
+      const card = await tx.actionCard.findUnique({ where: { id: draft.cardId } });
+      let cardId = draft.cardId;
+      if (card?.state !== 'pending' || card.expiresAt <= new Date()) {
+        // Its card ran out before the owner answered: the same posts come back on a new one.
+        await tx.weekDraft.update({ where: { id: draft.id }, data: { status: 'planned' } });
+        cardId = (await sendWeekCard(tx, draft.id, this.config.CARD_TTL_HOURS))?.id ?? cardId;
+      }
+      if (note) {
+        const { payload } = await tx.actionCard.findUniqueOrThrow({ where: { id: cardId } });
+        const old = payload as CardPayload;
+        await tx.actionCard.update({ where: { id: cardId }, data: { payload: { ...old, body: { ...old.body, draftNote: note } } as Prisma.InputJsonObject } });
+      }
+      return answer('waiting', left, cardId);
+    }
+    return null;
+  }
+
+  /** Days of the week from tomorrow on that hold no post. */
+  private async freeDays(tx: Tx, brandId: string, weekStart: string) {
+    const { start, end } = weekRange(weekStart);
+    const when = { gte: start, lt: end };
+    const [ideas, items] = await Promise.all([
+      tx.contentIdea.findMany({ where: { brandId, scheduledAt: when, OR: [{ planItem: null }, { planItem: { status: { not: 'cancelled' } } }] }, select: { scheduledAt: true } }),
+      tx.planItem.findMany({ where: { brandId, scheduledAt: when, status: { not: 'cancelled' } }, select: { scheduledAt: true } }),
+    ]);
+    const busy = new Set([...ideas, ...items].map((row) => vnDate(row.scheduledAt)));
+    const today = vnDate(new Date());
+    return Array.from({ length: 7 }, (_, index) => addDays(weekStart, index)).filter((day) => day > today && !busy.has(day));
+  }
+
+  /** The background job. Ideas are asked for before the lock, because a model takes a while; a second run finds the draft done. */
+  async run(draftId: string) {
+    const draft = await this.database.weekDraft.findUnique({ where: { id: draftId } });
+    if (draft?.status !== 'drafting') return;
+    const { brandId, count, note } = draft;
+    const known = await this.bank.read(brandId);
+    const waiting = await this.bank.ready(this.database, brandId, known.knowledge);
+    const suggested = known.dishes.length && (note || waiting.length < count + 2)
+      ? await this.bank.suggest(known, { count: Math.min(10, count + 3), note: note ?? undefined, waiting: waiting.slice(0, 30).map((idea) => idea.topic), waitMs: suggestWaitMs }) : null;
+
+    await this.database.$transaction(async (tx) => {
+      await lockBrand(tx, brandId);
+      const current = await tx.weekDraft.findUniqueOrThrow({ where: { id: draftId } });
+      if (current.status !== 'drafting') return;
+      const added = new Set(await this.bank.keep(tx, brandId, known, this.bank.allowed(known, suggested ?? []).fresh));
+      let ready = await this.bank.ready(tx, brandId, known.knowledge);
+      if (ready.length < count) {
+        await this.bank.keep(tx, brandId, known, this.bank.byRuleForWeek(known), count + 3 - ready.length);
+        ready = await this.bank.ready(tx, brandId, known.knowledge);
+      }
+      const free = await this.freeDays(tx, brandId, weekStartOfDraft(draft));
+      const size = Math.min(count, free.length);
+      // Only ideas written after the owner's request follow it, so those go first.
+      const asked = note ? pickWeek(ready.filter((idea) => idea.kept || added.has(idea.topic.trim().toLocaleLowerCase('vi-VN'))), size) : [];
+      const week = [...asked, ...pickWeek(ready.filter((idea) => !asked.includes(idea)), size - asked.length)];
+      if (!week.length) {
+        await tx.weekDraft.update({ where: { id: draftId }, data: { status: 'failed' } });
+        await tx.chatMessage.create({ data: { brandId, role: 'assistant', text: free.length
+          ? 'Đội chưa có ý nào đủ mới cho tuần này. Bạn kể thêm một chuyện thật hoặc thêm món, chủ đề vào Hồ sơ rồi nhờ đội soạn lại nhé.'
+          : `Tuần ${dayMonth(weekStartOfDraft(draft))} vừa kín lịch nên đội không thêm bài nữa.` } });
+        return;
+      }
+      const days = spread(free, week.length);
+      const [{ business }, brand, user, member, branches, used] = await Promise.all([
+        this.settings.get(tx),
+        tx.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true, channelType: true } }),
+        tx.user.findUniqueOrThrow({ where: { id: draft.requestedById }, select: { name: true } }),
+        tx.brandMember.findFirst({ where: { brandId, userId: draft.requestedById }, select: { role: true } }),
+        tx.branch.findMany({ where: { brandId, archivedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true } }),
+        tx.contentIdea.groupBy({ by: ['branchId'], where: { brandId }, _count: true }),
+      ]);
+      const uses = new Map(branches.map(({ id }) => [id, used.find((row) => row.branchId === id)?._count ?? 0]));
+      await tx.weekDraft.update({ where: { id: draftId }, data: { status: 'planned', count: week.length, noteRead: !note || asked.length === week.length } });
+      for (const [index, idea] of week.entries()) {
+        const branchId = [...uses].sort((a, b) => a[1] - b[1])[0]?.[0];
+        if (branchId) uses.set(branchId, uses.get(branchId)! + 1);
+        const ideaId = randomUUID();
+        await tx.contentIdea.create({ data: {
+          id: ideaId, brandId, menuItemId: idea.menuItemId, branchId, topic: idea.topic, keyMessage: idea.keyMessage, materialKey: idea.materialKey ?? `idea.${ideaId}`,
+          scheduledAt: new Date(`${days[index]}T07:30:00+07:00`), personaName: personaOf(brand, member?.role, user.name), credits: business.VIDEO_IDEA_CREDITS, weekDraftId: draftId,
+        } });
+        await tx.ideaBankItem.update({ where: { id: idea.id }, data: { status: 'used', ideaId } });
+        await this.workflow.enqueue(tx, brandId, ideaId, 'plan_draft', undefined, { actor: 'owner', actorId: draft.requestedById });
+      }
+    });
+  }
+
+  /** The owner's answer on the week's card. Returns what to say back. Callers hold the brand lock. */
+  async settle(tx: Tx, card: ActionCard, action: 'primary' | 'secondary', input: { drop: string[]; note?: string }, userId: string): Promise<string> {
+    const { draftId } = cardBodySchemas.week_review.parse((card.payload as CardPayload).body);
+    const draft = await tx.weekDraft.findUniqueOrThrow({ where: { id: draftId } });
+    const posts = await weekPosts(tx, draftId);
+    const drop = new Set(action === 'secondary' ? posts.map((post) => post.id) : input.drop);
+    const kept = posts.filter((post) => !drop.has(post.id));
+    if (action === 'primary' && !kept.length) throw new ApiError(400, 'INVALID_INPUT', 'Bạn giữ lại ít nhất một bài, hoặc bấm Soạn lại.');
+    for (const post of posts) if (drop.has(post.id)) await this.posts.apply(tx, card.brandId, post.id, { type: 'cancel', delivered: false }, userId);
+    if (action === 'secondary') {
+      const again = await this.request(tx, card.brandId, { weekStart: weekStartOfDraft(draft), count: draft.count, note: input.note }, userId);
+      return `Đội bỏ bản này và đang soạn lại ${again.count} bài cho tuần ${dayMonth(again.weekStart)}. Xong đội gửi thẻ mới ở đây.`;
+    }
+    const by: Actor = { actor: 'owner', actorId: userId };
+    for (const post of kept) for (const run of post.idea!.jobs) await this.workflow.approvePlan(tx, run, by);
+    const asking = kept.length - (await tx.brandMaterial.count({ where: { brandId: card.brandId, key: { in: kept.map((post) => post.idea!.materialKey) } } }));
+    return `Đội bắt đầu viết ${kept.length} bài${posts.length > kept.length ? `, bỏ ${posts.length - kept.length} bài bạn không chọn` : ''}. ${asking > 0 ? 'Bài nào chưa có chuyện thật, đội sẽ hỏi bạn ở thẻ riêng. ' : ''}Credit chỉ trừ khi giao từng bài.`;
+  }
+
+  async ideas(brandId: string, user: SessionUser) {
+    await this.brands.access(user, brandId);
+    return ideaBankSchema.parse({ data: await this.bank.list(brandId) });
+  }
+
+  async changeIdea(brandId: string, id: string, change: IdeaBankChange, user: SessionUser) {
+    await this.brands.requireMember(user, brandId);
+    await this.bank.change(brandId, id, change);
+  }
+}
+
+const weekStartOfDraft = (draft: WeekDraft) => draft.weekStart.toISOString().slice(0, 10);
+const uuid = new ZodBody(z.uuid());
+
+@Roles('brand_owner', 'brand_member', 'ops', 'admin')
+@Controller('brands/:id')
+export class WeekPlansController {
+  constructor(private readonly weeks: WeekPlans) {}
+
+  @Post('week-drafts')
+  @HttpCode(200)
+  ask(@Param('id', uuid) id: string, @Body(new ZodBody(weekDraftInputSchema)) body: WeekDraftInput, @Req() request: AuthenticatedRequest) {
+    return this.weeks.ask(id, body, request.session.user);
+  }
+
+  @Get('idea-bank')
+  ideas(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.weeks.ideas(id, request.session.user);
+  }
+
+  @Post('idea-bank/:itemId')
+  @HttpCode(204)
+  changeIdea(@Param('id', uuid) id: string, @Param('itemId', uuid) itemId: string, @Body(new ZodBody(ideaBankChangeSchema)) body: IdeaBankChange, @Req() request: AuthenticatedRequest) {
+    return this.weeks.changeIdea(id, itemId, body, request.session.user);
+  }
+}

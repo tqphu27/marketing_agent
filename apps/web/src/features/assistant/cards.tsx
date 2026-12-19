@@ -1,6 +1,6 @@
 'use client';
 
-import { brandAnswerLimit, cardActionDataSchemas, cardBodySchemas, noteRequiredOnSecondary, type ActionCard } from '@campaign/shared';
+import { brandAnswerLimit, cardActionDataSchemas, cardBodySchemas, ideaAngleLabels, noteRequiredOnSecondary, type ActionCard } from '@campaign/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Clapperboard, Download, Image as ImageIcon, Layers, Video } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -14,6 +14,14 @@ const number = new Intl.NumberFormat('vi-VN');
 
 
 type Found = { id: string; label: string; text: string };
+type WeekPost = { postId: string; at: string; topic: string; about: string; angle: keyof typeof ideaAngleLabels | null; hasStory: boolean; credits: number };
+const dayOf = new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
+
+/** One post of a drafted week: its day, what it is about, and whether a true story is on file for it. */
+function WeekPostText({ post }: { post: WeekPost }) {
+  return <span><small>{dayOf.format(new Date(post.at))} · {number.format(post.credits)} credit</small>{post.topic}
+    <small>{[post.about, post.angle && ideaAngleLabels[post.angle], post.hasStory ? 'có chuyện thật' : 'đội sẽ hỏi thêm chuyện'].filter(Boolean).join(' · ')}</small></span>;
+}
 
 function Body({ card }: { card: ActionCard }) {
   const parsed = cardBodySchemas[card.kind].safeParse(card.body);
@@ -26,6 +34,7 @@ function Body({ card }: { card: ActionCard }) {
     case 'link_input': return data.reading ? <p className="ai-muted" role="status">Đội đang đọc link…</p> : null;
     // A waiting card lists them with ticks instead.
     case 'link_review': return <ul className="ai-found">{(data.found as Found[]).map((row) => <li key={row.id}><span><small>{row.label}</small>{row.text}</span></li>)}</ul>;
+    case 'week_review': return <ul className="ai-found">{(data.posts as WeekPost[]).map((post) => <li key={post.postId}><WeekPostText post={post} /></li>)}</ul>;
     case 'brand_review': return <dl className="ai-facts">
       <dt>Thương hiệu</dt><dd>{data.name}<span>{data.description}</span></dd>
       <dt>Món chính</dt><dd>{data.topItems.join(', ')}</dd>
@@ -126,6 +135,10 @@ function resultSummary(card: ActionCard): string | null {
   if (card.kind === 'fact_review' || card.kind === 'post_change') return String(card.body.text);
   if (!data) return card.result?.note ?? null;
   switch (card.kind) {
+    case 'week_review': {
+      const kept = ((card.body.posts ?? []) as WeekPost[]).filter((post) => !(data.drop as string[]).includes(post.postId));
+      return `Đã duyệt ${kept.length} bài:\n${kept.map((post) => post.topic).join('\n')}`;
+    }
     case 'link_input': return (data.links as string[]).join('\n');
     case 'link_review': {
       const kept = ((card.body.found ?? []) as Found[]).filter((row) => (data.keep as string[]).includes(row.id));
@@ -146,6 +159,7 @@ function primaryData(card: ActionCard, fields: Fields) {
   switch (card.kind) {
     case 'link_input': return { links: (fields.links ?? '').split(/\s+/).map((link) => link.trim()).filter(Boolean) };
     case 'link_review': return { keep: ((card.body.found ?? []) as Found[]).filter((row) => !fields[`drop:${row.id}`]).map((row) => row.id) };
+    case 'week_review': return { drop: ((card.body.posts ?? []) as WeekPost[]).filter((post) => fields[`drop:${post.postId}`]).map((post) => post.postId) };
     case 'question': return { answer: fields.answer ?? '' };
     case 'metrics_request': return Object.fromEntries(metricFields.map(([key]) => [key, fields[key] === undefined || fields[key] === '' ? (key === 'views' ? '' : 0) : fields[key]]));
     case 'publish_pack': return { postUrl: fields.postUrl?.trim() || null };
@@ -166,6 +180,19 @@ function Inputs({ card, fields, set, revealed }: { card: ActionCard; fields: Fie
           <input type="checkbox" checked={!fields[`drop:${row.id}`]} onChange={(e) => set(`drop:${row.id}`, e.currentTarget.checked ? '' : '1')} />
           <span><small>{row.label}</small>{row.text}</span>
         </label>)}
+      </fieldset>;
+    }
+    case 'week_review': {
+      const body = cardBodySchemas.week_review.safeParse(card.body).data;
+      if (!body) return null;
+      const kept = body.posts.filter((post) => !fields[`drop:${post.postId}`]);
+      const credits = kept.reduce((sum, post) => sum + post.credits, 0);
+      return <fieldset className="ai-found"><legend className="ai-muted">{body.note ?? 'Bỏ chọn bài bạn chưa ưng.'}</legend>
+        {body.posts.map((post) => <label key={post.postId}>
+          <input type="checkbox" checked={!fields[`drop:${post.postId}`]} onChange={(e) => set(`drop:${post.postId}`, e.currentTarget.checked ? '' : '1')} />
+          <WeekPostText post={post} />
+        </label>)}
+        <p className="ai-week-sum" aria-live="polite">{kept.length} bài · {number.format(credits)} credit, trừ dần khi giao từng bài · Số dư {number.format(body.balance)}</p>
       </fieldset>;
     }
     case 'question': {
@@ -279,6 +306,7 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
       act.mutate({ action });
       return;
     }
+    if (card.kind === 'week_review' && ((card.body.posts ?? []) as WeekPost[]).every((post) => fields[`drop:${post.postId}`])) { setInvalid('Bạn giữ lại ít nhất một bài, hoặc bấm "Soạn lại".'); return; }
     if (card.kind === 'publish_pack' && !revealed) { setRevealed(true); return; }
     const data = primaryData(card, fields);
     const schema = (cardActionDataSchemas as Record<string, { safeParse: (value: unknown) => { success: boolean; error?: { issues: { message: string }[] } } }>)[card.kind];
@@ -291,7 +319,7 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
   return <div className="ai-card" data-state="pending">
     <header><h3>{card.title}</h3>{card.dueAt && <DueChip at={card.dueAt} />}</header>
     {card.context && <p className="ai-muted">{card.context}</p>}
-    <div className="ai-card-body">{card.kind !== 'link_review' && <Body card={card} />}
+    <div className="ai-card-body">{card.kind !== 'link_review' && card.kind !== 'week_review' && <Body card={card} />}
       <Inputs card={card} fields={fields} set={set} revealed={revealed} />
       {asking && <textarea className="control ai-note-input" rows={2} value={note} onChange={(e) => { setInvalid(null); setNote(e.currentTarget.value); }}
         aria-label="Bạn muốn sửa gì" placeholder="Bạn muốn sửa gì?" autoFocus={!draftNote} />}

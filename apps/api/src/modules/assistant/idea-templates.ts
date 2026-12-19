@@ -1,7 +1,7 @@
-import type { IdeaSuggestion, ItemKind } from '@campaign/shared';
+import { ideaAngles, type IdeaAngle, type IdeaSuggestion, type ItemKind } from '@campaign/shared';
 
 /**
- * Ready angles for a post about one dish, used when no model picks one. They claim nothing about the shop (no "handmade", no "since 1990"): each opens a
+ * Ready ideas for a post about one dish, one per angle in the order of `ideaAngles`, used when no model picks one. They claim nothing about the shop (no "handmade", no "since 1990"): each opens a
  * question whose answer is the true story the team asks the owner for after the plan is approved.
  */
 const templates: readonly ((dish: string, we: string) => IdeaSuggestion)[] = [
@@ -29,5 +29,5 @@ export const dishInSentence = (name: string) => (/^\p{Lu}(?!\p{Lu})/u.test(name)
 /** "chè bưởi", or "món này" and the like for a name that may not be said as it is. */
 export const unnamedItem: Record<ItemKind, string> = { dish: 'món này', product: 'sản phẩm này', service: 'dịch vụ này', topic: 'chủ đề này' };
 
-export const templateIdeas = (item: string, kind: ItemKind, channelType: string) =>
-  (kind === 'dish' ? templates : openTemplates).map((make) => make(item, channelType === 'personal' ? 'mình' : kind === 'dish' ? 'quán' : 'đội mình'));
+export const templateIdeas = (item: string, kind: ItemKind, channelType: string): (IdeaSuggestion & { angle: IdeaAngle })[] =>
+  (kind === 'dish' ? templates : openTemplates).map((make, index) => ({ ...make(item, channelType === 'personal' ? 'mình' : kind === 'dish' ? 'quán' : 'đội mình'), angle: ideaAngles[index] }));

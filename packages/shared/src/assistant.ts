@@ -1,11 +1,12 @@
 import { z } from 'zod';
 import { brandFieldSchema } from './brand-fields';
+import { ideaAngleSchema } from './week-plan';
 import { itemKindSchema, videoEditSpecSchema, videoScriptSchema } from './video';
 
 /** Action cards of the AI marketing team (spec 2.3). Labels live here so API and web always agree. */
 export const cardKinds = [
   'link_input', 'question', 'brand_review', 'plan_review', 'asset_request',
-  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report', 'fact_review', 'link_review', 'post_change',
+  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report', 'fact_review', 'link_review', 'post_change', 'week_review',
 ] as const;
 export const cardKindSchema = z.enum(cardKinds);
 export type CardKind = z.infer<typeof cardKindSchema>;
@@ -26,6 +27,7 @@ export const cardLabels: Record<CardKind, Labels> = {
   fact_review: { primary: 'Đúng', secondary: 'Không đúng', todo: 'Xác nhận', done: { primary: 'Đã xác nhận', secondary: 'Không đúng' } },
   link_review: { primary: 'Lưu vào hồ sơ', secondary: 'Bỏ hết', todo: 'Xem điều đội tìm được', done: { primary: 'Đã lưu vào hồ sơ', secondary: 'Đã bỏ' } },
   post_change: { primary: 'Đồng ý', secondary: 'Giữ như cũ', todo: 'Xác nhận', done: { primary: 'Đã đồng ý', secondary: 'Giữ như cũ' } },
+  week_review: { primary: 'Duyệt kế hoạch tuần', secondary: 'Soạn lại', todo: 'Duyệt tuần', done: { primary: 'Đã duyệt kế hoạch tuần', secondary: 'Đã nhờ soạn lại' } },
 };
 
 const line = z.string().max(300);
@@ -37,6 +39,11 @@ export const profileChangeSchema = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('item_stop'), id: z.uuid() }),
   z.object({ type: z.literal('story'), text: z.string().min(20).max(2000) }),
+  z.object({
+    type: z.literal('address'), id: z.uuid().nullable(),
+    set: z.object({ name: z.string().min(1).max(180), address: z.string().min(5).max(500), areaCode: z.string().min(1).max(80) }).partial(),
+  }),
+  z.object({ type: z.literal('address_stop'), id: z.uuid() }),
 ]);
 export type ProfileChange = z.infer<typeof profileChangeSchema>;
 /** A planned post moved to another time, or cancelled. `delivered`: what the card said about credit when the owner agreed. */
@@ -82,6 +89,13 @@ export const cardBodySchemas = {
     })).min(1).max(30),
   }),
   post_change: z.object({ postId: z.uuid(), change: postChangeSchema, text: z.string().max(1000) }),
+  /** One week the team drafted: every post with its own price, so the owner can leave some out. `note` is said when it could not follow the request. */
+  week_review: z.object({
+    draftId: z.uuid(), planId: z.uuid(), balance: z.number().int().nonnegative(), note: line.optional(),
+    posts: z.array(z.object({
+      postId: z.uuid(), at: z.iso.datetime(), topic: line, about: line, angle: ideaAngleSchema.nullable(), hasStory: z.boolean(), credits: z.number().int().nonnegative(),
+    })).min(1).max(14),
+  }),
 } as const;
 
 /** A video or photo shown in the page: a signed file link plus, for videos, the poster frame. */
@@ -198,10 +212,11 @@ export const cardActionDataSchemas = {
   question: z.object({ answer: z.string().trim().min(1, 'Chọn hoặc nhập câu trả lời.').max(1000, 'Tối đa 1.000 ký tự.') }),
   metrics_request: z.object({ views: requiredCount, likes: optionalCount, comments: optionalCount, shares: optionalCount, saves: optionalCount }),
   publish_pack: z.object({ postUrl: httpsUrl.nullable().default(null) }),
+  week_review: z.object({ drop: z.array(z.uuid()).max(14).default([]) }),
   budget_raise: z.object({ credits: z.preprocess((value) => (blank(value) ? Number.NaN : value), z.coerce.number({ error: 'Chọn số credit muốn nạp.' }).int()).pipe(z.number().min(50, 'Nạp tối thiểu 50 credit.').max(5000, 'Nạp tối đa 5.000 credit mỗi lần.')) }),
 } as const satisfies Partial<Record<CardKind, z.ZodType>>;
 /** Secondary actions that need the customer to say what to change. */
-export const noteRequiredOnSecondary: readonly CardKind[] = ['brand_review', 'plan_review', 'asset_review'];
+export const noteRequiredOnSecondary: readonly CardKind[] = ['brand_review', 'plan_review', 'asset_review', 'week_review'];
 export const cardActionInputSchema = z.object({
   action: z.enum(['primary', 'secondary']),
   note: z.string().trim().max(1000).optional(),

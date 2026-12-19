@@ -4,10 +4,10 @@ import { channelLabels, maxPostDaysAhead, planWeekSchema, postMoveInputSchema, p
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, ExternalLink, Images, Image as ImageIcon, Type, Video } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import Link from 'next/link';
 import { Button, ErrorText, Field, LinkButton, Load, Modal, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useMinute } from './due';
+import { WeekDraftButton } from './week-draft';
 import { BrandFilter, brandInitials, useBrandScope } from '@/features/brand/brand-switch';
 
 const number = new Intl.NumberFormat('vi-VN');
@@ -91,8 +91,15 @@ export function PlanScreen({ brand }: { brand?: string }) {
   const counts = statusOrder.map((status) => ({ status, count: items.filter((item) => item.status === status).length })).filter((row) => row.count);
   const credits = items.reduce((sum, item) => sum + (item.status === 'cancelled' && !item.delivered ? 0 : item.estimateCredits), 0);
 
+  // A week can be drafted while it still has a day after today.
+  const draftWeeks = Array.from({ length: 5 }, (_, index) => addDays(mondayOf(today), index * 7)).filter((start) => addDays(start, 6) > today)
+    .map((start) => ({ start, label: `${start === mondayOf(today) ? 'Tuần này' : start === addDays(mondayOf(today), 7) ? 'Tuần sau' : 'Tuần'} ${dm(start)}` }));
+
+  // The week on screen, unless it is past or has too few days left to be worth drafting.
+  const draftWeek = draftWeeks.find((week) => view === 'week' && week.start === weekStart && addDays(week.start, 4) > today) ?? draftWeeks.find((week) => addDays(week.start, 4) > today)!;
+
   return <>
-    <PageHeader title="Kế hoạch" compact />
+    <PageHeader title="Kế hoạch" compact action={scope.ids.length > 0 && <WeekDraftButton brands={scope.ids.map((id) => ({ id, name: scope.nameOf(id) }))} weeks={draftWeeks} initialWeek={draftWeek.start} />} />
     <div className="cal-bar">
       <div className="cal-nav">
         <Button variant="ghost" className="header-icon" aria-label={view === 'week' ? 'Tuần trước' : 'Tháng trước'} onClick={() => step(-1)}><ChevronLeft className="size-4" aria-hidden /></Button>
@@ -104,7 +111,7 @@ export function PlanScreen({ brand }: { brand?: string }) {
         {items.length ? <>
           {counts.map(({ status, count }) => <span key={status} data-status={status} title={postStatusLabels[status]}><i aria-hidden />{postStatusLabels[status]} <b>{count}</b></span>)}
           <span className="cal-legend-credit" title={singlePlan ? `Kế hoạch: ${planStatus[singlePlan.status] ?? singlePlan.status}` : undefined}>{number.format(credits)} credit</span>
-        </> : !loading && <span className="cal-legend-empty">Chưa có bài{weekStart >= mondayOf(today) && <> · <Link className="inline-link" href="/brand">lập kế hoạch trong chat</Link></>}</span>}
+        </> : !loading && <span className="cal-legend-empty">Chưa có bài</span>}
       </div>
       <BrandFilter place="inline" brands={scope.brands} value={scope.selected?.id ?? null} onChange={scope.setBrand} />
       <div className="cal-seg" role="group" aria-label="Kiểu xem">

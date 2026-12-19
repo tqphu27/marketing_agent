@@ -877,6 +877,7 @@ model MenuItem {
   archivedAt DateTime? @map("archived_at") @db.Timestamptz(3)
   brand    Brand  @relation(fields: [brandId], references: [id])
   ideas    ContentIdea[]
+  bankIdeas IdeaBankItem[]
 
   @@unique([brandId, name])
   @@map("menu_items")
@@ -894,6 +895,9 @@ model ContentIdea {
   materialKey String   @map("material_key")
   scheduledAt DateTime @map("scheduled_at") @db.Timestamptz(3)
   credits     Int
+  /// Set when the post came from a week the team drafted: its plan is approved on that week's one card.
+  weekDraftId String?  @map("week_draft_id") @db.Uuid
+  weekDraft   WeekDraft? @relation(fields: [weekDraftId], references: [id])
   brand       Brand    @relation(fields: [brandId], references: [id])
   menuItem    MenuItem @relation(fields: [menuItemId], references: [id])
   branch      Branch?  @relation(fields: [branchId], references: [id], onDelete: Restrict)
@@ -903,6 +907,7 @@ model ContentIdea {
   attempts    JobAttempt[]
 
   @@index([brandId])
+  @@index([weekDraftId])
   @@map("content_ideas")
 }
 
@@ -1563,4 +1568,48 @@ model ChatSummary {
   @@unique([brandId, coversUntilMessageId])
   @@index([brandId, coversUntil])
   @@map("chat_summaries")
+}
+
+/// Ideas the team keeps ready for a brand (plan 10.14). A week is drafted from here; the owner may keep or drop any of them.
+model IdeaBankItem {
+  id          String   @id @default(uuid()) @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  brandId     String   @map("brand_id") @db.Uuid
+  menuItemId  String   @map("menu_item_id") @db.Uuid
+  topic       String
+  keyMessage  String   @map("key_message")
+  /// `ideaAngles` in packages/shared; empty when the writer named none.
+  angle       String?
+  /// A true story already on file that fits it.
+  materialKey String?  @map("material_key")
+  /// new, kept, dropped or used.
+  status      String   @default("new")
+  /// The post made from it.
+  ideaId      String?  @map("idea_id") @db.Uuid
+  menuItem    MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+
+  @@index([brandId, status])
+  @@map("idea_bank")
+}
+
+/// One week the team was asked to draft: written in the background, then sent as one card.
+model WeekDraft {
+  id            String    @id @default(uuid()) @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  brandId       String    @map("brand_id") @db.Uuid
+  weekStart     DateTime  @map("week_start") @db.Date
+  count         Int
+  /// What the owner asked for, in their words.
+  note          String?
+  /// False when there was a note but the ideas were picked by rule, which cannot read it.
+  noteRead      Boolean   @default(true) @map("note_read")
+  /// drafting, planned (posts made, plans being written), sent (card out) or failed.
+  status        String    @default("drafting")
+  cardId        String?   @map("card_id") @db.Uuid
+  requestedById String    @map("requested_by_id") @db.Uuid
+  ideas         ContentIdea[]
+
+  @@index([brandId, weekStart])
+  @@map("week_drafts")
 }

@@ -40,7 +40,7 @@ beforeAll(async () => {
 afterEach(() => jest.restoreAllMocks());
 afterAll(async () => {
   // Posts these tests start without waiting for them would hold up the next file: the worker takes one job every two seconds.
-  if (database) await database.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.video_workflow' AND state = 'created'`;
+  if (database) await database.$executeRaw`DELETE FROM pgboss.job WHERE name IN ('assistant.video_workflow', 'assistant.week_draft') AND state = 'created'`;
   if (database) await database.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.brand_extract' AND state = 'created'`;
   if (database) await database.$executeRaw`DELETE FROM pgboss.job WHERE name = 'assistant.chat_compact' AND state = 'created'`;
   await app?.close();
@@ -356,7 +356,7 @@ test('an owner without an idea leaves it to the team, which picks the dish and t
 const settle = (sample, card, action) => sample.agent.post(`/api/v1/cards/${card.id}/act`).set('Origin', config.WEB_ORIGIN).set('Idempotency-Key', randomUUID()).send({ action });
 const changeCards = (sample, state = 'pending') => database.actionCard.findMany({ where: { brandId: sample.brand.id, kind: 'fact_review', state }, orderBy: { createdAt: 'asc' } });
 const lastText = async (sample) => (await database.chatMessage.findFirstOrThrow({ where: { brandId: sample.brand.id }, orderBy: { createdAt: 'desc' } })).text;
-const itemChange = (viec, muc, rest = {}) => ({ viec, muc, ten_moi: null, loai: null, gia: null, ghi_chu: null, ...rest });
+const itemChange = (viec, muc, rest = {}) => ({ viec, muc, ten_moi: null, loai: null, gia: null, ghi_chu: null, bo_gia: false, ...rest });
 
 test('a new price waits on a card, joins a later change to the same dish, and is saved only on the owner\'s yes', async () => {
   const sample = await shop();
@@ -850,4 +850,63 @@ test('6c: a failed summary changes nothing, and none is made once the day\'s tok
   await talked(off, chatter(24));
   await memory.compact(off.brand.id);
   expect(complete).toHaveBeenCalledTimes(1);
+});
+
+const addressChange = (viec, rest = {}) => ({ viec, dia_chi_cu: null, dia_chi_moi: null, ten: null, khu_vuc: null, ...rest });
+const settleCard = (sample, card, action, data) => sample.agent.post(`/api/v1/cards/${card.id}/act`).set('Origin', config.WEB_ORIGIN).set('Idempotency-Key', randomUUID()).send({ action, data });
+
+test('addresses change from the chat only on a card, with the owner\'s own words and a served area', async () => {
+  const sample = await shop();
+  const brandId = sample.brand.id;
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    const change = tool(req, 'de_xuat_sua_dia_chi');
+    await expect(change.run(addressChange('them', { dia_chi_moi: '99 Lê Lợi', khu_vuc: 'Hà Nội' }))).rejects.toThrow(/đúng như chủ thương hiệu/);
+    await expect(change.run(addressChange('them', { dia_chi_moi: '45 Hàng Bông' }))).rejects.toThrow(/Chưa rõ khu vực/);
+    await expect(change.run(addressChange('them', { dia_chi_moi: '45 Hàng Bông', khu_vuc: 'Cần Thơ' }))).rejects.toThrow(/Không có khu vực/);
+    expect(await change.run(addressChange('them', { dia_chi_moi: '45 Hàng Bông', khu_vuc: 'Hà Nội' }))).toMatchObject({ da_tao_the: true });
+    return answer('Mình gửi thẻ, bạn bấm "Đúng" nhé.');
+  });
+  await say(sample, 'quán mở thêm chỗ ở 45 Hàng Bông nha');
+  const card = await database.actionCard.findFirstOrThrow({ where: { brandId, kind: 'fact_review', state: 'pending' } });
+  expect(card.payload.body.text).toContain('45 Hàng Bông · Hà Nội');
+  expect(await database.branch.count({ where: { brandId } })).toBe(1);
+  await settleCard(sample, card, 'primary').expect(200);
+  expect(await database.branch.findFirst({ where: { brandId, address: '45 Hàng Bông' } })).toMatchObject({ areaCode: 'hanoi' });
+
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    const change = tool(req, 'de_xuat_sua_dia_chi');
+    await expect(change.run(addressChange('ngung'))).rejects.toThrow(/Chưa rõ địa chỉ nào/);
+    await change.run(addressChange('ngung', { dia_chi_cu: '12 Hàng Gà' }));
+    return answer('Mình gửi thẻ, bạn bấm "Đúng" nhé.');
+  });
+  await say(sample, 'chỗ 12 Hàng Gà đóng rồi nha');
+  await settleCard(sample, await database.actionCard.findFirstOrThrow({ where: { brandId, kind: 'fact_review', state: 'pending' } }), 'primary').expect(200);
+  expect((await database.branch.findMany({ where: { brandId, archivedAt: null } })).map((row) => row.address)).toEqual(['45 Hàng Bông']);
+});
+
+test('a price can be taken off from the chat', async () => {
+  const sample = await shop();
+  const brandId = sample.brand.id;
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    await expect(tool(req, 'de_xuat_sua_ho_so').run(itemChange('sua', 'Bánh cuốn trứng', { gia: 40000, bo_gia: true }))).rejects.toThrow();
+    await tool(req, 'de_xuat_sua_ho_so').run(itemChange('sua', 'Bánh cuốn trứng', { bo_gia: true }));
+    return answer('Mình gửi thẻ, bạn bấm "Đúng" nhé.');
+  });
+  await say(sample, 'bánh cuốn trứng đừng ghi giá nữa');
+  await settleCard(sample, await database.actionCard.findFirstOrThrow({ where: { brandId, kind: 'fact_review', state: 'pending' } }), 'primary').expect(200);
+  expect(await database.menuItem.findFirstOrThrow({ where: { brandId } })).toMatchObject({ priceVnd: null });
+});
+
+test('a week asked for in the chat is queued once, with what the owner said', async () => {
+  const sample = await shop();
+  const brandId = sample.brand.id;
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    const plan = tool(req, 'lap_ke_hoach_tuan');
+    expect(await plan.run({ tuan: 'tuan_sau', so_bai: 4, dan_do: 'ưu tiên món mới' })).toMatchObject({ da_nhan: true, so_bai: 4 });
+    expect(await plan.run({ tuan: 'tuan_sau', so_bai: null, dan_do: null })).toMatchObject({ dang_soan_tu_truoc: true });
+    return answer('Đội đang soạn 4 bài cho tuần sau, xong mình gửi thẻ để bạn duyệt nhé.');
+  });
+  await say(sample, 'lên kế hoạch tuần sau 4 bài, ưu tiên món mới nha');
+  expect(await database.weekDraft.findMany({ where: { brandId } })).toMatchObject([{ count: 4, note: 'ưu tiên món mới', status: 'drafting' }]);
+  expect(replyProblem('Đội đã soạn xong kế hoạch tuần rồi.', new Set(['lap_ke_hoach_tuan']))).toMatch(/chưa xảy ra/);
 });

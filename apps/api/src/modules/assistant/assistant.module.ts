@@ -27,6 +27,7 @@ import { BrandAnswerService } from '../knowledge/brand-answers';
 import { FactService } from '../knowledge/facts';
 import { KnowledgeModule } from '../knowledge/knowledge.module';
 import { SettingsModule } from '../settings/settings.module';
+import { SettingsService } from '../settings/settings.service';
 import { BrandOverviewController, BrandOverviewService } from './brand-overview';
 import { JobInspectorController, JobInspectorService } from './job-inspector';
 import { stageOf } from './stage';
@@ -49,6 +50,9 @@ import { BrandProfileController, BrandProfileService } from './brand-profile';
 import { LinkProfileService } from './link-profile';
 import { IdeasController, IdeasService } from './ideas';
 import { PostChanges } from './post-changes';
+import { IdeaBank } from './idea-bank';
+import { addDays, weekStartOf } from './week';
+import { WeekPlans, WeekPlansController } from './week-plans';
 
 const uuid = new ZodBody(z.uuid());
 const chatInput = new ZodBody(assistantChatInputSchema);
@@ -72,7 +76,7 @@ const acknowledgements: Partial<Record<ActionCard['kind'], Partial<Record<'prima
   publish_pack: { primary: 'Mình đã ghi nhận bài đã đăng.', secondary: 'Được, mình sẽ nhắc lại sau.' },
   metrics_request: { primary: 'Mình đã lưu số liệu bạn nhập.', secondary: 'Không sao, mốc này sẽ không tính vào báo cáo.' },
   budget_raise: { secondary: 'Được, kế hoạch sẽ chờ đến khi bạn nạp thêm.' },
-  weekly_report: { secondary: 'Được, để sau nhé.' },
+  weekly_report: { primary: 'Đội đang soạn kế hoạch tuần sau. Xong đội gửi thẻ ngay ở đây để bạn duyệt.', secondary: 'Được, để sau nhé.' },
   fact_review: { primary: 'Cảm ơn bạn, đội sẽ nhớ điều này khi làm bài.', secondary: 'Được, đội bỏ điều này.' },
   link_review: { secondary: 'Được, đội bỏ hết những điều đó.' },
   post_change: { secondary: 'Được, đội giữ bài như cũ.' },
@@ -99,7 +103,7 @@ export class AssistantService {
     private readonly videoWorkflow: VideoWorkflow, @Inject(CONFIG) private readonly config: Config,
     private readonly chatAgent: ChatAgent, private readonly ideas: IdeasService, private readonly facts: FactService, private readonly answers: BrandAnswerService,
     private readonly questions: ProfileQuestions, private readonly links: LinkProfileService,
-    private readonly profile: BrandProfileService, private readonly insights: InsightsService, private readonly posts: PostChanges,
+    private readonly profile: BrandProfileService, private readonly insights: InsightsService, private readonly posts: PostChanges, private readonly weeks: WeekPlans, private readonly settings: SettingsService,
   ) {}
 
   /** Members act on their brand whatever their system role; ops and admin read any other brand (BrandsService.access). */
@@ -194,7 +198,7 @@ export class AssistantService {
     const [names, progressCards, brand, balance, media, subjects] = await Promise.all([
       this.names([...page.flatMap((row) => [row.authorId, row.card?.actedById]), ...cards.map((card) => card.actedById)]),
       this.database.actionCard.findMany({
-        where: { brandId, OR: [{ state: 'confirmed' }, { kind: 'plan_review', state: 'pending', expiresAt: { gt: new Date() } }] },
+        where: { brandId, OR: [{ state: 'confirmed' }, { kind: { in: ['plan_review', 'week_review'] }, state: 'pending', expiresAt: { gt: new Date() } }] },
         select: { kind: true, state: true, result: true, payload: true },
       }),
       this.database.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true } }),
@@ -204,7 +208,7 @@ export class AssistantService {
     ]);
     const done = new Set(progressCards.filter((card) => card.state === 'confirmed' && (card.result as { action?: string } | null)?.action === 'primary').map((card) => card.kind));
     // A generated plan already has a prepared brand brief, even when the sample skips onboarding.
-    if (progressCards.some((card) => card.kind === 'plan_review' && (card.payload as CardPayload).workflowRunId)) done.add('brand_review');
+    if (progressCards.some((card) => card.kind === 'week_review' || (card.kind === 'plan_review' && (card.payload as CardPayload).workflowRunId))) done.add('brand_review');
     if (done.has('link_review')) done.add('brand_review');
     return assistantThreadSchema.parse({
       brandId, brandName: brand.name, balance, stage: stageOf(done), canWrite: member,
@@ -297,6 +301,8 @@ export class AssistantService {
       readLinks: async (links) => { await this.profile.readLinks(brandId, { links }, user); },
       changePost: (postId, asked) => this.posts.propose(brandId, postId, asked),
       results: (days) => this.insights.results(brandId, user, days),
+      planWeek: (input) => this.weeks.ask(brandId, input, user, { fromChat: true }),
+      areas: async () => (await this.settings.get(this.database)).meta.areas,
     };
   }
 
@@ -366,7 +372,7 @@ export class AssistantService {
       const answered = asked?.field && input.action === 'primary' ? { field: asked.field, question: asked.question, text: String(data?.answer ?? '') } : null;
       if (answered && answered.text.length > brandAnswerLimit) throw new ApiError(400, 'INVALID_INPUT', `Bạn viết gọn trong ${brandAnswerLimit} ký tự giúp mình nhé.`);
       const settledNow = await this.database.$transaction(async (tx) => {
-        if (payload.workflowRunId || kind === 'budget_raise' || kind === 'fact_review' || kind === 'link_input' || kind === 'link_review' || kind === 'post_change' || asked?.field) await lockBrand(tx, card.brandId);
+        if (payload.workflowRunId || kind === 'budget_raise' || kind === 'fact_review' || kind === 'link_input' || kind === 'link_review' || kind === 'post_change' || kind === 'week_review' || kind === 'weekly_report' || asked?.field) await lockBrand(tx, card.brandId);
         const now = new Date();
         const won = await tx.actionCard.updateMany({
           where: { id: cardId, state: 'pending', expiresAt: { gt: now } },
@@ -392,6 +398,8 @@ export class AssistantService {
           const { postId, change: asked } = cardBodySchemas.post_change.parse(payload.body);
           text = await this.posts.apply(tx, card.brandId, postId, asked, user.id);
         }
+        if (kind === 'week_review') text = await this.weeks.settle(tx, card, input.action, { drop: (data?.drop as string[] | undefined) ?? [], note: input.note }, user.id);
+        if (kind === 'weekly_report' && input.action === 'primary') await this.weeks.request(tx, card.brandId, { weekStart: addDays(weekStartOf(new Date()), 7) }, user.id);
         if (input.action === 'primary' && link.contentId && data) {
           if (kind === 'publish_pack') await this.recordPost(tx, card.brandId, link.contentId, (data.postUrl as string | null) ?? null);
           if (kind === 'metrics_request') await this.recordMetrics(tx, card.brandId, link.contentId, link.checkpointHours ?? 24, data);
@@ -503,7 +511,7 @@ class AssistantController {
 class AssistantWorker implements OnApplicationBootstrap {
   constructor(
     private readonly assistant: AssistantService, private readonly jobs: JobsService, private readonly videoWorkflow: VideoWorkflow,
-    private readonly monitor: PipelineMonitorService, private readonly links: LinkProfileService,
+    private readonly monitor: PipelineMonitorService, private readonly links: LinkProfileService, private readonly weeks: WeekPlans,
   ) {}
 
   async onApplicationBootstrap() {
@@ -514,10 +522,11 @@ class AssistantWorker implements OnApplicationBootstrap {
     await this.jobs.schedule(queues.cardExpire, '* * * * *');
     await this.jobs.listen<{ jobRunId: string }>(queues.videoWorkflow, ({ jobRunId }) => this.videoWorkflow.run(jobRunId));
     await this.jobs.listen<{ cardId: string }>(queues.brandExtract, ({ cardId }) => this.links.run(cardId));
+    await this.jobs.listen<{ draftId: string }>(queues.weekDraft, ({ draftId }) => this.weeks.run(draftId));
     await this.jobs.listen(queues.pipelineSweep, () => this.monitor.sweep());
     await this.jobs.schedule(queues.pipelineSweep, '* * * * *');
   }
 }
 
-@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, BrandProfileController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, AppExecutor], exports: [AppExecutor] })
+@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, IdeaBank, WeekPlans, AppExecutor], exports: [AppExecutor] })
 export class AssistantModule {}

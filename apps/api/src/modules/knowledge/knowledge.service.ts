@@ -403,17 +403,31 @@ export class KnowledgeService {
 
   /** Steps that read a version fail at what rate in the 7 days after it went live, against the version before it. */
   async releaseStats(id: string, previousId: string | null, publishedAt: Date) {
+    return (await this.releasesStats([{ id, previousId, publishedAt }])).get(id)!;
+  }
+
+  /** The same for many releases in one pass over the runs: the monitor asks every minute, so it may not cost a scan each. */
+  async releasesStats(releases: { id: string; previousId: string | null; publishedAt: Date }[]) {
     const week = 7 * 24 * 3_600_000;
-    const count = async (refId: string, from: Date, to: Date) => {
-      const [row] = await this.database.$queryRaw<{ runs: number; failed: number }[]>`
-        SELECT count(*)::int AS runs, count(*) FILTER (WHERE outcome = 'failed')::int AS failed FROM job_attempts
-        WHERE knowledge_refs @> ${JSON.stringify([{ id: refId }])}::jsonb AND finished_at >= ${from} AND finished_at < ${to}`;
-      return row ?? { runs: 0, failed: 0 };
-    };
-    return {
-      after: await count(id, publishedAt, new Date(publishedAt.getTime() + week)),
-      before: previousId ? await count(previousId, new Date(publishedAt.getTime() - week), publishedAt) : { runs: 0, failed: 0 },
-    };
+    const windows = releases.flatMap(({ id, previousId, publishedAt }) => [
+      { release: id, part: 'after', ref: id, from: publishedAt, to: new Date(publishedAt.getTime() + week) },
+      ...(previousId ? [{ release: id, part: 'before', ref: previousId, from: new Date(publishedAt.getTime() - week), to: publishedAt }] : []),
+    ]);
+    const stats = new Map(releases.map(({ id }) => [id, { after: { runs: 0, failed: 0 }, before: { runs: 0, failed: 0 } }]));
+    if (!windows.length) return stats;
+    const rows = await this.database.$queryRaw<{ release: string; part: 'after' | 'before'; runs: number; failed: number }[]>`
+      WITH windows AS (
+        SELECT * FROM jsonb_to_recordset(${JSON.stringify(windows)}::jsonb) AS w(release text, part text, ref text, "from" timestamptz, "to" timestamptz)
+      ), reads AS MATERIALIZED (
+        SELECT DISTINCT a.id, a.outcome, a.finished_at, r.ref->>'id' AS ref
+        FROM job_attempts a CROSS JOIN LATERAL jsonb_array_elements(CASE jsonb_typeof(a.knowledge_refs) WHEN 'array' THEN a.knowledge_refs ELSE '[]'::jsonb END) AS r(ref)
+        WHERE a.finished_at >= (SELECT min("from") FROM windows) AND a.finished_at < (SELECT max("to") FROM windows)
+      )
+      SELECT w.release, w.part, count(*)::int AS runs, count(*) FILTER (WHERE reads.outcome = 'failed')::int AS failed
+      FROM windows w JOIN reads ON reads.ref = w.ref AND reads.finished_at >= w."from" AND reads.finished_at < w."to"
+      GROUP BY w.release, w.part`;
+    for (const { release, part, runs, failed } of rows) stats.get(release)![part] = { runs, failed };
+    return stats;
   }
 
   private async release(item: KnowledgeItem, versions: KnowledgeItem[]) {

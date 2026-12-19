@@ -50,8 +50,8 @@ export async function stateText(database: Db & { $transaction: <T>(run: (tx: Db)
   ]);
   const cardText = (card: { kind: string; payload: unknown }) => {
     const kind = cardKindSchema.safeParse(card.kind).data;
-    const { title = '', body = {} } = (card.payload ?? {}) as { title?: string; body?: { question?: unknown; text?: unknown; found?: { label?: unknown }[] } };
-    const found = body.found?.map((row) => row.label).join(', ');
+    const { title = '', body = {} } = (card.payload ?? {}) as { title?: string; body?: { question?: unknown; text?: unknown; found?: { label?: unknown }[]; posts?: { topic?: unknown }[] } };
+    const found = body.found?.map((row) => row.label).join(', ') ?? body.posts?.map((row) => row.topic).join('; ');
     const detail = [body.question, body.text, found].find((item) => typeof item === 'string') as string | undefined;
     return { kind, text: `«${oneLine(title, 100)}»${detail ? `: ${oneLine(detail, 200)}` : ''}` };
   };

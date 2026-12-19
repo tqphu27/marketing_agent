@@ -11,6 +11,7 @@ import { lockBrand } from './credit-balance';
 import { recordEvent, type Actor } from './pipeline-events';
 import { VideoWorkflow } from './video-workflow';
 import { addDays, vnDate, weekStartOf } from './week';
+import { refreshWeekCard } from './week-card';
 
 type Tx = Prisma.TransactionClient;
 type Post = PlanItem & { plan: Plan; content: Content | null };
@@ -128,6 +129,7 @@ export class PostChanges {
       const body = { ...payload.body, days: planCardDays({ type: post.type, channel: post.channel, scheduledAt: at, topic: post.topic }) };
       await tx.actionCard.updateMany({ where: { id: card.id, state: 'pending' }, data: { payload: { ...payload, body } as Prisma.InputJsonObject } });
     }
+    await this.refreshWeek(tx, post);
   }
 
   private async cancel(tx: Tx, post: Post, by: Actor) {
@@ -137,6 +139,12 @@ export class PostChanges {
     await this.leavePlan(tx, post.planId, post.content ? 0 : post.estimateCredits);
     const cards = await this.cardsOf(tx, post);
     await tx.actionCard.updateMany({ where: { id: { in: cards.map((card) => card.id) }, state: 'pending' }, data: { state: 'expired' } });
+    await this.refreshWeek(tx, post);
+  }
+
+  private async refreshWeek(tx: Tx, post: Post) {
+    const idea = post.ideaId && await tx.contentIdea.findUnique({ where: { id: post.ideaId }, select: { weekDraftId: true } });
+    if (idea && idea.weekDraftId) await refreshWeekCard(tx, idea.weekDraftId);
   }
 
   /** A week without this post: its estimate drops, and it counts as approved once nothing in it waits for approval. */
