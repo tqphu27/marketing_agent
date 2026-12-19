@@ -5,7 +5,7 @@ import { itemKindSchema, videoEditSpecSchema, videoScriptSchema } from './video'
 /** Action cards of the AI marketing team (spec 2.3). Labels live here so API and web always agree. */
 export const cardKinds = [
   'link_input', 'question', 'brand_review', 'plan_review', 'asset_request',
-  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report', 'fact_review', 'link_review',
+  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report', 'fact_review', 'link_review', 'post_change',
 ] as const;
 export const cardKindSchema = z.enum(cardKinds);
 export type CardKind = z.infer<typeof cardKindSchema>;
@@ -25,6 +25,7 @@ export const cardLabels: Record<CardKind, Labels> = {
   weekly_report: { primary: 'Lập kế hoạch tuần sau', secondary: 'Để sau', todo: 'Xem', done: { primary: 'Đã lập kế hoạch tuần sau', secondary: 'Để sau' } },
   fact_review: { primary: 'Đúng', secondary: 'Không đúng', todo: 'Xác nhận', done: { primary: 'Đã xác nhận', secondary: 'Không đúng' } },
   link_review: { primary: 'Lưu vào hồ sơ', secondary: 'Bỏ hết', todo: 'Xem điều đội tìm được', done: { primary: 'Đã lưu vào hồ sơ', secondary: 'Đã bỏ' } },
+  post_change: { primary: 'Đồng ý', secondary: 'Giữ như cũ', todo: 'Xác nhận', done: { primary: 'Đã đồng ý', secondary: 'Giữ như cũ' } },
 };
 
 const line = z.string().max(300);
@@ -38,6 +39,19 @@ export const profileChangeSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('story'), text: z.string().min(20).max(2000) }),
 ]);
 export type ProfileChange = z.infer<typeof profileChangeSchema>;
+/** A planned post moved to another time, or cancelled. `delivered`: what the card said about credit when the owner agreed. */
+export const postChangeSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('move'), at: z.iso.datetime() }),
+  z.object({ type: z.literal('cancel'), delivered: z.boolean() }),
+]);
+export type PostChange = z.infer<typeof postChangeSchema>;
+/** How far ahead a post can be planned. */
+export const maxPostDaysAhead = 60;
+export const postMoveInputSchema = z.object({
+  day: z.iso.date('Chọn ngày đăng.'), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Chọn giờ đăng.'),
+}).strict();
+export type PostMoveInput = z.infer<typeof postMoveInputSchema>;
+export const postCancelInputSchema = z.object({ delivered: z.boolean() }).strict();
 export const cardBodySchemas = {
   /** `reading`: the team is still opening the links. */
   link_input: z.object({ reading: z.boolean().default(false) }),
@@ -67,6 +81,7 @@ export const cardBodySchemas = {
       item: z.object({ name: z.string().min(1).max(120), kind: itemKindSchema, priceVnd: z.int().positive().nullable() }).optional(),
     })).min(1).max(30),
   }),
+  post_change: z.object({ postId: z.uuid(), change: postChangeSchema, text: z.string().max(1000) }),
 } as const;
 
 /** A video or photo shown in the page: a signed file link plus, for videos, the poster frame. */
@@ -263,6 +278,8 @@ export const planItemViewSchema = z.object({
   topic: z.string(),
   status: z.enum(postStatuses),
   estimateCredits: z.int().nonnegative(),
+  /** The content was handed over, so its credit is charged. */
+  delivered: z.boolean(),
   postUrl: z.string().nullable(),
   thumbUrl: z.string().nullable(),
 });
@@ -309,7 +326,7 @@ export const resultsSchema = z.object({
 });
 export type Results = z.infer<typeof resultsSchema>;
 
-export const contentStatuses = ['making', 'review', 'approved', 'posted'] as const;
+export const contentStatuses = ['making', 'review', 'approved', 'posted', 'cancelled'] as const;
 export const contentListQuerySchema = z.object({ status: z.enum(contentStatuses).optional() });
 export const contentViewSchema = z.object({
   id: z.uuid(),

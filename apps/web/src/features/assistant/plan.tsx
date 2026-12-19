@@ -1,11 +1,11 @@
 'use client';
 
-import { channelLabels, planWeekSchema, postStatusLabels, postTypeLabels, type PlanItemView } from '@campaign/shared';
-import { useQueries } from '@tanstack/react-query';
+import { channelLabels, maxPostDaysAhead, planWeekSchema, postMoveInputSchema, postStatusLabels, postTypeLabels, type PlanItemView } from '@campaign/shared';
+import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, ExternalLink, Images, Image as ImageIcon, Type, Video } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Button, LinkButton, Load, Modal, PageHeader } from '@/components/ui';
+import { Button, ErrorText, Field, LinkButton, Load, Modal, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useMinute } from './due';
 import { BrandFilter, brandInitials, useBrandScope } from '@/features/brand/brand-switch';
@@ -48,13 +48,16 @@ function Thumb({ item, className }: { item: PlanItemView; className: string }) {
     : <span className={className} data-empty aria-hidden><Icon className="size-4" /></span>;
 }
 
+/** A post on the calendar, with the brand it belongs to: the screen can show several brands at once. */
+type PlanPost = PlanItemView & { brandId: string };
+
 export function PlanScreen({ brand }: { brand?: string }) {
   const scope = useBrandScope(brand);
   const now = useMinute();
   const today = vnDate(new Date(now));
   const [view, setView] = useState<View>('week');
   const [anchor, setAnchor] = useState(today);
-  const [open, setOpen] = useState<PlanItemView | null>(null);
+  const [open, setOpen] = useState<PlanPost | null>(null);
   const weekStart = mondayOf(anchor);
   const base = (brandId: string) => `/brands/${brandId}/plans`;
 
@@ -77,7 +80,8 @@ export function PlanScreen({ brand }: { brand?: string }) {
 
   const loading = scope.list.isLoading || queries.some((query) => query.isLoading);
   const error = scope.list.error ?? queries.find((query) => query.error)?.error;
-  const items = queries.flatMap((query, index) => (query.data?.plan?.items ?? []).map((item) => {
+  const items = queries.flatMap((query, index) => (query.data?.plan?.items ?? []).map((row): PlanPost => {
+    const item = { ...row, brandId: pairs[index].brandId };
     // Calendar cells are small: the brand goes in as its initials (the full name shows on hover and in the detail).
     return scope.tagged ? { ...item, topic: `${brandInitials(scope.nameOf(pairs[index].brandId))} · ${item.topic}` } : item;
   })).filter((item) => view === 'week' || vnDate(item.scheduledAt).slice(0, 7) === anchor.slice(0, 7));
@@ -85,7 +89,7 @@ export function PlanScreen({ brand }: { brand?: string }) {
   const step = (direction: 1 | -1) => setAnchor(view === 'week' ? addDays(anchor, direction * 7) : addMonths(anchor, direction));
   const atToday = view === 'week' ? weekStart === mondayOf(today) : monthOf(anchor) === monthOf(today);
   const counts = statusOrder.map((status) => ({ status, count: items.filter((item) => item.status === status).length })).filter((row) => row.count);
-  const credits = items.reduce((sum, item) => sum + item.estimateCredits, 0);
+  const credits = items.reduce((sum, item) => sum + (item.status === 'cancelled' && !item.delivered ? 0 : item.estimateCredits), 0);
 
   return <>
     <PageHeader title="Kế hoạch" compact />
@@ -117,13 +121,13 @@ export function PlanScreen({ brand }: { brand?: string }) {
           onDay={(date) => { setAnchor(date); setView('week'); }} />}
     </Load>
     <Modal open={Boolean(open)} setOpen={(value) => { if (!value) setOpen(null); }} title={open?.topic ?? ''}>
-      {open && <PostDetail item={open} />}
+      {open && <PostDetail key={open.id} item={open} today={today} close={() => setOpen(null)} />}
     </Modal>
   </>;
 }
 
 /** Google-calendar style week: hour gutter, seven day columns, posts placed at their time, a line at the current time. */
-function WeekGrid({ start, items, today, now, onOpen }: { start: string; items: PlanItemView[]; today: string; now: number; onOpen: (item: PlanItemView) => void }) {
+function WeekGrid({ start, items, today, now, onOpen }: { start: string; items: PlanPost[]; today: string; now: number; onOpen: (item: PlanPost) => void }) {
   const days = Array.from({ length: 7 }, (_, index) => addDays(start, index));
   const minutes = items.map((item) => vnMinutes(item.scheduledAt));
   const first = Math.min(6, ...minutes.map((value) => Math.floor(value / 60)));
@@ -171,7 +175,7 @@ function WeekGrid({ start, items, today, now, onOpen }: { start: string; items: 
 }
 
 /** Side-by-side lanes for posts whose blocks would overlap. */
-function layoutLanes(items: PlanItemView[]) {
+function layoutLanes(items: PlanPost[]) {
   const result = new Map<string, { lane: number; of: number }>();
   let cluster: { id: string; lane: number }[] = [];
   let clusterEnd = -1;
@@ -191,7 +195,7 @@ function layoutLanes(items: PlanItemView[]) {
 }
 
 /** Phones: the same week as a day-by-day list. */
-function Agenda({ start, items, today, onOpen }: { start: string; items: PlanItemView[]; today: string; onOpen: (item: PlanItemView) => void }) {
+function Agenda({ start, items, today, onOpen }: { start: string; items: PlanPost[]; today: string; onOpen: (item: PlanPost) => void }) {
   return <ol className="cal-agenda">
     {Array.from({ length: 7 }, (_, index) => addDays(start, index)).map((date, index) => {
       const dayItems = items.filter((item) => vnDate(item.scheduledAt) === date).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
@@ -213,7 +217,7 @@ function Agenda({ start, items, today, onOpen }: { start: string; items: PlanIte
 }
 
 function MonthGrid({ anchor, weeks, items, today, onOpen, onDay }: {
-  anchor: string; weeks: string[]; items: PlanItemView[]; today: string; onOpen: (item: PlanItemView) => void; onDay: (date: string) => void;
+  anchor: string; weeks: string[]; items: PlanPost[]; today: string; onOpen: (item: PlanPost) => void; onDay: (date: string) => void;
 }) {
   const month = anchor.slice(0, 7);
   return <div className="cal-month">
@@ -241,7 +245,8 @@ function MonthGrid({ anchor, weeks, items, today, onOpen, onDay }: {
   </div>;
 }
 
-function PostDetail({ item }: { item: PlanItemView }) {
+function PostDetail({ item, today, close }: { item: PlanPost; today: string; close: () => void }) {
+  const [mode, setMode] = useState<'view' | 'move' | 'cancel'>('view');
   const date = vnDate(item.scheduledAt);
   const index = (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
   return <div className="cal-detail">
@@ -254,10 +259,64 @@ function PostDetail({ item }: { item: PlanItemView }) {
         <dt>Loại bài</dt><dd>{postTypeLabels[item.type]}</dd>
         <dt>Credit dự kiến</dt><dd>{number.format(item.estimateCredits)}</dd>
       </dl>
-      <div className="cal-detail-actions">
+      {mode === 'move' ? <MovePost item={item} today={today} back={() => setMode('view')} done={close} />
+        : mode === 'cancel' ? <CancelPost item={item} back={() => setMode('view')} done={close} />
+        : <div className="cal-detail-actions">
+        {item.status !== 'posted' && item.status !== 'cancelled' && <>
+          <Button onClick={() => setMode('move')}>Đổi ngày</Button>
+          <Button variant="ghost" onClick={() => setMode('cancel')}>Huỷ bài</Button>
+        </>}
         {item.postUrl && <a className="ui-button ui-secondary" href={item.postUrl} target="_blank" rel="noreferrer">Xem bài đã đăng<ExternalLink className="size-3.5" aria-hidden /></a>}
         <LinkButton href="/brand/content" variant="ghost">Xem trong Nội dung</LinkButton>
-      </div>
+      </div>}
+    </div>
+  </div>;
+}
+
+/** Sends the change, then refreshes every screen of that brand: the plan, its content, the chat and the to-do list. */
+function useChangePost(item: PlanPost, done: () => void) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { action: 'move' | 'cancel'; body: unknown }) => api(`/brands/${item.brandId}/posts/${item.id}/${input.action}`, { method: 'POST', body: input.body }),
+    onSuccess: done,
+    onSettled: () => client.invalidateQueries({ predicate: ({ queryKey }) => String(queryKey[0]).startsWith(`/brands/${item.brandId}/`) }),
+  });
+}
+
+function MovePost({ item, today, back, done }: { item: PlanPost; today: string; back: () => void; done: () => void }) {
+  const [day, setDay] = useState(vnDate(item.scheduledAt));
+  const [time, setTime] = useState(clock.format(new Date(item.scheduledAt)));
+  const [invalid, setInvalid] = useState<string | null>(null);
+  const change = useChangePost(item, done);
+  return <form className="cal-change" onSubmit={(event) => {
+    event.preventDefault();
+    const checked = postMoveInputSchema.safeParse({ day, time });
+    if (!checked.success) { setInvalid(checked.error.issues[0].message); return; }
+    setInvalid(null);
+    change.mutate({ action: 'move', body: checked.data });
+  }}>
+    <div className="cal-change-fields">
+      <Field label="Ngày đăng">{(props) => <input {...props} className="control" type="date" required min={today} max={addDays(today, maxPostDaysAhead)} value={day} onChange={(event) => setDay(event.currentTarget.value)} />}</Field>
+      <Field label="Giờ đăng">{(props) => <input {...props} className="control" type="time" required value={time} onChange={(event) => setTime(event.currentTarget.value)} />}</Field>
+    </div>
+    {item.delivered && <p className="ai-muted">Nội dung bài giữ nguyên. Nếu trong bài có nhắc ngày cũ, bạn gửi thêm yêu cầu sửa nhé.</p>}
+    {invalid && <p className="ai-failed" role="alert">{invalid}</p>}
+    <ErrorText error={change.error} />
+    <div className="cal-detail-actions">
+      <Button type="submit" variant="primary" pending={change.isPending}>Lưu ngày mới</Button>
+      <Button variant="ghost" disabled={change.isPending} onClick={back}>Giữ như cũ</Button>
+    </div>
+  </form>;
+}
+
+function CancelPost({ item, back, done }: { item: PlanPost; back: () => void; done: () => void }) {
+  const change = useChangePost(item, done);
+  return <div className="cal-change">
+    <p>{item.delivered ? 'Huỷ bài này? Bài đã giao rồi nên credit đã trừ không được hoàn lại. Bạn vẫn xem được nội dung ở mục Nội dung.' : 'Huỷ bài này? Đội sẽ dừng làm và không trừ credit.'}</p>
+    <ErrorText error={change.error} />
+    <div className="cal-detail-actions">
+      <Button variant="primary" pending={change.isPending} onClick={() => change.mutate({ action: 'cancel', body: { delivered: item.delivered } })}>Huỷ bài</Button>
+      <Button variant="ghost" disabled={change.isPending} onClick={back}>Giữ lại</Button>
     </div>
   </div>;
 }

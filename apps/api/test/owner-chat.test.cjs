@@ -566,6 +566,61 @@ test('"sửa bài đó" with two posts waiting is asked back; with the chip it g
   expect(thread.messages.slice(-3).map((row) => row.subject?.id)).toEqual([second.item.id, second.item.id, second.item.id]);
 });
 
+test('a post moves or is cancelled only on the owner\'s yes, and only the post they named', async () => {
+  const sample = await shop();
+  const first = await waitingPost(sample, 'Cô Sáu dậy sớm');
+  const second = await waitingPost(sample, 'Nước chấm của bà');
+  const call = (name, input) => jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    try { return answer(JSON.stringify((await tool(req, name).run(input)).da_tao_the ?? 'đang chờ')); } catch (error) { return answer(`Chưa được: ${error.message.replace(/ \(mã [^)]+\)/g, '')}`); }
+  });
+  const waiting = () => database.actionCard.findMany({ where: { brandId: sample.brand.id, kind: 'post_change', state: 'pending' } });
+  const yes = (card, action = 'primary') => sample.agent.post(`/api/v1/cards/${card.id}/act`).set('Origin', config.WEB_ORIGIN).set('Idempotency-Key', randomUUID()).send({ action });
+  const move = { ma: second.item.id, ngay: inDays(9), gio: '11:00', can_cu: 'bài đó' };
+
+  call('de_xuat_doi_ngay', move);
+  expect(await say(sample, 'dời bài đó qua tuần sau nữa')).toMatch(/chưa nói rõ bài nào/);
+  call('de_xuat_doi_ngay', { ...move, can_cu: 'nước chấm', ngay: inDays(-1) });
+  expect(await say(sample, 'bài nước chấm dời lại hôm qua')).toMatch(/sau lúc này/);
+  expect(await waiting()).toHaveLength(0);
+
+  call('de_xuat_doi_ngay', { ...move, can_cu: 'nước chấm' });
+  await say(sample, 'bài nước chấm dời lại 11h');
+  expect(await say(sample, 'bài nước chấm dời lại 11h nha')).toMatch(/đang chờ/);
+  const [card] = await waiting();
+  expect(card.payload.body.text).toMatch(/«Nước chấm của bà»: .* → .* lúc 11:00/);
+  expect((await database.planItem.findUniqueOrThrow({ where: { id: second.item.id } })).scheduledAt).toEqual(second.item.scheduledAt);
+  await yes(card).expect(200);
+  const moved = await database.planItem.findUniqueOrThrow({ where: { id: second.item.id }, include: { plan: true } });
+  expect(moved.scheduledAt.toISOString()).toBe(new Date(`${inDays(9)}T11:00:00+07:00`).toISOString());
+  expect(moved.planId).not.toBe(second.item.planId);
+  expect(moved.scheduledAt.getTime() - moved.plan.weekStart.getTime()).toBeLessThan(7 * 86_400_000);
+
+  // The chip says which post, whatever the model picked. A no leaves the post alone; a yes closes its other cards.
+  call('de_xuat_huy_bai', { ma: second.item.id, can_cu: 'bài này' });
+  await ask(sample, 'huỷ bài này đi', { subject: { type: 'post', id: first.item.id } });
+  const [stop] = await waiting();
+  expect(stop.payload.body).toMatchObject({ postId: first.item.id, change: { type: 'cancel', delivered: true } });
+  expect(stop.payload.body.text).toMatch(/không được hoàn lại/);
+  await yes(stop, 'secondary').expect(200);
+  expect((await database.planItem.findUniqueOrThrow({ where: { id: first.item.id } })).status).toBe('approved');
+  await ask(sample, 'thôi huỷ bài này luôn', { subject: { type: 'post', id: first.item.id } });
+  await yes((await waiting())[0]).expect(200);
+  expect((await database.planItem.findUniqueOrThrow({ where: { id: first.item.id }, include: { content: true } }))).toMatchObject({ status: 'cancelled', content: { status: 'cancelled' } });
+  expect((await database.actionCard.findUniqueOrThrow({ where: { id: first.card.id } })).state).toBe('expired');
+  expect((await database.actionCard.findUniqueOrThrow({ where: { id: second.card.id } })).state).toBe('pending');
+  // A post named in the message wins over a chip left from before, and a message about two posts is tagged with neither.
+  const third = await waitingPost(sample, 'Phở sáng sớm');
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    await tool(req, 'de_xuat_huy_bai').run({ ma: third.item.id, can_cu: 'bài phở' });
+    await tool(req, 'de_xuat_doi_ngay').run({ ma: second.item.id, ngay: inDays(5), gio: null, can_cu: 'nước chấm' });
+    return answer('Bạn bấm trên từng thẻ nhé.');
+  });
+  await ask(sample, 'bỏ bài phở, dời bài nước chấm', { subject: { type: 'post', id: second.item.id } });
+  expect((await waiting()).map((row) => row.payload.body.postId).sort()).toEqual([second.item.id, third.item.id].sort());
+  expect((await ask(sample, 'bỏ bài phở, dời bài nước chấm nha')).subject).toBeNull();
+  expect(replyProblem('Mình đã huỷ bài đó rồi nhé.', new Set(['de_xuat_huy_bai']))).toMatch(/chưa xảy ra/);
+});
+
 test('the team tags a message only with what the owner named, and a chip from another brand is refused', async () => {
   const [sample, stranger] = [await shop(), await shop()];
   const { item, plan } = await waitingPost(sample, 'Chả quế nhà làm');

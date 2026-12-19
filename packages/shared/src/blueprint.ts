@@ -48,6 +48,11 @@ const failed = (then = 'Dừng ở "Chờ kiểm tra", chưa trừ credit, báo 
   when: 'Trượt một lớp kiểm tra', then, by: 'staff', outcome: 'review', moves: [['queued', 'needs_review']],
 });
 
+/** The owner cancels a post that has not been delivered: whatever step is open stops. */
+const cancelled: BlueprintStep['branches'][number] = {
+  when: 'Chủ thương hiệu huỷ bài khi chưa giao', then: 'Dừng bài, không trừ credit', by: 'owner', outcome: 'stop', event: 'post_cancelled',
+  moves: [['queued', 'cancelled_no_charge'], ['waiting_user', 'cancelled_no_charge'], ['waiting_credit', 'cancelled_no_charge'], ['needs_review', 'cancelled_no_charge']],
+};
 const paused: BlueprintBranch = {
   when: 'Nhân viên đang tạm dừng (cả hệ thống, bước này hoặc thương hiệu)', then: 'Giữ nguyên, không trừ credit, thử lại sau 5 phút; chạy lại thì đi tiếp ngay',
   by: 'staff', outcome: 'wait', moves: [], event: 'paused',
@@ -162,14 +167,16 @@ const designed: BlueprintStep[] = [
     makes: 'Bộ nội dung được duyệt.',
     checks: [],
     branches: [{ when: 'Chủ thương hiệu bấm duyệt', then: 'Bộ nội dung sang "Đã duyệt"', by: 'owner', outcome: 'next', moves: [], event: 'bundle_approved' },
-      { when: 'Chủ thương hiệu yêu cầu sửa', then: 'Viết lại kịch bản, caption và brief theo yêu cầu, rồi gửi bản mới để duyệt', by: 'owner', outcome: 'retry', moves: [['committed', 'queued']], event: 'revision_requested' }],
+      { when: 'Chủ thương hiệu yêu cầu sửa', then: 'Viết lại kịch bản, caption và brief theo yêu cầu, rồi gửi bản mới để duyệt', by: 'owner', outcome: 'retry', moves: [['committed', 'queued']], event: 'revision_requested' },
+      { when: 'Chủ thương hiệu đổi ngày đăng', then: 'Chuyển bài sang ngày mới, nội dung giữ nguyên', by: 'owner', outcome: 'next', moves: [], event: 'post_moved' },
+      { when: 'Chủ thương hiệu huỷ bài đã giao', then: 'Dừng bài và bỏ lần sửa đang làm nếu có; credit đã trừ không hoàn', by: 'owner', outcome: 'stop', moves: [['queued', 'committed'], ['needs_review', 'committed'], ['waiting_user', 'committed'], ['waiting_credit', 'committed']], event: 'post_cancelled' }],
     people: 'Chủ thương hiệu duyệt hoặc yêu cầu sửa trong thẻ chat.',
     gaps: ['Bài đã duyệt thì chưa yêu cầu sửa được nữa.'],
   },
 ];
 
 /** Every step the system runs can be held by a pause. */
-export const pipelineBlueprint: BlueprintStep[] = designed.map((step) => (step.type === 'job' ? { ...step, branches: [...step.branches, paused] } : step));
+export const pipelineBlueprint: BlueprintStep[] = designed.map((step) => (step.type === 'job' ? { ...step, branches: [...step.branches, ...(step.step === 'plan_draft' ? [] : [cancelled]), paused] } : step));
 
 /** Every check rule the generator can return, plus the planned ones. Used by tests to keep the two in step. */
 export const blueprintRules = [...new Set(pipelineBlueprint.flatMap((step) => step.checks.map((check) => check.rule)))];

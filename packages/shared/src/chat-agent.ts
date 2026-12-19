@@ -11,6 +11,7 @@ export const chatToolNames = [
   'xem_thuong_hieu', 'xem_ke_hoach', 'xem_noi_dung', 'xem_chi_phi', 'xem_viec_can_lam', 'de_xuat_nap_credit',
   'gan_chu_de', 'tao_bai_moi', 'tu_len_bai', 'yeu_cau_sua', 'de_xuat_ghi_nho', 'hoi_tiep_ho_so',
   'xem_so_lieu', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'tao_ho_so_tu_link',
+  'de_xuat_doi_ngay', 'de_xuat_huy_bai',
 ] as const;
 export type ChatToolName = (typeof chatToolNames)[number];
 
@@ -49,6 +50,11 @@ export const chatToolInputSchemas = {
   }).strict(),
   de_xuat_luu_chuyen: z.object({ chuyen: z.string().trim().min(20, 'Câu chuyện cần ít nhất 20 ký tự.').max(2000) }).strict(),
   tao_ho_so_tu_link: z.object({ link: z.array(z.string().trim().min(4).max(500)).min(1).max(5) }).strict(),
+  de_xuat_doi_ngay: z.object({
+    ma: z.uuid(), ngay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày viết dạng YYYY-MM-DD.'),
+    gio: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Giờ viết dạng HH:MM.').nullable(), can_cu: canCu,
+  }).strict(),
+  de_xuat_huy_bai: z.object({ ma: z.uuid(), can_cu: canCu }).strict(),
 } satisfies Record<ChatToolName, z.ZodType>;
 
 /** Words the reply must not show the owner (CLAUDE.md: never mention AI, models or internal systems). */
@@ -68,6 +74,7 @@ export const chatDoneClaims: readonly { pattern: RegExp; tools: readonly ChatToo
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (giao|xếp|lên|tạo|thêm) (thêm )?(\d+ )?(bài|video|clip)/i, tools: ['tao_bai_moi', 'tu_len_bai'] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (ghi lại|ghi sẵn|ghi nhớ|ghi chú|lưu)/i, tools: ['de_xuat_ghi_nho', 'yeu_cau_sua', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen'] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (sửa|đổi|cập nhật|thêm|bỏ|ngừng) (lại )?(giá|tên|món|sản phẩm|dịch vụ)/i, tools: [] },
+  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (dời|chuyển|đổi|lùi|huỷ|hủy|bỏ) (xong |lại )?(ngày|lịch|giờ|bài|video|clip)/i, tools: [] },
 ];
 
 const iso = z.iso.datetime();

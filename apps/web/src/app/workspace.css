@@ -1814,3 +1814,7 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .ai-version summary { cursor: pointer; }
 .ai-version[open] { display: grid; gap: 6px; }
 .ai-version ol { display: grid; gap: 4px; padding-left: 18px; list-style: decimal; }
+
+/* Kế hoạch: đổi ngày, huỷ bài */
+.cal-change { display: grid; gap: 12px; width: 100%; }
+.cal-change-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }

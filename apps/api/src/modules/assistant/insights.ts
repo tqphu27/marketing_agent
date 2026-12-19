@@ -32,6 +32,8 @@ function displayStatus(item: ItemRow): PlanItemView['status'] {
   if (content === 'approved') return 'approved';
   if (content === 'review') return 'review';
   if (content === 'drafting') return 'making';
+  // A week can hold approved posts next to ones still waiting, so the post's own state counts first.
+  if (item.ideaId) return item.status === 'review' ? 'draft' : 'making';
   return item.plan.status === 'draft' || item.plan.status === 'review' ? 'draft' : 'making';
 }
 
@@ -54,7 +56,7 @@ export class InsightsService {
   private toItem(item: ItemRow, media: Map<string, MediaView[]>) {
     return planItemViewSchema.parse({
       id: item.id, type: z.enum(postTypes).parse(item.type), channel: z.enum(planChannels).parse(item.channel), scheduledAt: item.scheduledAt.toISOString(),
-      topic: item.topic, status: displayStatus(item), estimateCredits: item.estimateCredits, postUrl: item.content?.postUrl ?? null,
+      topic: item.topic, status: displayStatus(item), estimateCredits: item.estimateCredits, delivered: Boolean(item.content), postUrl: item.content?.postUrl ?? null,
       thumbUrl: item.content ? this.media.thumb(media.get(item.content.id) ?? []) : null,
     });
   }

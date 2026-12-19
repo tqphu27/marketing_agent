@@ -444,3 +444,11 @@
 - Đổi giá không tự viết lại bài đang chờ duyệt: lần sửa có thể tốn credit nên để chủ quyết định; đội chỉ nhắc.
 - Chuyện chủ kể kèm lời nhờ làm bài thì dùng luôn cho bài, không cần thẻ riêng, giống form "Làm bài mới"; code kiểm tra đó là lời của chủ.
 - Có bài đang chờ câu chuyện thì chuyện mới phải kể vào thẻ của bài đó, để bài chạy tiếp.
+
+## 19/12/2026 · Đổi ngày, huỷ bài
+
+- Từ chat thì chờ chủ bấm "Đồng ý" trên thẻ; từ màn Kế hoạch thì hỏi lại ngay trong cửa sổ của bài. Cả hai dùng chung một chỗ xử lý, nên luật giống nhau.
+- Huỷ bài chưa giao thì dừng mọi bước và không trừ credit. Bài đã giao thì không hoàn credit, vì nội dung đã viết và chủ vẫn xem được; thẻ phải nói rõ điều này trước khi bấm. Đây là mức tạm chốt, đổi được khi có chính sách hoàn tiền.
+- Bài vừa được giao trong lúc thẻ huỷ đang chờ thì hỏi lại, vì điều thẻ nói về credit không còn đúng.
+- Đổi ngày không phải duyệt lại kế hoạch và không viết lại bài. Giờ mới phải sau lúc bấm và trong 60 ngày.
+- Bài gọi tên rõ trong tin được ưu tiên hơn ô "Đang nói về", vì ô đó còn giữ từ tin trước; chỉ áp dụng cho đổi ngày và huỷ.

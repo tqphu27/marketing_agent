@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
-  addressableCardKinds, cardLabels, cardKindSchema, chatBannedWords, chatDoneClaims, chatToolInputSchemas, brandFieldLabels, brandFieldSchema, chatToolNames, factInputTopicSchema, subIndustryLabels, itemKindLabels, itemKindSchema, promptKeyOf,
+  addressableCardKinds, cardLabels, cardKindSchema, chatBannedWords, chatDoneClaims, chatToolInputSchemas, brandFieldLabels, brandFieldSchema, chatToolNames, factInputTopicSchema, maxPostDaysAhead, subIndustryLabels, itemKindLabels, itemKindSchema, promptKeyOf,
   type ChatMessageAction, type ChatSubjectView, type ChatToolName, type AutoIdeaResponse, type NewIdeaInput, type SessionUser,
   checkpointHours, linksInputSchema, usualItemKind, type ProfileChange, type Results,
 } from '@campaign/shared';
@@ -23,7 +23,7 @@ import { CHAT_MODEL, ModelWriteError, type ChatModel, type ChatTool, type Conver
 import { stateText, statusText, weekdayOf } from './chat-context';
 import { ProfileQuestions } from './profile-questions';
 import { SettingsService } from '../settings/settings.service';
-import { findSubject, postOfCard } from './chat-subject';
+import { findSubject, openSubjects, postOfCard } from './chat-subject';
 import { ownerLink, ownerNamedIt, ownerSaid, pickByName, wordsFrom, wrongBrandOf } from './owner-words';
 
 /** Spec 6.5: what the owner reads once the brand's chat tokens for the day are spent. */
@@ -39,8 +39,7 @@ const uuidPattern = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const notTheirWords = 'Câu chuyện có chi tiết chủ thương hiệu chưa nói. Viết lại bằng đúng lời họ, không thêm gì.';
 const money = (value: number) => `${value.toLocaleString('vi-VN')}đ`;
 
-/** How far ahead the owner can ask for a post, and how many one message can ask for. */
-const maxDaysAhead = 60;
+/** How many posts one message can ask for. */
 const maxPostsPerMessage = 3;
 const mondayOf = (date: string) => new Date(`${date}T00:00:00Z`);
 
@@ -61,13 +60,15 @@ export type ChatActions = {
   proposeChange: (change: ProfileChange) => Promise<{ waiting: true } | { waiting: false; text: string }>;
   /** "Điền từ link": opens the links in the background; what is found comes back on a card. */
   readLinks: (links: string[]) => Promise<void>;
+  /** Puts a post's new day, or its cancelling, on a card for the owner's yes; nothing changes yet. */
+  changePost: (postId: string, asked: { type: 'cancel' } | { type: 'move'; day: string; time: string | null }) => Promise<{ waiting: true } | { waiting: false; text: string }>;
   results: (days: 7 | 30 | 90) => Promise<Results>;
 };
 export type ChatAnswer = { text: string; by: 'model' | 'cap' | 'fallback' | 'wrong_brand'; subject: ChatSubjectView | null; action: ChatMessageAction | null };
 /** The reply as the owner sees it grow; `reset` drops what was shown. */
 export type ChatEmit = (event: { type: 'text'; delta: string } | { type: 'reset' }) => void;
 /** What the turn's tools decided besides the text. */
-type Outcome = { succeeded: Set<string>; subject: ChatSubjectView | null; action: ChatMessageAction | null; ownerMessages: string[] };
+type Outcome = { succeeded: Set<string>; subject: ChatSubjectView | null; action: ChatMessageAction | null; ownerMessages: string[]; /** Posts put on a card to move or cancel. */ changed: Set<string> };
 
 /** A tool saying no for a reason the model should act on (ask back, point elsewhere); logged as refused, not as an error. */
 class ToolRefusal extends Error {}
@@ -222,7 +223,7 @@ export class ChatAgent {
     while (messages[0]?.role === 'assistant') messages.shift();
     if (!messages.some((row) => row.role === 'user')) messages.push({ role: 'user', text: turn.text });
 
-    const outcome: Outcome = { succeeded: new Set(), subject: turn.subject, action: null, ownerMessages: [...kept.filter((row) => row.role === 'user').map((row) => row.text), turn.text] };
+    const outcome: Outcome = { succeeded: new Set(), changed: new Set(), subject: turn.subject, action: null, ownerMessages: [...kept.filter((row) => row.role === 'user').map((row) => row.text), turn.text] };
     const { succeeded } = outcome;
     const tools = this.tools(turn, outcome);
     const gate = new ReplyGate(emit, succeeded);
@@ -372,8 +373,8 @@ export class ChatAgent {
 
   private checkPostDay(day: string | null) {
     const today = vnDate(new Date());
-    if (day && (Number.isNaN(Date.parse(day)) || day <= today || day > addDays(today, maxDaysAhead))) {
-      throw new ToolRefusal(`Ngày đăng phải sau hôm nay (${today}) và trong ${maxDaysAhead} ngày tới.`);
+    if (day && (Number.isNaN(Date.parse(day)) || day <= today || day > addDays(today, maxPostDaysAhead))) {
+      throw new ToolRefusal(`Ngày đăng phải sau hôm nay (${today}) và trong ${maxPostDaysAhead} ngày tới.`);
     }
   }
 
@@ -455,6 +456,21 @@ export class ChatAgent {
 
   private proposed(made: Awaited<ReturnType<ChatActions['proposeChange']>>) {
     return made.waiting ? { da_co_the_dang_cho: true } : { da_tao_the: true, tren_the: made.text, tiep_theo: 'Hồ sơ chưa đổi. Chủ thương hiệu bấm Đúng trên thẻ thì mới lưu.' };
+  }
+
+  /** Moving or cancelling a post: on a card, and only for a post the owner named, picked with the chip, or the only one open. */
+  private async changePost(turn: ChatTurn, outcome: Outcome, input: { ma: string; can_cu: string }, asked: Parameters<ChatActions['changePost']>[1]) {
+    const open = (await openSubjects(this.database, turn.brandId)).filter((item) => item.type === 'post');
+    // The chip stays from earlier messages, so a post named in this one wins over it; "bài này" is the chip's.
+    const chosen = turn.subject?.type === 'post' && !ownerNamedIt(input.can_cu, [turn.text]) ? turn.subject.id : input.ma;
+    if (turn.subject?.type !== 'post' && open.length > 1 && !ownerNamedIt(input.can_cu, outcome.ownerMessages)) {
+      throw new ToolRefusal(`Chủ thương hiệu chưa nói rõ bài nào. Đang có: ${open.map((item) => `«${item.label}» (mã ${item.id})`).join('; ')}. Hỏi lại bạn ấy, đừng tự chọn.`);
+    }
+    const made = await turn.changePost(chosen, asked);
+    // A message about several posts is about none of them in particular.
+    outcome.changed.add(chosen);
+    outcome.subject = outcome.changed.size > 1 ? turn.subject : await findSubject(this.database, turn.brandId, { type: 'post', id: chosen });
+    return made.waiting ? { da_co_the_dang_cho: true } : { da_tao_the: true, tren_the: made.text, tiep_theo: 'Chưa đổi gì. Chủ thương hiệu bấm Đồng ý trên thẻ thì mới đổi.' };
   }
 
   /** Views and engagement of posted content, as the owner or the team typed them in. */
@@ -631,6 +647,8 @@ export class ChatAgent {
         if (!wordsFrom(chuyen, outcome.ownerMessages)) throw new ToolRefusal(notTheirWords);
         return this.proposed(await turn.proposeChange({ type: 'story', text: chuyen }));
       }),
+      define('de_xuat_doi_ngay', 'Tạo thẻ để chủ thương hiệu đồng ý chuyển một bài chưa đăng sang ngày hoặc giờ khác. ma lấy từ khối current_state, subject, xem_ke_hoach hoặc xem_noi_dung; can_cu là nguyên văn chữ họ dùng để chỉ bài đó. ngay: ngày mới YYYY-MM-DD, tính từ ngày hôm nay và ngày đang hẹn; chỉ đổi giờ thì giữ ngày cũ. gio: HH:MM khi họ nói giờ, không nói thì null để giữ giờ cũ. Họ chưa nói ngày mới thì hỏi lại, đừng tự chọn. Mỗi bài gọi một lần.', (input) => this.changePost(turn, outcome, input, { type: 'move', day: input.ngay, time: input.gio })),
+      define('de_xuat_huy_bai', 'Tạo thẻ để chủ thương hiệu đồng ý huỷ hẳn một bài chưa đăng. Chỉ dùng khi họ nói rõ là bỏ, huỷ, không làm bài đó nữa; chê bài hay muốn sửa thì không phải huỷ. ma và can_cu như trên. Thẻ ghi rõ bài đã trừ credit hay chưa; đã trừ thì không hoàn lại, phải nói cho họ biết.', (input) => this.changePost(turn, outcome, input, { type: 'cancel' })),
       define('tao_ho_so_tu_link', 'Nhờ đội mở trang của chính thương hiệu theo link chủ thương hiệu vừa gửi để tìm thông tin cho hồ sơ. Đội đọc sau ít phút rồi gửi thẻ cho họ chọn điều đúng; bạn không thấy nội dung trang. Không dùng cho link trang người khác hay bài tham khảo.', async ({ link }) => {
         const links = link.map((row) => ownerLink(row, outcome.ownerMessages));
         const checked = linksInputSchema.safeParse({ links });

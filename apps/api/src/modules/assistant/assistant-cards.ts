@@ -1,4 +1,4 @@
-import type { CardKind } from '@campaign/shared';
+import { channelLabels, postTypeLabels, type CardKind } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
 import { subjectColumns } from '../owner-chat/chat-subject';
 
@@ -9,6 +9,17 @@ export type CardPayload = {
   body?: Record<string, unknown>;
   workflowRunId?: string;
 };
+
+const vnDay = new Intl.DateTimeFormat('vi-VN', { weekday: 'short', timeZone: 'Asia/Ho_Chi_Minh' });
+const vnTime = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
+/** The "Duyệt kế hoạch" card's list for one post. */
+export const planCardDays = (post: { type: string; channel: string; scheduledAt: Date; topic: string }) => [{
+  day: vnDay.format(post.scheduledAt),
+  items: [{
+    type: postTypeLabels[post.type as keyof typeof postTypeLabels] ?? post.type, channel: channelLabels[post.channel as keyof typeof channelLabels] ?? post.channel,
+    time: vnTime.format(post.scheduledAt), topic: post.topic,
+  }],
+}];
 
 export async function createAssistantCard(
   tx: Prisma.TransactionClient, brandId: string, kind: CardKind, payload: CardPayload, text: string, expiresAt: Date,

@@ -896,7 +896,7 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 ### 10.10 Chạy thử chat với mô hình thật (18/12/2026)
 
 - Lệnh: `npm run chat:trial -w apps/api -- --model openai/gpt-6.1-terra --effort low --budget 1` (thêm `--only "<tên>"` để chạy một phần). Chỉ chạy trên DB test, cần `npm run db:seed:test` trước, tốn tiền thật và không bắt đầu tình huống mới khi đã chạm trần.
-- 34 tình huống (28 lúc chạy lần đầu) ở `apps/api/src/cli/chat-trial-cases.ts`, mỗi tình huống dùng một bản sao của Bếp Lá Mơ. Chấm bằng code: việc nào đã làm, dữ liệu giao cho việc đó, câu phải có và không được có.
+- 38 tình huống (28 lúc chạy lần đầu) ở `apps/api/src/cli/chat-trial-cases.ts`, mỗi tình huống dùng một bản sao của Bếp Lá Mơ. Chấm bằng code: việc nào đã làm, dữ liệu giao cho việc đó, câu phải có và không được có.
 - Chi phí với `gpt-6.1-terra` mức thấp: khoảng 0,002–0,003 USD mỗi lượt, nhờ phần lớn token vào đọc từ bộ nhớ đệm. Thời gian giữa 2–3 giây, chậm nhất khoảng 6 giây.
 - Đã sửa theo kết quả: điều mới về một mục hồ sơ đã có câu trả lời phải viết lại đủ câu (trước đó "nghỉ thứ Hai" sẽ xoá mất giờ mở cửa khi bấm xác nhận), và thẻ cho thấy câu đang ghi; bỏ dấu in đậm vì khung chat hiện chữ trơn.
 - Còn trượt: hỏi lại điều đã nói trước 12 tin gần nhất. Chờ 6c.
@@ -917,7 +917,15 @@ Ghi nhớ (`brand_facts`, `fact_extract`) làm cùng GĐ4, mục 7.4.
 - `tao_bai_moi` nhận thêm `chuyen`: chủ kể chuyện rồi nhờ làm bài thì bài dùng luôn chuyện đó, hoặc chuyện đã có trong hồ sơ, không hỏi lại.
 - Code kiểm tra: link phải có trong tin chủ gửi; ít nhất 85% số từ của câu chuyện phải là từ chủ đã dùng; chuyện và ghi chú không chứa giá, số điện thoại, địa chỉ. Luật chặn giá trước đây bỏ sót kiểu "12.000đ", đã sửa.
 - Chạy thật với `gpt-6.1-terra` mức thấp: đạt 32/33, còn trượt câu cần 6c. Cả bộ hết khoảng 0,09 USD. Sau đó sửa thêm phần câu chuyện, chỉ chạy lại 4 tình huống liên quan, đều đạt.
-- Chưa có trong chat: địa chỉ; bỏ hẳn giá của một món; đổi ngày và huỷ bài; lập kế hoạch cả tuần.
+- Chưa có trong chat: địa chỉ; bỏ hẳn giá của một món; lập kế hoạch cả tuần.
+
+### 10.12 Đã làm: đổi ngày, huỷ bài (19/12/2026)
+
+- Hai hàm mới `de_xuat_doi_ngay`, `de_xuat_huy_bai` đưa thẻ `post_change`; chủ bấm "Đồng ý" mới đổi. Màn Kế hoạch có nút "Đổi ngày", "Huỷ bài" (`POST brands/:id/posts/:postId/move` và `/cancel`). Cả hai dùng `PostChanges` (`post-changes.ts`).
+- Đổi ngày: bài chuyển sang kế hoạch của tuần mới kèm credit dự kiến, thẻ duyệt kế hoạch đang chờ hiện ngày mới, bước viết đọc ngày mới. Nội dung đã viết giữ nguyên.
+- Huỷ: bước đang mở chuyển sang "Đã dừng" (kể cả bước đang viết dở, kết quả bị bỏ), app ngoài mất quyền giữ việc, mọi thẻ của bài đóng lại. Huỷ lúc đang sửa bài thì giữ bản đã trả credit.
+- Có nhiều bài mà chủ chưa nói rõ thì hỏi lại. Mỗi lần ghi sự kiện `post_moved` hoặc `post_cancelled`.
+- Chạy thật với `gpt-6.1-terra` mức thấp: đạt 37/38, còn trượt câu cần 6c; cả bộ hết khoảng 0,12 USD. Sau đó sửa thêm cách chọn bài khi đang gắn chủ đề, chỉ kiểm tra bằng test.
 
 ---
 

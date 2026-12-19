@@ -73,7 +73,7 @@ export class IdeasService {
         where: { brandId }, orderBy: [{ scheduledAt: 'desc' }, { id: 'asc' }],
         select: {
           id: true, topic: true, scheduledAt: true, menuItemId: true, branchId: true, materialKey: true, menuItem: { select: { name: true } },
-          planItem: { select: { content: { select: { metrics: { orderBy: { checkpointHours: 'desc' }, take: 1, select: { views: true } } } } } },
+          planItem: { select: { status: true, content: { select: { metrics: { orderBy: { checkpointHours: 'desc' }, take: 1, select: { views: true } } } } } },
         },
       }),
       this.database.brandMaterial.findMany({ where: { brandId }, orderBy: { key: 'asc' }, take: 50, select: { key: true, text: true } }),
@@ -108,7 +108,7 @@ export class IdeasService {
     const uses = (id: string) => ideas.filter((row) => row.branchId === id).length;
     const branchId = [...branches].sort((a, b) => uses(a.id) - uses(b.id))[0]?.id;
     // Each post takes its own day, so asking for several does not stack them on one morning.
-    const busy = new Set(ideas.map((row) => vnDate(row.scheduledAt)));
+    const busy = new Set(ideas.filter((row) => row.planItem?.status !== 'cancelled').map((row) => vnDate(row.scheduledAt)));
     let day = options.day ?? addDays(vnDate(new Date()), 1);
     while (!options.day && busy.has(day)) day = addDays(day, 1);
 

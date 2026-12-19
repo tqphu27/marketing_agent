@@ -60,7 +60,7 @@ export async function stateText(database: Db & { $transaction: <T>(run: (tx: Db)
     `Người đang nhắn: ${oneLine(user.name, 80)}${member ? ` (${member.role === 'brand_owner' ? 'chủ' : 'thành viên'})` : ''}`,
     `Số dư: ${credit.balance} credit. Một video mới hết ${business.VIDEO_IDEA_CREDITS} credit.`,
     plan ? `Kế hoạch tuần này: ${plan._count.items} bài, ${statusText(plan.status)}` : 'Kế hoạch tuần này: chưa có',
-    ...list('Bài sắp tới', posts.map((post) => `«${oneLine(post.topic, 120)}», hẹn ${weekdayOf(vnDate(post.scheduledAt))} ${vnDate(post.scheduledAt)}, ${statusText(post.content?.status ?? post.status)}. Mã: ${post.id}`)),
+    ...list('Bài sắp tới', posts.map((post) => `«${oneLine(post.topic, 120)}», hẹn ${weekdayOf(vnDate(post.scheduledAt))} ${vnDate(post.scheduledAt)} ${new Date(post.scheduledAt.getTime() + 7 * 3_600_000).toISOString().slice(11, 16)}, ${statusText(post.content?.status ?? post.status)}. Mã: ${post.id}`)),
     ...list('Đội đang xử lý', [...new Set(jobs.map((job) => `«${oneLine(job.idea.topic, 120)}»: ${statusText(job.state)}`))]),
     `Thẻ đang chờ bấm: ${waitingCount}`,
     ...waiting.map((card) => { const { kind, text } = cardText(card); return `- ${kind ? cardLabels[kind].todo : card.kind}: ${text}`; }),

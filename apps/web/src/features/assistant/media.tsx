@@ -59,9 +59,9 @@ export function MediaViewer({ media, title, autoPlay = false }: { media: MediaVi
   </div>;
 }
 
-const statusLabels: Record<ContentView['status'], string> = { making: 'Đang làm', review: 'Chờ duyệt', approved: 'Đã duyệt', posted: 'Đã đăng' };
+const statusLabels: Record<ContentView['status'], string> = { making: 'Đang làm', review: 'Chờ duyệt', approved: 'Đã duyệt', posted: 'Đã đăng', cancelled: 'Đã huỷ' };
 type Filter = 'all' | ContentView['status'];
-const cardAction: Record<ContentView['status'], string> = { making: 'Gửi clip', review: 'Duyệt', approved: 'Đăng', posted: 'Nhập số' };
+const cardAction: Record<ContentView['status'], string> = { making: 'Gửi clip', review: 'Duyệt', approved: 'Đăng', posted: 'Nhập số', cancelled: 'Xem' };
 
 type Counts = Record<string, number>;
 const sumCounts = (all: Counts[]) => all.reduce<Counts>((sum, counts) => {

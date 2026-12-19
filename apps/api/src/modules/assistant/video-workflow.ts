@@ -11,7 +11,7 @@ import { notFound } from '../../core/domain-error';
 import { ApiError } from '../../core/http';
 import { AuditService } from '../audit/audit.service';
 import { JobsService, queues } from '../jobs/jobs.service';
-import { createAssistantCard } from './assistant-cards';
+import { createAssistantCard, planCardDays } from './assistant-cards';
 import { lockBrand, nextCreditEntry } from './credit-balance';
 import { activePause, recordAttempt, recordCreated, recordEvent, transition, type Actor } from './pipeline-events';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
@@ -26,8 +26,6 @@ import { weekStartOf } from './week';
 const hour = 3_600_000;
 /** An outside app's answer to a held step (plan 9.9): the context its brief came from, what it wrote, and who it says it is. */
 export type AppAnswer = { context: VideoContext; data: unknown; app: { name: string; model: string | null } };
-const vnDay = new Intl.DateTimeFormat('vi-VN', { weekday: 'short', timeZone: 'Asia/Ho_Chi_Minh' });
-const vnTime = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
 
 /** True when a rewrite came back word for word as the version the owner already has. */
 const unchanged = (now: Content, script: VideoScript, caption: string, hashtags: string[], editSpec: VideoEditSpec) => {
@@ -250,9 +248,10 @@ export class VideoWorkflow {
     ]);
     const plan = run.kind === 'plan_draft'
       ? { ideaId: idea.id, topic: idea.topic, keyMessage: idea.keyMessage, personaName: idea.personaName, scheduledAt: idea.scheduledAt.toISOString(), channel: 'tiktok', type: 'video' } as const
-      : videoPlanSchema.parse((await tx.generationArtifact.findFirstOrThrow({
+      // The owner may have moved the post since its plan was written.
+      : { ...videoPlanSchema.parse((await tx.generationArtifact.findFirstOrThrow({
         where: { jobRunId: run.parentRunId ?? '', jobRun: { brandId: run.brandId, ideaId: run.ideaId, kind: 'plan_draft' } },
-      })).output);
+      })).output), scheduledAt: idea.scheduledAt.toISOString() };
     const revision = run.kind === 'script_write' ? await this.revisionOf(tx, run) : null;
     return {
       plan, material, script: null, ...(revision ? { revision } : {}),
@@ -374,7 +373,7 @@ export class VideoWorkflow {
     await createAssistantCard(tx, run.brandId, 'plan_review', {
       title: 'Duyệt kế hoạch video', workflowRunId: run.id,
       body: {
-        days: [{ day: vnDay.format(scheduledAt), items: [{ type: 'Video', channel: 'TikTok', time: vnTime.format(scheduledAt), topic: draft.topic }] }],
+        days: planCardDays({ ...draft, scheduledAt }),
         estimateCredits: idea.credits, balance,
       },
     }, first ? 'Kế hoạch cho video đầu tiên đã sẵn sàng. Bạn duyệt để mình bắt đầu viết nhé.'
@@ -420,6 +419,25 @@ export class VideoWorkflow {
   private async cancel(tx: Prisma.TransactionClient, run: JobRun, reason: string) {
     await transition(tx, run, 'cancelled_no_charge', { data: { waitUntil: null }, reason, ...(run.state === 'waiting_credit' ? { step: 'bundle' } : {}) });
     await tx.planItem.updateMany({ where: { ideaId: run.ideaId, brandId: run.brandId, status: { notIn: ['posted', 'cancelled'] } }, data: { status: 'cancelled' } });
+  }
+
+  /**
+   * The owner cancelled this post: every step still open stops and nothing more is charged. A rewrite under way is dropped
+   * with its drafts; the job that delivered the post stays committed, because that delivery was charged.
+   */
+  async stopPost(tx: Prisma.TransactionClient, brandId: string, ideaId: string, by: Actor) {
+    const reason = 'Chủ thương hiệu huỷ bài';
+    const script = await tx.jobRun.findUnique({ where: { ideaId_kind: { ideaId, kind: 'script_write' } } });
+    const pending = await this.pendingVersion(tx, { brandId, ideaId });
+    if (script && pending) {
+      await tx.contentVersion.update({ where: { id: pending.id }, data: { state: 'cancelled', finishedAt: new Date() } });
+      await this.discardDrafts(tx, script, by, reason);
+      if (script.state !== 'committed') await transition(tx, script, 'committed', { by, reason, data: { waitUntil: null }, step: 'bundle_approval' });
+    }
+    const runs = await tx.jobRun.findMany({ where: { brandId, ideaId } });
+    const open = runs.filter((run) => ['queued', 'waiting_user', 'waiting_credit', 'needs_review'].includes(run.state));
+    for (const run of open) await transition(tx, run, 'cancelled_no_charge', { by, reason, data: { waitUntil: null }, ...(run.state === 'waiting_credit' ? { step: 'bundle' } : {}) });
+    await tx.executorHold.deleteMany({ where: { jobRunId: { in: runs.map((run) => run.id) } } });
   }
 
   /** Every top-up gives waiting bundles another chance, whichever card or screen added the credit. */

@@ -1005,6 +1005,90 @@ test('a change the owner asks for is written again from the request, kept as a n
   expect((await database.content.findUniqueOrThrow({ where: { id: content.id } })).status).toBe('approved');
 });
 
+const postOf = (sample) => database.planItem.findFirstOrThrow({ where: { ideaId: sample.idea.id }, include: { plan: true, content: true } });
+const change = (sample, post, action, body) => sample.agent.post(`/api/v1/brands/${sample.brand.id}/posts/${post.id}/${action}`).set('Origin', config.WEB_ORIGIN).send(body);
+const dayFromNow = (days) => new Date(Date.now() + days * 86_400_000 + 7 * 3_600_000).toISOString().slice(0, 10);
+
+test('a post moved before its plan is approved is written for the new day, in the week it now belongs to', async () => {
+  const sample = await demo(100, story);
+  const card = await cardFor(sample, 'plan_review');
+  const post = await postOf(sample);
+  await change(sample, post, 'move', { day: dayFromNow(-1), time: '09:15' }).expect(422);
+  await change(sample, post, 'move', { day: dayFromNow(70), time: '09:15' }).expect(422);
+  await change(sample, post, 'move', { day: '2026-02-30', time: '09:15' }).expect(400);
+  const stranger = await demo(0);
+  await change(stranger, post, 'move', { day: dayFromNow(8), time: '09:15' }).expect(404);
+  await change(sample, post, 'move', { day: dayFromNow(8), time: '09:15' }).expect(204);
+  const at = new Date(`${dayFromNow(8)}T09:15:00+07:00`);
+  const moved = await postOf(sample);
+  expect(moved.scheduledAt).toEqual(at);
+  expect(moved.plan).toMatchObject({ status: 'review', estimateCredits: 10 });
+  expect(moved.plan.weekStart.toISOString().slice(0, 10)).toBe(weekStartOf(at));
+  expect((await database.plan.findUniqueOrThrow({ where: { id: post.planId } })).estimateCredits).toBe(0);
+  expect((await database.actionCard.findUniqueOrThrow({ where: { id: card.id } })).payload.body.days[0].items[0].time).toBe('09:15');
+
+  await act(sample, card, 'primary').expect(200);
+  await cardFor(sample, 'asset_review');
+  const script = await database.generationArtifact.findFirstOrThrow({ where: { jobRun: { ideaId: sample.idea.id, kind: 'script_write' } } });
+  expect(script.contextSnapshot.plan.scheduledAt).toBe(at.toISOString());
+  expect(await database.pipelineEvent.count({ where: { ideaId: sample.idea.id, event: 'post_moved', actor: 'owner' } })).toBe(1);
+});
+
+test('a post cancelled before delivery stops its open steps, closes its cards and charges nothing', async () => {
+  const sample = await demo();
+  await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+  const question = await cardFor(sample, 'question');
+  const post = await postOf(sample);
+  // What the owner was told about credit must still be true.
+  await change(sample, post, 'cancel', { delivered: true }).expect(422);
+  await Promise.all([change(sample, post, 'cancel', { delivered: false }), change(sample, post, 'cancel', { delivered: false })])
+    .then((replies) => expect(replies.map((reply) => reply.status).sort()).toEqual([204, 422]));
+  expect(await postOf(sample)).toMatchObject({ status: 'cancelled', plan: { estimateCredits: 0 } });
+  const script = await runOf(sample, 'script_write');
+  expect(script).toMatchObject({ state: 'cancelled_no_charge', waitUntil: null });
+  await act(sample, question, 'primary', { answer: story }).expect(409);
+  await workflow.run(script.id);
+  expect((await runOf(sample, 'script_write')).state).toBe('cancelled_no_charge');
+  expect(await charges(sample)).toHaveLength(0);
+  await change(sample, post, 'move', { day: dayFromNow(8), time: '09:15' }).expect(422);
+});
+
+test('a step being written when the post is cancelled is dropped', async () => {
+  const other = await demo(100, story);
+  const card = await cardFor(other, 'plan_review');
+  const post = await postOf(other);
+  const generator = app.get(VideoGenerator);
+  const original = generator.generate.bind(generator);
+  let cancelled;
+  jest.spyOn(generator, 'generate').mockImplementation((kind, context) => {
+    if (kind === 'script_write' && context.plan.ideaId === other.idea.id) cancelled ??= change(other, post, 'cancel', { delivered: false }).then((reply) => reply.status);
+    return cancelled && context.plan.ideaId === other.idea.id ? cancelled.then(() => original(kind, context)) : original(kind, context);
+  });
+  await act(other, card, 'primary').expect(200);
+  expect(await until(async () => cancelled && await cancelled, 'huỷ giữa chừng')).toBe(204);
+  await delay(300);
+  expect((await runOf(other, 'script_write')).state).toBe('cancelled_no_charge');
+  expect(await database.generationArtifact.count({ where: { jobRun: { ideaId: other.idea.id, kind: 'script_write' } } })).toBe(0);
+  expect(await charges(other)).toHaveLength(0);
+});
+
+test('cancelling a delivered post during a rewrite keeps the version paid for and its one charge', async () => {
+  const sample = await demo(100, story);
+  await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+  const review = await cardFor(sample, 'asset_review');
+  await sample.agent.post(`/api/v1/cards/${review.id}/act`).set('Origin', config.WEB_ORIGIN).set('Idempotency-Key', randomUUID()).send({ action: 'secondary', note: 'Viết ngắn lại giúp mình' }).expect(200);
+  const before = await postOf(sample);
+  await change(sample, before, 'cancel', { delivered: true }).expect(204);
+  const after = await postOf(sample);
+  expect(after).toMatchObject({ status: 'cancelled', content: { status: 'cancelled', caption: before.content.caption } });
+  expect((await runOf(sample, 'script_write')).state).toBe('committed');
+  expect(await database.contentVersion.count({ where: { contentId: after.content.id, state: 'making' } })).toBe(0);
+  expect(await database.actionCard.count({ where: { brandId: sample.brand.id, state: 'pending' } })).toBe(0);
+  expect(await charges(sample)).toHaveLength(1);
+  const contents = (await sample.agent.get(`/api/v1/brands/${sample.brand.id}/contents`).expect(200)).body.data;
+  expect(contents[0]).toMatchObject({ status: 'cancelled', cardId: null });
+});
+
 test('a rewrite that breaks the checks twice, or changes nothing, gives the owner back the version they had', async () => {
   const bad = await delivered((request) => ({ ...rewritten(request), ...(request.task === 'script_write' ? { hook: 'Hôm nay chỉ 19.000 đồng.' } : {}) }));
   await askChange(bad.sample, bad.card, 'Ghi giá rẻ hơn').expect(200);

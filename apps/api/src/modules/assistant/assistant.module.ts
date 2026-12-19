@@ -2,6 +2,7 @@ import { Body, Controller, Get, Headers, HttpCode, Inject, Injectable, Logger, M
 import {
   actionCardSchema, assistantChatInputSchema, chatMessageActionSchema, chatSubjectListSchema, assistantMessageSchema, assistantThreadSchema, assistantTodoSchema,
   billingSchema, cardActionDataSchemas, cardActionInputSchema, noteRequiredOnSecondary, cardKindSchema, cardLabels, creditEntrySchema, idempotencyKeySchema,
+  postCancelInputSchema, postMoveInputSchema, type PostMoveInput,
   type ActionCard, type AssistantChatInput, type AssistantMessage, type ChatSubjectView, type SessionUser,
   brandAnswerLimit, cardBodySchemas, nextQuestionSchema, type MediaView,
 } from '@campaign/shared';
@@ -47,9 +48,12 @@ import { InsightsController, InsightsService } from './insights';
 import { BrandProfileController, BrandProfileService } from './brand-profile';
 import { LinkProfileService } from './link-profile';
 import { IdeasController, IdeasService } from './ideas';
+import { PostChanges } from './post-changes';
 
 const uuid = new ZodBody(z.uuid());
 const chatInput = new ZodBody(assistantChatInputSchema);
+const moveInput = new ZodBody(postMoveInputSchema);
+const cancelInput = new ZodBody(postCancelInputSchema);
 const actInput = new ZodBody(cardActionInputSchema);
 const threadQuery = new ZodBody(z.object({ after: z.coerce.date().optional(), before: z.coerce.date().optional() }));
 const limitQuery = new ZodBody(z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }));
@@ -71,6 +75,7 @@ const acknowledgements: Partial<Record<ActionCard['kind'], Partial<Record<'prima
   weekly_report: { secondary: 'Được, để sau nhé.' },
   fact_review: { primary: 'Cảm ơn bạn, đội sẽ nhớ điều này khi làm bài.', secondary: 'Được, đội bỏ điều này.' },
   link_review: { secondary: 'Được, đội bỏ hết những điều đó.' },
+  post_change: { secondary: 'Được, đội giữ bài như cũ.' },
 };
 
 /** Placeholder until the model loop exists (spec 9.1 step 2): fixed text so the interface can be exercised. */
@@ -94,7 +99,7 @@ export class AssistantService {
     private readonly videoWorkflow: VideoWorkflow, @Inject(CONFIG) private readonly config: Config,
     private readonly chatAgent: ChatAgent, private readonly ideas: IdeasService, private readonly facts: FactService, private readonly answers: BrandAnswerService,
     private readonly questions: ProfileQuestions, private readonly links: LinkProfileService,
-    private readonly profile: BrandProfileService, private readonly insights: InsightsService,
+    private readonly profile: BrandProfileService, private readonly insights: InsightsService, private readonly posts: PostChanges,
   ) {}
 
   /** Members act on their brand whatever their system role; ops and admin read any other brand (BrandsService.access). */
@@ -290,8 +295,13 @@ export class AssistantService {
       createAutoPost: (options) => this.ideas.createAuto(brandId, {}, user, { ...options, fromChat: true }),
       proposeChange: (change) => this.profile.proposeChange(brandId, change),
       readLinks: async (links) => { await this.profile.readLinks(brandId, { links }, user); },
+      changePost: (postId, asked) => this.posts.propose(brandId, postId, asked),
       results: (days) => this.insights.results(brandId, user, days),
     };
+  }
+
+  changePost(brandId: string, postId: string, user: SessionUser, asked: Parameters<PostChanges['change']>[3]) {
+    return this.posts.change(brandId, postId, user, asked);
   }
 
   /** "Trả lời tiếp": the next profile question, or the one still waiting. */
@@ -356,7 +366,7 @@ export class AssistantService {
       const answered = asked?.field && input.action === 'primary' ? { field: asked.field, question: asked.question, text: String(data?.answer ?? '') } : null;
       if (answered && answered.text.length > brandAnswerLimit) throw new ApiError(400, 'INVALID_INPUT', `Bạn viết gọn trong ${brandAnswerLimit} ký tự giúp mình nhé.`);
       const settledNow = await this.database.$transaction(async (tx) => {
-        if (payload.workflowRunId || kind === 'budget_raise' || kind === 'fact_review' || kind === 'link_input' || kind === 'link_review' || asked?.field) await lockBrand(tx, card.brandId);
+        if (payload.workflowRunId || kind === 'budget_raise' || kind === 'fact_review' || kind === 'link_input' || kind === 'link_review' || kind === 'post_change' || asked?.field) await lockBrand(tx, card.brandId);
         const now = new Date();
         const won = await tx.actionCard.updateMany({
           where: { id: cardId, state: 'pending', expiresAt: { gt: now } },
@@ -378,6 +388,10 @@ export class AssistantService {
         if (kind === 'fact_review' && link.answerId) await this.answers.settle(tx, card.brandId, link.answerId, input.action === 'primary', user.id);
         const change = kind === 'fact_review' && input.action === 'primary' ? cardBodySchemas.fact_review.parse(payload.body).change : undefined;
         if (change) text = await this.profile.applyChange(tx, card.brandId, change, user.id);
+        if (kind === 'post_change' && input.action === 'primary') {
+          const { postId, change: asked } = cardBodySchemas.post_change.parse(payload.body);
+          text = await this.posts.apply(tx, card.brandId, postId, asked, user.id);
+        }
         if (input.action === 'primary' && link.contentId && data) {
           if (kind === 'publish_pack') await this.recordPost(tx, card.brandId, link.contentId, (data.postUrl as string | null) ?? null);
           if (kind === 'metrics_request') await this.recordMetrics(tx, card.brandId, link.contentId, link.checkpointHours ?? 24, data);
@@ -456,6 +470,20 @@ class AssistantController {
     return this.assistant.billing(id, request.session.user);
   }
 
+  @Roles('brand_owner', 'brand_member', 'ops', 'admin')
+  @Post('brands/:id/posts/:postId/move')
+  @HttpCode(204)
+  movePost(@Param('id', uuid) id: string, @Param('postId', uuid) postId: string, @Body(moveInput) body: PostMoveInput, @Req() request: AuthenticatedRequest) {
+    return this.assistant.changePost(id, postId, request.session.user, { type: 'move', ...body });
+  }
+
+  @Roles('brand_owner', 'brand_member', 'ops', 'admin')
+  @Post('brands/:id/posts/:postId/cancel')
+  @HttpCode(204)
+  cancelPost(@Param('id', uuid) id: string, @Param('postId', uuid) postId: string, @Body(cancelInput) body: { delivered: boolean }, @Req() request: AuthenticatedRequest) {
+    return this.assistant.changePost(id, postId, request.session.user, { type: 'cancel', ...body });
+  }
+
   @Roles('ops', 'admin')
   @Post('job-runs/:id/retry')
   @HttpCode(200)
@@ -491,5 +519,5 @@ class AssistantWorker implements OnApplicationBootstrap {
   }
 }
 
-@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, BrandProfileController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, AppExecutor], exports: [AppExecutor] })
+@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, BrandProfileController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, AppExecutor], exports: [AppExecutor] })
 export class AssistantModule {}

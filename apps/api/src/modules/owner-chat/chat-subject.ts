@@ -31,11 +31,12 @@ export function subjectOfRow(row: { subjectType: string | null; subjectId: strin
 
 /** The post a card is about: its content (asset_review, publish_pack, metrics_request) or the job that made the card. */
 export async function postOfCard(db: Db, brandId: string, payload: unknown): Promise<string | null> {
-  const { workflowRunId, body } = (payload ?? {}) as { workflowRunId?: unknown; body?: { contentId?: unknown } };
+  const { workflowRunId, body } = (payload ?? {}) as { workflowRunId?: unknown; body?: { contentId?: unknown; postId?: unknown } };
   if (typeof body?.contentId === 'string') {
     const content = await db.content.findFirst({ where: { id: body.contentId, brandId }, select: { planItemId: true } });
     if (content) return content.planItemId;
   }
+  if (typeof body?.postId === 'string') return (await db.planItem.findFirst({ where: { id: body.postId, brandId }, select: { id: true } }))?.id ?? null;
   if (typeof workflowRunId !== 'string') return null;
   const run = await db.jobRun.findFirst({ where: { id: workflowRunId, brandId }, select: { ideaId: true } });
   return run ? (await db.planItem.findFirst({ where: { ideaId: run.ideaId, brandId }, select: { id: true } }))?.id ?? null : null;
