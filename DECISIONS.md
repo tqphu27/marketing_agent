@@ -499,3 +499,21 @@
 - Câu trả lời chat trùng từ 3 cụm 6 từ trở lên với lời dặn thì bị chặn. Bắt chép nguyên văn, không bắt kể lại bằng lời khác; lời dặn mặc định nằm trong repo công khai nên không chứa bí mật.
 - "Đã tạo thẻ" chỉ được nói khi hàm tạo thẻ vừa chạy thành công.
 - Brief quay dựng thêm góc máy, lời nói theo cảnh, thời điểm hiện chữ, chuyển cảnh, khung hình, âm thanh, cảnh phụ, đồ chuẩn bị; các trường mới đều tuỳ chọn. Code đặt phần suy ra được từ kịch bản; mô hình chỉ viết phần sáng tạo.
+
+## 20/12/2026 · Kế hoạch MCP đầy đủ chỉ cho admin
+
+- Bộ MCP đọc dữ liệu, nhận brief đủ và đề xuất việc chỉ dành cho admin (token `scope=admin`, kiểm vai admin mỗi lần gọi). Ops, chủ quán không có. Vì sao: brief đủ chứa lời dặn viết và kiến thức của đội.
+- Mọi hàm ghi chỉ tạo thẻ chủ quán bấm; không hàm nào đổi tiền, hồ sơ, trạng thái bài. Vì sao: app ngoài đọc câu chuyện và tệp của chủ quán nên có thể bị chèn lệnh; thẻ giới hạn thiệt hại.
+- Chưa làm; còn chờ trả lời Q14, Q15.
+
+## 20/12/2026 · Việc còn lại của chat, admin chat qua MCP
+
+- Rà mục 10 với code và ghi các việc còn lại ở kế hoạch bộ não mục 10.18 (phần A, B bắt buộc cho chat hoàn chỉnh; C để sau).
+- Admin sẽ chat qua MCP phạm vi admin (có thể bằng ChatGPT) để không tốn token mô hình của server. Vì sao: chi phí; hệ quả là OAuth và địa chỉ công khai của 9.11 phải làm trước khi dùng được với ChatGPT.
+- Bỏ trần token mỗi ngày. Hạn mức token là phần của gói đăng ký (chung cho chat và viết, theo chi phí thật); chưa có thanh toán nên admin cấp tay thay cho bước đăng ký. Vì sao: chủ dự án muốn chat thoải mái nếu còn token, và token gắn với gói bán. Quán mới có được cấp phần thử hay không do cấu hình quyết định, admin quản lý trên giao diện; làm sau (mục 10.18 A10).
+
+## 20/12/2026 · Chốt Q12, Q14, Q15
+
+- Q14: chỉ admin thấy lời dặn viết qua MCP; ops không dùng MCP viết bài. Thực hiện cùng 9.11a; code hiện tại chưa đổi.
+- Q12: giao diện chủ quán không nhắc tên app nào.
+- Q15: admin không đọc chat nguyên văn của chủ quán qua MCP; chỉ thấy lượt gọi hàm, câu bị chặn, chi phí.
