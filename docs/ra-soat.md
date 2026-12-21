@@ -41,7 +41,7 @@ Nguyên tắc: làm trước thứ chặn việc khác và thứ mất dữ li�
 |---|---|---|
 | P0 | Kho file trên **Cloudflare R2** (đã chốt 17/12; dùng API S3 nên driver viết theo S3); hiện chỉ có `STORAGE_DRIVER=local`, mất máy là mất ảnh và video của quán | chung |
 | P0 | Sao lưu Postgres tự động hằng ngày, giữ ít nhất 7 ngày, đã thử khôi phục một lần | chung |
-| P1 | Thời hạn giữ dữ liệu: `ai_calls`, `chat_tool_calls`, tin nhắn chat cũ (chuyển sang S3 theo kế hoạch bộ não mục 10) | não |
+| P1 | Thời hạn giữ dữ liệu. Tin nhắn chat hết 12 tháng đã có tác vụ chuyển vào R2 và kiểm đọc lại cục bộ (10.18 B5); chờ bucket thật. Thời hạn cho `ai_calls` và `chat_tool_calls` còn mở | não |
 | P2 | Xoá dữ liệu khi quán rời đi | chung |
 
 ## 4. Theo dõi và vận hành
@@ -75,9 +75,9 @@ Hiện trạng: một người có thể là thành viên nhiều quán (`brand_
 | P0 | ~~Chọn thương hiệu: mọi đường `/brand/*` nhận quán đang chọn (kiểm thành viên), giao diện có nút đổi quán ở đầu trang, nhớ lựa chọn~~ xong 17/12/2026 (header `X-Brand-Id`) | chung |
 | ~~P1~~ | ~~Đầu ô chat ghi rõ đang nói với thương hiệu nào; đổi quán thì đổi luồng chat (kế hoạch bộ não mục 10.2)~~ **xong 18/12** | chung · não (6b) |
 | ~~P1~~ | ~~Chip "Đang nói về" (bài, kế hoạch) và thẻ hỏi lại khi nhắn nhầm thương hiệu~~ **xong 18/12** | não (6b) |
-| P1 | Câu trả lời hiện dần khi mô hình đang viết; hiện máy chủ chờ xong mới gửi, câu cần gọi hàm có thể chờ 5–15 giây | não (máy chủ) · chung (web) |
-| P1 | Thẻ do chat tạo hiện ngay dưới câu trả lời | chung |
-| P2 | Hết lượt trò chuyện trong ngày: khoá ô nhập, ghi giờ mở lại, chỉ sang danh sách việc | chung |
+| ~~P1~~ | Câu trả lời hiện dần theo các đoạn đã kiểm. **Xong 20/12/2026**, kiểm SSE và giao diện chat ở 1280px, 375px | não (máy chủ) · chung (web) |
+| ~~P1~~ | Thẻ do chat tạo trong cùng lượt hiện dưới câu trả lời. **Xong 20/12/2026**, kiểm Chrome ở 1280px và 375px | chung |
+| ~~P2~~ | **Xong 20/12/2026**: hết hạn mức gói thì khoá ô nhập, báo lý do và dẫn tới Cần bạn làm. Hạn mức không đặt lại theo ngày | chung |
 | P2 | Câu trả lời bị chặn: gợi ý việc bấm được thay cho câu chung chung | não |
 
 ## 7. Chức năng còn lại của bộ não

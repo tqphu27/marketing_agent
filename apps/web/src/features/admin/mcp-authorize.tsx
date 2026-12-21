@@ -30,15 +30,15 @@ export function McpAuthorize({ query }: { query: Record<string, string> }) {
     decide.mutate({ path: '/oauth/authorize', body: { ...request.data, approve } }, { onSuccess: (result) => window.location.assign(result.redirect) });
   };
   return <><PublicHeader /><main id="main" className="container-public mcp-authorize py-12">
-    <PageHeader title="Cho app ngoài nhận việc" />
+    <PageHeader title="Cho phép kết nối MCP" />
     {!request.success ? <p className="text-sm text-danger">Đường dẫn cấp quyền không hợp lệ. Bạn hãy bắt đầu lại từ app.</p>
       : <Load loading={session.isLoading || signedOut || info.isLoading} error={info.error} retry={() => void info.refetch()}>
         {info.data && <section className="brain-section grid gap-3">
-          <p><span className="font-semibold">{info.data.clientName}</span> xin nhận việc viết nội dung thay bạn qua MCP.</p>
+          <p><span className="font-semibold">{info.data.clientName}</span> xin quyền {info.data.scope === 'admin' ? 'xem và đề xuất việc cho các thương hiệu' : 'nhận và nộp việc viết đã được giao'} qua MCP.</p>
           <ul className="mcp-authorize-list text-sm">
-            <li>Được: nhận việc đang chờ ở các bước đặt cho app ngoài, giữ tối đa {mcpHoldMinutes} phút, đọc brief của đúng thương hiệu đó và nộp bài.</li>
-            <li>Không được: duyệt bài, đổi credit, đổi cài đặt hay xem thương hiệu khác.</li>
-            <li>Bài nộp vẫn qua mọi kiểm tra như bài đội tự viết. Bạn thu hồi quyền ở tab Mô hình của trang Bộ não.</li>
+            {info.data.scope === 'admin' && <li>Ứng dụng được xem dữ liệu thương hiệu, brief và lời dặn viết, rồi tạo thẻ đề xuất để chủ thương hiệu xác nhận.</li>}
+            <li>Ứng dụng giữ việc được giao tối đa {mcpHoldMinutes} phút. Bài nộp qua cùng quy trình kiểm tra của đội.</li>
+            <li>Ứng dụng không xem chat nguyên văn, duyệt bài hay đổi credit. Bạn thu hồi quyền ở Bộ não, tab Mô hình.</li>
           </ul>
           <p className="text-sm text-muted">Sau khi chọn, bạn quay về <span className="mono">{info.data.redirectHost}</span>.</p>
           <div className="trial-actions">

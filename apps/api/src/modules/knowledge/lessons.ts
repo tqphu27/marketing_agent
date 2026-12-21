@@ -34,12 +34,18 @@ export class LessonService {
   async list(brandId: string) {
     if (!await this.database.brand.findUnique({ where: { id: brandId }, select: { id: true } })) throw notFound();
     const rows = await this.database.brandLesson.findMany({ where: { brandId }, orderBy: [{ status: 'desc' }, { createdAt: 'desc' }], take: 100 });
-    const users = await this.database.user.findMany({ where: { id: { in: rows.flatMap((row) => row.confirmedById ? [row.confirmedById] : []) } }, select: { id: true, name: true } });
+    const [users, posts] = await Promise.all([
+      this.database.user.findMany({ where: { id: { in: rows.flatMap((row) => row.confirmedById ? [row.confirmedById] : []) } }, select: { id: true, name: true } }),
+      this.database.content.findMany({
+        where: { brandId, status: 'posted' }, orderBy: { postedAt: 'desc' }, take: 100,
+        select: { id: true, planItem: { select: { topic: true } } },
+      }),
+    ]);
     const now = Date.now();
     return brandLessonsSchema.parse({
-      limit: lessonLimit,
+      limit: lessonLimit, posts: posts.map((row) => ({ id: row.id, topic: row.planItem.topic })),
       data: rows.map((row) => ({
-        id: row.id, text: row.text, basedOnPosts: row.basedOnPosts, expiresAt: row.expiresAt.toISOString(), expired: row.expiresAt.getTime() <= now,
+        id: row.id, text: row.text, basedOnPosts: row.basedOnPosts, sourceContentIds: row.sourceContentIds, expiresAt: row.expiresAt.toISOString(), expired: row.expiresAt.getTime() <= now,
         status: row.status, confirmedAt: row.confirmedAt?.toISOString() ?? null, confirmedByName: users.find((user) => user.id === row.confirmedById)?.name ?? null,
         promoted: Boolean(row.promotedItemId), isDemo: row.isDemo,
       })),
@@ -49,7 +55,14 @@ export class LessonService {
   async create(brandId: string, input: LessonInput, actorId: string) {
     return this.database.$transaction(async (tx) => {
       if (!await tx.brand.findUnique({ where: { id: brandId }, select: { id: true } })) throw notFound();
-      const lesson = await tx.brandLesson.create({ data: { brandId, text: input.text, basedOnPosts: input.basedOnPosts, expiresAt: new Date(Date.now() + input.days * day) } });
+      const sourceContentIds = [...new Set(input.sourceContentIds)];
+      if (sourceContentIds.length && await tx.content.count({ where: { id: { in: sourceContentIds }, brandId, status: 'posted' } }) !== sourceContentIds.length) {
+        throw new ApiError(422, 'INVALID_LESSON_SOURCE', 'Chọn các bài đã đăng của thương hiệu này.');
+      }
+      const lesson = await tx.brandLesson.create({ data: {
+        brandId, text: input.text, basedOnPosts: sourceContentIds.length || input.basedOnPosts,
+        sourceContentIds, expiresAt: new Date(Date.now() + input.days * day),
+      } });
       await this.audit.record(tx, { entity: 'brand_lesson', entityId: lesson.id, to: 'proposed', actorId, reason: 'Thêm bài học' });
       return { id: lesson.id };
     });

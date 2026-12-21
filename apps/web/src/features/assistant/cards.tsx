@@ -88,6 +88,7 @@ function Body({ card }: { card: ActionCard }) {
         </div>
       </div>
     </div>;
+    case 'admin_proposal': return <ul>{cardBodySchemas.admin_proposal.parse(card.body).details.map((row, index) => <li key={index}>{row}</li>)}</ul>;
     case 'budget_raise': return <p>Cần <strong>{number.format(data.need)} credit</strong>, còn <strong>{number.format(data.have)}</strong>.</p>;
     case 'weekly_report': return <div className="ai-report">
       <p className="ai-headline">{data.headline}</p>

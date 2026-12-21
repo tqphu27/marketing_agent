@@ -16,6 +16,11 @@ const envSchema = z.object({
   API_ORIGIN: origin,
   SESSION_SECRET: z.string().min(32),
   DEV_OTP_CODE: z.string().regex(/^\d{6}$/),
+  CHAT_ARCHIVE_ENABLED: flag,
+  CHAT_ARCHIVE_R2_ENDPOINT: z.preprocess((value) => value === '' ? undefined : value, origin.refine((value) => value.startsWith('https://')).optional()),
+  CHAT_ARCHIVE_R2_BUCKET: z.string().trim().transform((value) => value || undefined).optional(),
+  CHAT_ARCHIVE_R2_ACCESS_KEY_ID: z.string().trim().transform((value) => value || undefined).optional(),
+  CHAT_ARCHIVE_R2_SECRET_ACCESS_KEY: z.string().trim().transform((value) => value || undefined).optional(),
   STORAGE_DRIVER: z.literal('local'),
   STORAGE_LOCAL_DIR: z.string().min(1),
   STORAGE_URL_TTL_MINUTES: z.coerce.number().int().positive().default(15),
@@ -56,6 +61,12 @@ const envSchema = z.object({
    */
   AI_DEFAULT_ROUTE: z.preprocess((value) => (typeof value === 'string' && value.trim() === '' ? undefined : value), z.string().trim()
     .regex(/^(anthropic|openai|google)\/[a-z0-9][a-z0-9.-]{1,79}\/(low|medium|high)$/, 'AI_DEFAULT_ROUTE viết dạng nhà-cung-cấp/mô-hình/mức, ví dụ openai/gpt-6.1-terra/low.').optional()),
+}).superRefine((config, ctx) => {
+  const required = ['CHAT_ARCHIVE_R2_ENDPOINT', 'CHAT_ARCHIVE_R2_BUCKET', 'CHAT_ARCHIVE_R2_ACCESS_KEY_ID', 'CHAT_ARCHIVE_R2_SECRET_ACCESS_KEY'] as const;
+  if (!config.CHAT_ARCHIVE_ENABLED && required.every((key) => !config[key])) return;
+  for (const key of required) {
+    if (!config[key]) ctx.addIssue({ code: 'custom', path: [key], message: 'Thiếu cấu hình kho lưu trữ lịch sử chat.'});
+  }
 });
 
 export const CONFIG = Symbol('campaign.config');

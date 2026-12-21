@@ -15,6 +15,7 @@ import { dateTime } from '@/lib/format';
 import { useApi, useApiAction, useMeta, useSession } from '@/lib/use-api';
 import { Sources } from './knowledge';
 import { Costs } from './costs';
+import { ChatObservations } from './chat-observations';
 import { Models } from './models';
 import { RunDetail, span } from './runs';
 
@@ -380,7 +381,7 @@ function BrandLessons({ brand }: { brand: string }) {
   const add = useApiAction();
   const confirm = useApiAction();
   const [text, setText] = useState('');
-  const [posts, setPosts] = useState(5);
+  const [sourceIds, setSourceIds] = useState<string[]>([]);
   const [days, setDays] = useState(60);
   const live = lessons.data?.data.filter((row) => row.status === 'confirmed' && !row.expired) ?? [];
   const read = new Set(live.slice(0, lessons.data?.limit ?? 0).map((row) => row.id));
@@ -396,18 +397,23 @@ function BrandLessons({ brand }: { brand: string }) {
           {read.has(row.id) && ' · đang được đọc'}{row.promoted && ' · đã nâng lên Ngành'}
           {row.confirmedByName && ` · ${row.confirmedByName} xác nhận`}
         </p>
+        {row.sourceContentIds.length > 0 && <ul className="text-sm">{row.sourceContentIds.map((id) =>
+          <li key={id}>{lessons.data?.posts.find((post) => post.id === id)?.topic ?? 'Bài đã lưu trong nguồn'}</li>)}</ul>}
         {isAdmin && row.status === 'proposed' && !row.expired && <Button pending={confirm.isPending}
           onClick={() => confirm.mutate({ path: `/admin/lessons/${row.id}/confirm` }, { onSuccess: () => void lessons.refetch() })}>Xác nhận thay chủ thương hiệu</Button>}
       </li>)}</ul> : <p className="text-sm text-muted">Thương hiệu chưa có bài học nào.</p>}
       <form className="lesson-form" onSubmit={(event) => {
         event.preventDefault();
-        add.mutate({ path: `/admin/brands/${brand}/lessons`, body: { text: text.trim(), basedOnPosts: posts, days } }, { onSuccess: () => { setText(''); void lessons.refetch(); } });
+        add.mutate({ path: `/admin/brands/${brand}/lessons`, body: { text: text.trim(), basedOnPosts: sourceIds.length, sourceContentIds: sourceIds, days } }, { onSuccess: () => { setText(''); setSourceIds([]); void lessons.refetch(); } });
       }}>
         <Field label="Bài học mới" hint="Một điều thấy được từ số liệu của thương hiệu, ví dụ giờ đăng hay kiểu mở đầu nào được xem nhiều hơn.">{(props) => <textarea {...props} className="control" rows={2} maxLength={300} value={text} onChange={(event) => setText(event.currentTarget.value)} />}</Field>
         <div className="lesson-form-row">
-          <Field label="Dựa trên số bài">{(props) => <input {...props} className="control mono" type="number" min={1} max={1000} value={posts} onChange={(event) => setPosts(Math.max(1, event.currentTarget.valueAsNumber || 1))} />}</Field>
+          <Field label="Các bài đã đăng làm căn cứ">{(props) => <select {...props} className="control" multiple value={sourceIds}
+            onChange={(event) => setSourceIds([...event.currentTarget.selectedOptions].map((option) => option.value))}>
+            {lessons.data?.posts.map((post) => <option key={post.id} value={post.id}>{post.topic}</option>)}
+          </select>}</Field>
           <Field label="Còn hạn (ngày)">{(props) => <input {...props} className="control mono" type="number" min={7} max={180} value={days} onChange={(event) => setDays(Math.min(180, Math.max(7, event.currentTarget.valueAsNumber || 60)))} />}</Field>
-          <Button type="submit" pending={add.isPending} disabled={text.trim().length < 10}>Thêm đề xuất</Button>
+          <Button type="submit" pending={add.isPending} disabled={text.trim().length < 10 || !sourceIds.length}>Thêm đề xuất</Button>
         </div>
       </form>
       <ErrorText error={add.error ?? confirm.error} />
@@ -717,9 +723,9 @@ function PauseForm({ brands, close }: { brands: BrainLive['brands']; close: () =
 
 /* ── The page ─────────────────────────────────────────────────────────────────────────────────── */
 
-type Mode = 'agents' | 'knowledge' | 'ops' | 'models' | 'costs';
+type Mode = 'agents' | 'knowledge' | 'ops' | 'models' | 'costs' | 'chat';
 const modes: { id: Mode; label: string }[] = [
-  { id: 'agents', label: 'Đội agent' }, { id: 'knowledge', label: 'Kiến thức' }, { id: 'ops', label: 'Vận hành' }, { id: 'models', label: 'Mô hình' }, { id: 'costs', label: 'Chi phí' },
+  { id: 'agents', label: 'Đội agent' }, { id: 'knowledge', label: 'Kiến thức' }, { id: 'ops', label: 'Vận hành' }, { id: 'models', label: 'Mô hình' }, { id: 'costs', label: 'Chi phí' }, { id: 'chat', label: 'Trò chuyện' },
 ];
 // Links from before the three tabs keep working.
 const oldModes: Record<string, Mode> = { live: 'ops', design: 'agents', overview: 'ops' };
@@ -727,7 +733,9 @@ const oldModes: Record<string, Mode> = { live: 'ops', design: 'agents', overview
 /** One question per tab: how the brain works, what it knows, whether anything needs someone now, which model does what, and what it costs. */
 export function Brain() {
   const [mode, setMode] = useState<Mode>('agents');
+  const isAdmin = useSession().data?.user.role === 'admin';
   const [brand, setBrand] = useState('');
+  const [loadedLocation, setLoadedLocation] = useState(false);
   const [selected, setSelected] = useState<PipelineStep | null>(null);
   const [panel, setPanel] = useState<{ sample: PipelineStep } | { runId: string } | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -741,14 +749,16 @@ export function Brain() {
     if (modes.some((item) => item.id === asked)) setMode(asked as Mode);
     else if (oldModes[asked]) setMode(oldModes[asked]);
     setBrand(params.get('brand') ?? '');
+    setLoadedLocation(true);
   }, []);
   useEffect(() => {
+    if (!loadedLocation) return;
     const params = new URLSearchParams();
     if (mode !== 'agents') params.set('mode', mode);
     if (brand) params.set('brand', brand);
     const query = params.toString();
     window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
-  }, [mode, brand]);
+  }, [mode, brand, loadedLocation]);
   useEffect(() => {
     // Thirty seconds is fresh enough for steps that take minutes to days.
     const timer = setInterval(() => { setNow(Date.now()); void live.refetch(); }, 30_000);
@@ -767,7 +777,7 @@ export function Brain() {
       </label>
     </div>} />
     {live.data?.pauses.map((pause) => <PauseBand key={pause.id} pause={pause} />)}
-    <TabStrip label="Bộ não" value={mode} onChange={setMode} items={modes} />
+    <TabStrip label="Bộ não" value={mode} onChange={setMode} items={modes.filter((item) => item.id !== 'chat' || isAdmin)} />
     {mode === 'agents' && <Load loading={design.isLoading} error={design.error} retry={() => void design.refetch()}>
       {design.data && <>
         <Agents design={design.data} live={live.data} selected={selected} choose={(step) => setSelected(selected === step ? null : step)} />
@@ -778,6 +788,7 @@ export function Brain() {
     {mode === 'knowledge' && <Knowledge brand={brand} />}
     {mode === 'models' && <Models brands={all.data?.brands ?? []} />}
     {mode === 'costs' && <Costs brand={brand} />}
+    {mode === 'chat' && isAdmin && <ChatObservations key={brand} brand={brand} />}
     {mode === 'ops' && <Load loading={live.isLoading} error={live.error} retry={() => void live.refetch()}>
       {live.data && <Operations live={live.data} trend={trend.data} now={now} goKnowledge={() => setMode('knowledge')} />}
     </Load>}

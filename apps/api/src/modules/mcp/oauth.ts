@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Inject, Injectable, Post, Query, Req, Res } from '@nestjs/common';
 import {
-  oauthAccessHours, oauthClientInfoSchema, oauthCodeMinutes, oauthDecisionSchema, oauthRedirectSchema, oauthRefreshDays, oauthRequestSchema,
-  type OauthDecision, type OauthRequest, type SessionUser,
+  mcpStaffScopeSchema, oauthAccessHours, oauthClientInfoSchema, oauthCodeMinutes, oauthDecisionSchema, oauthRedirectSchema, oauthRefreshDays, oauthRequestSchema,
+  type McpStaffScope, type OauthDecision, type OauthRequest, type SessionUser,
 } from '@campaign/shared';
 import type { Request, Response } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
@@ -32,7 +32,8 @@ const registration = z.object({
   client_name: z.string().trim().min(1).max(120).optional(),
   redirect_uris: z.array(z.url().refine((value) => {
     const url = new URL(value);
-    return url.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(url.hostname);
+    return !url.username && !url.password && !url.hash
+      && (url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname)));
   }, 'Chỉ nhận https hoặc localhost.')).min(1).max(10),
 }).loose();
 
@@ -47,7 +48,7 @@ export class OauthService {
 
   resourceMetadata() {
     const { base, resource } = mcpAddress(this.config);
-    return { resource, authorization_servers: [base], bearer_methods_supported: ['header'], resource_name: 'Bộ não nội dung' };
+    return { resource, authorization_servers: [base], bearer_methods_supported: ['header'], resource_name: 'Bộ não nội dung', scopes_supported: ['admin'] };
   }
 
   serverMetadata() {
@@ -59,6 +60,7 @@ export class OauthService {
       token_endpoint: `${base}/api/v1/oauth/token`,
       registration_endpoint: `${base}/api/v1/oauth/register`,
       response_types_supported: ['code'],
+      scopes_supported: ['admin', 'writer'],
       grant_types_supported: ['authorization_code', 'refresh_token'],
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
@@ -84,17 +86,19 @@ export class OauthService {
     if (!client) throw new ApiError(400, 'OAUTH_CLIENT', 'App này chưa đăng ký với bộ não.');
     if (!client.redirectUris.includes(request.redirect_uri)) throw new ApiError(400, 'OAUTH_REDIRECT', 'Địa chỉ trả về không khớp với app đã đăng ký.');
     if (request.resource && !sameUrl(request.resource, mcpAddress(this.config).resource)) throw new ApiError(400, 'OAUTH_RESOURCE', 'App xin quyền cho một địa chỉ khác.');
-    return client;
+    const scope = mcpStaffScopeSchema.safeParse(request.scope?.trim() || 'admin').data;
+    if (!scope) throw new ApiError(400, 'OAUTH_SCOPE', 'Phạm vi truy cập không hợp lệ.');
+    return { client, scope };
   }
 
   async describe(request: OauthRequest) {
-    const client = await this.check(request);
-    return oauthClientInfoSchema.parse({ clientName: client.name, redirectHost: new URL(request.redirect_uri).host });
+    const { client, scope } = await this.check(request);
+    return oauthClientInfoSchema.parse({ clientName: client.name, redirectHost: new URL(request.redirect_uri).host, scope });
   }
 
   /** The staff member's answer; either way the app gets them back with `state` and `iss` (RFC 9207). */
   async decide(decision: OauthDecision, user: Pick<SessionUser, 'id'>) {
-    const client = await this.check(decision);
+    const { client, scope } = await this.check(decision);
     const back = new URL(decision.redirect_uri);
     if (decision.state !== undefined) back.searchParams.set('state', decision.state);
     back.searchParams.set('iss', mcpAddress(this.config).base);
@@ -106,15 +110,17 @@ export class OauthService {
     await this.database.$transaction(async (tx) => {
       await tx.oauthCode.create({ data: {
         codeHash: hash(code), clientId: client.id, userId: user.id, redirectUri: decision.redirect_uri, codeChallenge: decision.code_challenge,
-        resource: decision.resource ?? mcpAddress(this.config).resource, expiresAt: minutes(oauthCodeMinutes),
+        scope, resource: decision.resource ?? mcpAddress(this.config).resource, expiresAt: minutes(oauthCodeMinutes),
       } });
-      await this.audit.record(tx, { entity: 'mcp_oauth', entityId: user.id, to: 'approved', actorId: user.id, reason: `Cho «${client.name}» nhận việc qua MCP` });
+      await this.audit.record(tx, { entity: 'mcp_oauth', entityId: user.id, to: 'approved', actorId: user.id, reason: `Cho «${client.name}» kết nối MCP phạm vi ${scope}` });
     });
     back.searchParams.set('code', code);
     return oauthRedirectSchema.parse({ redirect: back.toString() });
   }
 
-  private async issue(tx: Parameters<Parameters<Database['$transaction']>[0]>[0], userId: string, clientId: string, replace?: string) {
+  private async issue(tx: Parameters<Parameters<Database['$transaction']>[0]>[0], userId: string, clientId: string, scope: McpStaffScope, replace?: { id: string; refreshHash: string }) {
+    const user = await tx.user.findUnique({ where: { id: userId }, select: { role: true, status: true } });
+    if (user?.role !== 'admin' || user.status !== 'active') throw new OauthError('invalid_grant', 'Tài khoản không còn quyền quản trị.');
     const access = secret('mcp_');
     const refresh = secret('mcpr_');
     const client = await tx.oauthClient.findUnique({ where: { id: clientId } });
@@ -122,9 +128,11 @@ export class OauthService {
       tokenHash: hash(access), prefix: access.slice(0, 10), expiresAt: minutes(oauthAccessHours * 60),
       refreshHash: hash(refresh), refreshExpiresAt: minutes(oauthRefreshDays * 24 * 60),
     };
-    if (replace) await tx.mcpToken.update({ where: { id: replace }, data: values });
-    else await tx.mcpToken.create({ data: { ...values, userId, clientId, name: `${client?.name ?? 'App ngoài'} (OAuth)` } });
-    return { access_token: access, token_type: 'Bearer', expires_in: oauthAccessHours * 3600, refresh_token: refresh };
+    if (replace) {
+      const changed = await tx.mcpToken.updateMany({ where: { id: replace.id, refreshHash: replace.refreshHash, revokedAt: null }, data: values });
+      if (!changed.count) throw new OauthError('invalid_grant', 'Refresh token đã được sử dụng hoặc thu hồi.');
+    } else await tx.mcpToken.create({ data: { ...values, userId, clientId, scope, name: `${client?.name ?? 'App ngoài'} (OAuth)` } });
+    return { access_token: access, token_type: 'Bearer', expires_in: oauthAccessHours * 3600, refresh_token: refresh, scope };
   }
 
   async token(body: Record<string, unknown>) {
@@ -143,8 +151,10 @@ export class OauthService {
         }
         const resource = field('resource');
         if (resource && !sameUrl(resource, row.resource)) throw new OauthError('invalid_target', 'Địa chỉ xin quyền không khớp.');
-        await tx.oauthCode.update({ where: { id: row.id }, data: { usedAt: new Date() } });
-        return this.issue(tx, row.userId, row.clientId);
+        const scope = mcpStaffScopeSchema.parse(row.scope);
+        const consumed = await tx.oauthCode.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: new Date() } });
+        if (!consumed.count) throw new OauthError('invalid_grant', 'Mã đã được sử dụng.');
+        return this.issue(tx, row.userId, row.clientId, scope);
       });
     }
     if (field('grant_type') === 'refresh_token') {
@@ -156,7 +166,10 @@ export class OauthService {
           throw new OauthError('invalid_grant', 'Refresh token không hợp lệ hoặc đã bị thu hồi.');
         }
         // Rotated: the old pair stops working the moment a new one is issued.
-        return this.issue(tx, row.userId, row.clientId ?? '', row.id);
+        const scope = mcpStaffScopeSchema.safeParse(row.scope).data;
+        if (!scope || !row.clientId || !row.refreshHash) throw new OauthError('invalid_grant', 'Kết nối OAuth không hợp lệ.');
+        if (field('scope') && field('scope') !== scope) throw new OauthError('invalid_scope', 'Phạm vi không khớp với kết nối.');
+        return this.issue(tx, row.userId, row.clientId, scope, { id: row.id, refreshHash: row.refreshHash });
       });
     }
     throw new OauthError('unsupported_grant_type', 'Chỉ nhận authorization_code và refresh_token.');
@@ -210,7 +223,7 @@ export class OauthController {
   }
 
   /** For the consent page: which app is asking. Only staff who could use the tools may approve. */
-  @Roles('ops', 'admin')
+  @Roles('admin')
   @Get('authorize')
   describe(@Query() query: Record<string, unknown>) {
     if (!this.config.FEATURE_MCP) throw new ApiError(404, 'feature_disabled', 'Tính năng này đang tắt.');
@@ -219,7 +232,7 @@ export class OauthController {
     return this.oauth.describe(parsed.data);
   }
 
-  @Roles('ops', 'admin')
+  @Roles('admin')
   @Post('authorize')
   decide(@Body(decision) body: OauthDecision, @Req() request: AuthenticatedRequest) {
     if (!this.config.FEATURE_MCP) throw new ApiError(404, 'feature_disabled', 'Tính năng này đang tắt.');

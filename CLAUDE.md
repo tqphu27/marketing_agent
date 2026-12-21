@@ -28,7 +28,7 @@ Việc được giao mà tài liệu không nói rõ (ví dụ chọn giữa spe
 - Không dữ liệu giả trong frontend. Dữ liệu demo nằm trong DB, gắn `is_demo`, tạo bằng seed.
 - Giao diện đen trắng kiểu kính (từ 18/12/2026): thanh bên và cửa sổ làm việc là tấm kính mờ bo tròn nổi trên nền dịu, trong cửa sổ vẫn phân vùng bằng đường kẻ; chuyển động nhẹ và tắt khi người dùng chọn giảm chuyển động. Token ở `apps/web/src/app/theme.css`, quy ước ở `docs/ui-theme.md`. Nút chính màu đen. Màu chỉ dùng cho trạng thái và hạn (chip trạng thái, quá hạn). Mỗi màn có tối đa một nút chính.
 - Chữ trên giao diện bằng tiếng Việt, xưng "bạn" với người dùng.
-- Với chủ quán: không nhắc tới AI, mô hình, agent hay hệ thống nội bộ. Nói như một đội làm marketing ("mình", "đội").
+- Với chủ quán: khung chat luôn báo họ đang trò chuyện với trợ lý AI (Q10). Câu trả lời nói như một đội làm marketing ("mình", "đội"), không tự nhận là người thật và không nhắc chi tiết mô hình, agent hay hệ thống nội bộ.
 - Tiền là số nguyên VND; credit là số nguyên. Mọi thao tác trừ hoặc nạp credit khoá theo brand (`lockBrand`) và chỉ xảy ra một lần.
 - Kiểm tra dữ liệu ở cả web và API bằng cùng schema trong `packages/shared`.
 - Khi thay đổi hành vi, thêm một mục ngắn vào cuối `DECISIONS.md` (ngày · tên, vài gạch đầu dòng nói đã quyết định gì và vì sao).

@@ -7,7 +7,9 @@ const { AppModule } = require('../dist/app.module');
 const { CONFIG, loadConfig } = require('../dist/core/config');
 const { Database } = require('../dist/core/database');
 const { CHAT_MODEL, MODEL_CLIENT, ModelWriteError } = require('../dist/modules/knowledge/model-client');
-const { capReply, failReply, replyProblem, ReplyGate } = require('../dist/modules/owner-chat/chat-agent');
+const { capReply, failReply, replyProblem, ReplyGate, chatToolAllowed } = require('../dist/modules/owner-chat/chat-agent');
+const { ChatArchive } = require('../dist/modules/owner-chat/chat-archive');
+const { CHAT_ARCHIVE_STORAGE } = require('../dist/modules/owner-chat/chat-archive-storage');
 const { ChatMemory } = require('../dist/modules/owner-chat/chat-memory');
 const { ownerLink, ownerNamedIt, ownerNumbers, wrongBrandOf } = require('../dist/modules/owner-chat/owner-words');
 const { setup } = require('../dist/setup');
@@ -17,6 +19,11 @@ jest.setTimeout(30_000);
 let app;
 let config;
 let database;
+const archiveFiles = new Map();
+const archiveStorage = {
+  read: async (key) => archiveFiles.get(key),
+  writeOnce: async (key, data) => { if (!archiveFiles.has(key)) archiveFiles.set(key, data); },
+};
 const usage = (tokens = 100) => ({ model: 'claude-sonnet-5-5', inputTokens: tokens, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 300, latencyMs: 10 });
 /** Stands in for the model: each test scripts what it does. Nothing here calls a real provider. */
 const fakeChat = {
@@ -29,6 +36,7 @@ beforeAll(async () => {
   if (!config.TEST_DATABASE_URL || config.TEST_DATABASE_URL === config.DATABASE_URL) throw new Error('Cần database kiểm thử riêng.');
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(CONFIG).useValue({ ...config, DATABASE_URL: config.TEST_DATABASE_URL, WORKERS_ENABLED: false, FEATURE_CREATOR_MARKET: false, CHAT_DAILY_TOKEN_CAP: 1000 })
+    .overrideProvider(CHAT_ARCHIVE_STORAGE).useValue(archiveStorage)
     .overrideProvider(CHAT_MODEL).useValue(fakeChat)
     .compile();
   app = moduleRef.createNestApplication();
@@ -46,13 +54,14 @@ afterAll(async () => {
   await app?.close();
 });
 
-async function shop({ route = true, credits = 120 } = {}) {
+async function shop({ route = true, credits = 120, allowance = 3_000_000 } = {}) {
   const email = `${randomUUID()}@owner-chat.test`;
   const owner = await database.user.create({ data: { name: 'Chị Lan', email, role: 'brand_owner' } });
   const brand = await database.brand.create({ data: { name: 'Bánh cuốn Lan', industry: 'fnb', members: { create: { userId: owner.id, role: 'brand_owner' } } } });
   await database.branch.create({ data: { brandId: brand.id, name: 'Lan', address: '12 Hàng Gà', areaCode: 'HN' } });
   await database.menuItem.create({ data: { brandId: brand.id, name: 'Bánh cuốn trứng', priceVnd: 35000 } });
   if (credits) await database.creditLedger.create({ data: { accountId: brand.id, type: 'topup', credits, balanceAfter: credits } });
+  if (allowance) await database.brandModelGrant.create({ data: { id: randomUUID(), brandId: brand.id, microUsd: allowance } });
   if (route) await database.aiRoute.create({ data: { task: 'chat_reply', scopeKey: brand.id, brandId: brand.id, provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', updatedById: owner.id } });
   const agent = request.agent(app.getHttpAdapter().getInstance());
   await agent.post('/api/v1/auth/otp/request').set('Origin', config.WEB_ORIGIN).send({ identifier: email }).expect(200);
@@ -162,11 +171,15 @@ test('a reply that breaks the rules is written once more, then replaced by a saf
   expect(await say(sample, 'Em là ai?')).toBe(failReply);
 });
 
-test('a failed model call still counts its tokens, and the day cap stops the chat until tomorrow', async () => {
-  const sample = await shop();
+test('a failed model call still counts its tokens, and writing uses the same plan allowance', async () => {
+  const sample = await shop({ allowance: 100 });
   const converse = jest.spyOn(fakeChat, 'converse').mockRejectedValueOnce(new ModelWriteError('Mô hình từ chối trả lời.', usage(990)));
   expect(await say(sample, 'Chào')).toBe(failReply);
-  // 990 + 20 tokens is past the test cap of 1000: the next message does not reach the model.
+  const used = await database.chatUsageDaily.findFirstOrThrow({ where: { brandId: sample.brand.id } });
+  expect(used.inputTokens).toBeGreaterThan(0);
+  await database.aiCall.create({ data: {
+    brandId: sample.brand.id, task: 'script_write', model: 'test', provider: 'anthropic', status: 'ok', costMicroUsd: 100,
+  } });
   expect(await say(sample, 'Còn đó không?')).toBe(capReply);
   expect(converse).toHaveBeenCalledTimes(1);
 });
@@ -214,15 +227,14 @@ test('an admin sets a brand its own chat limits, audited; ops can read but not c
   const saved = (await admin.agent.post('/api/v1/admin/chat-limits').set('Origin', config.WEB_ORIGIN).send({ brandId: sample.brand.id, limit, reason: 'Quán thử nghiệm' }).expect(201)).body;
   expect(saved.limits).toEqual(expect.arrayContaining([expect.objectContaining({ brandId: sample.brand.id, ...limit, updatedByName: 'Admin' })]));
   const audit = await database.auditEvent.findFirstOrThrow({ where: { entity: 'chat_limit', actorId: admin.user.id } });
-  expect(audit).toMatchObject({ from: 'inherit', to: '5000 token/ngày · 3 bước' });
+  expect(audit).toMatchObject({ from: 'inherit', to: '3 bước' });
 
   let steps;
   jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => { steps = req.maxSteps; return { text: 'Dạ.', usage: usage(4000), toolCalls: [] }; });
   await say(sample, 'Chào');
   expect(steps).toBe(3);
-  // 4000 + 20 tokens is under this brand's 5000; a second turn goes past it.
-  await say(sample, 'Còn đó không?');
-  expect(await say(sample, 'Alo')).toBe(capReply);
+  // Both turns can complete, without the former daily cap.
+  expect(await say(sample, 'Còn đó không?')).toBe('Dạ.');
 
   // Removing the brand's row falls back to the server default.
   await admin.agent.post('/api/v1/admin/chat-limits').set('Origin', config.WEB_ORIGIN).send({ brandId: sample.brand.id, limit: null, reason: 'Hết thử nghiệm' }).expect(201);
@@ -844,7 +856,7 @@ test('6c: a newer note replaces the old one, kept notes stay word for word, and 
   expect((await memory.read(sample.brand.id)).rows).toHaveLength(12);
 });
 
-test('6c: a failed summary changes nothing, and none is made once the day\'s tokens are spent or the chat is off', async () => {
+test('6c: a failed summary changes nothing, and none is made once the plan allowance is spent or the chat is off', async () => {
   const sample = await shop();
   await talked(sample, chatter(24));
   jest.spyOn(app.get(MODEL_CLIENT), 'readyFor').mockReturnValue(true);
@@ -854,7 +866,7 @@ test('6c: a failed summary changes nothing, and none is made once the day\'s tok
   expect(await summaries(sample)).toHaveLength(0);
   expect((await memory.read(sample.brand.id)).rows).toHaveLength(24);
   expect(await database.chatUsageDaily.findFirstOrThrow({ where: { brandId: sample.brand.id } })).toMatchObject({ inputTokens: 40, turns: 0 });
-  await database.chatUsageDaily.updateMany({ where: { brandId: sample.brand.id }, data: { inputTokens: 1000 } });
+  await database.aiCall.create({ data: { brandId: sample.brand.id, task: 'chat_compact', model: 'test', provider: 'anthropic', status: 'ok', costMicroUsd: 3_000_000 } });
   await memory.compact(sample.brand.id);
   const off = await shop({ route: false });
   await talked(off, chatter(24));
@@ -1118,4 +1130,128 @@ test('"đã tạo thẻ" is claimed only when a tool that makes a card succeeded
   expect(replyProblem('Mình đã tạo thẻ thêm 3 món, bạn bấm Đúng nhé.', new Set())).toMatch(/chưa xảy ra/);
   expect(replyProblem('Mình đã tạo thẻ thêm 3 món, bạn bấm Đúng nhé.', new Set(['de_xuat_sua_ho_so']))).toBeNull();
   expect(replyProblem('Đội đã gửi thẻ duyệt kế hoạch ở trên, bạn xem giúp.', new Set())).toBeNull();
+});
+
+test('a linked profile can be read, but its data cannot be used to propose work for that brand from this chat', async () => {
+  const sample = await shop();
+  const target = await database.brand.create({ data: {
+    name: 'Cà phê Bờ Hiên', industry: 'fnb',
+    members: { create: { userId: sample.owner.id, role: 'brand_owner' } },
+    branches: { create: { name: 'Bờ Hiên', address: '15 Lê Văn Sỹ', areaCode: 'HCM' } },
+    menuItems: { create: { name: 'Cà phê muối', priceVnd: 35000 } },
+  } });
+  const link = `/api/v1/brands/${sample.brand.id}/links/${target.id}`;
+  const other = await ask(sample, 'Cà phê Bờ Hiên có ở đâu?');
+  expect(other.action).toMatchObject({ type: 'open_brand', brandId: target.id });
+  await sample.agent.put(link).set('Origin', config.WEB_ORIGIN).expect(204);
+  const seen = jest.spyOn(fakeChat, 'converse').mockImplementationOnce(async (req) => {
+    const draft = tool(req, 'de_xuat_nap_credit');
+    await expect(draft.run({ so_credit: 100, ly_do: 'Đăng ký thêm' })).rejects.toThrow(/thương hiệu được liên kết/);
+    return answer('Bờ Hiên có cà phê muối ở 15 Lê Văn Sỹ.');
+  });
+  expect(await say(sample, 'Cà phê Bờ Hiên có ở đâu?')).toContain('15 Lê Văn Sỹ');
+  expect(seen.mock.calls[0][0].context).toContain('<linked_brand>');
+  expect(seen.mock.calls[0][0].context).not.toContain('35000');
+  await sample.agent.delete(link).set('Origin', config.WEB_ORIGIN).expect(204);
+  expect((await ask(sample, 'Cà phê Bờ Hiên có ở đâu?')).action).toMatchObject({ type: 'open_brand', brandId: target.id });
+});
+
+test('a reply only reads shared notes and the selected subject, and direct writes are blocked after external data', async () => {
+  const sample = await shop();
+  const first = await waitingPost(sample, 'Một bài về bếp');
+  const second = await waitingPost(sample, 'Một bài về quê');
+  const brandId = sample.brand.id;
+  const targets = [['general', 'Điều chung'], [`post:${first.item.id}`, 'Chuyện về bếp'], [`post:${second.item.id}`, 'Chuyện về quê']];
+  await database.chatSummary.createMany({ data: targets.map(([scopeKey, text]) => ({
+    brandId, scopeKey, coversUntil: new Date(Date.now() - 3600000), coversUntilMessageId: randomUUID(),
+    model: 'test', promptVersion: 'test', items: [{ section: 'da_chot', text, day: '2026-12-20', by: 'owner' }],
+  })) });
+  await database.brandMaterial.create({ data: { brandId, key: 'story', confirmedById: sample.owner.id, text: 'Câu chuyện dài. '.repeat(60) } });
+  jest.spyOn(fakeChat, 'converse').mockImplementationOnce(async (req) => {
+    expect(req.context).toContain('Điều chung');
+    expect(req.context).toContain('Chuyện về bếp');
+    expect(req.context).not.toContain('Chuyện về quê');
+    expect((await tool(req, 'xem_cau_chuyen').run({ key: 'story' })).du_lieu_chuyen_that).toHaveLength('Câu chuyện dài. '.repeat(60).length);
+    expect(chatToolAllowed('direct_write', true)).toBe(false);
+    expect(chatToolAllowed('de_xuat_luu_chuyen', true)).toBe(true);
+    return answer('Mình đang xem bài về bếp.');
+  });
+  expect((await ask(sample, 'Bài này nói gì?', { subject: { id: first.item.id, type: 'post' } })).text).toContain('bếp');
+});
+
+test('the admin observation ties a reply and its tool activity to the owner message', async () => {
+  const sample = await shop();
+  const admin = await staff('admin');
+  const ops = await staff('ops');
+  jest.spyOn(fakeChat, 'converse').mockImplementationOnce(async (req) => {
+    await tool(req, 'de_xuat_nap_credit').run({ so_credit: 100, ly_do: 'Làm thêm video' });
+    return answer('Mình đã tạo thẻ nạp, bạn bấm nhé.');
+  });
+  const eventsOfTurn = await events(sample, 'Nạp 100 credit');
+  const ownerMessage = eventsOfTurn.find((event) => event.type === 'user').message;
+  const reply = eventsOfTurn.find((event) => event.type === 'done').message;
+  expect(reply.replyToId).toBe(ownerMessage.id);
+  const thread = await sample.agent.get(`/api/v1/brands/${sample.brand.id}/chat`).expect(200);
+  expect(thread.body.messages.find((message) => message.card?.kind === 'budget_raise').replyToId).toBe(ownerMessage.id);
+  const path = `/api/v1/admin/chat-observations/${sample.brand.id}`;
+  await ops.agent.get(path).expect(403);
+  const observation = (await admin.agent.get(path).expect(200)).body;
+  expect(observation.turns[0]).toMatchObject({
+    id: ownerMessage.id, answer: reply.text, tools: [{ tool: 'de_xuat_nap_credit', status: 'ok' }],
+  });
+});
+
+test('automatic memory uses the owner message, asks before saving and deduplicates proposals', async () => {
+  const sample = await shop();
+  const brandId = sample.brand.id;
+  await database.aiRoute.create({ data: {
+    task: 'fact_extract', scopeKey: brandId, brandId, provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', updatedById: sample.owner.id,
+  } });
+  const ownerMessage = await database.chatMessage.create({ data: {
+    brandId, role: 'user', authorId: sample.owner.id, text: 'Mình thích giọng kể giản dị, nói ngắn và dễ hiểu.',
+  } });
+  jest.spyOn(app.get(MODEL_CLIENT), 'readyFor').mockReturnValue(true);
+  const model = jest.spyOn(app.get(MODEL_CLIENT), 'complete').mockResolvedValue({
+    data: { facts: [
+      { topic: 'tone', quote: 'Mình thích giọng kể giản dị, nói ngắn và dễ hiểu.', replaces: null },
+      { topic: 'other', quote: 'Quán đã mở được 10 năm.', replaces: null },
+    ] }, usage: usage(),
+  });
+  const { ChatFacts } = require('../dist/modules/owner-chat/chat-facts');
+  const facts = app.get(ChatFacts, { strict: false });
+  await facts.extract(brandId, ownerMessage.id);
+  await facts.extract(brandId, ownerMessage.id);
+  expect(model).toHaveBeenCalledWith(expect.objectContaining({ task: 'fact_extract', prompt: expect.stringContaining(ownerMessage.text) }));
+  const notes = await database.brandFact.findMany({ where: { brandId } });
+  expect(notes).toMatchObject([{ status: 'proposed', sourceMessageId: ownerMessage.id, text: ownerMessage.text }]);
+  expect(await database.actionCard.count({ where: { brandId, kind: 'fact_review' } })).toBe(1);
+});
+
+test('chat archive keeps the original readable and searchable, and checks the stored copy before clearing PostgreSQL', async () => {
+  const sample = await shop();
+  const brandId = sample.brand.id;
+  const oldest = await database.chatMessage.create({ data: {
+    brandId, role: 'user', authorId: sample.owner.id, createdAt: new Date('2024-12-05T03:00:00Z'),
+    text: 'Mẻ bánh cuốn được tráng trên bếp củi.',
+    attachments: [{ fileId: randomUUID(), name: 'chuyen.png', mime: 'image/png', reading: { kind: 'story', summary: 'Bếp củi', text: 'Một mẻ bánh cuốn.' } }],
+  } });
+  const corrupt = jest.spyOn(archiveStorage, 'read').mockResolvedValueOnce(Buffer.from('broken archive'));
+  const archive = app.get(ChatArchive, { strict: false });
+  await expect(archive.archiveMonth(brandId, '2024-12')).rejects.toThrow();
+  expect((await database.chatMessage.findUniqueOrThrow({ where: { id: oldest.id } })).text).toBe(oldest.text);
+  corrupt.mockRestore();
+  await archive.archiveMonth(brandId, '2024-12');
+  await archive.archiveMonth(brandId, '2024-12');
+  const archived = await database.chatMessage.findUniqueOrThrow({ where: { id: oldest.id } });
+  expect(archived).toMatchObject({ text: '', archiveKey: expect.stringContaining(`chat/${brandId}/2024-12/`) });
+  expect(archived.attachments).toEqual([{ fileId: oldest.attachments[0].fileId, name: 'chuyen.png', mime: 'image/png' }]);
+  await expect(archive.read(randomUUID(), archived.archiveKey)).rejects.toThrow(/phạm vi/);
+  const history = (await sample.agent.get(`/api/v1/brands/${brandId}/chat?before=2025-01-01T00:00:00Z`).expect(200)).body;
+  expect(history.messages.find((message) => message.id === oldest.id)?.text).toBe(oldest.text);
+  jest.spyOn(fakeChat, 'converse').mockImplementationOnce(async (req) => {
+    const result = await tool(req, 'tim_tin_cu').run({ tu_khoa: 'bep cui', tu_ngay: '2024-12-01', den_ngay: '2024-12-31' });
+    expect(result.tin[0].noi_dung).toBe(oldest.text);
+    return answer('Mẻ bánh cuốn được tráng trên bếp củi.');
+  });
+  expect(await say(sample, 'Hồi trước mình nói nấu bằng gì?')).toBe(oldest.text);
 });

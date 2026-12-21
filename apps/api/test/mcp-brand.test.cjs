@@ -183,3 +183,62 @@ test('a connection is held to its calls per minute', async () => {
   expect(refused.body.error.code).toBe('RATE_LIMITED');
   expect((await rpc((await connect(await shop('Quán khác'))).token, 'tools/list')).status).toBe(200);
 });
+
+test('admin MCP reads scoped summaries, records the brand and context, and requires the owner to approve a proposal', async () => {
+  const sample = await shop('Quán nghiệm thu MCP');
+  const delivered = await post(sample, 'review', 'Một bài có brief');
+  await database.brandMaterial.create({ data: {
+    brandId: sample.brand.id, key: 'nguyen-van', confirmedById: sample.owner.id,
+    text: 'Chuyện của quán. Liên hệ owner.private@example.test hoặc 0901 234 567. OTP: 123456.',
+  } });
+  await database.chatMessage.create({ data: {
+    brandId: sample.brand.id, role: 'user', authorId: sample.owner.id, text: 'NGUYEN VAN CHAT RIENG',
+  } });
+  const admin = await database.user.create({ data: { name: 'Quản trị', email: `${randomUUID()}@mcp-brand.test`, role: 'admin' } });
+  const ops = await database.user.create({ data: { name: 'Vận hành', email: `${randomUUID()}@mcp-brand.test`, role: 'ops' } });
+  const adminAgent = await signIn(admin.email);
+  const opsAgent = await signIn(ops.email);
+  const create = (agent, scope) => agent.post('/api/v1/admin/mcp-tokens').set('Origin', config.WEB_ORIGIN).send({ name: 'Thử 9.11', scope });
+  await create(opsAgent, 'admin').expect(403);
+  const { id, token } = (await create(adminAgent, 'admin').expect(201)).body;
+  const writer = (await create(adminAgent, 'writer').expect(201)).body.token;
+  const ownerToken = (await connect(sample)).token;
+  for (const limited of [writer, ownerToken]) expect((await call(limited, 'xem_quan', { ma_quan: sample.brand.id })).data).toBeNull();
+
+  const args = { ma_quan: sample.brand.id };
+  const names = (await rpc(token, 'tools/list')).body.result.tools.map((tool) => tool.name);
+  expect(names).toEqual(expect.arrayContaining(['xem_quan', 'xem_brief_truoc', 'tao_bai_moi', 'de_xuat_ghi_nho']));
+  const reads = [
+    ['danh_sach_quan', { tu_khoa: sample.name }], ['xem_quan', args], ['xem_ke_hoach', { ...args, ngay_dau_tuan: '2027-01-04' }],
+    ['xem_bai', { ...args, ma_bai: delivered.id }], ['xem_so_lieu', args], ['xem_chi_phi', args], ['xem_hang_doi', args],
+  ];
+  for (const [tool, input] of reads) {
+    const result = await call(token, tool, input);
+    expect(result.isError).toBe(false);
+    expect(result.status).toBe(200);
+    for (const secret of [sample.email, 'owner.private@example.test', '0901 234 567', '123456', 'NGUYEN VAN CHAT RIENG', 'tokenHash']) {
+      expect(result.text).not.toContain(secret);
+    }
+  }
+  const recorded = await database.auditEvent.findFirstOrThrow({ where: { entity: 'mcp_admin_call', entityId: id, to: 'xem_quan' } });
+  expect(recorded.brandIds).toEqual([sample.brand.id]);
+  expect((await database.mcpAdminContext.findUniqueOrThrow({ where: { auditId: recorded.id } })).response.content.kien_thuc).toContain('<du_lieu>');
+  const proposal = { ...args, de_xuat: { loai: 'tone', noi_dung: 'Quán kể chuyện bằng câu ngắn.' } };
+  const proposed = await call(token, 'de_xuat_ghi_nho', proposal);
+  expect(proposed.data).toMatchObject({ pending: true, cardId: expect.any(String) });
+  expect((await call(token, 'de_xuat_ghi_nho', proposal)).data.cardId).toBe(proposed.data.cardId);
+  expect(await database.brandFact.count({ where: { brandId: sample.brand.id } })).toBe(0);
+  expect(await database.creditLedger.count({ where: { accountId: sample.brand.id } })).toBe(0);
+  expect((await database.content.findUniqueOrThrow({ where: { id: delivered.id } })).status).toBe('review');
+  const approval = (agent) => agent.post(`/api/v1/cards/${proposed.data.cardId}/act`).set('Origin', config.WEB_ORIGIN)
+    .set('Idempotency-Key', randomUUID()).send({ action: 'primary' });
+  await approval(adminAgent).expect(403);
+  await approval(sample.agent).expect(200);
+  const { AssistantService } = require('../dist/modules/assistant/assistant.module');
+  await app.get(AssistantService, { strict: false }).runMcpProposal(proposed.data.cardId);
+  await app.get(AssistantService, { strict: false }).runMcpProposal(proposed.data.cardId);
+  expect(await database.brandFact.findMany({ where: { brandId: sample.brand.id } })).toMatchObject([{ text: 'Quán kể chuyện bằng câu ngắn.', status: 'proposed' }]);
+  await database.user.update({ where: { id: admin.id }, data: { role: 'ops' } });
+  expect((await rpc(token, 'tools/list')).status).toBe(401);
+  expect((await rpc(writer, 'tools/list')).status).toBe(401);
+});

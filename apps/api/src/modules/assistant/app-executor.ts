@@ -14,7 +14,8 @@ import { VideoWorkflow } from './video-workflow';
 /** Who works a job from outside: the staff member and their token; taking a job also says what the app is. */
 export type AppHolder = { userId: string; tokenId: string };
 
-const appSteps: GenerationJobKind[] = ['script_write', 'caption_write', 'edit_spec_write'];
+export const mcpWritingSteps = ['script_write', 'caption_write', 'edit_spec_write'] as const;
+const appSteps: readonly GenerationJobKind[] = mcpWritingSteps;
 const minute = 60_000;
 
 /**
@@ -45,14 +46,15 @@ export class AppExecutor {
   }
 
   /** The oldest queued step routed to `mcp` that nobody holds, now held by this app; null when there is none. */
-  async take(holder: AppHolder & { app: string; model: string | null }) {
+  async take(holder: AppHolder & { app: string; model: string | null }, filter: { brandId?: string; postId?: string } = {}) {
     await this.releaseExpired();
     const routed = await this.database.aiRoute.findMany({ where: { executor: 'mcp', enabled: true }, select: { task: true } });
     const kinds = appSteps.filter((kind) => routed.some((route) => route.task === kind || route.task === 'script_write'));
     if (!kinds.length) return null;
     const held = new Set((await this.database.executorHold.findMany({ select: { jobRunId: true } })).map((row) => row.jobRunId));
+    const target = filter.postId ? await this.ideaOf(filter.postId, filter.brandId) : null;
     const runs = await this.database.jobRun.findMany({
-      where: { state: 'queued', kind: { in: kinds } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 100,
+      where: { state: 'queued', brandId: filter.brandId ?? target?.brandId, ideaId: target?.id, kind: { in: kinds } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 100,
       select: { id: true, brandId: true, kind: true },
     });
     for (const candidate of runs.filter((row) => !held.has(row.id))) {
@@ -73,21 +75,67 @@ export class AppExecutor {
             context: context as unknown as Prisma.InputJsonObject, expiresAt: new Date(Date.now() + mcpHoldMinutes * minute),
           },
         });
-        return { jobId: run.id, step: run.kind, stepName: jobRunKindLabels[run.kind], brand: run.brand.name, expiresAt: hold.expiresAt.toISOString() };
+        return { jobId: run.id, brandId: run.brandId, postId: run.ideaId, step: run.kind, stepName: jobRunKindLabels[run.kind], brand: run.brand.name, expiresAt: hold.expiresAt.toISOString() };
       });
       if (taken) return taken;
     }
     return null;
   }
 
+  async heldBrand(jobId: string, holder: AppHolder) {
+    return (await this.own(jobId, holder)).hold.brandId;
+  }
+
   /** What the app reads for a job it holds: the model's instructions and blocks, and the JSON its answer must be. */
-  async brief(jobId: string, holder: AppHolder) {
+  async brief(jobId: string, holder: AppHolder, withInstructions: boolean) {
     const hold = await this.own(jobId, holder);
     const brief = this.writer.brief(hold.kind, hold.context);
     return {
-      jobId, step: hold.kind, stepName: jobRunKindLabels[hold.kind], expiresAt: hold.hold.expiresAt.toISOString(),
-      instructions: brief.system, task: brief.prompt, answerSchema: brief.schema,
+      jobId, brandId: hold.hold.brandId, step: hold.kind, stepName: jobRunKindLabels[hold.kind], expiresAt: hold.hold.expiresAt.toISOString(),
+      ...(withInstructions && { instructions: brief.system }), task: brief.prompt, answerSchema: brief.schema,
+      ...(withInstructions && { revisions: await this.history(this.database, hold.hold.brandId, hold.ideaId) }),
     };
+  }
+
+  async queue(brandId?: string) {
+    const runs = await this.database.jobRun.findMany({
+      where: { state: 'queued', brandId, kind: { in: [...appSteps] } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 100,
+      select: { id: true, brandId: true, ideaId: true, kind: true, brand: { select: { name: true } }, idea: { select: { topic: true } } },
+    });
+    const holds = await this.database.executorHold.findMany({ where: { jobRunId: { in: runs.map((run) => run.id) }, expiresAt: { gt: new Date() } }, select: { jobRunId: true } });
+    const held = new Set(holds.map((hold) => hold.jobRunId));
+    const candidates = await Promise.all(runs.filter((run) => !held.has(run.id)).map(async (run) => {
+      const route = await this.routes.routeOf(run.kind as RoutableAiTask, run.brandId) ?? await this.routes.routeOf('script_write', run.brandId);
+      return route?.executor === 'mcp' ? { jobId: run.id, brandId: run.brandId, postId: run.ideaId, step: run.kind, brand: run.brand.name, post: run.idea.topic } : null;
+    }));
+    return candidates.filter((run) => run !== null).slice(0, 60);
+  }
+
+  async preview(postId: string, step: (typeof mcpWritingSteps)[number]) {
+    const idea = await this.ideaOf(postId);
+    return this.database.$transaction(async (tx) => {
+      const run = await tx.jobRun.findFirst({
+        where: { ideaId: idea.id, brandId: idea.brandId, kind: step }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      });
+      if (!run) throw new ApiError(404, 'NOT_FOUND', 'Bài chưa tới bước cần xem brief.');
+      const brief = this.writer.brief(run.kind, await this.workflow.contextFor(tx, run));
+      return { brandId: run.brandId, postId: idea.id, step, instructions: brief.system, task: brief.prompt, answerSchema: brief.schema, revisions: await this.history(tx, idea.brandId, idea.id) };
+    });
+  }
+
+  private async ideaOf(id: string, brandId?: string) {
+    const post = await this.database.planItem.findFirst({ where: { brandId, OR: [{ id }, { content: { id } }] }, select: { ideaId: true, brandId: true } });
+    const idea = post?.ideaId ? { id: post.ideaId, brandId: post.brandId }
+      : await this.database.contentIdea.findFirst({ where: { id, brandId }, select: { id: true, brandId: true } });
+    if (!idea) throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy bài này.');
+    return idea;
+  }
+
+  private history(db: Prisma.TransactionClient, brandId: string, ideaId: string) {
+    return db.contentVersion.findMany({
+      where: { brandId, content: { planItem: { brandId, ideaId } } }, orderBy: { version: 'desc' }, take: 60,
+      select: { version: true, state: true, request: true, script: true, caption: true, editSpec: true },
+    });
   }
 
   /**
@@ -133,8 +181,8 @@ export class AppExecutor {
     await this.releaseExpired();
     const hold = await this.database.executorHold.findUnique({ where: { jobRunId: jobId } });
     if (!hold || hold.tokenId !== holder.tokenId) throw new ApiError(404, 'NOT_HELD', 'Bạn không giữ việc này, hoặc việc đã quá hạn giữ.');
-    const run = await this.database.jobRun.findUniqueOrThrow({ where: { id: jobId }, select: { kind: true } });
-    return { hold, kind: run.kind, context: hold.context as unknown as VideoContext };
+    const run = await this.database.jobRun.findUniqueOrThrow({ where: { id: jobId }, select: { kind: true, ideaId: true } });
+    return { hold, kind: run.kind, ideaId: run.ideaId, context: hold.context as unknown as VideoContext };
   }
 
   private async failAttempt(tx: Prisma.TransactionClient, hold: ExecutorHold, detail: string) {

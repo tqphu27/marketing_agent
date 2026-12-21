@@ -4,7 +4,7 @@ import {
   billingSchema, cardActionDataSchemas, cardActionInputSchema, noteRequiredOnSecondary, cardKindSchema, cardLabels, creditEntrySchema, idempotencyKeySchema,
   postCancelInputSchema, postMoveInputSchema, type PostMoveInput,
   type ActionCard, type AssistantChatInput, type AssistantMessage, type ChatSubjectView, type SessionUser,
-  brandAnswerLimit, cardBodySchemas, nextQuestionSchema, type MediaView,
+  brandAnswerLimit, cardBodySchemas, chatToolInputSchemas, sessionUserSchema, type AdminProposalTool, nextQuestionSchema, type MediaView,
 } from '@campaign/shared';
 import type { ActionCard as CardRow, ChatMessage as MessageRow, Prisma } from '@prisma/client';
 import type { Response } from 'express';
@@ -21,8 +21,10 @@ import { AuditModule } from '../audit/audit.module';
 import { FilesModule } from '../files/files.module';
 import { FilesService } from '../files/files.service';
 import { OwnerChatModule } from '../owner-chat/owner-chat.module';
-import { ChatAgent, type ChatActions } from '../owner-chat/chat-agent';
-import { attachmentKindOf, storedAttachments } from '../owner-chat/chat-files';
+import { ChatArchive } from '../owner-chat/chat-archive';
+import { ChatAgent, ToolRefusal, type ChatActions } from '../owner-chat/chat-agent';
+import { heicToJpeg } from '../owner-chat/chat-document';
+import { attachmentKindOf, heicMime, storedAttachments } from '../owner-chat/chat-files';
 import { findSubject, openSubjects, subjectColumns, subjectOfRow, subjectViews } from '../owner-chat/chat-subject';
 import { BrandAnswerService } from '../knowledge/brand-answers';
 import { FactService } from '../knowledge/facts';
@@ -105,10 +107,10 @@ export class AssistantService {
   constructor(
     private readonly database: Database, private readonly brands: BrandsService, private readonly media: MediaService,
     private readonly videoWorkflow: VideoWorkflow, @Inject(CONFIG) private readonly config: Config,
-    private readonly chatAgent: ChatAgent, private readonly ideas: IdeasService, private readonly facts: FactService, private readonly answers: BrandAnswerService,
+    private readonly chatAgent: ChatAgent, private readonly chatArchive: ChatArchive, private readonly ideas: IdeasService, private readonly facts: FactService, private readonly answers: BrandAnswerService,
     private readonly questions: ProfileQuestions, private readonly links: LinkProfileService,
     private readonly profile: BrandProfileService, private readonly insights: InsightsService, private readonly posts: PostChanges, private readonly weeks: WeekPlans, private readonly settings: SettingsService,
-    private readonly reports: PostReports, private readonly turns: ChatTurns, private readonly files: FilesService,
+    private readonly jobs: JobsService, private readonly reports: PostReports, private readonly turns: ChatTurns, private readonly files: FilesService,
   ) {}
 
   /** Members act on their brand whatever their system role; ops and admin read any other brand (BrandsService.access). */
@@ -148,12 +150,31 @@ export class AssistantService {
 
   private toMessage(row: MessageRow & { card: CardRow | null }, viewerId: string, names: Map<string, string>, media: Map<string, MediaView[]> = new Map(), subjects: Map<string, ChatSubjectView> = new Map()): AssistantMessage {
     return assistantMessageSchema.parse({
-      id: row.id, role: row.role, text: row.text, createdAt: row.createdAt.toISOString(),
+      id: row.id, role: row.role, text: row.text, createdAt: row.createdAt.toISOString(), replyToId: row.replyToId,
       author: row.authorId ? names.get(row.authorId) ?? null : null, mine: row.authorId === viewerId,
       card: row.card ? this.toCard(row.card, names, media) : null,
       subject: subjects.get(row.subjectId ?? '') ?? null, action: chatMessageActionSchema.safeParse(row.action).data ?? null,
-      attachments: storedAttachments(row.attachments).map((file) => ({ name: file.name, kind: attachmentKindOf(file.mime) })),
+      attachments: storedAttachments(row.attachments).map((file) => ({
+        name: file.name, kind: attachmentKindOf(file.mime),
+        previewUrl: attachmentKindOf(file.mime) !== 'image' ? null : heicMime(file.mime)
+          ? `/api/v1/brands/${row.brandId}/chat/images/${file.fileId}` : this.files.mediaUrl(file.fileId),
+      })),
     });
+  }
+
+  async previewChatImage(brandId: string, fileId: string, user: SessionUser) {
+    await this.access(user, brandId);
+    const message = await this.database.chatMessage.findFirst({
+      where: { brandId, attachments: { array_contains: [{ fileId }] } }, select: { authorId: true, attachments: true },
+    });
+    const file = storedAttachments(message?.attachments).find((file) => file.fileId === fileId);
+    if (!message?.authorId || !file || !heicMime(file.mime)) throw notFound();
+    const { data } = await this.files.readOwned(fileId, message.authorId, 'chat');
+    try {
+      return await heicToJpeg(data);
+    } catch {
+      throw new ApiError(422, 'UNREADABLE_IMAGE', 'Không mở được ảnh này.');
+    }
   }
 
   /** One query for every member named in a page of messages and cards. */
@@ -180,9 +201,20 @@ export class AssistantService {
     });
   }
 
-  /** Runs every minute from a job, so reads never write: until then toCard already reports overdue cards as expired. */
-  expireAll() {
-    return this.database.actionCard.updateMany({ where: { state: 'pending', expiresAt: { lte: new Date() } }, data: { state: 'expired' } });
+  /** Reads still report overdue cards as expired before the worker records the state and event. */
+  expireAll(cardId?: string) {
+    const now = new Date();
+    return this.database.$transaction(async (tx) => {
+      const expired = await tx.actionCard.updateManyAndReturn({
+        where: { id: cardId, state: 'pending', expiresAt: { lte: now } }, data: { state: 'expired' },
+        select: { id: true, brandId: true, kind: true, expiresAt: true },
+      });
+      if (expired.length) await tx.cardEngagementEvent.createMany({
+        data: expired.map((row) => ({ cardId: row.id, brandId: row.brandId, kind: row.kind, outcome: 'expired', createdAt: row.expiresAt })),
+        skipDuplicates: true,
+      });
+      return expired.length;
+    });
   }
 
   /** First visit: a greeting and the single "paste your link" card. */
@@ -213,9 +245,9 @@ export class AssistantService {
         where: { brandId, ...(cursor.before ? { createdAt: { lt: cursor.before } } : {}) }, include: { card: true }, orderBy: { createdAt: 'desc' }, take: PAGE_SIZE + 1,
       })).reverse();
     const hasOlder = !since && rows.length > PAGE_SIZE;
-    const page = hasOlder ? rows.slice(1) : rows;
+    const page = await this.chatArchive.hydrate(brandId, hasOlder ? rows.slice(1) : rows);
     const cards = since ? await this.database.actionCard.findMany({ where: { brandId, updatedAt: { gt: since } } }) : [];
-    const [names, progressCards, brand, balance, media, subjects] = await Promise.all([
+    const [names, progressCards, brand, balance, media, subjects, planExhausted] = await Promise.all([
       this.names([...page.flatMap((row) => [row.authorId, row.card?.actedById]), ...cards.map((card) => card.actedById)]),
       this.database.actionCard.findMany({
         where: { brandId, OR: [{ state: 'confirmed' }, { kind: { in: ['plan_review', 'week_review'] }, state: 'pending', expiresAt: { gt: new Date() } }] },
@@ -225,13 +257,14 @@ export class AssistantService {
       this.balance(brandId),
       this.media.forContents([...page.map((row) => (row.card ? contentOf(row.card) : null)), ...cards.map(contentOf)]),
       subjectViews(this.database, brandId, page.map(subjectOfRow)),
+      member ? this.chatAgent.isPlanExhausted(brandId) : false,
     ]);
     const done = new Set(progressCards.filter((card) => card.state === 'confirmed' && (card.result as { action?: string } | null)?.action === 'primary').map((card) => card.kind));
     // A generated plan already has a prepared brand brief, even when the sample skips onboarding.
     if (progressCards.some((card) => card.kind === 'week_review' || (card.kind === 'plan_review' && (card.payload as CardPayload).workflowRunId))) done.add('brand_review');
     if (done.has('link_review')) done.add('brand_review');
     return assistantThreadSchema.parse({
-      brandId, brandName: brand.name, balance, stage: stageOf(done), canWrite: member,
+      brandId, brandName: brand.name, balance, stage: stageOf(done), canWrite: member, planExhausted,
       messages: page.map((row) => this.toMessage(row, user.id, names, media, subjects)),
       cards: cards.map((card) => this.toCard(card, names, media)),
       syncedAt: syncedAt.toISOString(), hasOlder,
@@ -296,7 +329,7 @@ export class AssistantService {
     try {
       // Looked up after the wait: the same message sent again may have been answered meanwhile.
       const earlier = replyKey ? await this.database.chatMessage.findUnique({ where: { brandId_clientId: { brandId, clientId: replyKey } }, include: { card: true } }) : null;
-      const message = earlier ? this.toMessage(earlier, user.id, names, undefined, known(chip)) : await this.writeReply({ brandId, user, userRow, text, chip, replyKey, keepBrand: input.keepBrand ?? false, files: storedAttachments(userRow.attachments).length, names }, send, aborted);
+      const message = earlier ? this.toMessage((await this.chatArchive.hydrate(brandId, [earlier]))[0], user.id, names, undefined, known(chip)) : await this.writeReply({ brandId, user, userRow, text, chip, replyKey, keepBrand: input.keepBrand ?? false, files: storedAttachments(userRow.attachments).length, names }, send, aborted);
       send({ type: 'done', message });
     } catch (error) {
       this.logger.error(`Không lưu được câu trả lời cho ${brandId}: ${error instanceof Error ? error.message : String(error)}`);
@@ -334,7 +367,7 @@ export class AssistantService {
     const about = { subjectType: subject?.type ?? null, subjectId: subject?.id ?? null };
     if (subject && subject.id !== chip?.id) await this.database.chatMessage.update({ where: { id: userRow.id }, data: about });
     const reply = await this.database.chatMessage.create({
-      data: { brandId, role: 'assistant', text: answer?.text ?? FIXED_REPLY, clientId: replyKey, ...about, ...(answer?.action ? { action: answer.action } : {}) }, include: { card: true },
+      data: { brandId, role: 'assistant', text: answer?.text ?? FIXED_REPLY, clientId: replyKey, replyToId: userRow.id, ...about, ...(answer?.action ? { action: answer.action } : {}) }, include: { card: true },
     });
     return this.toMessage(reply, user.id, names, undefined, new Map(subject ? [[subject.id, subject]] : []));
   }
@@ -386,6 +419,69 @@ export class AssistantService {
     return new ZodBody(schema).transform(input.data ?? {});
   }
 
+  async proposeFromMcp(brandId: string, tool: AdminProposalTool, raw: unknown) {
+    const input = new ZodBody<Record<string, Prisma.InputJsonValue | null>>(chatToolInputSchemas[tool]).transform(raw);
+    const titles: Record<AdminProposalTool, string> = {
+      tao_bai_moi: 'Làm bài mới', yeu_cau_sua: 'Sửa bài', de_xuat_ghi_nho: 'Ghi nhớ',
+      de_xuat_sua_ho_so: 'Cập nhật hồ sơ', lap_ke_hoach_tuan: 'Soạn kế hoạch tuần',
+      de_xuat_doi_ngay: 'Đổi ngày đăng', de_xuat_huy_bai: 'Huỷ bài',
+    };
+    const fields: Record<string, string> = {
+      mon: 'Món, sản phẩm hoặc chủ đề', chu_de: 'Chủ đề', y_chinh: 'Ý chính', ngay: 'Ngày đăng', chi_nhanh: 'Chi nhánh',
+      chuyen: 'Chuyện kể', yeu_cau: 'Yêu cầu sửa', loai: 'Mục', noi_dung: 'Nội dung', viec: 'Thao tác', muc: 'Đối tượng',
+      ten_moi: 'Tên mới', gia: 'Giá mới (đồng)', ghi_chu: 'Ghi chú', bo_gia: 'Bỏ giá',
+      tuan: 'Tuần', so_bai: 'Số bài', dan_do: 'Dặn dò', gio: 'Giờ đăng',
+    };
+    return this.database.$transaction(async (tx) => {
+      if (!await tx.brand.findUnique({ where: { id: brandId }, select: { id: true } })) throw notFound('Không tìm thấy thương hiệu.');
+      await lockBrand(tx, brandId);
+      const post = typeof input.ma === 'string' ? await tx.planItem.findFirst({
+        where: { brandId, id: input.ma }, select: { topic: true },
+      }) : null;
+      if (input.ma && !post) throw notFound('Không tìm thấy bài này.');
+      const details = [
+        ...(post ? [`Bài · ${post.topic}`] : []),
+        ...Object.entries(input).flatMap(([key, value]) => fields[key] && value !== null && value !== false ? [`${fields[key]} · ${value === true ? 'Có' : value}`] : []),
+      ];
+      const body = cardBodySchemas.admin_proposal.parse({ tool, input, details });
+      const existing = await tx.actionCard.findFirst({
+        where: { brandId, kind: 'admin_proposal', state: 'pending', expiresAt: { gt: new Date() }, payload: { path: ['body'], equals: body } },
+        select: { id: true },
+      });
+      if (existing) return { cardId: existing.id, pending: true };
+      const card = await createAssistantCard(tx, brandId, 'admin_proposal', {
+        title: `Đội đề xuất · ${titles[tool]}`, body,
+      }, 'Bạn xem đề xuất của đội và bấm đồng ý nếu muốn thực hiện nhé.', new Date(Date.now() + this.config.CARD_TTL_HOURS * 3_600_000));
+      return { cardId: card.id, pending: true };
+    });
+  }
+
+  async runMcpProposal(cardId: string) {
+    const card = await this.database.actionCard.findFirst({
+      where: { id: cardId, kind: 'admin_proposal', state: 'confirmed', result: { path: ['action'], equals: 'primary' } },
+      include: { messages: { select: { id: true }, take: 1 } },
+    });
+    if (!card?.actedById || !card.messages[0]) return;
+    const brandId = card.brandId;
+    const actor = await this.database.user.findUnique({ where: { id: card.actedById } });
+    if (!actor || actor.status !== 'active') return;
+    const member = await this.database.brandMember.findUnique({ where: { brandId_userId: { brandId, userId: actor.id } } });
+    if (member?.role !== 'brand_owner') return;
+    const user = sessionUserSchema.parse(actor);
+    const { tool, input } = cardBodySchemas.admin_proposal.parse((card.payload as CardPayload).body);
+    const subject = typeof input.ma === 'string' ? await findSubject(this.database, brandId, { id: input.ma, type: 'post' }) : null;
+    const messageId = card.messages[0].id;
+    try {
+      await this.chatAgent.applyApprovedProposal({ brandId, user, subject, messageId, text: '', keepBrand: true, ...this.chatActions(brandId, user) }, tool, input);
+    } catch (error) {
+      if (error instanceof ApiError || error instanceof ToolRefusal) {
+        await this.database.chatMessage.create({ data: { brandId, role: 'assistant', text: 'Đội chưa thực hiện được đề xuất này. Bạn kiểm tra lại hồ sơ hoặc bài đang chờ nhé.' } });
+        return;
+      }
+      throw error;
+    }
+  }
+
   private async recordMetrics(tx: Prisma.TransactionClient, brandId: string, contentId: string, hours: number, data: Record<string, unknown>) {
     if (!await tx.content.findFirst({ where: { id: contentId, brandId }, select: { id: true } })) return;
     const values = { views: Number(data.views), likes: Number(data.likes), comments: Number(data.comments), shares: Number(data.shares), saves: Number(data.saves), source: 'manual' };
@@ -414,8 +510,12 @@ export class AssistantService {
     if (!card) throw notFound();
     await this.brands.requireMember(user, card.brandId);
     const kind = cardKindSchema.parse(card.kind);
+    if (kind === 'admin_proposal') {
+      const member = await this.database.brandMember.findUnique({ where: { brandId_userId: { brandId: card.brandId, userId: user.id } } });
+      if (member?.role !== 'brand_owner') throw new ApiError(403, 'FORBIDDEN', 'Chỉ chủ thương hiệu xác nhận đề xuất này.');
+    }
     if (card.state === 'expired' || (card.state === 'pending' && card.expiresAt < new Date())) {
-      await this.database.actionCard.updateMany({ where: { id: cardId, state: 'pending' }, data: { state: 'expired' } });
+      await this.expireAll(cardId);
       throw new ApiError(409, 'CARD_EXPIRED', 'Thẻ này đã hết hạn. Hỏi lại trong chat để nhận thẻ mới.');
     }
     if (card.state === 'pending') {
@@ -436,6 +536,16 @@ export class AssistantService {
           },
         });
         if (!won.count) return false;
+        if (input.action === 'secondary') {
+          const declined = kind === 'fact_review' || kind === 'post_change' || kind === 'admin_proposal';
+          const skipped = ['link_input', 'question', 'link_review', 'metrics_request', 'budget_raise', 'weekly_report', 'publish_pack'].includes(kind);
+          if (declined || skipped) await tx.cardEngagementEvent.create({
+            data: { cardId, brandId: card.brandId, kind, actorId: user.id, outcome: declined ? 'declined' : 'skipped', createdAt: now },
+          });
+        }
+        if (kind === 'admin_proposal' && input.action === 'primary') {
+          await this.jobs.send(tx, queues.adminProposal, { cardId });
+        }
         let text = acknowledgements[kind]?.[input.action] ?? `${cardLabels[kind].done[input.action]}.`;
         if (kind === 'budget_raise' && input.action === 'primary' && data) {
           const balance = await this.topUp(tx, card.brandId, Number(data.credits));
@@ -457,6 +567,15 @@ export class AssistantService {
         if (input.action === 'primary' && link.contentId && data) {
           if (kind === 'publish_pack') await this.reports.recordPosted(tx, card.brandId, link.contentId, (data.postUrl as string | null) ?? null, link.postedAt);
           if (kind === 'metrics_request') await this.recordMetrics(tx, card.brandId, link.contentId, link.checkpointHours ?? 24, data);
+        }
+        if (kind === 'asset_review' && link.contentId) {
+          const reviewed = await tx.content.findFirst({
+            where: { id: link.contentId, brandId: card.brandId }, select: { id: true, currentVersionId: true },
+          });
+          if (reviewed) await tx.contentQualitySignal.create({ data: {
+            cardId, brandId: card.brandId, contentId: reviewed.id, versionId: reviewed.currentVersionId,
+            actorId: user.id, label: input.action === 'primary' ? 'accepted' : 'revision_requested',
+          } });
         }
         if (payload.workflowRunId) {
           text = await this.videoWorkflow.act(tx, {
@@ -496,6 +615,15 @@ class AssistantController {
   @Get('brands/:id/chat')
   thread(@Param('id', uuid) id: string, @Query(threadQuery) query: { after?: Date; before?: Date }, @Req() request: AuthenticatedRequest) {
     return this.assistant.thread(id, request.session.user, query);
+  }
+
+  @Roles('brand_owner', 'brand_member', 'ops', 'admin')
+  @Get('brands/:id/chat/images/:fileId')
+  async preview(@Param('id', uuid) id: string, @Param('fileId', uuid) fileId: string, @Req() request: AuthenticatedRequest, @Res() response: Response) {
+    const image = await this.assistant.previewChatImage(id, fileId, request.session.user);
+    response.setHeader('Cache-Control', 'private, max-age=300');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.type('jpeg').send(image);
   }
 
   @Roles('brand_owner', 'brand_member', 'ops', 'admin')
@@ -582,6 +710,7 @@ class AssistantWorker implements OnApplicationBootstrap {
     });
     await this.jobs.schedule(queues.cardExpire, '* * * * *');
     await this.jobs.listen<{ jobRunId: string }>(queues.videoWorkflow, ({ jobRunId }) => this.videoWorkflow.run(jobRunId));
+    await this.jobs.listen<{ cardId: string }>(queues.adminProposal, ({ cardId }) => this.assistant.runMcpProposal(cardId));
     await this.jobs.listen<{ cardId: string }>(queues.brandExtract, ({ cardId }) => this.links.run(cardId));
     await this.jobs.listen<{ draftId: string }>(queues.weekDraft, ({ draftId }) => this.weeks.run(draftId));
     await this.jobs.listen(queues.pipelineSweep, () => this.monitor.sweep());
@@ -589,5 +718,5 @@ class AssistantWorker implements OnApplicationBootstrap {
   }
 }
 
-@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, PostReports, IdeaBank, WeekPlans, AppExecutor], exports: [AppExecutor] })
+@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, PostReports, IdeaBank, WeekPlans, AppExecutor], exports: [AppExecutor, AssistantService] })
 export class AssistantModule {}

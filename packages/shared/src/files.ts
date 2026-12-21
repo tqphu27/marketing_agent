@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { httpsUrlSchema } from './campaigns';
 
 export const filePurposeSchema = z.enum(['brand_verification', 'creator_verification', 'brief', 'draft', 'metrics', 'dispute', 'chat']);
-export const fileMimeSchema = z.enum(['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/quicktime', 'application/pdf']);
+export const fileMimeSchema = z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'video/mp4', 'video/quicktime', 'application/pdf']);
 export const uploadRequestSchema = z.object({
   purpose: filePurposeSchema,
   mime: fileMimeSchema,

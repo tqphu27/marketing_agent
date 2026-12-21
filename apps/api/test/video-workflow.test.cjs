@@ -2025,7 +2025,8 @@ test('an outside app works a script over MCP: it takes the job, reads the brief,
   await send(admin, '/admin/ai-routes/trial', { task: 'script_write', brandId: sample.brand.id, route: mcp }).expect(409);
   await send(admin, '/admin/ai-routes', route).expect(409);
   await send(admin, '/admin/ai-routes', { ...route, force: true }).expect(created);
-  const token = (await send(ops, '/admin/mcp-tokens', { name: 'Claude Code test' }).expect(created)).body.token;
+  await send(ops, '/admin/mcp-tokens', { name: 'Claude Code test' }).expect(403);
+  const token = (await send(admin, '/admin/mcp-tokens', { name: 'Claude Code test', scope: 'writer' }).expect(created)).body.token;
   expect(token).toMatch(/^mcp_/);
   await send(sample.agent, '/admin/mcp-tokens', { name: 'Chủ quán thử' }).expect(403);
   // No token, a wrong token, or no Origin on the admin API: refused.
@@ -2046,6 +2047,7 @@ test('an outside app works a script over MCP: it takes the job, reads the brief,
     expect(taken.body).toMatchObject({ jobId: run.id, step: 'script_write', brand: sample.brand.name });
     const brief = (await call('xem_brief', { ma_viec: run.id })).body;
     expect(brief.task).toContain('Mẹ chỉ mình đợi khách gọi mới tráng bánh');
+    expect(brief.instructions).toBeUndefined();
     expect(brief.answerSchema.required).toEqual(['hook', 'story', 'visit']);
     // Another staff member's app sees nothing of a job it does not hold.
     const other = (await send(await staff('admin'), '/admin/mcp-tokens', { name: 'Máy khác' }).expect(created)).body.token;
@@ -2076,10 +2078,12 @@ test('an outside app works a script over MCP: it takes the job, reads the brief,
 
     // Every tool call is in the log; a revoked token is refused.
     expect(await database.auditEvent.count({ where: { entity: 'mcp_call', to: 'nop_ket_qua' } })).toBeGreaterThanOrEqual(2);
-    const overview = (await ops.get('/api/v1/admin/mcp').expect(200)).body;
+    const opsOverview = (await ops.get('/api/v1/admin/mcp').expect(200)).body;
+    expect(opsOverview.tokens.some((row) => row.prefix === token.slice(0, 10))).toBe(false);
+    const overview = (await admin.get('/api/v1/admin/mcp').expect(200)).body;
     expect(overview.tokens.some((row) => row.prefix === token.slice(0, 10))).toBe(true);
     const tokenId = overview.tokens.find((row) => row.prefix === token.slice(0, 10)).id;
-    await send(ops, `/admin/mcp-tokens/${tokenId}/revoke`).expect(created);
+    await send(admin, `/admin/mcp-tokens/${tokenId}/revoke`).expect(created);
     await raw.post('/api/v1/mcp').set('Authorization', `Bearer ${token}`).send({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).expect(401);
     await client.close();
     await stranger.client.close();
@@ -2139,7 +2143,7 @@ test('ChatGPT and the Claude app get MCP access over OAuth: a staff member appro
   // Only staff who could use the tools may approve, and only for the return address the app registered.
   await owner.get(`/api/v1/oauth/authorize?${query}`).expect(403);
   await admin.get(`/api/v1/oauth/authorize?${new URLSearchParams({ ...ask, redirect_uri: 'https://chatgpt.com/other' })}`).expect(400);
-  expect((await admin.get(`/api/v1/oauth/authorize?${query}`).expect(200)).body).toEqual({ clientName: 'ChatGPT', redirectHost: 'chatgpt.com' });
+  expect((await admin.get(`/api/v1/oauth/authorize?${query}`).expect(200)).body).toEqual({ clientName: 'ChatGPT', redirectHost: 'chatgpt.com', scope: 'admin' });
   const decide = (approve) => admin.post('/api/v1/oauth/authorize').set('Origin', config.WEB_ORIGIN).send({ ...ask, approve }).expect(created);
   const denied = new URL((await decide(false)).body.redirect);
   expect(Object.fromEntries(denied.searchParams)).toEqual({ state: 'xyz', iss: base, error: 'access_denied' });
@@ -2155,14 +2159,14 @@ test('ChatGPT and the Claude app get MCP access over OAuth: a staff member appro
   await swap({ grant_type: 'authorization_code', code, code_verifier: verifier }).expect(400);
 
   const { client: app1 } = await mcpApp(issued.access_token);
-  expect((await app1.listTools()).tools).toHaveLength(4);
+  expect((await app1.listTools()).tools.map((tool) => tool.name)).toContain('xem_quan');
   await app1.close();
   // Refreshing rotates both: the old access and refresh tokens stop working.
   const renewed = (await swap({ grant_type: 'refresh_token', refresh_token: issued.refresh_token, client_id: client.client_id }).expect(200)).body;
   await raw.post('/api/v1/mcp').set('Authorization', `Bearer ${issued.access_token}`).send({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).expect(401);
   await swap({ grant_type: 'refresh_token', refresh_token: issued.refresh_token }).expect(400);
   const { client: app2 } = await mcpApp(renewed.access_token);
-  expect((await app2.listTools()).tools).toHaveLength(4);
+  expect((await app2.listTools()).tools.map((tool) => tool.name)).toContain('xem_quan');
   await app2.close();
   const listed = (await admin.get('/api/v1/admin/mcp').expect(200)).body.tokens.find((row) => row.prefix === renewed.access_token.slice(0, 10));
   expect(listed).toMatchObject({ name: 'ChatGPT (OAuth)', oauth: true });

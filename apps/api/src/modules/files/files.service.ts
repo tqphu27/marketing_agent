@@ -123,11 +123,12 @@ export class FilesService {
 
   private ensureUploadPolicy({ purpose, mime, size }: UploadRequest) {
     const image = mime.startsWith('image/');
+    const chatOnly = mime === 'image/heic' || mime === 'image/heif' || mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
     const video = mime.startsWith('video/');
     const document = mime === 'application/pdf';
-    const allowed = image || (video && purpose === 'draft') || (document && ['brand_verification', 'creator_verification', 'chat'].includes(purpose));
+    const allowed = chatOnly ? purpose === 'chat' : image || (video && purpose === 'draft') || (document && ['brand_verification', 'creator_verification', 'chat'].includes(purpose));
     if (!allowed) throw ruleViolation('INVALID_FILE_TYPE', 'Định dạng tệp này không dùng được ở bước hiện tại.');
-    const maxMb = image ? this.config.STORAGE_IMAGE_MAX_MB : video ? this.config.STORAGE_VIDEO_MAX_MB : this.config.STORAGE_DOCUMENT_MAX_MB;
+    const maxMb = purpose === 'chat' ? 10 : image ? this.config.STORAGE_IMAGE_MAX_MB : video ? this.config.STORAGE_VIDEO_MAX_MB : this.config.STORAGE_DOCUMENT_MAX_MB;
     if (size > maxMb * 1024 * 1024) throw ruleViolation('FILE_TOO_LARGE', `Tệp phải nhỏ hơn hoặc bằng ${maxMb} MB.`);
   }
 

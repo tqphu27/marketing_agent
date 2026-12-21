@@ -14,9 +14,13 @@ export const chatToolNames = [
   'xem_so_lieu', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'tao_ho_so_tu_link',
   'de_xuat_doi_ngay', 'de_xuat_huy_bai',
   'lap_ke_hoach_tuan', 'de_xuat_sua_dia_chi',
-  'xem_bai', 'tim_tin_cu', 'bao_da_dang', 'gui_so_lieu',
+  'xem_bai', 'xem_cau_chuyen', 'tim_tin_cu', 'bao_da_dang', 'gui_so_lieu',
 ] as const;
 export type ChatToolName = (typeof chatToolNames)[number];
+
+export const adminProposalTools = ['tao_bai_moi', 'yeu_cau_sua', 'de_xuat_ghi_nho', 'de_xuat_sua_ho_so', 'lap_ke_hoach_tuan', 'de_xuat_doi_ngay', 'de_xuat_huy_bai'] as const;
+export const adminProposalToolSchema = z.enum(adminProposalTools);
+export type AdminProposalTool = z.infer<typeof adminProposalToolSchema>;
 
 /** The owner's own words that name a post; checked against what they wrote, so "bài đó" is asked back, not guessed. */
 const canCu = z.string().trim().min(1).max(200);
@@ -70,6 +74,7 @@ export const chatToolInputSchemas = {
     ten: z.string().trim().min(1).max(180).nullable(), khu_vuc: z.string().trim().min(1).max(80).nullable(),
   }).strict(),
   xem_bai: z.object({ ma: z.uuid() }).strict(),
+  xem_cau_chuyen: z.object({ key: z.string().trim().min(1).max(200) }).strict(),
   tim_tin_cu: z.object({ tu_khoa: z.string().trim().min(2).max(100).nullable(), tu_ngay: ngay.nullable(), den_ngay: ngay.nullable() }).strict()
     .refine((row) => row.tu_khoa || row.tu_ngay || row.den_ngay, 'Cần từ khoá hoặc ngày.'),
   bao_da_dang: z.object({ ma: z.uuid(), can_cu: canCu, link: z.string().trim().min(4).max(500).nullable(), ngay: ngay.nullable() }).strict(),
@@ -158,3 +163,19 @@ export const brandAiUsageSchema = z.object({
   blocked: z.array(z.object({ at: iso, reason: z.string(), text: z.string(), final: z.boolean() })),
 });
 export type BrandAiUsage = z.infer<typeof brandAiUsageSchema>;
+
+
+export const chatObservationsSchema = z.object({
+  firstTextP95Ms: z.int().nonnegative().nullable(),
+  turns: z.array(z.object({
+    id: z.uuid(), at: iso, question: z.string(), answer: z.string().nullable(), memorySummary: z.string().nullable(),
+    tokens: z.int().nonnegative(), cacheReadShare: z.number().min(0).max(1).nullable(),
+    costMicroUsd: z.int().nonnegative(), firstTextMs: z.int().nonnegative().nullable(),
+    tools: z.array(z.object({
+      id: z.uuid(), tool: z.string(), status: z.string(), input: z.unknown(), result: z.unknown(),
+    })),
+    blocks: z.array(z.object({ id: z.uuid(), reason: z.string(), text: z.string(), final: z.boolean() })),
+  })),
+});
+
+export const brandLinksSchema = z.array(z.object({ id: z.uuid(), name: z.string(), linked: z.boolean() }));

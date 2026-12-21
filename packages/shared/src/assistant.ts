@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { adminProposalToolSchema } from './chat-agent';
 import { brandFieldSchema } from './brand-fields';
 import { ideaAngleSchema } from './week-plan';
 import { itemKindSchema, videoEditSpecSchema, videoScriptSchema } from './video';
@@ -6,7 +7,7 @@ import { itemKindSchema, videoEditSpecSchema, videoScriptSchema } from './video'
 /** Action cards of the AI marketing team (spec 2.3). Labels live here so API and web always agree. */
 export const cardKinds = [
   'link_input', 'question', 'brand_review', 'plan_review', 'asset_request',
-  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report', 'fact_review', 'link_review', 'post_change', 'week_review',
+  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report', 'fact_review', 'link_review', 'post_change', 'week_review', 'admin_proposal',
 ] as const;
 export const cardKindSchema = z.enum(cardKinds);
 export type CardKind = z.infer<typeof cardKindSchema>;
@@ -28,6 +29,7 @@ export const cardLabels: Record<CardKind, Labels> = {
   link_review: { primary: 'Lưu vào hồ sơ', secondary: 'Bỏ hết', todo: 'Xem điều đội tìm được', done: { primary: 'Đã lưu vào hồ sơ', secondary: 'Đã bỏ' } },
   post_change: { primary: 'Đồng ý', secondary: 'Giữ như cũ', todo: 'Xác nhận', done: { primary: 'Đã đồng ý', secondary: 'Giữ như cũ' } },
   week_review: { primary: 'Duyệt kế hoạch tuần', secondary: 'Soạn lại', todo: 'Duyệt tuần', done: { primary: 'Đã duyệt kế hoạch tuần', secondary: 'Đã nhờ soạn lại' } },
+  admin_proposal: { primary: 'Đồng ý', secondary: 'Từ chối', todo: 'Xem đề xuất', done: { primary: 'Đã đồng ý đề xuất', secondary: 'Đã từ chối đề xuất' } },
 };
 
 const line = z.string().max(300);
@@ -97,6 +99,9 @@ export const cardBodySchemas = {
     })).min(1).max(30),
   }),
   post_change: z.object({ postId: z.uuid(), change: postChangeSchema, text: z.string().max(1000) }),
+  admin_proposal: z.object({
+    tool: adminProposalToolSchema, input: z.record(z.string(), z.json()), details: z.array(z.string().max(2200)).max(10),
+  }),
   /** One week the team drafted: every post with its own price, so the owner can leave some out. `note` is said when it could not follow the request. */
   week_review: z.object({
     draftId: z.uuid(), planId: z.uuid(), balance: z.number().int().nonnegative(), note: line.optional(),
@@ -157,8 +162,8 @@ export const chatMessageActionSchema = z.discriminatedUnion('type', [
 export const nextQuestionSchema = z.object({ cardId: z.uuid().nullable() });
 export type ChatMessageAction = z.infer<typeof chatMessageActionSchema>;
 /** What the owner attached to a message: a photo or a PDF they uploaded for the chat. The team reads it; the file itself is not shown back. */
-export const chatAttachmentKindSchema = z.enum(['image', 'pdf']);
-export const chatAttachmentViewSchema = z.object({ name: z.string(), kind: chatAttachmentKindSchema });
+export const chatAttachmentKindSchema = z.enum(['image', 'pdf', 'word']);
+export const chatAttachmentViewSchema = z.object({ name: z.string(), kind: chatAttachmentKindSchema, previewUrl: z.string().nullable().default(null) });
 export const assistantMessageSchema = z.object({
   id: z.uuid(),
   role: z.enum(['user', 'assistant']),
@@ -167,6 +172,7 @@ export const assistantMessageSchema = z.object({
   author: z.string().nullable(),
   mine: z.boolean(),
   createdAt: z.iso.datetime(),
+  replyToId: z.uuid().nullable().default(null),
   card: actionCardSchema.nullable(),
   subject: chatSubjectViewSchema.nullable(),
   action: chatMessageActionSchema.nullable(),
@@ -179,6 +185,7 @@ export const assistantThreadSchema = z.object({
   balance: z.number().int(),
   stage: z.enum(journeyStages),
   canWrite: z.boolean(),
+  planExhausted: z.boolean().default(false),
   messages: z.array(assistantMessageSchema),
   /** Cards changed since the `after` cursor (their messages may be older than the page). Empty on full loads. */
   cards: z.array(actionCardSchema),

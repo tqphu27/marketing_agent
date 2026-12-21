@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Injectable, Inject, Param, Post, Query, Req } from '@nestjs/common';
 import {
-  aiUsageSchema, brandAiUsageSchema, chatLimitInputSchema, chatTokensCounted, type ChatLimitInput, type ChatLimitValue,
+  aiUsageSchema, brandAiUsageSchema, chatObservationsSchema, chatLimitInputSchema, chatTokensCounted, type ChatLimitInput, type ChatLimitValue,
 } from '@campaign/shared';
 import { z } from 'zod';
 import { CONFIG, type Config } from '../../core/config';
@@ -13,7 +13,7 @@ import { vnDate } from '../assistant/week';
 const dayMs = 86_400_000;
 const daysQuery = new ZodBody(z.object({ days: z.coerce.number().int().min(1).max(90).default(7) }));
 const uuid = new ZodBody(z.uuid());
-const describe = (limit: ChatLimitValue | null) => (limit ? `${limit.dailyTokenCap} token/ngày · ${limit.maxToolSteps} bước` : 'inherit');
+const describe = (limit: ChatLimitValue | null) => (limit ? `${limit.maxToolSteps} bước` : 'inherit');
 
 /** What the models cost and what the owner's chat did, for admins (docs/ra-soat.md mục 5). */
 @Injectable()
@@ -75,10 +75,7 @@ export class ChatAdminService {
   async brandUsage(brandId: string, days: number, actorId: string) {
     const brand = await this.database.brand.findUnique({ where: { id: brandId }, select: { name: true } });
     if (!brand) throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy thương hiệu.');
-    await this.database.$transaction(async (tx) => {
-      const recent = await tx.auditEvent.findFirst({ where: { entity: 'brand', entityId: brandId, actorId, to: 'chat_usage_viewed', at: { gt: new Date(Date.now() - 3_600_000) } }, select: { id: true } });
-      if (!recent) await this.audit.record(tx, { entity: 'brand', entityId: brandId, to: 'chat_usage_viewed', actorId, reason: 'Xem chi phí và lịch sử chat của thương hiệu' });
-    });
+    await this.recordView(brandId, actorId);
     const since = new Date(Date.now() - days * dayMs);
     const where = { brandId, createdAt: { gte: since } };
     const [byJob, byChat, tools, blocked] = await Promise.all([
@@ -104,6 +101,68 @@ export class ChatAdminService {
       })),
       tools: tools.map((row) => ({ at: row.createdAt.toISOString(), tool: row.tool, status: row.status, input: row.input, latencyMs: row.latencyMs })),
       blocked: blocked.map((row) => ({ at: row.createdAt.toISOString(), reason: row.reason, text: row.text, final: row.final })),
+    });
+  }
+
+  async observe(brandId: string, actorId: string) {
+    if (!await this.database.brand.findUnique({ where: { id: brandId }, select: { id: true } })) {
+      throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy thương hiệu.');
+    }
+    await this.recordView(brandId, actorId);
+    const questions = await this.database.chatMessage.findMany({
+      where: { brandId, role: 'user' }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 50,
+      select: { id: true, clientId: true, text: true, createdAt: true },
+    });
+    const ids = questions.map((row) => row.id);
+    const replyKeys = questions.flatMap((row) => row.clientId ? [`${row.clientId}:reply`] : []);
+    const where = { brandId, messageId: { in: ids } };
+    const [answers, usage, tools, blocks, context] = await Promise.all([
+      this.database.chatMessage.findMany({
+        where: { brandId, role: 'assistant', cardId: null, OR: [{ replyToId: { in: ids } }, { clientId: { in: replyKeys } }] },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { replyToId: true, clientId: true, text: true },
+      }),
+      this.database.aiCall.groupBy({
+        by: ['chatMessageId'], where: { brandId, chatMessageId: { in: ids } },
+        _sum: { inputTokens: true, outputTokens: true, cacheReadTokens: true, cacheWriteTokens: true, costMicroUsd: true },
+      }),
+      this.database.chatToolCall.findMany({
+        where, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        select: { id: true, messageId: true, tool: true, status: true, input: true, result: true },
+      }),
+      this.database.chatReplyBlock.findMany({
+        where, orderBy: [{ createdAt: 'asc' }, { final: 'asc' }],
+        select: { id: true, messageId: true, reason: true, text: true, final: true },
+      }),
+      this.database.chatModelContext.findMany({
+        where, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        select: { messageId: true, memorySummary: true, firstTextMs: true },
+      }),
+    ]);
+    const turns = questions.map((row) => {
+      const replyKey = row.clientId && `${row.clientId}:reply`;
+      const answer = answers.find((answer) => answer.replyToId === row.id || (replyKey && answer.clientId === replyKey));
+      const sum = usage.find((usage) => usage.chatMessageId === row.id)?._sum;
+      const cacheReadTokens = sum?.cacheReadTokens ?? 0;
+      const inputTokens = (sum?.inputTokens ?? 0) + (sum?.cacheWriteTokens ?? 0) + cacheReadTokens;
+      const attempts = context.filter((attempt) => attempt.messageId === row.id);
+      return {
+        id: row.id, at: row.createdAt.toISOString(), question: row.text, answer: answer?.text ?? null,
+        memorySummary: attempts[0]?.memorySummary ?? null, firstTextMs: attempts[0]?.firstTextMs ?? null,
+        tokens: inputTokens + (sum?.outputTokens ?? 0), cacheReadShare: inputTokens ? cacheReadTokens / inputTokens : null,
+        costMicroUsd: sum?.costMicroUsd ?? 0, tools: tools.filter((tool) => tool.messageId === row.id),
+        blocks: blocks.filter((block) => block.messageId === row.id),
+      };
+    });
+    const timings = turns.flatMap((turn) => turn.firstTextMs === null ? [] : [turn.firstTextMs]).sort((a, b) => a - b);
+    return chatObservationsSchema.parse({
+      firstTextP95Ms: timings[Math.ceil(timings.length * 0.95) - 1] ?? null, turns,
+    });
+  }
+
+  private async recordView(brandId: string, actorId: string) {
+    await this.database.$transaction(async (tx) => {
+      const recent = await tx.auditEvent.findFirst({ where: { entity: 'brand', entityId: brandId, actorId, to: 'chat_usage_viewed', at: { gt: new Date(Date.now() - 3_600_000) } }, select: { id: true } });
+      if (!recent) await this.audit.record(tx, { entity: 'brand', entityId: brandId, to: 'chat_usage_viewed', actorId, reason: 'Xem chi phí và lịch sử chat của thương hiệu' });
     });
   }
 
@@ -147,6 +206,12 @@ export class ChatAdminController {
   @Get('ai-usage/brands/:brandId')
   brandUsage(@Param('brandId', uuid) brandId: string, @Query(daysQuery) query: { days: number }, @Req() request: AuthenticatedRequest) {
     return this.service.brandUsage(brandId, query.days, request.session.user.id);
+  }
+
+  @Roles('admin')
+  @Get('chat-observations/:brandId')
+  observe(@Param('brandId', uuid) brandId: string, @Req() request: AuthenticatedRequest) {
+    return this.service.observe(brandId, request.session.user.id);
   }
 
   @Roles('admin')

@@ -115,6 +115,7 @@ export function ContentScreen({ brand }: { brand?: string }) {
 
 function ContentDetail({ item }: { item: ContentView & { brandId: string } }) {
   const reuse = useApiAction();
+  const [compare, setCompare] = useState(false);
   // Only while the owner is still deciding, and not while the team is rewriting.
   const canReuse = item.status === 'review' && !item.revising;
   return <div className="ai-detail">
@@ -145,6 +146,10 @@ function ContentDetail({ item }: { item: ContentView & { brandId: string } }) {
       </section>}
       {item.checks.length > 0 && <section><h3>Đã kiểm tra</h3><ul className="ai-checks">{item.checks.map((check) => <li key={check}>{check}</li>)}</ul></section>}
       {item.revisionCount > 0 && <p className="ai-muted">Đã sửa {item.revisionCount} lần.</p>}
+      {item.earlier.length > 0 && <Button variant="secondary" aria-expanded={compare} onClick={() => setCompare(!compare)}>
+        {compare ? 'Đóng so sánh' : 'So sánh hai bản'}
+      </Button>}
+      {compare && <VersionComparison item={item} />}
       {item.earlier.map((version) => <details key={version.version} className="ai-version">
         <summary>Bản {version.version} · {dayTime.format(new Date(version.at))}</summary>
         {version.request && <p className="ai-muted">Bạn đã yêu cầu: «{version.request}»</p>}
@@ -160,6 +165,31 @@ function ContentDetail({ item }: { item: ContentView & { brandId: string } }) {
         {item.postUrl && <a className="inline-link" href={item.postUrl} target="_blank" rel="noreferrer">Xem bài đã đăng<ExternalLink className="size-3" aria-hidden /></a>}
       </div>
     </div>
+  </div>;
+}
+
+function VersionComparison({ item }: { item: ContentView }) {
+  const versions = [{
+    key: 'current', label: 'Bản hiện tại', caption: item.caption ?? '',
+    lines: item.script?.beats.map((beat) => beat.line) ?? [],
+    shots: item.editSpec?.shots.map((shot) => shot.description) ?? [],
+  }, ...item.earlier.map((version) => ({ ...version, key: String(version.version), label: `Bản ${version.version}` }))];
+  const [left, setLeft] = useState('current');
+  const [right, setRight] = useState(versions[1]?.key ?? 'current');
+  return <div className="ai-version-comparison">
+    {[{ selected: left, set: setLeft, name: 'Bản thứ nhất' }, { selected: right, set: setRight, name: 'Bản thứ hai' }].map(({ selected, set, name }) => {
+      const version = versions.find((entry) => entry.key === selected) ?? versions[0];
+      return <section key={name} className="ai-version">
+        <label className="grid gap-1">{name}
+          <select className="control" value={version.key} onChange={(event) => set(event.currentTarget.value)}>
+            {versions.map((entry) => <option key={entry.key} value={entry.key}>{entry.label}</option>)}
+          </select>
+        </label>
+        {version.lines.length > 0 && <><h3>Kịch bản</h3><ol>{version.lines.map((line, index) => <li key={index}>{line}</li>)}</ol></>}
+        {version.caption && <><h3>Caption</h3><p className="ai-caption">{version.caption}</p></>}
+        {version.shots.length > 0 && <><h3>Brief quay</h3><ol>{version.shots.map((shot, index) => <li key={index}>{shot}</li>)}</ol></>}
+      </section>;
+    })}
   </div>;
 }
 

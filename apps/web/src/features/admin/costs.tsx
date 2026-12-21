@@ -14,41 +14,29 @@ const toolNames: Record<string, string> = {
   xem_thuong_hieu: 'Xem hồ sơ', xem_ke_hoach: 'Xem kế hoạch', xem_noi_dung: 'Xem bài', xem_chi_phi: 'Xem chi phí',
   xem_viec_can_lam: 'Xem việc chờ', de_xuat_nap_credit: 'Tạo thẻ nạp',
   gan_chu_de: 'Gắn chủ đề', tao_bai_moi: 'Giao bài mới', tu_len_bai: 'Tự lên bài', yeu_cau_sua: 'Ghi yêu cầu sửa', de_xuat_ghi_nho: 'Tạo thẻ ghi nhớ', hoi_tiep_ho_so: 'Hỏi tiếp hồ sơ',
-  xem_bai: 'Đọc trọn một bài', tim_tin_cu: 'Tìm tin cũ', bao_da_dang: 'Tạo thẻ bài đã đăng', gui_so_lieu: 'Tạo thẻ số liệu',
+  xem_bai: 'Đọc trọn một bài', xem_cau_chuyen: 'Đọc trọn câu chuyện', tim_tin_cu: 'Tìm tin cũ', bao_da_dang: 'Tạo thẻ bài đã đăng', gui_so_lieu: 'Tạo thẻ số liệu',
   xem_so_lieu: 'Xem số liệu', de_xuat_sua_ho_so: 'Tạo thẻ sửa hồ sơ', de_xuat_luu_chuyen: 'Tạo thẻ lưu chuyện', tao_ho_so_tu_link: 'Đọc link', de_xuat_doi_ngay: 'Tạo thẻ đổi ngày', de_xuat_huy_bai: 'Tạo thẻ huỷ bài',
   lap_ke_hoach_tuan: 'Soạn kế hoạch tuần', de_xuat_sua_dia_chi: 'Tạo thẻ sửa địa chỉ',
 };
 const statusTone: Record<string, string> = { ok: 'ok', refused: 'warning', error: 'critical' };
-
-/** Today's chat tokens against the brand's cap; the colour only says how close it is. */
-function ChatMeter({ row }: { row: AiUsageBrand }) {
-  const share = row.dailyTokenCap ? row.chatTokensToday / row.dailyTokenCap : 0;
-  const tone = share >= 1 ? 'critical' : share >= 0.8 ? 'warning' : null;
-  const text = `${count.format(row.chatTokensToday)} / ${count.format(row.dailyTokenCap)}`;
-  return tone ? <span className="brain-signal" data-tone={tone}><span className="status-dot" aria-hidden />{text}</span> : <span>{text}</span>;
-}
 
 /** The limit for all brands, or one brand's; removing a brand's row falls back to the one for all. Admin only. */
 function LimitEditor({ data, brandId, done }: { data: AiUsage; brandId: string | null; done: () => void }) {
   const own = data.limits.find((row) => row.brandId === brandId);
   const all = data.limits.find((row) => row.brandId === null);
   const start: ChatLimitValue = own ?? all ?? data.defaults;
-  const [cap, setCap] = useState(String(start.dailyTokenCap));
   const [steps, setSteps] = useState(String(start.maxToolSteps));
   const [reason, setReason] = useState('');
   const save = useApiAction();
-  const limit = { dailyTokenCap: Number(cap), maxToolSteps: Number(steps) };
-  const valid = Number.isInteger(limit.dailyTokenCap) && limit.dailyTokenCap >= 1_000 && Number.isInteger(limit.maxToolSteps) && limit.maxToolSteps >= 1 && limit.maxToolSteps <= 20;
+  const limit = { dailyTokenCap: start.dailyTokenCap, maxToolSteps: Number(steps) };
+  const valid = Number.isInteger(limit.maxToolSteps) && limit.maxToolSteps >= 1 && limit.maxToolSteps <= 20;
   const reasonOk = reason.trim().length >= 5;
   const send = (value: ChatLimitValue | null) => save.mutate({ path: '/admin/chat-limits', body: { brandId, limit: value, reason } }, { onSuccess: done });
   return <div className="grid gap-4">
     <p className="text-sm text-muted">
       {brandId ? (own ? 'Thương hiệu này đang có mức riêng.' : 'Thương hiệu này đang theo mức chung.') : all ? 'Mức chung do admin đặt.' : 'Đang theo mặc định của máy chủ.'}
-      {' '}Mặc định: {count.format(data.defaults.dailyTokenCap)} token/ngày, {data.defaults.maxToolSteps} bước.
+      {' '}Mặc định {data.defaults.maxToolSteps} bước mỗi lượt.
     </p>
-    <Field label="Token mỗi ngày" hint="Tính theo ngày giờ Việt Nam, gồm cả lượt hỏng. Phần đọc lại từ bộ nhớ đệm tính bằng 1/10. Hết thì chủ thương hiệu nhận câu báo hết lượt và vẫn dùng được các thẻ.">
-      {(props) => <input {...props} className="control" inputMode="numeric" value={cap} onChange={(event) => setCap(event.currentTarget.value.replace(/\D/g, ''))} />}
-    </Field>
     <Field label="Số bước tối đa mỗi lượt" hint="Mỗi lần đọc dữ liệu hoặc tạo thẻ là một bước. Từ 1 đến 20.">
       {(props) => <input {...props} className="control" inputMode="numeric" value={steps} onChange={(event) => setSteps(event.currentTarget.value.replace(/\D/g, ''))} />}
     </Field>
@@ -143,11 +131,11 @@ export function Costs({ brand }: { brand: string }) {
           {isAdmin && <Button variant="secondary" onClick={() => setPanel({ all: true })}>Đổi mức chung</Button>}
         </div>
         <p className="text-sm">
-          Mức chung: {count.format((all ?? data.defaults).dailyTokenCap)} token/ngày, {(all ?? data.defaults).maxToolSteps} bước mỗi lượt
+          Mức chung {(all ?? data.defaults).maxToolSteps} bước mỗi lượt
           <span className="text-muted">{all ? ` · ${all.updatedByName ?? 'admin'} đặt ${dateTime(all.updatedAt)}` : ' · mặc định của máy chủ'}</span>
         </p>
         {data.limits.filter((row) => row.brandId).length > 0 && <p className="mt-1 text-sm text-muted">
-          Thương hiệu có mức riêng: {data.limits.filter((row) => row.brandId).map((row) => `${row.brandName ?? 'thương hiệu đã xoá'} (${count.format(row.dailyTokenCap)})`).join(', ')}
+          Thương hiệu có mức riêng: {data.limits.filter((row) => row.brandId).map((row) => `${row.brandName ?? 'thương hiệu đã xoá'} (${row.maxToolSteps} bước)`).join(', ')}
         </p>}
       </section>
       <section className="brain-section">
@@ -156,7 +144,7 @@ export function Costs({ brand }: { brand: string }) {
           { label: 'Thương hiệu', render: (row) => row.brandName },
           { label: 'Lần gọi', numeric: true, render: (row) => <>{count.format(row.calls)}{row.failedCalls > 0 && <small className="block text-muted">{row.failedCalls} lỗi</small>}</> },
           { label: 'Chi phí', numeric: true, render: (row) => usd(row.costMicroUsd) },
-          { label: 'Chat hôm nay (token)', numeric: true, render: (row) => <><ChatMeter row={row} /><small className="block text-muted">{row.chatTurnsToday} lượt</small></> },
+          { label: 'Chat hôm nay (token)', numeric: true, render: (row) => <>{count.format(row.chatTokensToday)}<small className="block text-muted">{row.chatTurnsToday} lượt</small></> },
           { label: 'Câu bị chặn', numeric: true, render: (row) => row.blockedReplies || '—' },
           ...(isAdmin ? [{ label: '', render: (row: AiUsageBrand) => <button type="button" className="inline-link" onClick={() => setPanel({ brandId: row.brandId, name: row.brandName, view: 'limit' })}>Đặt mức</button> }] : []),
         ]} /> : <p className="text-sm text-muted">Chưa thương hiệu nào gọi mô hình trong khoảng này.</p>}

@@ -98,6 +98,11 @@ export class LocalStorageProvider implements StorageProvider {
         case 'image/jpeg': return head.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]));
         case 'image/png': return head.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
         case 'image/webp': return head.toString('ascii', 0, 4) === 'RIFF' && head.toString('ascii', 8, 12) === 'WEBP';
+        case 'image/heic':
+        case 'image/heif': return head.toString('ascii', 4, 8) === 'ftyp'
+          && ['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1'].includes(head.toString('ascii', 8, 12));
+        case 'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
+          return head.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
         case 'application/pdf': return head.toString('ascii', 0, 5) === '%PDF-';
         case 'video/mp4':
         case 'video/quicktime': return ['ftyp', 'mdat', 'moov', 'wide'].includes(head.toString('ascii', 4, 8));

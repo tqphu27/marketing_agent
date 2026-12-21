@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 /** What a model call is made for, so `ai_calls` can say what each job step or chat message cost. */
-export type CallScope = { jobRunId?: string; chatMessageId?: string };
+export type CallScope = { jobRunId?: string; chatMessageId?: string; chatBrandId?: string };
 
 const storage = new AsyncLocalStorage<CallScope>();
 

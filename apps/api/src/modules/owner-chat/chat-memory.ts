@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
-import { promptKeyOf, type ChatMessageAction } from '@campaign/shared';
+import { promptKeyOf, type ChatMessageAction, type ChatSubjectView } from '@campaign/shared';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { Database } from '../../core/database';
@@ -44,7 +44,9 @@ const replySchema = z.object({
   them: z.array(z.object({ muc: z.enum(['da_chot', 'viec_mo', 'du_kien', 'chua_ro']), noi_dung: z.string().trim().min(3).max(maxItemChars), tin: z.int() })),
 });
 
-type Row = { id: string; role: string; text: string; action: unknown; createdAt: Date };
+type Row = { id: string; role: string; text: string; action: unknown; createdAt: Date; replyToId: string | null };
+type Subject = { type: string; id: string };
+const scopeOf = (subject: Subject | null) => subject ? `${subject.type}:${subject.id}` : 'general';
 const itemsOf = (value: unknown): MemoryItem[] => z.array(itemSchema).safeParse(value).data ?? [];
 /** Over the limit, what they were unsure of goes first, then the oldest of the rest. A dropped note can still be found in the messages. */
 function trimmed(items: MemoryItem[]) {
@@ -62,7 +64,7 @@ const when = (day: string) => `${weekdayOf(day)} ${day}`;
 /** A message asked back as meant for another brand, and the asking, are not part of this brand's conversation. */
 function conversation(rows: Row[]) {
   const stray = new Set(rows.flatMap((row, index) => (row.action as ChatMessageAction | null)?.type !== 'open_brand' ? []
-    : [row.id, rows.slice(0, index).reverse().find((item) => item.role === 'user')?.id]));
+    : [row.id, row.replyToId ?? rows.slice(0, index).reverse().find((item) => item.role === 'user')?.id]));
   return rows.filter((row) => row.text.trim() && !stray.has(row.id));
 }
 
@@ -91,36 +93,45 @@ export class ChatMemory implements OnApplicationBootstrap {
   ) {}
 
   async onApplicationBootstrap() {
-    await this.jobs.listen<{ brandId: string; messageId: string }>(queues.chatCompact, ({ brandId, messageId }) => this.compact(brandId, messageId));
+    await this.jobs.listen<{ brandId: string; messageId: string; subject?: Subject | null }>(queues.chatCompact, ({ brandId, messageId, subject }) => this.compact(brandId, messageId, subject));
   }
 
   /** What a reply reads: the notes as a block, the messages after them, and whether it is time for a new summary. */
-  async read(brandId: string) {
-    const { items, rows } = await this.load(brandId);
-    return { summary: this.textOf(items), rows: rows.slice(-maxWindow), due: due(rows).length > 0 };
+  async read(brandId: string, subject: ChatSubjectView | null = null) {
+    const reads = subject ? [this.load(brandId, null), this.load(brandId, subject)] : [this.load(brandId, null)];
+    const groups = await Promise.all(reads);
+    const summaries = groups.flatMap(({ items }, index) => {
+      const summary = this.textOf(items);
+      return summary ? [groups.length === 1 ? summary : `${index === 0 ? 'Ghi chú chung' : 'Ghi chú của chủ đề đang chọn'}:\n${summary}`] : [];
+    });
+    const rows = groups.flatMap((group) => group.rows)
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
+    return { summary: summaries.join('\n\n') || null, rows: rows.slice(-maxWindow), due: groups.some((group) => due(group.rows).length > 0) };
   }
 
   /** Asks for a summary in the background; a failure costs the owner nothing, the next message asks again. */
-  async request(brandId: string, messageId: string) {
-    await this.jobs.send(this.database, queues.chatCompact, { brandId, messageId })
+  async request(brandId: string, messageId: string, subject: ChatSubjectView | null = null) {
+    await this.jobs.send(this.database, queues.chatCompact, { brandId, messageId, subject })
       .catch((error: unknown) => this.logger.error(`Không xếp được việc tóm tắt chat của ${brandId}: ${error instanceof Error ? error.message : String(error)}`));
   }
 
   /** Sums up until only the recent messages are left word for word. Safe to run twice: it starts from what is stored. */
-  async compact(brandId: string, messageId?: string) {
+  async compact(brandId: string, messageId?: string, subject: Subject | null = null) {
     await withCallScope(messageId ? { chatMessageId: messageId } : {}, async () => {
-      for (let round = 0; round < Math.ceil(maxBacklog / chunkSize); round += 1) {
-        if (!await this.compactOnce(brandId)) return;
+      for (const scope of subject ? [null, subject] : [null]) {
+        for (let round = 0; round < Math.ceil(maxBacklog / chunkSize); round += 1) {
+          if (!await this.compactOnce(brandId, scope)) break;
+        }
       }
     });
   }
 
-  private async load(brandId: string) {
-    const last = await this.database.chatSummary.findFirst({ where: { brandId }, orderBy: [{ coversUntil: 'desc' }, { createdAt: 'desc' }] });
+  private async load(brandId: string, subject: Subject | null) {
+    const last = await this.database.chatSummary.findFirst({ where: { brandId, scopeKey: scopeOf(subject) }, orderBy: [{ coversUntil: 'desc' }, { createdAt: 'desc' }] });
     const rows = await this.database.chatMessage.findMany({
       // A card's own line is left out: `current_state` says what each card asks and how it was answered.
-      where: { brandId, role: { in: ['user', 'assistant'] }, cardId: null, createdAt: { lte: new Date(), ...(last && { gt: last.coversUntil }) } },
-      orderBy: { createdAt: 'desc' }, take: maxBacklog, select: { id: true, role: true, text: true, action: true, createdAt: true, attachments: true },
+      where: { brandId, archiveKey: null, subjectType: subject?.type ?? null, subjectId: subject?.id ?? null, role: { in: ['user', 'assistant'] }, cardId: null, createdAt: { lte: new Date(), ...(last && { gt: last.coversUntil }) } },
+      orderBy: { createdAt: 'desc' }, take: maxBacklog, select: { id: true, role: true, text: true, action: true, createdAt: true, attachments: true, replyToId: true },
     });
     // A file counts as what was read in it, so a later turn and a summary work from text.
     return { items: itemsOf(last?.items), rows: conversation(rows.reverse().map(({ attachments, ...row }) => ({ ...row, text: textWithFiles(row.text, attachments) }))) };
@@ -144,11 +155,11 @@ export class ChatMemory implements OnApplicationBootstrap {
   }
 
   /** One call over the oldest messages not summed up yet. True when a new summary was stored. */
-  private async compactOnce(brandId: string): Promise<boolean> {
-    const { items, rows } = await this.load(brandId);
+  private async compactOnce(brandId: string, subject: Subject | null): Promise<boolean> {
+    const { items, rows } = await this.load(brandId, subject);
     const older = due(rows);
     const route = older.length ? await this.route(brandId) : null;
-    if (!route || (await this.budget.today(brandId)).spentOut) return false;
+    if (!route || (await this.budget.access(brandId)).spentOut) return false;
     let size = Math.min(chunkSize, older.length);
     // The next summary starts after this moment, so messages of the same millisecond stay together.
     while (size < older.length && older[size].createdAt.getTime() === older[size - 1].createdAt.getTime()) size += 1;
@@ -191,7 +202,7 @@ export class ChatMemory implements OnApplicationBootstrap {
       const kept = items.filter((_, index) => !bo.includes(index + 1));
       const last = chunk[chunk.length - 1];
       await this.database.chatSummary.create({ data: {
-        brandId, coversUntil: last.createdAt, coversUntilMessageId: last.id, model: reply.usage.model, promptVersion: built.promptVersion,
+        brandId, scopeKey: scopeOf(subject), coversUntil: last.createdAt, coversUntilMessageId: last.id, model: reply.usage.model, promptVersion: built.promptVersion,
         items: trimmed([...kept, ...added]),
       } });
       return true;

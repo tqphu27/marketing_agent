@@ -8,7 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, FileText, Image as ImageIcon, ListChecks, Megaphone, PanelRightClose, Paperclip, Square, Store, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useMedia } from '@/components/page-actions';
 import { Button, ErrorText, Load, Modal } from '@/components/ui';
 import { api, uploadFile } from '@/lib/api';
@@ -125,16 +125,23 @@ export function TodoPanel({ brandId, links = brandLinks, balance, onClose, hidde
 
 type Draft = { user: AssistantMessage | null; text: string; waiting: boolean; failed: string | null; sent: string; clientId: string; subject: ChatSubjectView | null; keepBrand: boolean; attachments: Attached[] };
 /** A photo or PDF picked for the next message: uploaded as soon as it is picked, sent with the message. */
-type Attached = { key: string; name: string; kind: 'image' | 'pdf'; state: 'uploading' | 'ready' | 'failed'; fileId?: string; error?: string };
-const attachTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+type FileKind = AssistantMessage['attachments'][number]['kind'];
+type Attached = { key: string; name: string; kind: FileKind; state: 'uploading' | 'ready' | 'failed'; fileId?: string; error?: string };
+const wordMime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const attachTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf', wordMime];
 const attachMaxMb = 10;
-const kindOfFile = (type: string): 'image' | 'pdf' => (type === 'application/pdf' ? 'pdf' : 'image');
+const kindOfFile = (type: string): FileKind => type === 'application/pdf' ? 'pdf' : type === wordMime ? 'word' : 'image';
 
-function AttachmentList({ files, onRemove }: { files: { name: string; kind: 'image' | 'pdf'; state?: Attached['state']; error?: string }[]; onRemove?: (index: number) => void }) {
+function AttachmentList({ files, onRemove }: {
+  files: { name: string; kind: FileKind; previewUrl?: string | null; state?: Attached['state']; error?: string }[];
+  onRemove?: (index: number) => void;
+}) {
   if (!files.length) return null;
   return <ul className="ai-attach" aria-label="Tệp đính kèm">{files.map((file, index) => <li key={`${file.name}-${index}`} data-state={file.state}>
-    {file.kind === 'pdf' ? <FileText className="size-4" aria-hidden /> : <ImageIcon className="size-4" aria-hidden />}
-    <span className="truncate">{file.name}</span>
+    {file.kind === 'image' ? <ImageIcon className="size-4" aria-hidden /> : <FileText className="size-4" aria-hidden />}
+    {file.previewUrl
+      ? <a className="inline-link truncate" href={file.previewUrl} target="_blank" rel="noreferrer">{file.name}</a>
+      : <span className="truncate">{file.name}</span>}
     {file.state === 'uploading' && <small>Đang tải…</small>}
     {file.state === 'failed' && <small role="alert">{file.error ?? 'Không tải được'}</small>}
     {onRemove && <button type="button" className="ai-attach-remove" aria-label={`Bỏ tệp ${file.name}`} onClick={() => onRemove(index)}><X className="size-3.5" aria-hidden /></button>}
@@ -186,7 +193,23 @@ export function ChatThreads({ brands, current, href, action }: { brands: MyBrand
   </nav>;
 }
 
+function messagesWithCards(messages: AssistantMessage[], pendingReply?: string) {
+  const replies = new Set(messages.flatMap((message) => !message.card && message.replyToId ? [message.replyToId] : []));
+  const attached = new Map<string, AssistantMessage[]>();
+  for (const message of messages) {
+    const parent = message.card && message.replyToId;
+    if (parent && replies.has(parent)) attached.set(parent, [...(attached.get(parent) ?? []), message]);
+  }
+  return messages.flatMap((message) => {
+    const parent = message.replyToId;
+    if (message.card && parent && (attached.has(parent) || parent === pendingReply)) return [];
+    if (message.id === pendingReply && !replies.has(message.id)) return [];
+    return [message, ...(!message.card && parent ? attached.get(parent) ?? [] : [])];
+  });
+}
+
 export function Conversation({ brandId, focusCard, links, onBack }: { brandId: string; focusCard?: string; links?: TodoLinks; onBack?: () => void }) {
+  const disclosureId = useId();
   const client = useQueryClient();
   const path = `/brands/${brandId}/chat`;
   const thread = useQuery({
@@ -251,9 +274,10 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   const scroller = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const controller = useRef<AbortController | null>(null);
-  const messages = thread.data?.messages ?? [];
+  const messages = messagesWithCards(thread.data?.messages ?? [], draft?.waiting ? draft.user?.id : undefined);
   const stage = thread.data?.stage ?? 'profile';
   const streaming = Boolean(draft?.waiting);
+  const planExhausted = thread.data?.planExhausted ?? false;
   const subject = picked === undefined ? currentSubject(messages) : picked;
 
   const toBottom = useCallback((smooth = false) => {
@@ -297,9 +321,12 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
     const room = chatAttachmentLimit - attached.length;
     const files = Array.from(list ?? []);
     if (picker.current) picker.current.value = '';
-    const entries = files.slice(0, Math.max(0, room)).map((file): [File, Attached] => {
+    const entries = files.slice(0, Math.max(0, room)).map((picked): [File, Attached] => {
       const key = crypto.randomUUID();
-      const bad = !attachTypes.includes(file.type) ? 'Chỉ gửi được ảnh JPG, PNG, WebP hoặc PDF.' : file.size > attachMaxMb * 1024 * 1024 ? `Tệp tối đa ${attachMaxMb} MB.` : undefined;
+      const extension = picked.name.toLowerCase().split('.').at(-1);
+      const known = extension === 'heic' || extension === 'heif' ? `image/${extension}` : extension === 'docx' ? wordMime : picked.type;
+      const file = picked.type === known ? picked : new File([picked], picked.name, { type: known, lastModified: picked.lastModified });
+      const bad = !attachTypes.includes(file.type) ? 'Chỉ gửi được ảnh JPG, PNG, WebP, HEIC, HEIF, PDF hoặc Word (.docx).' : file.size > attachMaxMb * 1024 * 1024 ? `Tệp tối đa ${attachMaxMb} MB.` : undefined;
       return [file, { key, name: file.name.slice(0, 80), kind: kindOfFile(file.type), state: bad ? 'failed' : 'uploading', ...(bad && { error: bad }) }];
     });
     setAttached((current) => [...current, ...entries.map(([, item]) => item)]);
@@ -318,7 +345,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   async function send(body: string, retryOf?: Draft, keepBrand = retryOf?.keepBrand ?? false) {
     const value = body.trim();
     const files = retryOf ? retryOf.attachments : ready;
-    if ((!value && !files.length) || streaming || (!retryOf && uploading)) return;
+    if ((!value && !files.length) || streaming || planExhausted || (!retryOf && uploading)) return;
     const clientId = retryOf?.clientId ?? crypto.randomUUID();
     const about = retryOf ? retryOf.subject : subject;
     controller.current = new AbortController();
@@ -389,6 +416,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
           </div>}
         </div>
       </header>
+      <p id={disclosureId} className="ai-disclosure">Bạn đang trò chuyện với trợ lý AI.</p>
       <div className="ai-scroll" ref={scroller} onScroll={onScroll} role="log" aria-live="polite" aria-label="Tin nhắn">
         <div className="ai-thread">
         <Load loading={thread.isLoading} error={thread.error} retry={() => void thread.refetch()}>
@@ -421,18 +449,19 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
       {away && <button type="button" className="ai-jump ui-button ui-secondary" onClick={() => { setAway(false); toBottom(true); }}><ArrowDown className="size-4" aria-hidden />Xuống mới nhất</button>}
       {canWrite ? <div className="ai-compose"><div className="ai-thread">
         <ul className="ai-chips" aria-label="Gợi ý nhanh"><li className="ai-subject-item"><SubjectChip brandId={brandId} value={subject} onChange={setPicked} disabled={streaming} /></li><li><NewPostButton brandId={brandId} disabled={streaming} /></li>{chips[stage].slice(0, 3).map((chip) => <li key={chip}>
-          <button type="button" className="ai-chip" disabled={streaming} onClick={() => chip === ADD_DISH ? setProfile('dishes') : void send(chip)}>{chip}</button>
+          <button type="button" className="ai-chip" disabled={streaming || (planExhausted && chip !== ADD_DISH)} onClick={() => chip === ADD_DISH ? setProfile('dishes') : void send(chip)}>{chip}</button>
         </li>)}</ul>
         <AttachmentList files={attached} onRemove={(index) => setAttached((current) => current.filter((_, at) => at !== index))} />
+        {planExhausted && <p className="text-sm text-muted" role="status">Thương hiệu đã hết hạn mức trò chuyện. Liên hệ để đăng ký thêm hoặc mở <Link className="inline-link" href={links?.all ?? '/brand/todos'}>Cần bạn làm</Link>.</p>}
         <form className="ai-composer" onSubmit={(event) => { event.preventDefault(); if (!text.trim() && !ready.length) { box.current?.focus(); return; } void send(text); }}>
-          <input ref={picker} type="file" hidden multiple accept={attachTypes.join(',')} onChange={(event) => void pick(event.currentTarget.files)} />
-          <button type="button" className="ai-attach-button" aria-label="Đính kèm ảnh hoặc PDF" title="Đính kèm ảnh hoặc PDF" disabled={streaming || attached.length >= chatAttachmentLimit} onClick={() => picker.current?.click()}><Paperclip className="size-4" aria-hidden /></button>
-          <textarea ref={box} className="ai-composer-input" rows={1} value={text} aria-label="Nội dung tin nhắn" placeholder={thread.data ? `Nhắn cho đội của ${thread.data.brandName}` : 'Nhắn cho đội'}
+          <input ref={picker} type="file" hidden multiple accept={[...attachTypes, '.heic', '.heif', '.docx'].join(',')} onChange={(event) => void pick(event.currentTarget.files)} />
+          <button type="button" className="ai-attach-button" aria-label="Đính kèm ảnh hoặc tài liệu" title="Đính kèm ảnh hoặc tài liệu" disabled={streaming || planExhausted || attached.length >= chatAttachmentLimit} onClick={() => picker.current?.click()}><Paperclip className="size-4" aria-hidden /></button>
+          <textarea ref={box} className="ai-composer-input" rows={1} value={text} disabled={planExhausted} aria-label="Nội dung tin nhắn" aria-describedby={disclosureId} placeholder={thread.data ? `Nhắn cho đội của ${thread.data.brandName}` : 'Nhắn cho đội'}
             onChange={(e) => setText(e.currentTarget.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(text); } }} />
           {streaming
             ? <Button type="button" className="ai-send" onClick={() => controller.current?.abort()}><Square className="size-3.5" aria-hidden />Dừng</Button>
-            : <Button type="submit" variant="primary" className="ai-send" data-empty={text.trim() || ready.length ? undefined : ''} disabled={uploading} aria-label="Gửi"><ArrowUp className="size-4" aria-hidden /></Button>}
+            : <Button type="submit" variant="primary" className="ai-send" data-empty={text.trim() || ready.length ? undefined : ''} disabled={uploading || planExhausted} aria-label="Gửi"><ArrowUp className="size-4" aria-hidden /></Button>}
         </form>
         <ErrorText error={thread.error} />
       </div></div> : thread.data && <p className="ai-muted ai-readonly">Chế độ chỉ đọc: bạn xem được cuộc trò chuyện nhưng không gửi tin hay xử lý thẻ thay họ.</p>}

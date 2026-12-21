@@ -53,6 +53,8 @@ model User {
   notifications Notification[]
   appeals       Appeal[]
 
+  enabledBrandLinks BrandLink[]
+
   @@map("users")
 }
 
@@ -126,7 +128,27 @@ model Brand {
 
   verificationFileIds String[] @default([]) @map("verification_file_ids") @db.Uuid
 
+  readableBrandLinks BrandLink[] @relation("ReadableBrandFrom")
+  readingBrandLinks BrandLink[] @relation("ReadableBrandTo")
+
+  modelGrants BrandModelGrant[]
+
   @@map("brands")
+}
+
+/// An owner lets the source brand read a limited part of a second brand's profile.
+model BrandLink {
+  fromBrandId String   @map("from_brand_id") @db.Uuid
+  toBrandId   String   @map("to_brand_id") @db.Uuid
+  enabledById String   @map("enabled_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  fromBrand Brand @relation("ReadableBrandFrom", fields: [fromBrandId], references: [id], onDelete: Cascade, map: "brand_links_from_fkey")
+  toBrand   Brand @relation("ReadableBrandTo", fields: [toBrandId], references: [id], onDelete: Cascade, map: "brand_links_to_fkey")
+  enabledBy User  @relation(fields: [enabledById], references: [id], onDelete: Cascade, map: "brand_links_enabler_fkey")
+
+  @@id([fromBrandId, toBrandId])
+  @@map("brand_links")
 }
 
 model BrandMember {
@@ -663,10 +685,12 @@ model AuditEvent {
   to        String
   actorId   String?  @map("actor_id") @db.Uuid
   rule      String?
+  brandIds  String[] @default([]) @map("brand_ids") @db.Uuid
   reason    String?
   at        DateTime @default(now()) @db.Timestamptz(3)
 
   @@index([entity, entityId])
+  @@index([brandIds], type: Gin)
   @@map("audit_events")
 }
 
@@ -723,13 +747,42 @@ model ActionCard {
   @@map("action_cards")
 }
 
+/// Review feedback attached to the version the owner saw (plan 10.18 B2).
+model ContentQualitySignal {
+  cardId    String   @id @map("card_id") @db.Uuid
+  brandId   String   @map("brand_id") @db.Uuid
+  contentId String   @map("content_id") @db.Uuid
+  versionId String?  @map("version_id") @db.Uuid
+  actorId   String   @map("actor_id") @db.Uuid
+  label     String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([brandId, contentId, createdAt])
+  @@map("content_quality_signals")
+}
+
+/// User feedback and cards left to expire (plan 10.18 B3).
+model CardEngagementEvent {
+  cardId    String   @id @map("card_id") @db.Uuid
+  brandId   String   @map("brand_id") @db.Uuid
+  kind      String
+  outcome   String
+  actorId   String?  @map("actor_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([brandId, outcome, createdAt])
+  @@map("card_engagement_events")
+}
+
 model ChatMessage {
   id        String      @id @default(uuid()) @db.Uuid
   createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
   brandId   String      @map("brand_id") @db.Uuid
   role      String
   text      String
+  archiveKey String?   @map("archive_key")
   cardId    String?     @map("card_id") @db.Uuid
+  replyToId String?     @map("reply_to_id") @db.Uuid
   authorId  String?     @map("author_id") @db.Uuid
   clientId  String?     @map("client_id")
   /// What the message is about: post (plan_items.id) | plan (plans.id); campaign comes with GĐ7. An id only, no relation (plan 10.5).
@@ -746,6 +799,8 @@ model ChatMessage {
 
   @@unique([brandId, clientId])
   @@index([brandId, createdAt])
+  @@index([brandId, replyToId])
+  @@index([brandId, archiveKey])
   @@map("chat_messages")
 }
 
@@ -1120,6 +1175,7 @@ model BrandLesson {
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
   brandId      String   @map("brand_id") @db.Uuid
   text         String
+  sourceContentIds String[] @default([]) @map("source_content_ids") @db.Uuid
   basedOnPosts Int      @map("based_on_posts")
   expiresAt    DateTime @map("expires_at") @db.Timestamptz(3)
   isDemo       Boolean  @default(false) @map("is_demo")
@@ -1132,6 +1188,7 @@ model BrandLesson {
   brand        Brand    @relation(fields: [brandId], references: [id])
 
   @@index([brandId, expiresAt])
+  @@index([sourceContentIds], type: Gin)
   @@map("brand_lessons")
 }
 
@@ -1417,6 +1474,41 @@ model AiCall {
   @@map("ai_calls")
 }
 
+/// Actual input to a chat model call, kept for research (plan 10.18 B1).
+model ChatModelContext {
+  id            String   @id @default(uuid()) @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  brandId       String   @map("brand_id") @db.Uuid
+  messageId     String   @map("message_id") @db.Uuid
+  inputs        Json
+  memorySummary String?  @map("memory_summary")
+  firstTextMs   Int?     @map("first_text_ms")
+
+  @@index([brandId, messageId])
+  @@map("chat_model_contexts")
+}
+
+/// One assignment of model allowance, valued in micro-USD and used by chat and writing.
+model BrandModelGrant {
+  id        String   @id @db.Uuid
+  brandId   String   @map("brand_id") @db.Uuid
+  microUsd  Int      @map("micro_usd")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  @@index([brandId, createdAt])
+  @@map("brand_model_grants")
+}
+
+/// A named synthetic or reviewed evaluation case (plan 10.8).
+model ChatEvalCase {
+  name      String @id
+  category  String
+  fixture   Json
+
+  @@map("chat_eval_cases")
+}
+
 /// Price of a model in micro-USD per token, which equals USD per million tokens (plan section 9.4). Edited in Settings.
 model AiModelPrice {
   provider   String
@@ -1436,6 +1528,8 @@ model AiModelPrice {
 model McpToken {
   id         String    @id @default(uuid()) @db.Uuid
   userId     String    @map("user_id") @db.Uuid
+  scope      String    @default("writer")
+  callTimes  DateTime[] @default([]) @map("call_times") @db.Timestamptz(3)
   name       String
   tokenHash  String    @unique @map("token_hash")
   prefix     String
@@ -1453,6 +1547,15 @@ model McpToken {
   @@index([userId])
   @@index([brandId])
   @@map("mcp_tokens")
+}
+
+/// Output returned to an admin connection, for the same research trail as a chat model context.
+model McpAdminContext {
+  auditId   String   @id @map("audit_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  response  Json
+
+  @@map("mcp_admin_contexts")
 }
 
 /// An app registered itself to ask staff for MCP access over OAuth (RFC 7591); it gets nothing until someone approves.
@@ -1473,6 +1576,7 @@ model OauthCode {
   userId        String    @map("user_id") @db.Uuid
   redirectUri   String    @map("redirect_uri")
   codeChallenge String    @map("code_challenge")
+  scope         String    @default("writer")
   resource      String
   expiresAt     DateTime  @map("expires_at") @db.Timestamptz(3)
   usedAt        DateTime? @map("used_at") @db.Timestamptz(3)
@@ -1572,6 +1676,7 @@ model ChatSummary {
   id                   String   @id @default(uuid()) @db.Uuid
   createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   brandId              String   @map("brand_id") @db.Uuid
+  scopeKey             String   @default("general") @map("scope_key")
   /// When the last message it covers was sent; replies read the messages after this word for word.
   coversUntil          DateTime @map("covers_until") @db.Timestamptz(3)
   coversUntilMessageId String   @map("covers_until_message_id") @db.Uuid
@@ -1580,7 +1685,7 @@ model ChatSummary {
   promptVersion        String   @map("prompt_version")
 
   @@unique([brandId, coversUntilMessageId])
-  @@index([brandId, coversUntil])
+  @@index([brandId, scopeKey, coversUntil])
   @@map("chat_summaries")
 }
 

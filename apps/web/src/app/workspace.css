@@ -1843,3 +1843,26 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .ai-attach-button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .ai-attach-button:disabled { opacity: 0.4; cursor: default; }
 .ai-attach-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Content version comparison */
+.ai-version-comparison {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
+
+.ai-version-comparison section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: .75rem;
+}
+
+/* Chat transparency notice */
+.ai-disclosure {
+  flex: none;
+  border-block-end: 1px solid var(--border);
+  padding: 0 16px 8px;
+  color: var(--text-secondary);
+  text-align: center;
+  font-size: var(--fs-small);
+}

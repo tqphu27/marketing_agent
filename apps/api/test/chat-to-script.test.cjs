@@ -53,6 +53,7 @@ async function shop(credits) {
   await database.branch.create({ data: { brandId: brand.id, name: 'Lan', address: '12 Hàng Gà', areaCode: 'HN' } });
   await database.menuItem.create({ data: { brandId: brand.id, name: 'Bánh cuốn trứng', priceVnd: 35000 } });
   if (credits) await database.creditLedger.create({ data: { accountId: brand.id, type: 'topup', credits, balanceAfter: credits } });
+  await database.brandModelGrant.create({ data: { id: randomUUID(), brandId: brand.id, microUsd: 3_000_000 } });
   await database.aiRoute.create({ data: { task: 'chat_reply', scopeKey: brand.id, brandId: brand.id, provider: 'openai', model: 'gpt-6.1-terra', effort: 'low', updatedById: owner.id } });
   const agent = request.agent(app.getHttpAdapter().getInstance());
   await agent.post('/api/v1/auth/otp/request').set('Origin', config.WEB_ORIGIN).send({ identifier: email }).expect(200);

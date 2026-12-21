@@ -1,14 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { chatTokensCounted } from '@campaign/shared';
 import { CONFIG, type Config } from '../../core/config';
 import { Database } from '../../core/database';
 import { lockBrand } from '../assistant/credit-balance';
 import { vnDate } from '../assistant/week';
+import { remainingModelAllowance } from '../knowledge/model-allowance';
 import type { ModelUsage } from '../knowledge/model-client';
 
 const today = () => new Date(`${vnDate(new Date())}T00:00:00Z`);
 
-/** The chat's daily token cap and what each brand has used of it (plan 10.7). Replies and summaries both count. */
+/** The brand's plan allowance, its chat step limit and its daily usage counters. */
 @Injectable()
 export class ChatBudget {
   constructor(private readonly database: Database, @Inject(CONFIG) private readonly config: Config) {}
@@ -17,17 +17,15 @@ export class ChatBudget {
   async limitFor(brandId: string) {
     const rows = await this.database.chatLimit.findMany({ where: { scopeKey: { in: ['all', brandId] } } });
     const row = rows.find((item) => item.scopeKey === brandId) ?? rows.find((item) => item.scopeKey === 'all');
-    return row
-      ? { dailyTokenCap: row.dailyTokenCap, maxToolSteps: row.maxToolSteps }
-      : { dailyTokenCap: this.config.CHAT_DAILY_TOKEN_CAP, maxToolSteps: this.config.CHAT_MAX_TOOL_STEPS };
+    return row?.maxToolSteps ?? this.config.CHAT_MAX_TOOL_STEPS;
   }
 
-  async today(brandId: string) {
-    const [used, limit] = await Promise.all([
-      this.database.chatUsageDaily.findUnique({ where: { brandId_day: { brandId, day: today() } } }),
+  async access(brandId: string) {
+    const [balance, maxToolSteps] = await Promise.all([
+      remainingModelAllowance(this.database, brandId),
       this.limitFor(brandId),
     ]);
-    return { ...limit, spentOut: Boolean(used && chatTokensCounted(used) >= limit.dailyTokenCap) };
+    return { maxToolSteps, spentOut: balance <= 0 };
   }
 
   /** Adds tokens and cost to the brand's day, under the brand lock like every balance write. A summary is no turn. */

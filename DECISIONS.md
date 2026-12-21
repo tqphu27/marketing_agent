@@ -514,6 +514,30 @@
 
 ## 20/12/2026 · Chốt Q12, Q14, Q15
 
-- Q14: chỉ admin thấy lời dặn viết qua MCP; ops không dùng MCP viết bài. Thực hiện cùng 9.11a; code hiện tại chưa đổi.
+- Q14: chỉ admin thấy lời dặn viết qua MCP; ops không dùng MCP viết bài. Đã thực hiện ở 9.11a.
 - Q12: giao diện chủ quán không nhắc tên app nào.
 - Q15: admin không đọc chat nguyên văn của chủ quán qua MCP; chỉ thấy lượt gọi hàm, câu bị chặn, chi phí.
+
+## 20/12/2026 · Triển khai phần chat trước MCP admin
+
+- Hạn mức cấp tay ghi theo micro-USD, bám chi phí thật mà hệ thống đã ghi. Tính từ lần cấp đầu tiên của thương hiệu. Khi hết hạn mức, chat khoá gửi và vẫn để dùng các nút trong Cần bạn làm; giữ giới hạn 10 tin/phút.
+- Chủ thương hiệu bật liên kết từ Cài đặt. Liên kết có hiệu lực khi người bật còn quyền ở cả hai thương hiệu. Tin đang nhắm đến thương hiệu được liên kết chỉ dùng để đọc dữ kiện.
+- Mỗi lượt đọc ghi chú chung và ghi chú chủ đề đang chọn. Các ghi chú có từ trước được giữ làm phần chung. Ghi nhớ đề xuất từ tin nhắn phải giữ lời chủ và chờ xác nhận.
+- Bộ hội thoại mẫu chạy trên DB test. Dữ liệu đầu vào mới của lời gọi trả lời lưu riêng để nghiên cứu, với thống kê theo lượt trong tab Trò chuyện dành cho admin. Phạm vi quyền khi nối MCP tiếp tục theo Q14 và Q15.
+- Phần thử trên ChatGPT chạy trong app qua MCP sau khi dựng 9.11. Các ca API cục bộ vẫn dùng mô hình giả.
+
+## 20/12/2026 · Lưu trữ tin nhắn chat cũ
+
+- Đưa nội dung các tháng đã qua đủ 12 tháng sang bucket R2 riêng. Sau khi đọc lại và kiểm mã băm, PostgreSQL giữ thông tin để phân trang, kiểm quyền, tra thẻ và tệp. Đây là chuyển nơi lưu; tin cũ vẫn xem và tìm được trong chat.
+- Giữ tác vụ chuyển dữ liệu tắt mặc định. Kết nối bucket bằng `CHAT_ARCHIVE_R2_*` và kiểm đọc lại trên dữ liệu mẫu trước khi bật với dữ liệu thật.
+
+## 20/12/2026 · Chốt A8 và Q10
+
+- Dùng thẻ nạp credit hiện có cho yêu cầu tăng ngân sách. Admin giữ quyền đổi tuyến mô hình; chat của chủ thương hiệu không có công cụ đổi chế độ.
+- Hiện thông báo “Bạn đang trò chuyện với trợ lý AI” thường trực ở đầu khung chat. Giữ cách xưng hô của đội và không nêu tên nhà cung cấp.
+
+## 20/12/2026 · Triển khai MCP admin 9.11
+
+- Kiểm vai trò admin ở mỗi yêu cầu MCP. Phạm vi `writer` chỉ có bộ nhận và nộp việc, còn `admin` có quyền đọc thương hiệu và lời dặn viết. Token thương hiệu vẫn giới hạn ở một quán.
+- Bất kỳ đề xuất nào từ MCP đều vào chat thành thẻ chờ chủ thương hiệu xác nhận. Ghi nhật ký gọi công cụ theo thương hiệu. Trả lý do chặn qua MCP; phần văn bản của lượt chat chỉ ở trang nội bộ.
+- Kiểm tra kết nối ChatGPT app trên một DB chứa dữ liệu mẫu riêng, với khóa API của các hãng để trống.

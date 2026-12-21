@@ -1,5 +1,6 @@
 import { channelLabels, postTypeLabels, type CardKind } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
+import { callScope } from '../knowledge/call-scope';
 import { subjectColumns } from '../owner-chat/chat-subject';
 
 export type CardPayload = {
@@ -25,6 +26,8 @@ export async function createAssistantCard(
   tx: Prisma.TransactionClient, brandId: string, kind: CardKind, payload: CardPayload, text: string, expiresAt: Date,
 ) {
   const card = await tx.actionCard.create({ data: { brandId, kind, payload: payload as Prisma.InputJsonObject, expiresAt } });
-  await tx.chatMessage.create({ data: { brandId, role: 'assistant', text, cardId: card.id, ...await subjectColumns(tx, brandId, payload) } });
+  const scope = callScope();
+  const replyToId = scope.chatBrandId === brandId ? scope.chatMessageId : undefined;
+  await tx.chatMessage.create({ data: { brandId, role: 'assistant', text, cardId: card.id, replyToId, ...await subjectColumns(tx, brandId, payload) } });
   return card;
 }

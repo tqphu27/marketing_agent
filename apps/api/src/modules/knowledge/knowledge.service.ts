@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import {
   evalRunSchema, knowledgeDetailSchema, knowledgeItemSchema, knowledgeReleaseSchema, knowledgeLevels, knowledgeListSchema, knowledgePayloadSchemas, knowledgeResolvedSchema,
   defaultOpenQuestion, defaultOpenTemplate, knowledgeSlots, knowledgeSourceSchema, requiredPlaceholdersIn, knowledgeUsedBy, knowledgeLevelLabels, placeholdersIn, questionSetPayloadSchema, rulePayloadSchema,
-  factLimit, factTopicLabels, storyTemplatePayloadSchema, voicePayloadSchema,
+  factLimit, factTopicLabels, formulaTemplatePayloadSchema, personalFormulaKeys, storyTemplatePayloadSchema, voicePayloadSchema,
   type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeIssue, type KnowledgeLevel, type KnowledgeRef, type KnowledgeUpdate,
   profileQuestionPrefix, type BrandField, type QuestionSetPayload, type ScriptTemplatePayload, type VoicePayload,
 } from '@campaign/shared';
@@ -47,6 +47,7 @@ export type ResolvedKnowledge = {
   refs: KnowledgeRef[];
   /** Read only when a model writes; their refs join the run's refs then (plan 9c). */
   prompts: ResolvedPrompts;
+  personalFormulas: WritingItem[];
   /** Also read only by the model writer (plan 8.2, 5b). */
   writing: { principles: WritingItem[]; concepts: WritingItem[]; exemplars: WritingItem[] };
   /** The criteria the judge marks (plan 8.4, 5c): those of `script_qc` checked by `judge`. */
@@ -183,6 +184,13 @@ export class KnowledgeService {
         return payload ? [{ text: [payload.text, ...(payload.note ? [`Vì sao tốt: ${payload.note}`] : [])].join('\n'), ref: refOf(item) }] : [];
       }).slice(0, exemplarLimit),
     };
+    const personalFormulas = brand.channelType === 'personal' ? personalFormulaKeys.flatMap((key) => {
+      const item = slot('script_template', key);
+      const payload = item && formulaTemplatePayloadSchema.safeParse(item.payload).data;
+      return item && payload ? [{
+        ref: refOf(item), text: `${payload.name}: ${payload.structure.join(' → ')}. ${payload.principle ?? ''}`.trim(),
+      }] : [];
+    }) : [];
     const rubricItem = slot('rubric', knowledgeSlots.scriptQc);
     const rubric = rubricItem ? knowledgePayloadSchemas.rubric.safeParse(rubricItem.payload).data : undefined;
     const judged = rubric?.criteria.filter((criterion) => criterion.checkedBy === 'judge').map(({ id, text }) => ({ id, text })) ?? [];
@@ -194,7 +202,7 @@ export class KnowledgeService {
       where: readableFacts(brand.id), orderBy: [{ lastConfirmedAt: 'desc' }, { id: 'asc' }], take: factLimit,
     })).map((fact) => ({ text: `${factTopicLabels[fact.topic as keyof typeof factTopicLabels] ?? fact.topic}: ${fact.text}`, ref: factRef(fact) })) : [];
     const answers = brand.id ? await confirmedAnswers(db, brand.id) : [];
-    return { template, question, open, bannedPhrases, refs: used.map(refOf), prompts, writing, scriptQc, voice, lessons, memory, answers };
+    return { template, question, open, bannedPhrases, refs: used.map(refOf), prompts, personalFormulas, writing, scriptQc, voice, lessons, memory, answers };
   }
 
   /** The wording of the profile's questions as published for this brand, by field; the most specific tier wins. */

@@ -1,6 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { CONFIG, type Config } from '../../core/config';
+import { remainingModelAllowance, writesFromAllowance } from './model-allowance';
 import { callScope } from './call-scope';
 import { Database } from '../../core/database';
 import {
@@ -219,6 +221,23 @@ export class ModelGateway implements ModelClient, ChatModel {
         }
       },
     })]));
+    const { chatMessageId } = callScope();
+    const saved = request.task === 'chat_reply' && request.brandId && chatMessageId
+      ? await this.database.chatModelContext.create({
+        data: {
+          brandId: request.brandId, messageId: chatMessageId, memorySummary: request.memorySummary,
+          inputs: {
+            system: request.system, context: request.context ?? null, messages: request.messages,
+            tools: request.tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+          } as Prisma.InputJsonValue,
+        },
+        select: { id: true },
+      }).catch((error: unknown) => {
+        this.logger.error(`Không ghi được ngữ cảnh chat: ${error instanceof Error ? error.message : String(error)}`);
+        return null;
+      })
+      : null;
+    let firstTextMs: number | null = null;
     const started = Date.now();
     const base = { task: request.task, brandId: request.brandId, provider: request.provider, promptVersion: request.promptVersion, contextReads: request.contextReads };
     try {
@@ -244,7 +263,10 @@ export class ModelGateway implements ModelClient, ChatModel {
       });
       for await (const part of stream.fullStream) {
         if (part.type === 'start-step') request.onText?.(null);
-        else if (part.type === 'text-delta') request.onText?.(part.text);
+        else if (part.type === 'text-delta') {
+          if (part.text.trim()) firstTextMs ??= Date.now() - started;
+          request.onText?.(part.text);
+        }
         else if (part.type === 'error') throw part.error instanceof Error ? part.error : new Error(String(part.error));
         else if (part.type === 'abort') throw new Error('Quá thời gian chờ mô hình.');
       }
@@ -264,6 +286,12 @@ export class ModelGateway implements ModelClient, ChatModel {
       const detail = error instanceof Error ? error.message : String(error);
       await this.log({ ...base, model: request.model } as ModelRequest, { model: request.model, tokens: noTokens, failure: detail }, 0, Date.now() - started);
       throw new ModelWriteError(`Gọi mô hình không thành công: ${detail}`);
+    } finally {
+      if (saved && firstTextMs !== null) {
+        await this.database.chatModelContext.update({ where: { id: saved.id }, data: { firstTextMs } }).catch((error: unknown) => {
+          this.logger.error(`Không ghi được thời gian tới chữ đầu tiên: ${error instanceof Error ? error.message : String(error)}`);
+        });
+      }
     }
   }
 
@@ -286,6 +314,9 @@ export class ModelGateway implements ModelClient, ChatModel {
   }
 
   async complete(request: ModelRequest): Promise<ModelReply> {
+    if (request.brandId && writesFromAllowance(request.task) && await remainingModelAllowance(this.database, request.brandId) <= 0) {
+      throw new ModelWriteError('Thương hiệu đã hết hạn mức của gói.');
+    }
     const started = Date.now();
     let reply: AdapterReply;
     try {

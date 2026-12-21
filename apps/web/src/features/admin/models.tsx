@@ -178,6 +178,8 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
  * tool calls. A token is shown once.
  */
 function McpPanel() {
+  const canCreate = useSession().data?.user.role === 'admin';
+  const [scope, setScope] = useState<'admin' | 'writer'>('admin');
   const overview = useApi('/admin/mcp', mcpOverviewSchema);
   const create = useApiAction<{ id: string; token: string }>();
   const revoke = useApiAction();
@@ -188,7 +190,7 @@ function McpPanel() {
   const live = data.tokens.filter((row) => !row.revokedAt);
   return <section className="brain-section mcp-panel">
     <h2>App ngoài qua MCP</h2>
-    <p className="text-sm text-muted">Một app như Claude Code kết nối bằng token của bạn để nhận việc ở các bước đặt "{aiExecutorLabels.mcp}".
+    <p className="text-sm text-muted">Quản trị viên có thể nối app ngoài để đọc dữ liệu, đề xuất qua thẻ và nhận việc ở các bước đặt "{aiExecutorLabels.mcp}".
       {' '}{data.enabled ? <>Địa chỉ: <span className="mono">{data.url}</span></> : <span className="text-warning">Máy chủ đang tắt MCP (FEATURE_MCP).</span>}</p>
     {made && <div className="mcp-made">
       <p className="text-sm font-medium">Token mới, chỉ hiện một lần:</p>
@@ -202,13 +204,16 @@ function McpPanel() {
       <p className="text-sm text-muted">{row.userName}{row.lastUsedAt ? ` · dùng lần cuối ${dateTime(row.lastUsedAt)}` : ' · chưa dùng'}</p>
       <Button variant="ghost" pending={revoke.isPending} onClick={() => revoke.mutate({ path: `/admin/mcp-tokens/${row.id}/revoke` }, { onSuccess: () => void overview.refetch() })}>Thu hồi</Button>
     </li>)}</ul> : <p className="text-sm text-muted">Chưa có token nào.</p>}
-    <form className="lesson-form-row mt-3" onSubmit={(event) => {
+    {canCreate && <form className="lesson-form-row mt-3" onSubmit={(event) => {
       event.preventDefault();
-      create.mutate({ path: '/admin/mcp-tokens', body: { name: name.trim() } }, { onSuccess: (result) => { setMade(result.token); setName(''); void overview.refetch(); } });
+      create.mutate({ path: '/admin/mcp-tokens', body: { name: name.trim(), scope } }, { onSuccess: (result) => { setMade(result.token); setName(''); void overview.refetch(); } });
     }}>
+      <Field label="Phạm vi token">{(props) => <select {...props} className="control" value={scope} onChange={(event) => setScope(event.currentTarget.value === 'writer' ? 'writer' : 'admin')}>
+        <option value="admin">Quản trị · xem và đề xuất</option><option value="writer">Nhận và nộp việc viết</option>
+      </select>}</Field>
       <Field label="Tên token" hint="Ví dụ: Claude Code máy Bảo.">{(props) => <input {...props} className="control mcp-name" maxLength={80} value={name} onChange={(event) => setName(event.currentTarget.value)} />}</Field>
       <Button type="submit" pending={create.isPending} disabled={name.trim().length < 2}>Tạo token</Button>
-    </form>
+    </form>}
     <ErrorText error={create.error ?? revoke.error} />
     {data.holds.length > 0 && <>
       <h3 className="mt-4 text-sm font-semibold">Đang giữ</h3>

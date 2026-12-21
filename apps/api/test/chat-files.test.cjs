@@ -56,6 +56,7 @@ async function shop({ attachmentRoute = true } = {}) {
   await database.menuItem.create({ data: { brandId: brand.id, name: 'Bánh cuốn trứng', priceVnd: 35000 } });
   await database.creditLedger.create({ data: { accountId: brand.id, type: 'topup', credits: 100, balanceAfter: 100 } });
   const route = (task) => database.aiRoute.create({ data: { task, scopeKey: brand.id, brandId: brand.id, provider: 'openai', model: 'gpt-6.1-terra', effort: 'low', updatedById: owner.id } });
+  await database.brandModelGrant.create({ data: { id: randomUUID(), brandId: brand.id, microUsd: 3_000_000 } });
   await route('chat_reply');
   if (attachmentRoute) await route('chat_attachment');
   const agent = request.agent(app.getHttpAdapter().getInstance());
@@ -103,9 +104,9 @@ test('a photo is read once into text; the chat works from that text and may use 
   expect(seen[0].at(-1)).toContain('Mẹ chỉ mình đợi khách gọi mới tráng bánh');
   const row = await database.chatMessage.findFirstOrThrow({ where: { brandId: sample.brand.id, role: 'user' } });
   expect(row.attachments).toMatchObject([{ fileId, name: 'chuyen-cua-me.png', mime: 'image/png', reading: { kind: 'story' } }]);
-  // The thread names the file the owner sent, and nothing else about it.
+  // The thread provides a signed preview for an image the owner sent.
   const thread = await sample.agent.get(`/api/v1/brands/${sample.brand.id}/chat`).expect(200);
-  expect(thread.body.messages.find((message) => message.role === 'user').attachments).toEqual([{ name: 'chuyen-cua-me.png', kind: 'image' }]);
+  expect(thread.body.messages.find((message) => message.role === 'user').attachments).toEqual([{ name: 'chuyen-cua-me.png', kind: 'image', previewUrl: expect.stringContaining('/download?') }]);
   expect(await database.chatReplyBlock.count({ where: { brandId: sample.brand.id } })).toBe(0);
 
   // The same message sent again is not stored or read twice; a later message still sees the file as text.
@@ -118,7 +119,10 @@ test('a photo is read once into text; the chat works from that text and may use 
 
 test('a file with no model to read it is said so, and the owner is not shown a guess', async () => {
   const sample = await shop({ attachmentRoute: false });
-  const fileId = await upload(sample, { mime: 'application/pdf', data: Buffer.from('%PDF-1.4 test') });
+  const { PDFDocument } = require('pdf-lib');
+  const pdf = await PDFDocument.create();
+  pdf.addPage();
+  const fileId = await upload(sample, { mime: 'application/pdf', data: Buffer.from(await pdf.save()) });
   let last = '';
   jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => { last = req.messages.at(-1).text; return answer('Đội chưa đọc được file này, bạn gõ lại giúp nhé.'); });
   await send(sample, { text: 'Đây là thực đơn', attachments: [{ fileId, name: 'thuc-don.pdf' }] }).expect(200);
@@ -217,4 +221,16 @@ test('an earlier version goes back on top for free, with its brief, while the ow
   await use(1).expect(409);
   const stranger = await shop();
   await post(stranger, `/brands/${sample.brand.id}/contents/${content.id}/use-version`, { version: 1 }).expect(404);
+});
+
+test('a long PDF is sent for reading in page groups with an explicit page limit', async () => {
+  const { PDFDocument } = require('pdf-lib');
+  const { pdfParts } = require('../dist/modules/owner-chat/chat-document');
+  const pdf = await PDFDocument.create();
+  for (let page = 0; page < 26; page += 1) pdf.addPage();
+  const result = await pdfParts(Buffer.from(await pdf.save()));
+  expect(result).toMatchObject({ pageCount: 26, limit: 24 });
+  expect(result.parts.map((part) => part.name)).toEqual(['trang 1–8', 'trang 9–16', 'trang 17–24']);
+  const counts = await Promise.all(result.parts.map(async (part) => (await PDFDocument.load(part.data)).getPageCount()));
+  expect(counts).toEqual([8, 8, 8]);
 });

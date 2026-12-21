@@ -58,7 +58,7 @@ export const aiTasks: readonly AiTask[] = [
   // Picks the dish and angle when the owner asks for a post without an idea; they still approve the plan on its card.
   { key: 'idea_suggest', label: 'Tự chọn bài mới', reads: ['rules', 'brand_profile', 'brand_answers', 'brand_lessons', 'brand_facts', 'post'], fallback: 'template', wired: true, trial: false, suggested: { ...sonnet, effort: 'low' } },
   // No sample conversations yet (plan 10.8, step 6d): turning the chat on needs a reason until they exist.
-  { key: 'chat_reply', label: 'Trả lời chủ thương hiệu', reads: ['rules', 'tools', 'brand_profile', 'brand_answers', 'brand_facts', 'current_state', 'chat_summary', 'subject'], fallback: 'fixed_reply', wired: true, trial: false, suggested: sonnet },
+  { key: 'chat_reply', label: 'Trả lời chủ thương hiệu', reads: ['rules', 'tools', 'knowledge:personal_channel', 'brand_profile', 'brand_answers', 'brand_facts', 'linked_brand', 'current_state', 'chat_summary', 'subject'], fallback: 'fixed_reply', wired: true, trial: false, suggested: sonnet },
   // Reads a photo or PDF the owner sent in the chat into text; the chat then works from that text, never from the file.
   { key: 'chat_attachment', label: 'Đọc ảnh và file chủ gửi', reads: ['rules', 'attachment'], fallback: 'skip', wired: true, trial: false, suggested: sonnet },
   // The answer is kept word for word either way; this only finds more in it, and the owner confirms each find.
@@ -67,13 +67,13 @@ export const aiTasks: readonly AiTask[] = [
   { key: 'brand_extract', label: 'Đọc link điền hồ sơ', reads: ['rules', 'profile_fields', 'link_pages'], fallback: 'template', wired: true, trial: false, suggested: cheap },
   // Runs whenever the chat does: a conversation that forgets is worse than one summed up by the chat's own model.
   { key: 'chat_compact', label: 'Tóm tắt hội thoại', reads: ['rules', 'chat_summary', 'chat_older'], fallback: 'chat_model', wired: true, trial: false, suggested: cheap },
-  { key: 'fact_extract', label: 'Rút ghi nhớ', reads: ['brand_facts'], fallback: 'skip', wired: false, trial: true, suggested: cheap },
+  { key: 'fact_extract', label: 'Rút ghi nhớ', reads: ['rules', 'brand_facts', 'owner_message'], fallback: 'skip', wired: true, trial: false, suggested: cheap },
   { key: 'campaign_recap', label: 'Tổng kết chiến dịch', reads: ['brand_profile', 'brand_lessons'], fallback: 'skip', wired: false, trial: true, suggested: sonnet },
 ];
 
 export const aiTaskOf = (key: AiTaskKey) => aiTasks.find((task) => task.key === key)!;
 /** The tasks a route can be saved for. Grows as tasks are wired. */
-export const routableAiTaskSchema = z.enum(['script_write', 'caption_write', 'edit_spec_write', 'script_judge', 'idea_suggest', 'chat_reply', 'chat_attachment', 'chat_compact', 'profile_extract', 'brand_extract']);
+export const routableAiTaskSchema = z.enum(['script_write', 'caption_write', 'edit_spec_write', 'script_judge', 'idea_suggest', 'chat_reply', 'chat_attachment', 'chat_compact', 'profile_extract', 'brand_extract', 'fact_extract']);
 /** Tasks a route can be tried for on the sample posts; the chat has no sample posts. */
 export const trialAiTaskSchema = z.enum(['script_write', 'caption_write', 'edit_spec_write', 'script_judge']);
 export type RoutableAiTask = z.infer<typeof routableAiTaskSchema>;
@@ -117,7 +117,7 @@ export const aiRouteInputSchema = z.object({
   blockBelow: z.int().min(1).max(100).nullable().default(null),
 }).strict().refine((value) => value.blockBelow === null || (value.task === 'script_judge' && value.route?.enabled), {
   path: ['blockBelow'], message: 'Chỉ đặt ngưỡng chặn cho việc Chấm kịch bản đang dùng mô hình.',
-}).refine((value) => !['chat_reply', 'chat_attachment', 'chat_compact', 'idea_suggest', 'profile_extract', 'brand_extract'].includes(value.task) || value.route?.executor !== 'mcp', {
+}).refine((value) => !['chat_reply', 'chat_attachment', 'chat_compact', 'idea_suggest', 'profile_extract', 'brand_extract', 'fact_extract'].includes(value.task) || value.route?.executor !== 'mcp', {
   path: ['route', 'executor'], message: 'Việc này không chạy qua app ngoài.',
 });
 export type AiRouteInput = z.infer<typeof aiRouteInputSchema>;
@@ -221,13 +221,22 @@ export function judgeEvidence(quality: ScriptQuality): { ok: boolean; reason: st
 /** How long an outside app may hold a job over MCP before it goes back to the queue (plan 9.9). */
 export const mcpHoldMinutes = 30;
 
-export const mcpTokenInputSchema = z.object({ name: z.string().trim().min(2, 'Đặt tên cho token, ví dụ "Claude Code máy Bảo".').max(80) }).strict();
+export const mcpStaffScopeSchema = z.enum(['writer', 'admin']);
+export type McpStaffScope = z.infer<typeof mcpStaffScopeSchema>;
+export const mcpAdminCallsPerMinute = 60;
+export const mcpAdminTokenDays = 30;
+
+export const mcpTokenInputSchema = z.object({
+  name: z.string().trim().min(2, 'Đặt tên cho token.').max(80),
+  scope: mcpStaffScopeSchema.default('admin'),
+}).strict();
 export type McpTokenInput = z.infer<typeof mcpTokenInputSchema>;
 export const mcpTokenSchema = z.object({
   id: z.uuid(), name: z.string(), prefix: z.string(), userName: z.string().nullable(), mine: z.boolean(),
   createdAt: iso, lastUsedAt: iso.nullable(), revokedAt: iso.nullable(),
   /** Issued to an app over OAuth (ChatGPT, Claude app) rather than made by hand. */
   oauth: z.boolean(),
+  scope: mcpStaffScopeSchema, expiresAt: iso.nullable(),
 });
 export type McpToken = z.infer<typeof mcpTokenSchema>;
 /** Tokens, what outside apps hold now, and their latest tool calls. */
@@ -280,7 +289,7 @@ export type OauthRequest = z.infer<typeof oauthRequestSchema>;
 export const oauthDecisionSchema = oauthRequestSchema.extend({ approve: z.boolean() });
 export type OauthDecision = z.infer<typeof oauthDecisionSchema>;
 /** What the consent page shows: which app, and where it will send the person back to. */
-export const oauthClientInfoSchema = z.object({ clientName: z.string(), redirectHost: z.string() });
+export const oauthClientInfoSchema = z.object({ clientName: z.string(), redirectHost: z.string(), scope: mcpStaffScopeSchema });
 export const oauthRedirectSchema = z.object({ redirect: z.url() });
 /** Lifetimes of what OAuth hands out. */
 export const oauthCodeMinutes = 10;

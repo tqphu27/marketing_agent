@@ -118,7 +118,9 @@ export const defaultOpenQuestion: QuestionSetPayload = {
   }],
 };
 
-/** A script formula from the craft documents: its parts in order and the rule that holds it together. No writer reads it yet. */
+/** A script formula from the craft documents: its parts in order and the rule that holds it together. Only personal-channel chat reads its own formulas. */
+export const personalFormulaKeys = ['cos.04.case-study', 'cos.04.tier-list', 'cos.04.opinion'] as const;
+
 export const formulaTemplatePayloadSchema = z.object({
   format: z.literal('formula'),
   name: text(80),
@@ -218,6 +220,7 @@ export const profileQuestionPrefix = 'cos.02.';
 
 /** Where each piece is read today. Kinds not listed are kept for later steps and read by no job yet. */
 export function knowledgeUsedBy(kind: KnowledgeKind, key: string): string[] {
+  if (kind === 'script_template' && personalFormulaKeys.some((formula) => formula === key)) return ['Trò chuyện với kênh cá nhân'];
   if (kind === 'script_template' && key === knowledgeSlots.storyScript) return ['Kế hoạch', 'Kịch bản', 'Caption', 'Brief quay/dựng'];
   if (kind === 'question_set' && key === knowledgeSlots.storyQuestion) return ['Câu hỏi xin câu chuyện'];
   if (kind === 'script_template' && key === knowledgeSlots.openScript) return ['Kịch bản, caption, brief cho sản phẩm, dịch vụ, chủ đề, hoặc món thiếu giá, địa chỉ'];
@@ -404,14 +407,15 @@ export type KnowledgeRelease = z.infer<typeof knowledgeReleaseSchema>;
 export const lessonStatusSchema = z.enum(['proposed', 'confirmed']);
 export const lessonStatusLabels = { proposed: 'Đề xuất', confirmed: 'Đã xác nhận' } as const;
 export const brandLessonSchema = z.object({
-  id: z.uuid(), text: z.string(), basedOnPosts: z.int().nonnegative(), expiresAt: iso, expired: z.boolean(),
+  id: z.uuid(), text: z.string(), basedOnPosts: z.int().nonnegative(), sourceContentIds: z.array(z.uuid()).default([]), expiresAt: iso, expired: z.boolean(),
   status: lessonStatusSchema, confirmedAt: iso.nullable(), confirmedByName: z.string().nullable(), promoted: z.boolean(), isDemo: z.boolean(),
 });
 export type BrandLesson = z.infer<typeof brandLessonSchema>;
-export const brandLessonsSchema = z.object({ data: z.array(brandLessonSchema), limit: z.int() });
+export const brandLessonsSchema = z.object({ data: z.array(brandLessonSchema), limit: z.int(), posts: z.array(z.object({ id: z.uuid(), topic: z.string() })).default([]) });
 export const lessonInputSchema = z.object({
   text: z.string().trim().min(10, 'Bài học cần ít nhất 10 ký tự.').max(300),
   basedOnPosts: z.int().min(1).max(1000),
+  sourceContentIds: z.array(z.uuid()).min(1).max(1000).optional(),
   days: z.int().min(7).max(180).default(60),
 }).strict();
 export type LessonInput = z.infer<typeof lessonInputSchema>;
