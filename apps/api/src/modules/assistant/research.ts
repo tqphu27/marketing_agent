@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Injectable, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Injectable, Logger, Param, Post, Req } from '@nestjs/common';
 import {
   appTaskWaitDays, brandResearchListSchema, cardBodySchemas, researchFreshDays, researchInputSchema, researchKindLabels, researchKinds, researchKindSchema, type ResearchKind, type SessionUser,
 } from '@campaign/shared';
@@ -13,6 +13,8 @@ import { JobsService, queues } from '../jobs/jobs.service';
 import { BrandAnswerService } from '../knowledge/brand-answers';
 import { BrandResearcher, findingsOf, type ResearchAnswer, type ResearchFacts } from '../knowledge/brand-researcher';
 import { KnowledgeService, videoStream, type ResolvedKnowledge } from '../knowledge/knowledge.service';
+import { remainingModelAllowance } from '../knowledge/model-allowance';
+import { ModelWriteError } from '../knowledge/model-client';
 import { SettingsService } from '../settings/settings.service';
 import { AnswerRefused, AppTasks, type AppWork } from './app-tasks';
 import { createAssistantCard, type CardPayload } from './assistant-cards';
@@ -25,11 +27,13 @@ const day = 86_400_000;
 const reviewDays = 7;
 
 /**
- * "Tìm hiểu thêm" (design section 5, tier B): a member asks, an outside app searches, code checks every quote against
+ * "Tìm hiểu thêm" (design section 5, tier B): a member asks, an outside app or the server searches, code checks every quote against
  * its page, and the owner says what is right on one card. Nothing starts by itself, and nothing is read before their yes.
  */
 @Injectable()
 export class BrandResearchService implements AppWork {
+  private readonly logger = new Logger('BrandResearch');
+
   constructor(
     private readonly database: Database, private readonly brands: BrandsService, private readonly jobs: JobsService, private readonly settings: SettingsService,
     private readonly knowledge: KnowledgeService, private readonly researcher: BrandResearcher, private readonly answers: BrandAnswerService, private readonly apps: AppTasks,
@@ -37,7 +41,7 @@ export class BrandResearchService implements AppWork {
 
   /** What can be asked for: nothing while nobody does it, and the area only for a brand with an address. */
   async kinds(db: Tx, brandId: string): Promise<ResearchKind[]> {
-    if (!await this.researcher.ready(brandId)) return [];
+    if (!await this.researcher.by(brandId)) return [];
     const placed = await db.branch.count({ where: { brandId, archivedAt: null } }) > 0;
     return researchKinds.filter((kind) => kind !== 'local_area' || placed);
   }
@@ -53,6 +57,9 @@ export class BrandResearchService implements AppWork {
     const open = await this.kinds(tx, brandId);
     if (!open.length) throw ruleViolation('RESEARCH_OFF', 'Đội chưa nhận tìm hiểu thêm lúc này. Bạn cứ soạn kế hoạch như bình thường nhé.');
     if (kinds.some((kind) => !open.includes(kind))) throw ruleViolation('NO_ADDRESS', 'Bạn thêm địa chỉ vào Hồ sơ thì đội mới tìm hiểu quanh đó được.');
+    const byApp = await this.researcher.by(brandId) === 'app';
+    // An app costs the plan nothing. The gateway still checks that what is left covers the whole run.
+    if (!byApp && await remainingModelAllowance(this.database, brandId) <= 0) throw ruleViolation('ALLOWANCE_SPENT', 'Hạn mức của gói đã hết nên đội chưa tìm hiểu thêm được. Bạn cứ soạn kế hoạch như bình thường nhé.');
     const cards = await this.cards(tx, brandId);
     for (const kind of new Set(kinds)) {
       const live = await tx.brandResearch.findMany({ where: { brandId, kind, status: { in: ['running', 'proposed'] } }, orderBy: { createdAt: 'desc' } });
@@ -63,8 +70,17 @@ export class BrandResearchService implements AppWork {
       }
       await tx.brandResearch.updateMany({ where: { id: { in: live.map((row) => row.id) } }, data: { status: 'expired' } });
       const row = await tx.brandResearch.create({ data: { brandId, kind, question: researchKindLabels[kind], requestedById: userId, weekDraftId } });
-      await this.apps.open(tx, { task: 'research', brandId, subjectId: row.id, waitUntil: new Date(Date.now() + appTaskWaitDays * day) });
+      if (byApp) await this.wait(tx, brandId, row.id);
+      else await this.queue(tx, row.id);
     }
+  }
+
+  private wait(tx: Tx, brandId: string, id: string) {
+    return this.apps.open(tx, { task: 'research', brandId, subjectId: id, waitUntil: new Date(Date.now() + appTaskWaitDays * day) });
+  }
+
+  private async queue(tx: Tx, researchId: string) {
+    if (!await this.jobs.send(tx, queues.research, { researchId })) throw new Error('Không thể xếp lịch tìm hiểu.');
   }
 
   async ask(brandId: string, kinds: ResearchKind[], user: SessionUser) {
@@ -171,9 +187,47 @@ export class BrandResearchService implements AppWork {
     return this.finish(id, {}, null);
   }
 
-  /** Its route left the outside app, and nothing else can search yet. */
-  run(id: string) {
-    return this.finish(id, {}, null);
+  /** Its route left the outside app: the server's own search takes it, when there is one. */
+  async run(id: string) {
+    const row = await this.database.brandResearch.findUnique({ where: { id }, select: { brandId: true } });
+    if (!row || await this.researcher.by(row.brandId) !== 'server') return this.finish(id, {}, null);
+    await this.database.$transaction((tx) => this.queue(tx, id));
+    return null;
+  }
+
+  /** The background job (design 6.2). The provider searches once; a search that fails or finds nothing that holds is not paid for again. */
+  async search(id: string) {
+    const row = await this.database.brandResearch.findUnique({ where: { id }, select: { brandId: true } });
+    const context = await this.prepare(id);
+    if (!row || !context) return;
+    const by = await this.researcher.by(row.brandId);
+    if (by === 'app') {
+      await this.database.$transaction(async (tx) => {
+        await lockBrand(tx, row.brandId);
+        await this.wait(tx, row.brandId, id);
+      });
+      return;
+    }
+    let answer: ResearchAnswer | null = null;
+    if (by === 'server') {
+      let cost = 0;
+      const { meta } = await this.settings.get();
+      try {
+        ({ answer, cost } = await this.researcher.search(row.brandId, this.question(context), meta.researchBlockedDomains));
+      } catch (error) {
+        if (!(error instanceof ModelWriteError)) throw error;
+        cost = error.usage?.costMicroUsd ?? 0;
+        this.logger.warn(`Tìm hiểu ${id} không xong: ${error.message}`);
+      }
+      await this.database.brandResearch.updateMany({ where: { id }, data: { costMicroUsd: cost } });
+    }
+    try {
+      await this.finish(id, context, answer);
+    } catch (error) {
+      if (!(error instanceof AnswerRefused)) throw error;
+      this.logger.warn(`Tìm hiểu ${id}: ${error.message}`);
+      await this.finish(id, context, null);
+    }
   }
 
   private async settleAnswer(tx: Tx, brandId: string, id: string, right: boolean, userId: string) {

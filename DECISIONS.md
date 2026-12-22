@@ -611,3 +611,15 @@
 - Kế hoạch tuần có chọn tìm hiểu thì chờ chủ quán trả lời hết các thẻ, tối đa 24 giờ rồi soạn với những gì đã có. Nếu chọn ý cũng chạy qua app ngoài thì có thể chờ thêm tối đa 24 giờ.
 - Số bài xin khác nhịp đăng đã duyệt thì nhắc trong hộp soạn và trong chat, không chặn. Hộp soạn lấy sẵn số bài theo nhịp đã duyệt.
 - `idea_bank.occasion` giữ tên dịp lúc tạo ý, để thẻ kế hoạch tuần ghi bài thuộc dịp nào. Ý tạo trước hôm nay không có tên dịp.
+
+## 22/12/2026 · Khung tìm web qua API, nguồn trả phí, khoá riêng (bước 6, 9, 10)
+
+- Người dùng chỉ cần khung sẵn sàng, nên cả ba phần mặc định tắt và chưa thử với dịch vụ thật. Có khoá mô hình thôi thì chưa đủ để tìm web: phải bật thêm `FEATURE_WEB_SEARCH`, vì máy chủ thường đã có khoá và lượt tìm tính tiền riêng.
+- Lượt có tìm web xin JSON bằng lời rồi kiểm bằng code, không dùng khuôn JSON của nhà cung cấp. Vì sao: Claude luôn kèm trích dẫn khi tìm web và không nhận trích dẫn cùng khuôn JSON; không phải bản Gemini nào cũng nhận cả hai.
+- Dùng bản `web_search_20250305` của Claude: mọi mô hình đều nhận, không kéo theo chạy code.
+- Tiền lượt tìm cộng vào `ai_calls.cost_micro_usd`. Trước khi tìm, gateway so hạn mức còn lại với chi phí cao nhất ước tính; không đủ thì không chạy. Số token mỗi lượt tìm trong ước tính là số đoán, cần chỉnh khi có số thật.
+- Tra nhanh trong chat là một lượt gọi riêng, không bật công cụ tìm ngay trong lượt chat. Vì sao: mô hình đọc trang ngoài thì không có công cụ nào khác trong tay, và đếm được số lần. Nguồn do code ghi cuối câu trả lời.
+- `external_calls` ghi một dòng cho mỗi cặp lần tìm hiểu và actor, tạo trước khi chạy, nên việc chạy lại không trả tiền lần hai. Không có kết quả dùng được thì không trừ hạn mức, admin vẫn thấy chi phí thật. Apify không báo chi phí thì ghi theo mức trần.
+- Actor được phép và đầu vào nằm trong code, tắt hết phần thu thêm phí. Chỉ giữ địa chỉ, chữ, ngày và số liệu của bài; bỏ tên người, ảnh, số điện thoại.
+- Khoá riêng mã hoá AES-256-GCM, gắn với thương hiệu và nhà cung cấp, chép sang dòng khác thì không mở được. `KEY_ENCRYPTION_SECRET` chứa được nhiều khoá để đổi dần.
+- Lượt gọi bằng khoá riêng ghi `paid_by = brand_key`, không trừ hạn mức. Khoá riêng hỏng thì báo lỗi, không tự chuyển sang khoá hệ thống. Lỗi được xoá mọi chuỗi giống khoá trước khi ghi.

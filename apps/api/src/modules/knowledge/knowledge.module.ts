@@ -16,6 +16,8 @@ import { KnowledgeService } from './knowledge.service';
 import { TrialService } from './trial.service';
 import { CHAT_MODEL, MODEL_CLIENT } from './model-client';
 import { ModelGateway } from './model-gateway';
+import { BrandKeys } from './brand-keys';
+import { WebLookup } from './web-lookup';
 import { AiRouteService } from './ai-routes';
 import { PromptDefaults } from './prompt-defaults';
 import { IdeaSuggester } from './idea-suggester';
@@ -323,7 +325,7 @@ export class FactController {
 @Module({
   imports: [AuditModule, SettingsModule],
   controllers: [KnowledgeController, LessonController, FactController],
-  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, AiRouteService, PromptDefaults, ScriptJudgeService, IdeaSuggester, ProfileExtractor, BrandExtractor, LinkReader, BrandResearcher, LessonService, LessonExtractor, FactService, BrandAnswerService, StrategyStore, StrategyDrafter, ModelGateway, { provide: MODEL_CLIENT, useExisting: ModelGateway }, { provide: CHAT_MODEL, useExisting: ModelGateway }],
-  exports: [MODEL_CLIENT, KnowledgeService, TrialService, VideoWriter, AiRouteService, CHAT_MODEL, ScriptJudgeService, IdeaSuggester, ProfileExtractor, BrandExtractor, LinkReader, BrandResearcher, LessonService, LessonExtractor, FactService, BrandAnswerService, StrategyStore, StrategyDrafter],
+  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, AiRouteService, PromptDefaults, ScriptJudgeService, IdeaSuggester, ProfileExtractor, BrandExtractor, LinkReader, BrandResearcher, LessonService, LessonExtractor, FactService, BrandAnswerService, StrategyStore, StrategyDrafter, BrandKeys, WebLookup, ModelGateway, { provide: MODEL_CLIENT, useExisting: ModelGateway }, { provide: CHAT_MODEL, useExisting: ModelGateway }],
+  exports: [MODEL_CLIENT, KnowledgeService, TrialService, VideoWriter, AiRouteService, CHAT_MODEL, ScriptJudgeService, IdeaSuggester, ProfileExtractor, BrandExtractor, LinkReader, BrandResearcher, LessonService, LessonExtractor, FactService, BrandAnswerService, StrategyStore, StrategyDrafter, BrandKeys, WebLookup],
 })
 export class KnowledgeModule {}

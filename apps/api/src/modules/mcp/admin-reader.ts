@@ -142,8 +142,9 @@ export class McpAdminReader {
   async costs(brandId: string, days: number) {
     await this.requireBrand(brandId);
     const where = { brandId, createdAt: { gte: new Date(Date.now() - days * day) } };
-    const [total, jobs, tools, blocks] = await Promise.all([
+    const [total, sources, jobs, tools, blocks] = await Promise.all([
       this.database.aiCall.aggregate({ where, _count: true, _sum: { costMicroUsd: true } }),
+      this.database.externalCall.aggregate({ where, _count: true, _sum: { costMicroUsd: true } }),
       this.database.aiCall.groupBy({
         by: ['jobRunId'], where: { ...where, jobRunId: { not: null } }, _count: { _all: true }, _sum: { costMicroUsd: true },
         orderBy: { _sum: { costMicroUsd: 'desc' } }, take: adminMcpLimit,
@@ -155,7 +156,7 @@ export class McpAdminReader {
       where: { brandId, id: { in: jobs.flatMap((job) => job.jobRunId ? [job.jobRunId] : []) } }, select: { id: true, kind: true, idea: { select: { topic: true } } },
     });
     return {
-      ngay: days, tong_lan_goi: total._count, tong_micro_usd: total._sum.costMicroUsd ?? 0,
+      ngay: days, tong_lan_goi: total._count + sources._count, tong_micro_usd: (total._sum.costMicroUsd ?? 0) + (sources._sum.costMicroUsd ?? 0),
       theo_bai: jobs.map((job) => ({ ...runs.find((run) => run.id === job.jobRunId), so_lan: job._count._all, micro_usd: job._sum.costMicroUsd ?? 0 })),
       cong_cu_chat: tools, cau_bi_chan: blocks,
     };

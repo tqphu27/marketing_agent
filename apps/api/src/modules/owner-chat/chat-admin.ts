@@ -31,12 +31,15 @@ export class ChatAdminService {
   async usage(days: number) {
     const since = new Date(Date.now() - days * dayMs);
     const today = new Date(`${vnDate(new Date())}T00:00:00Z`);
-    const [calls, chatToday, blocked, limits] = await Promise.all([
+    const [modelCalls, sourceCalls, chatToday, blocked, limits] = await Promise.all([
       this.database.aiCall.groupBy({ by: ['brandId', 'status'], where: { createdAt: { gte: since } }, _count: { _all: true }, _sum: { costMicroUsd: true } }),
+      this.database.externalCall.groupBy({ by: ['brandId', 'status'], where: { createdAt: { gte: since } }, _count: { _all: true }, _sum: { costMicroUsd: true } }),
       this.database.chatUsageDaily.findMany({ where: { day: today } }),
       this.database.chatReplyBlock.groupBy({ by: ['brandId'], where: { createdAt: { gte: since } }, _count: { _all: true } }),
       this.database.chatLimit.findMany({ orderBy: { scopeKey: 'asc' } }),
     ]);
+    // Paid data sources beside the model calls; one still running has not failed.
+    const calls = [...modelCalls, ...sourceCalls.map((row) => ({ ...row, status: row.status === 'error' ? 'error' : 'ok' }))];
     const brandIds = [...new Set([...calls.flatMap((row) => (row.brandId ? [row.brandId] : [])), ...chatToday.map((row) => row.brandId), ...limits.flatMap((row) => (row.brandId ? [row.brandId] : []))])];
     const [brands, users] = await Promise.all([
       this.database.brand.findMany({ where: { id: { in: brandIds } }, select: { id: true, name: true } }),

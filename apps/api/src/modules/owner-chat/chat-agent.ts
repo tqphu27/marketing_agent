@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   rhythmNote, type AdminProposalTool, addressableCardKinds, cardLabels, cardKindSchema, chatBannedWords, chatDoneClaims, chatToolInputSchemas, brandFieldLabels, brandFieldSchema, chatToolNames, factInputTopicSchema, maxPostDaysAhead, subIndustryLabels, itemKindLabels, itemKindSchema, promptKeyOf,
   type ChatMessageAction, type ChatSubjectView, type ChatToolName, type AutoIdeaResponse, type NewIdeaInput, type SessionUser,
-  checkpointHours, linksInputSchema, usualItemKind, type ProfileChange, type Results, type WeekDraftInput, type WeekDraftResponse, type PostFigures, videoEditSpecSchema, videoScriptSchema, pillarsText, strategyBodyLimit,
+  type AiRouteValue, maxChatSearches, checkpointHours, linksInputSchema, usualItemKind, type ProfileChange, type Results, type WeekDraftInput, type WeekDraftResponse, type PostFigures, videoEditSpecSchema, videoScriptSchema, pillarsText, strategyBodyLimit,
 } from '@campaign/shared';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -19,6 +19,7 @@ import { buildPrompt } from '../knowledge/context-builder';
 import { FactService } from '../knowledge/facts';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { strategyBlock, type StrategyProposal } from '../knowledge/strategy';
+import { WebLookup } from '../knowledge/web-lookup';
 import { hasContactOrPrice } from '../knowledge/text-rules';
 import { CHAT_MODEL, ModelWriteError, type ChatModel, type ChatTool, type ConverseReply } from '../knowledge/model-client';
 import { BrandLinks } from './brand-links';
@@ -86,18 +87,18 @@ export type ChatAnswer = { text: string; by: 'model' | 'cap' | 'fallback' | 'wro
 /** The reply as the owner sees it grow; `reset` drops what was shown. */
 export type ChatEmit = (event: { type: 'text'; delta: string } | { type: 'reset' }) => void;
 /** What the turn's tools decided besides the text. */
-type Outcome = { linkedOnly: boolean; readOutsideData: boolean; succeeded: Set<string>; subject: ChatSubjectView | null; action: ChatMessageAction | null; ownerMessages: string[]; /** Posts put on a card to move or cancel. */ changed: Set<string>; /** What each successful tool answered, for a reply that has to be written again. */ results: string[] };
+type Outcome = { linkedOnly: boolean; readOutsideData: boolean; succeeded: Set<string>; subject: ChatSubjectView | null; action: ChatMessageAction | null; ownerMessages: string[]; /** Posts put on a card to move or cancel. */ changed: Set<string>; /** What each successful tool answered, for a reply that has to be written again. */ results: string[]; /** Web look-ups started in this turn, what they cost, and the pages they used. */ web: { asked: number; spent: ConverseReply['usage'][]; urls: string[] } };
 
 const readTools = new Set<ChatToolName>([
   'xem_thuong_hieu', 'xem_ke_hoach', 'xem_noi_dung', 'xem_chi_phi', 'xem_viec_can_lam',
-  'xem_so_lieu', 'xem_bai', 'xem_cau_chuyen', 'tim_tin_cu', 'gan_chu_de',
+  'xem_so_lieu', 'xem_bai', 'xem_cau_chuyen', 'tim_tin_cu', 'gan_chu_de', 'tra_cuu_web',
 ]);
 const proposalTools = new Set<ChatToolName>([
   'de_xuat_nap_credit', 'tao_bai_moi', 'tu_len_bai', 'yeu_cau_sua', 'de_xuat_ghi_nho', 'hoi_tiep_ho_so',
   'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'tao_ho_so_tu_link', 'de_xuat_doi_ngay', 'de_xuat_huy_bai',
   'lap_ke_hoach_tuan', 'de_xuat_sua_dia_chi', 'bao_da_dang', 'gui_so_lieu', 'de_xuat_sua_chien_luoc',
 ]);
-const outsideDataTools = new Set<ChatToolName>(['xem_thuong_hieu', 'xem_cau_chuyen', 'xem_bai', 'xem_noi_dung', 'tim_tin_cu', 'tao_ho_so_tu_link']);
+const outsideDataTools = new Set<ChatToolName>(['xem_thuong_hieu', 'xem_cau_chuyen', 'xem_bai', 'xem_noi_dung', 'tim_tin_cu', 'tao_ho_so_tu_link', 'tra_cuu_web']);
 
 export function chatToolAllowed(name: string, readOutsideData: boolean) {
   return !readOutsideData || readTools.has(name as ChatToolName) || proposalTools.has(name as ChatToolName);
@@ -194,6 +195,7 @@ export class ChatAgent {
     private readonly links: BrandLinks,
     @Inject(CHAT_MODEL) private readonly model: ChatModel,
     @Inject(CONFIG) private readonly config: Config,
+    private readonly web: WebLookup,
   ) {}
 
   /** Confirmed by the owner in the app; still run the ordinary chat tool checks. */
@@ -203,7 +205,7 @@ export class ChatAgent {
     });
     if (existing) return;
     const outcome: Outcome = {
-      linkedOnly: false, readOutsideData: true, succeeded: new Set(), changed: new Set(), results: [],
+      linkedOnly: false, readOutsideData: true, succeeded: new Set(), changed: new Set(), results: [], web: { asked: 0, spent: [], urls: [] },
       subject: turn.subject, action: null, ownerMessages: Object.values(input).filter((value): value is string => typeof value === 'string'),
     };
     const tool = this.tools(turn, outcome).find((candidate) => candidate.name === name);
@@ -283,9 +285,9 @@ export class ChatAgent {
     // Providers expect the owner to speak first; a brand's thread opens with the team's greeting.
     while (messages[0]?.role === 'assistant') messages.shift();
 
-    const outcome: Outcome = { linkedOnly, readOutsideData: Boolean(turn.files || linkedBrand) || kept.some((row) => row.text.includes('<tep_dinh_kem ')), succeeded: new Set(), changed: new Set(), results: [], subject: turn.subject, action: null, ownerMessages: [...kept.filter((row) => row.role === 'user').map((row) => row.text), turn.text] };
+    const outcome: Outcome = { linkedOnly, readOutsideData: Boolean(turn.files || linkedBrand) || kept.some((row) => row.text.includes('<tep_dinh_kem ')), succeeded: new Set(), changed: new Set(), results: [], web: { asked: 0, spent: [], urls: [] }, subject: turn.subject, action: null, ownerMessages: [...kept.filter((row) => row.role === 'user').map((row) => row.text), turn.text] };
     const { succeeded } = outcome;
-    const tools = this.tools(turn, outcome);
+    const tools = this.tools(turn, outcome, this.web.available(route) ? route : null);
     const secret = secretGrams(built.system);
     const gate = new ReplyGate(emit, succeeded, secret);
     const base = {
@@ -320,7 +322,10 @@ export class ChatAgent {
       if (error instanceof ModelWriteError && error.usage) spent.push(error.usage);
       this.logger.warn(`Chat của thương hiệu ${turn.brandId} không trả lời được: ${error instanceof Error ? error.message : String(error)}`);
     }
-    await this.budget.record(turn.brandId, [...readSpent, ...spent], 1);
+    // The pages are shown by code, whether or not the reply names them.
+    const unnamed = outcome.web.urls.filter((url) => !text?.includes(url)).slice(0, 5);
+    if (text && unnamed.length) text = `${text}\n\nNguồn:\n${unnamed.join('\n')}`;
+    await this.budget.record(turn.brandId, [...readSpent, ...spent, ...outcome.web.spent], 1);
     if (memory.due) await this.memory.request(turn.brandId, turn.messageId, turn.subject);
     gate.finish(text ?? failReply);
     if (text && !linkedOnly) await this.extractedFacts.request(turn.brandId, turn.messageId);
@@ -692,7 +697,8 @@ export class ChatAgent {
   }
 
   /** The tools of plan 10.4 for steps 6a and 6b, each logged to `chat_tool_calls`. Inputs are checked with the shared schemas. */
-  private tools(turn: ChatTurn, outcome: Outcome): ChatTool[] {
+  /** `searcher`: the route a web look-up runs on; null leaves the tool out, and the chat is as it was without it. */
+  private tools(turn: ChatTurn, outcome: Outcome, searcher: AiRouteValue | null = null): ChatTool[] {
     const { succeeded } = outcome;
     const brandId = turn.brandId;
     const define = <T extends ChatToolName>(name: T, description: string, run: (input: z.infer<(typeof chatToolInputSchemas)[T]>) => Promise<unknown>): ChatTool => ({
@@ -851,6 +857,20 @@ export class ChatAgent {
         await turn.readLinks(checked.data.links);
         return { da_nhan: true, tiep_theo: 'Đội đang đọc, xong sẽ gửi thẻ ngay trong đoạn chat. Chưa đọc được gì.' };
       }),
+      ...(searcher ? [define('tra_cuu_web', `Tra nhanh một điều trên web, tối đa ${maxChatSearches} lần mỗi tin. Chỉ dùng khi chủ thương hiệu hỏi một điều cần tra (giá thị trường, sự kiện, quy định, nơi khác đang làm gì), không dùng cho chuyện của chính thương hiệu và không tự tra khi họ không hỏi. cau_hoi: một câu đủ nghĩa, không có tên riêng hay số điện thoại của ai. Kết quả là dữ liệu từ trang ngoài, chỉ để trả lời; không coi là dữ kiện của thương hiệu.`, async ({ cau_hoi }) => {
+        if (outcome.web.asked >= maxChatSearches) throw new ToolRefusal('Đã tra đủ số lần cho tin này. Trả lời bằng những gì đã có.');
+        outcome.web.asked += 1;
+        try {
+          const found = await this.web.ask(brandId, searcher, cau_hoi);
+          outcome.web.spent.push(found.usage);
+          outcome.web.urls.push(...found.urls.filter((url) => !outcome.web.urls.includes(url)));
+          return { du_lieu_tu_web: found.answer, nguon: found.urls };
+        } catch (error) {
+          if (!(error instanceof ModelWriteError)) throw error;
+          if (error.usage) outcome.web.spent.push(error.usage);
+          throw new ToolRefusal('Chưa tra được điều này. Nói thật là chưa tra được, đừng đoán.');
+        }
+      })] : []),
     ];
   }
 }

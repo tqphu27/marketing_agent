@@ -27,6 +27,7 @@ import { UserAdminModule } from './modules/user-admin/user-admin.module';
 import { ShowcaseModule } from './modules/showcase/showcase.module';
 import { OccasionsModule } from './modules/occasions/occasions.module';
 import { SettingsModule } from './modules/settings/settings.module';
+import { SourcesModule } from './modules/sources/sources.module';
 
 @Controller()
 class HealthController {
@@ -45,7 +46,7 @@ class HealthController {
 }
 
 @Module({
-  imports: [CoreModule, JobsModule, AuthModule, SettingsModule, CampaignsModule, FilesModule, VerificationModule, TasksModule, MatchingModule, NotificationsModule, SubmissionsModule, MetricsModule, PayoutsModule, DisputesModule, ChatModule, AssistantModule, SettlementModule, ReportsModule, LeadsModule, OperationsModule, UserAdminModule, ShowcaseModule, OccasionsModule, McpModule],
+  imports: [CoreModule, JobsModule, AuthModule, SettingsModule, CampaignsModule, FilesModule, VerificationModule, TasksModule, MatchingModule, NotificationsModule, SubmissionsModule, MetricsModule, PayoutsModule, DisputesModule, ChatModule, AssistantModule, SettlementModule, ReportsModule, LeadsModule, OperationsModule, UserAdminModule, ShowcaseModule, OccasionsModule, SourcesModule, McpModule],
   controllers: [HealthController],
 })
 export class AppModule {}

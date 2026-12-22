@@ -50,10 +50,23 @@ const envSchema = z.object({
   MCP_PUBLIC_URL: z.preprocess((value) => (value === '' ? undefined : value), origin.optional()),
   FEATURE_AUTO_PUBLISH: flag,
   FEATURE_VIDEO_GEN: flag,
+  /** The server's own web search (design 6.2): research routed to the API, and quick look-ups in the chat. Costs money per search. */
+  FEATURE_WEB_SEARCH: flag,
   /** Key for the model writer (plan GĐ5). Optional: without it, steps set to the model are written from the template. */
   ANTHROPIC_API_KEY: z.string().optional().transform((value) => value?.trim() || undefined),
   OPENAI_API_KEY: z.string().optional().transform((value) => value?.trim() || undefined),
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().optional().transform((value) => value?.trim() || undefined),
+  /** Paid public data (design 6.3). Optional: without it no source runs. */
+  APIFY_TOKEN: z.string().optional().transform((value) => value?.trim() || undefined),
+  /**
+   * Encrypts the keys brands bring (design 6.4): `id:base64 of 32 bytes`, several separated by commas. The first one
+   * encrypts; the others only read what was encrypted before a change. Kept in the environment, never in the database.
+   */
+  KEY_ENCRYPTION_SECRET: z.preprocess((value) => (typeof value === 'string' && value.trim() === '' ? undefined : value), z.string().trim()
+    .refine((value) => {
+      const parts = value.split(',').map((part) => /^([a-z0-9_-]{1,20}):([A-Za-z0-9+/]{43}=)$/.exec(part.trim()));
+      return parts.every(Boolean) && new Set(parts.map((part) => part![1])).size === parts.length;
+    }, 'KEY_ENCRYPTION_SECRET viết dạng mã:base64 của 32 byte, nhiều khoá cách nhau bằng dấu phẩy.').optional()),
   /**
    * The model every task runs on until an admin sets one in Bộ não › Mô hình, written `provider/model/effort`, for example
    * `openai/gpt-6.1-terra/low`. Empty: a task with no route of its own uses its fallback. An admin's row, including one that

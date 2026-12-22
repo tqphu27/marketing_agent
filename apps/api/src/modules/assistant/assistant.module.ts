@@ -776,6 +776,7 @@ class AssistantWorker implements OnApplicationBootstrap {
     await this.jobs.listen<{ draftId: string }>(queues.weekDraft, ({ draftId }) => this.weeks.run(draftId));
     await this.jobs.listen<{ runId: string }>(queues.strategyDraft, ({ runId }) => this.strategy.run(runId));
     await this.jobs.listen<{ runId: string }>(queues.lessonExtract, ({ runId }) => this.learning.run(runId));
+    await this.jobs.listen<{ researchId: string }>(queues.research, ({ researchId }) => this.research.search(researchId));
     await this.jobs.listen(queues.pipelineSweep, () => this.monitor.sweep());
     await this.jobs.schedule(queues.pipelineSweep, '* * * * *');
   }

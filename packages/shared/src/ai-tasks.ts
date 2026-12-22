@@ -137,8 +137,6 @@ export const aiRouteInputSchema = z.object({
   path: ['blockBelow'], message: 'Chỉ đặt ngưỡng chặn cho việc Chấm kịch bản đang dùng mô hình.',
 }).refine((value) => !['chat_reply', 'chat_attachment', 'chat_compact', 'profile_extract', 'brand_extract', 'fact_extract'].includes(value.task) || value.route?.executor !== 'mcp', {
   path: ['route', 'executor'], message: 'Việc này không chạy qua app ngoài.',
-}).refine((value) => value.task !== 'research' || !value.route?.enabled || value.route.executor === 'mcp', {
-  path: ['route', 'executor'], message: 'Việc này hiện chỉ chạy qua app ngoài.',
 });
 export type AiRouteInput = z.infer<typeof aiRouteInputSchema>;
 
@@ -193,6 +191,8 @@ export type ScriptQuality = z.infer<typeof scriptQualitySchema>;
 export const aiRoutesSchema = z.object({
   /** `ready` is false when the server has no key for the provider: tasks routed to it use their fallback. */
   providers: z.array(z.object({ provider: aiProviderSchema, ready: z.boolean() })),
+  /** Whether the server may search the web itself (FEATURE_WEB_SEARCH); without it `research` only goes to an outside app. */
+  webSearch: z.boolean(),
   tasks: z.array(z.object({
     key: aiTaskKeySchema, label: z.string(), reads: z.array(z.string()), fallback: aiFallbackSchema, wired: z.boolean(), trial: z.boolean(),
     suggested: z.object({ provider: aiProviderSchema, model: z.string(), effort: aiEffortSchema }),

@@ -1,3 +1,5 @@
+import type { WebSource } from './web-search';
+
 /** Injection token, so tests replace the client with one that returns fixed JSON and never calls the model. */
 export const MODEL_CLIENT = Symbol('campaign.modelClient');
 
@@ -25,6 +27,8 @@ export type ModelRequest = {
   contextReads?: string[];
   /** Photos and PDFs the model reads with the prompt (the chat's attachment reading). Not stored in `ai_calls`. */
   files?: { mime: string; data: Buffer }[];
+  /** Lets the provider search the web while it answers (design 6.2). `maxUses` is a ceiling; Gemini has no such setting and only reads it in the prompt. */
+  search?: { maxUses: number; blockedDomains?: readonly string[] };
 };
 
 export type ModelUsage = {
@@ -33,11 +37,14 @@ export type ModelUsage = {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** Searches included. */
   costMicroUsd: number;
   latencyMs: number;
+  /** Web searches the provider ran inside the call. */
+  searchCalls?: number;
 };
 
-export type ModelReply = { data: unknown; usage: ModelUsage };
+export type ModelReply = { data: unknown; usage: ModelUsage; /** Pages the search used; only with `search`. */ sources?: WebSource[] };
 
 export interface ModelClient {
   /** False when the server has no key for that provider; callers then use the template. */

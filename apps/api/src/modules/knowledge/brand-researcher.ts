@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import {
   brandFieldLabels, hostOfUrl, maxResearchFindings, maxResearchPages, maxResearchSearches, promptKeyOf, researchFieldSchema, researchFields, researchFindingSchema, researchKindSchema,
   type ResearchFinding, type ResearchKind,
@@ -6,11 +6,13 @@ import {
 import type { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { CONFIG, type Config } from '../../core/config';
 import { AiRouteService } from './ai-routes';
 import { buildPrompt } from './context-builder';
 import type { ResolvedKnowledge } from './knowledge.service';
 import { LinkReader } from './link-reader';
-import type { TaskRequest } from './task-request';
+import { MODEL_CLIENT, type ModelClient } from './model-client';
+import { callModel, type TaskRequest } from './task-request';
 import { bannedPhraseIn, hasContactOrPrice, numbersIn } from './text-rules';
 
 export type ResearchFacts = { brand: { id: string; name: string; channelType: string; industry: string }; dishes: string[]; areas: string[]; note: string | null };
@@ -32,7 +34,7 @@ export type CheckedResearch = { findings: ResearchFinding[]; answers: { field: z
 
 /** What the owner is asked about in their own profile that helps a search. Nothing they may want kept private is sent out. */
 const searchFields = ['facts.intro', 'goals.topic', 'usp.products', 'audience.target', 'audience.secondary', ...researchFields];
-const personal = /(?<!\d)(?:\+?84|0)[\s.-]?\d(?:[\s.-]?\d){7,9}(?!\d)|[\w.+-]+@[\w-]+\.[\w.]+/u;
+export const personal = /(?<!\d)(?:\+?84|0)[\s.-]?\d(?:[\s.-]?\d){7,9}(?!\d)|[\w.+-]+@[\w-]+\.[\w.]+/u;
 
 /** The words alone: spacing, case and the shape of quotes and dashes differ between a page and a copy of it. */
 const plain = (text: string) => text.normalize('NFKC').toLocaleLowerCase('vi-VN').replace(/[“”„«»‘’`´]/g, "'").replace(/"/g, "'").replace(/[‐-―−]/g, '-').replace(/…/g, '...').replace(/</g, '‹').replace(/>/g, '›').replace(/[\s\p{Cf}]+/gu, '');
@@ -46,11 +48,28 @@ const safe = (text: string) => text.normalize('NFC').replace(/</g, '‹').replac
  */
 @Injectable()
 export class BrandResearcher {
-  constructor(private readonly routes: AiRouteService, private readonly reader: LinkReader) {}
+  constructor(
+    private readonly routes: AiRouteService, private readonly reader: LinkReader,
+    @Inject(MODEL_CLIENT) private readonly client: ModelClient, @Inject(CONFIG) private readonly config: Config,
+  ) {}
 
-  /** Only an outside app can search so far; the server's own search is step 6 of the design. */
-  async ready(brandId: string) {
-    return (await this.routes.routeOf('research', brandId))?.executor === 'mcp';
+  /** Who searches for this brand: an outside app, the server through a provider's search (design 6.2, off by default), or nobody. */
+  async by(brandId: string): Promise<'app' | 'server' | null> {
+    const route = await this.routes.routeOf('research', brandId);
+    if (route?.executor === 'mcp') return 'app';
+    return route && this.config.FEATURE_WEB_SEARCH && this.client.readyFor(route.provider) ? 'server' : null;
+  }
+
+  /** The server's own search. What comes back goes through `check` like an app's answer. `cost` also covers an answer that cannot be read. */
+  async search(brandId: string, request: TaskRequest<ResearchAnswer>, blocked: readonly string[]): Promise<{ answer: ResearchAnswer | null; cost: number }> {
+    const route = await this.routes.routeOf('research', brandId);
+    if (route?.executor !== 'api') return { answer: null, cost: 0 };
+    const { data, usage } = await callModel(this.client, route, brandId, { ...request, search: { maxUses: maxResearchSearches, blockedDomains: blocked } });
+    try {
+      return { answer: request.read(data), cost: usage.costMicroUsd };
+    } catch {
+      return { answer: null, cost: usage.costMicroUsd };
+    }
   }
 
   request(kind: ResearchKind, { brand, dishes, areas, note }: ResearchFacts, known: string[], knowledge: ResolvedKnowledge): TaskRequest<ResearchAnswer> {

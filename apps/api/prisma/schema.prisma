@@ -1527,6 +1527,10 @@ model AiCall {
   cacheWriteTokens Int      @default(0) @map("cache_write_tokens")
   costMicroUsd     Int      @default(0) @map("cost_micro_usd")
   latencyMs        Int      @default(0) @map("latency_ms")
+  /// Web searches the provider ran inside the call; their price is in `costMicroUsd`.
+  searchCalls      Int      @default(0) @map("search_calls")
+  /// system | brand_key: a call on the brand's own key is not taken from its allowance.
+  paidBy           String   @default("system") @map("paid_by")
   /// The job step the call was made for, when there is one. No foreign key: the log outlives what it points at.
   jobRunId         String?  @map("job_run_id") @db.Uuid
   /// The owner's chat message the call answered, when there is one.
@@ -1587,6 +1591,63 @@ model AiModelPrice {
 
   @@id([provider, model])
   @@map("ai_model_prices")
+}
+
+/// Price of one use of a provider's own tool, such as a web search, on top of the tokens (design 6.2).
+model AiToolPrice {
+  provider        String
+  tool            String
+  microUsdPerCall Int      @map("micro_usd_per_call")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@id([provider, tool])
+  @@map("ai_tool_prices")
+}
+
+/// One run of a paid data source (design 6.3). No foreign keys, like `ai_calls`. One row for each research and actor,
+/// written before the run starts: a job tried again finds it and pays nothing twice.
+model ExternalCall {
+  id           String   @id @default(uuid()) @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  provider     String
+  actor        String
+  brandId      String   @map("brand_id") @db.Uuid
+  researchId   String   @map("research_id") @db.Uuid
+  /// The provider's own id of the run, to look it up there.
+  runId        String?  @map("run_id")
+  items        Int      @default(0)
+  /// What the provider billed.
+  costMicroUsd Int      @default(0) @map("cost_micro_usd")
+  /// False when nothing usable came back: the operator pays, not the brand's allowance.
+  charged      Boolean  @default(false)
+  /// running, ok, partial or error.
+  status       String   @default("running")
+  detail       String?
+  latencyMs    Int      @default(0) @map("latency_ms")
+
+  @@unique([researchId, actor])
+  @@index([createdAt])
+  @@index([brandId, createdAt])
+  @@map("external_calls")
+}
+
+/// A brand's own provider key (design 6.4), encrypted by the server. Never sent back or logged; `last4` is what is shown.
+model BrandProviderKey {
+  id          String    @id @default(uuid()) @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  brandId     String    @map("brand_id") @db.Uuid
+  provider    String
+  ciphertext  String
+  /// Which part of KEY_ENCRYPTION_SECRET it is encrypted with.
+  keyId       String    @map("key_id")
+  last4       String
+  createdById String    @map("created_by_id") @db.Uuid
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(3)
+  lastUsedAt  DateTime? @map("last_used_at") @db.Timestamptz(3)
+  lastError   String?   @map("last_error")
+
+  @@index([brandId, provider])
+  @@map("brand_provider_keys")
 }
 
 /// A personal token an admin or ops user gives an outside app (Claude Code…) to work jobs over MCP (plan 9.9).

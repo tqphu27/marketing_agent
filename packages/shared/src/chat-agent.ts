@@ -16,7 +16,11 @@ export const chatToolNames = [
   'de_xuat_doi_ngay', 'de_xuat_huy_bai',
   'lap_ke_hoach_tuan', 'de_xuat_sua_dia_chi',
   'xem_bai', 'xem_cau_chuyen', 'tim_tin_cu', 'bao_da_dang', 'gui_so_lieu', 'de_xuat_sua_chien_luoc',
+  // Only offered while the server may search the web (design section 5, tier A).
+  'tra_cuu_web',
 ] as const;
+/** Searches one message may run. */
+export const maxChatSearches = 3;
 export type ChatToolName = (typeof chatToolNames)[number];
 
 export const adminProposalTools = ['tao_bai_moi', 'yeu_cau_sua', 'de_xuat_ghi_nho', 'de_xuat_sua_ho_so', 'lap_ke_hoach_tuan', 'de_xuat_doi_ngay', 'de_xuat_huy_bai'] as const;
@@ -91,6 +95,7 @@ export const chatToolInputSchemas = {
   }).strict()
     .refine((row) => (row.muc === 'pillars' ? row.tru_cot !== null : row.noi_dung !== null), 'Mục pillars điền tru_cot, mục khác điền noi_dung.')
     .refine((row) => row.muc !== 'pillars' || (row.tru_cot ?? []).reduce((sum, item) => sum + item.ti_le, 0) === 100, 'Tỉ lệ các trụ cột phải cộng đúng 100.'),
+  tra_cuu_web: z.object({ cau_hoi: z.string().trim().min(5).max(300) }).strict(),
 } satisfies Record<ChatToolName, z.ZodType>;
 
 /** Words the reply must not show the owner (CLAUDE.md: never mention AI, models or internal systems). */

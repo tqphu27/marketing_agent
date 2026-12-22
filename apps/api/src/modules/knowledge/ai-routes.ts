@@ -165,6 +165,7 @@ export class AiRouteService {
     ]);
     return aiRoutesSchema.parse({
       providers: modelProviders.map((provider) => ({ provider, ready: this.client.readyFor(provider) })),
+      webSearch: this.config.FEATURE_WEB_SEARCH,
       tasks: aiTasks.map((task) => ({ ...task, reads: [...task.reads], defaultRoute: (() => { const route = this.defaultRoute(task.key); return route && { provider: route.provider, model: route.model, effort: route.effort }; })() })),
       data: rows.map((row) => ({
         task: row.task, brandId: row.brandId, brandName: brands.find((brand) => brand.id === row.brandId)?.name ?? null,
@@ -180,6 +181,9 @@ export class AiRouteService {
   }
 
   async set(input: AiRouteInput, actorId: string) {
+    if (input.task === 'research' && input.route?.enabled && input.route.executor === 'api' && !this.config.FEATURE_WEB_SEARCH) {
+      throw new ApiError(400, 'WEB_SEARCH_OFF', 'Việc này hiện chỉ chạy qua app ngoài. Muốn gọi API thì bật FEATURE_WEB_SEARCH trên máy chủ.');
+    }
     await this.database.$transaction(async (tx: Prisma.TransactionClient) => {
       if (input.brandId && !await tx.brand.findUnique({ where: { id: input.brandId }, select: { id: true } })) throw notFound();
       await this.gate(tx, input);

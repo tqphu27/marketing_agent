@@ -258,11 +258,11 @@ Hiện có: bài học do nhân viên đề xuất, chủ hoặc admin xác nh�
 | 3 | Mở rộng buổi hỏi: câu `goal`, `tried`, câu kiểm giả định, câu sau khi nhập số liệu | 1 | Không |
 | 4 | Vòng học: B2 (nguồn bài học), `lesson_extract`, `strategy_refresh` | 1, 3 | Không |
 | 5 | Bảng `occasions` và khối `occasions` | không | Không |
-| 6 | Gateway cho công cụ tìm web, `ai_tool_prices`, `search_calls`, thêm task vào `coveredTasks`; research tầng A | 1 | Có (lượt tìm) |
+| 6 | *(khung, mặc định tắt, 22/12)* Gateway cho công cụ tìm web, `ai_tool_prices`, `search_calls`, thêm task vào `coveredTasks`; research tầng A | 1 | Có (lượt tìm) |
 | 7 | Research tầng B: bảng `brand_research`, thẻ xác nhận, đề xuất điền `audience.competitors/market/gap`, lọc chống nhiễm | 6 | Có |
 | 8 | *(bỏ khỏi bản đầu)* research dùng chung theo ngách | 7 | Có |
-| 9 | `sources/` + Apify + `external_calls`, cộng vào kho | 7, Q23 | Có (Apify) |
-| 10 | Khoá riêng của chủ | Q22 | Không |
+| 9 | *(khung, chưa nối, 22/12)* `sources/` + Apify + `external_calls`, cộng vào kho | 7, Q23 | Có (Apify) |
+| 10 | *(khung, chưa có giao diện, 22/12)* Khoá riêng của chủ | Q22 | Không |
 
 1 đến 3 là lõi: xong thì chat hiểu project theo nghĩa lập kế hoạch. 4 đến 5 làm bài tốt dần. 6 đến 9 thêm tiền ngoài, đặt sau để đo trước.
 
