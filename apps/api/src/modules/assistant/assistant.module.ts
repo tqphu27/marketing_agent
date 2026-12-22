@@ -42,6 +42,7 @@ import { lockBrand, nextCreditEntry } from './credit-balance';
 import { VideoGenerator } from './video-generation';
 import { VideoWorkflow } from './video-workflow';
 import { AppExecutor } from './app-executor';
+import { AppTasks } from './app-tasks';
 import { PipelineMonitorController, PipelineMonitorService } from './pipeline-monitor';
 
 /** Cards about one planned post carry its contentId in the body. */
@@ -755,13 +756,14 @@ class AssistantWorker implements OnApplicationBootstrap {
   constructor(
     private readonly assistant: AssistantService, private readonly jobs: JobsService, private readonly videoWorkflow: VideoWorkflow,
     private readonly monitor: PipelineMonitorService, private readonly links: LinkProfileService, private readonly weeks: WeekPlans,
-    private readonly strategy: StrategyPlans, private readonly learning: LearningLoop,
+    private readonly strategy: StrategyPlans, private readonly learning: LearningLoop, private readonly executor: AppExecutor,
   ) {}
 
   async onApplicationBootstrap() {
     await this.jobs.listen(queues.cardExpire, async () => {
       await this.assistant.expireAll();
       await this.videoWorkflow.expireWaits();
+      await this.executor.settleTasks();
     });
     await this.jobs.schedule(queues.cardExpire, '* * * * *');
     await this.jobs.listen<{ jobRunId: string }>(queues.videoWorkflow, ({ jobRunId }) => this.videoWorkflow.run(jobRunId));
@@ -775,5 +777,5 @@ class AssistantWorker implements OnApplicationBootstrap {
   }
 }
 
-@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, StrategyController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, PostReports, IdeaBank, WeekPlans, StrategyPlans, LearningLoop, AppExecutor], exports: [AppExecutor, AssistantService] })
+@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, StrategyController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, PostReports, IdeaBank, WeekPlans, StrategyPlans, LearningLoop, AppTasks, AppExecutor], exports: [AppExecutor, AssistantService] })
 export class AssistantModule {}

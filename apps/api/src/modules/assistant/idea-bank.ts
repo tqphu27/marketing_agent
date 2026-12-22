@@ -3,8 +3,7 @@ import { ideaAngles, ideaAngleSchema, ideaBankItemSchema, ideaSuggestionSchema, 
 import type { Prisma } from '@prisma/client';
 import { Database } from '../../core/database';
 import { notFound } from '../../core/domain-error';
-import { IdeaSuggester, type PickedIdea } from '../knowledge/idea-suggester';
-import type { OpenOccasion } from '../occasions/open-occasions';
+import { IdeaSuggester, type BrandHistory, type PickedIdea, type PickOptions } from '../knowledge/idea-suggester';
 import { KnowledgeService, videoStream, type ResolvedKnowledge } from '../knowledge/knowledge.service';
 import { pillarsOf } from '../knowledge/strategy';
 import { bannedPhraseIn, hasContactOrPrice } from '../knowledge/text-rules';
@@ -58,14 +57,27 @@ export class IdeaBank {
   }
 
   /** The model's picks, best first; null when no model is set for this or it failed. `waiting`: ideas already in the bank. */
-  async suggest(known: Known, options: { count?: number; note?: string; waiting?: string[]; waitMs?: number; occasions?: OpenOccasion[] } = {}) {
-    return this.suggester.pick({
+  async suggest(known: Known, options: PickOptions & { waitMs?: number } = {}) {
+    return this.suggester.pick(this.history(known), known.knowledge, options);
+  }
+
+  byApp(brandId: string) {
+    return this.suggester.byApp(brandId);
+  }
+
+  /** The same question, for an outside app to answer. */
+  request(known: Known, options: PickOptions) {
+    return this.suggester.request(this.history(known), known.knowledge, options);
+  }
+
+  private history(known: Known): BrandHistory {
+    return {
       brand: known.brand, stories: known.stories,
       dishes: known.dishes.map((row) => `${row.name}${row.kind === 'dish' ? '' : ` (${itemKindLabels[row.kind].toLowerCase()})`}${row.note ? `: ${row.note}` : ''}`),
       posts: known.posts.slice(0, 30).map((row) => ({
         topic: row.topic, dish: row.menuItem.name, day: vnDate(row.scheduledAt), views: row.planItem?.content?.metrics[0]?.views ?? null, cancelled: row.planItem?.status === 'cancelled',
       })),
-    }, known.knowledge, options);
+    };
   }
 
   /** Picks by rule: a dish never posted, else the one posted longest ago; for each, the angle the brand used least first. */

@@ -80,6 +80,16 @@ export const aiTasks: readonly AiTask[] = [
 export const aiTaskOf = (key: AiTaskKey) => aiTasks.find((task) => task.key === key)!;
 /** The tasks a route can be saved for. Grows as tasks are wired. */
 export const routableAiTaskSchema = z.enum(['script_write', 'caption_write', 'edit_spec_write', 'script_judge', 'idea_suggest', 'strategy_draft', 'strategy_refresh', 'lesson_extract', 'chat_reply', 'chat_attachment', 'chat_compact', 'profile_extract', 'brand_extract', 'fact_extract']);
+/** Steps of a post an outside app may write over MCP (plan 9.9). */
+export const mcpWritingSteps = ['script_write', 'caption_write', 'edit_spec_write'] as const;
+/** Work outside a post's pipeline that an outside app may do too: it waits in `app_tasks`, and what comes back is only proposed. */
+export const appAiTaskSchema = z.enum(['idea_suggest', 'strategy_draft', 'strategy_refresh', 'lesson_extract']);
+export type AppAiTask = z.infer<typeof appAiTaskSchema>;
+export const mcpTasks = [...mcpWritingSteps, ...appAiTaskSchema.options] as const;
+/** A week's ideas wait this long for an outside app; then the team drafts the week from the ideas it has. */
+export const weekAppWaitHours = 24;
+/** A strategy or a look for lessons waits this long, then stops. */
+export const appTaskWaitDays = 7;
 /** Tasks a route can be tried for on the sample posts; the chat has no sample posts. */
 export const trialAiTaskSchema = z.enum(['script_write', 'caption_write', 'edit_spec_write', 'script_judge']);
 export type RoutableAiTask = z.infer<typeof routableAiTaskSchema>;
@@ -123,7 +133,7 @@ export const aiRouteInputSchema = z.object({
   blockBelow: z.int().min(1).max(100).nullable().default(null),
 }).strict().refine((value) => value.blockBelow === null || (value.task === 'script_judge' && value.route?.enabled), {
   path: ['blockBelow'], message: 'Chỉ đặt ngưỡng chặn cho việc Chấm kịch bản đang dùng mô hình.',
-}).refine((value) => !['chat_reply', 'chat_attachment', 'chat_compact', 'idea_suggest', 'strategy_draft', 'strategy_refresh', 'lesson_extract', 'profile_extract', 'brand_extract', 'fact_extract'].includes(value.task) || value.route?.executor !== 'mcp', {
+}).refine((value) => !['chat_reply', 'chat_attachment', 'chat_compact', 'profile_extract', 'brand_extract', 'fact_extract'].includes(value.task) || value.route?.executor !== 'mcp', {
   path: ['route', 'executor'], message: 'Việc này không chạy qua app ngoài.',
 });
 export type AiRouteInput = z.infer<typeof aiRouteInputSchema>;

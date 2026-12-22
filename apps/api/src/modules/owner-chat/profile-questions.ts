@@ -5,9 +5,10 @@ import {
 import type { Prisma } from '@prisma/client';
 import { CONFIG, type Config } from '../../core/config';
 import { Database } from '../../core/database';
+import { strategyDrafting } from '../assistant/app-tasks';
 import { createAssistantCard } from '../assistant/assistant-cards';
 import { lockBrand } from '../assistant/credit-balance';
-import { draftLostAfterMs, startOfVnDay, vnDate } from '../assistant/week';
+import { startOfVnDay, vnDate } from '../assistant/week';
 import { BrandAnswerService } from '../knowledge/brand-answers';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { ProfileExtractor } from '../knowledge/profile-extractor';
@@ -78,7 +79,7 @@ export class ProfileQuestions {
 
   /** The goal and what was tried, once the profile is complete, while the strategy says nothing on them and no draft is on its way. */
   private async aboutStrategy(db: Tx, brandId: string): Promise<Question[]> {
-    if (await db.brandStrategyRun.count({ where: { brandId, status: 'drafting', createdAt: { gt: new Date(Date.now() - draftLostAfterMs) } } })) return [];
+    if (await strategyDrafting(db, brandId)) return [];
     const [{ channelType }, confirmed, waiting, asked] = await Promise.all([
       db.brand.findUniqueOrThrow({ where: { id: brandId }, select: { channelType: true } }),
       db.brandStrategySection.findMany({ where: { brandId, status: 'confirmed' }, select: { section: true } }), this.strategy.waiting(db, brandId),

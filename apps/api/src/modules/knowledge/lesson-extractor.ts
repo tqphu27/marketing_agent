@@ -8,6 +8,7 @@ import type { ResolvedKnowledge } from './knowledge.service';
 import { claimsCause, type LearningGroup } from './learning-signals';
 import { remainingModelAllowance } from './model-allowance';
 import { MODEL_CLIENT, type ModelClient } from './model-client';
+import { askModel, type TaskRequest } from './task-request';
 import { bannedPhraseIn, hasContactOrPrice, numbersIn } from './text-rules';
 
 /** `basis`: what the owner reads under the lesson, counted by code. */
@@ -43,28 +44,38 @@ export class LessonExtractor {
     return route?.executor === 'api' && this.client.readyFor(route.provider) ? route : null;
   }
 
+  async byApp(brandId: string) {
+    return (await this.routes.routeOf('lesson_extract', brandId))?.executor === 'mcp';
+  }
+
+  /** An outside app spends nothing of the brand's allowance, as with the writing steps. */
   async ready(brandId: string) {
-    return Boolean(await this.route(brandId)) && await remainingModelAllowance(this.database, brandId) > 0;
+    return await this.byApp(brandId) || (Boolean(await this.route(brandId)) && await remainingModelAllowance(this.database, brandId) > 0);
   }
 
   /** Null when the model could not be asked or gave nothing readable; an empty list when nothing held up. */
   async find(brandId: string, groups: LearningGroup[], known: string[], knowledge: ResolvedKnowledge): Promise<FoundLesson[] | null> {
     const route = await this.route(brandId);
     if (!route) return null;
+    try {
+      return await askModel(this.client, route, brandId, this.request(groups, known, knowledge));
+    } catch (error) {
+      this.logger.warn(`Không rút được bài học cho ${brandId}: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }
+  }
+
+  request(groups: LearningGroup[], known: string[], knowledge: ResolvedKnowledge): TaskRequest<FoundLesson[]> {
     const coded = groups.map((group, index) => ({ ...group, code: `G${index + 1}` }));
     let count = 0;
     const rows = new Map<string, LearningGroup['rows'][number] & { group: string }>(coded.flatMap((group) => group.rows.map((row) => [`R${count += 1}`, { ...row, group: group.code }] as const)));
-    try {
-      const built = buildPrompt('lesson_extract', knowledge.prompts[promptKeyOf('lesson_extract')], {
-        brand_lessons: known.length ? ['Bài học đã có:', ...known.map((text) => `- ${text}`)].join('\n') : null,
-        evidence: coded.map((group) => [
-          `[${group.code}] ${group.signal === 'metrics' ? 'Số liệu' : 'Lời sửa'}. ${group.text}`, ...[...rows].filter(([, row]) => row.group === group.code).map(([code, row]) => `  [${code}] ${row.text}`),
-        ].join('\n')).join('\n'),
-      }, 'Viết bài học cho các nhóm trên.');
-      const { data } = await this.client.complete({
-        task: 'lesson_extract', brandId, provider: route.provider, model: route.model, system: built.system, prompt: built.prompt, schema,
-        maxTokens: 1_500, effort: route.effort, promptVersion: built.promptVersion, contextReads: built.reads,
-      });
+    const built = buildPrompt('lesson_extract', knowledge.prompts[promptKeyOf('lesson_extract')], {
+      brand_lessons: known.length ? ['Bài học đã có:', ...known.map((text) => `- ${text}`)].join('\n') : null,
+      evidence: coded.map((group) => [
+        `[${group.code}] ${group.signal === 'metrics' ? 'Số liệu' : 'Lời sửa'}. ${group.text}`, ...[...rows].filter(([, row]) => row.group === group.code).map(([code, row]) => `  [${code}] ${row.text}`),
+      ].join('\n')).join('\n'),
+    }, 'Viết bài học cho các nhóm trên.');
+    return { task: 'lesson_extract', built, schema, maxTokens: 1_500, read: (data) => {
       const seen = new Set<string>();
       return reply.parse(data).lessons.flatMap((raw): FoundLesson[] => {
         const lesson = lessonReply.safeParse(raw).data;
@@ -79,9 +90,6 @@ export class LessonExtractor {
           ? { text: lesson.text, contentIds: group.contentIds, basis: `${group.text}. Đây là gợi ý từ những gì hay đi cùng nhau, chưa phải nguyên nhân.` }
           : { text: lesson.text, contentIds: [...new Set(cited.map((row) => row.contentId))], basis: `Bạn đã sửa ${cited.length} lần điều này trong thời gian gần đây.` }];
       }).slice(0, maxLessons);
-    } catch (error) {
-      this.logger.warn(`Không rút được bài học cho ${brandId}: ${error instanceof Error ? error.message : String(error)}`);
-      return null;
-    }
+    } };
   }
 }

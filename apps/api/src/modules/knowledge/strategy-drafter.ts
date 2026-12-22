@@ -14,6 +14,7 @@ import { claimsCause } from './learning-signals';
 import { remainingModelAllowance } from './model-allowance';
 import { MODEL_CLIENT, type ModelClient } from './model-client';
 import type { StrategyProposal } from './strategy';
+import { askModel, type TaskRequest } from './task-request';
 import { bannedPhraseIn, hasContactOrPrice, numbersIn } from './text-rules';
 
 /** Sections the team writes as text; pillars and guesses have a shape of their own. */
@@ -77,8 +78,13 @@ export class StrategyDrafter {
     return route?.executor === 'api' && this.client.readyFor(route.provider) ? route : null;
   }
 
+  async byApp(brandId: string, task: Task = 'strategy_draft') {
+    return (await this.routes.routeOf(task, brandId))?.executor === 'mcp';
+  }
+
+  /** An outside app spends nothing of the brand's allowance, as with the writing steps. */
   async ready(brandId: string, task: Task = 'strategy_draft') {
-    return Boolean(await this.route(task, brandId)) && await remainingModelAllowance(this.database, brandId) > 0;
+    return await this.byApp(brandId, task) || (Boolean(await this.route(task, brandId)) && await remainingModelAllowance(this.database, brandId) > 0);
   }
 
   /** What the model reads about a brand, each piece with a code it must name as a source, and the checks on what it writes. */
@@ -111,42 +117,43 @@ export class StrategyDrafter {
 
   /** `wanted`: the sections to fill. Null when nothing usable came back. */
   async draft(facts: StrategyFacts, wanted: StrategySection[], open: Assumption[], knowledge: ResolvedKnowledge): Promise<StrategyProposal[] | null> {
-    const { brand } = facts;
-    const route = await this.route('strategy_draft', brand.id);
+    return this.answer(facts.brand.id, 'strategy_draft', () => this.draftRequest(facts, wanted, open, knowledge));
+  }
+
+  /** Another look at what is in use. Null when nothing readable came back. */
+  async refresh(facts: StrategyFacts, sections: StrategySection[], declined: string[], knowledge: ResolvedKnowledge): Promise<StrategyProposal[] | null> {
+    return this.answer(facts.brand.id, 'strategy_refresh', () => this.refreshRequest(facts, sections, declined, knowledge));
+  }
+
+  private async answer(brandId: string, task: Task, request: () => TaskRequest<StrategyProposal[]>) {
+    const route = await this.route(task, brandId);
     if (!route) return null;
     try {
-      const { built, fine, sourcesOf } = this.ask('strategy_draft', facts, knowledge, [
-        `Viết các mục sau: ${wanted.map((section) => `${section} (${strategySectionLabels[section]}: ${strategySectionHints[section]})`).join('; ')}.`,
-        open.length ? `Những điều đang chờ hỏi, đừng đưa lại:\n${open.map((item) => `- ${item.question}`).join('\n')}` : null,
-      ].filter(Boolean).join('\n\n'));
-      const { data } = await this.client.complete({
-        task: 'strategy_draft', brandId: brand.id, provider: route.provider, model: route.model, system: built.system, prompt: built.prompt, schema: this.schema(),
-        maxTokens: 8_000, effort: route.effort, promptVersion: built.promptVersion, contextReads: built.reads,
-      });
-      return this.collect(reply.parse(data), wanted, open, fine, sourcesOf);
+      return await askModel(this.client, route, brandId, request());
     } catch (error) {
-      this.logger.warn(`Không soạn được chiến lược cho ${brand.id}: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.warn(`${task === 'strategy_draft' ? 'Không soạn được chiến lược cho' : 'Không xem lại được chiến lược của'} ${brandId}: ${error instanceof Error ? error.message : String(error)}`);
       return null;
     }
   }
 
+  draftRequest(facts: StrategyFacts, wanted: StrategySection[], open: Assumption[], knowledge: ResolvedKnowledge): TaskRequest<StrategyProposal[]> {
+    const { built, fine, sourcesOf } = this.ask('strategy_draft', facts, knowledge, [
+      `Viết các mục sau: ${wanted.map((section) => `${section} (${strategySectionLabels[section]}: ${strategySectionHints[section]})`).join('; ')}.`,
+      open.length ? `Những điều đang chờ hỏi, đừng đưa lại:\n${open.map((item) => `- ${item.question}`).join('\n')}` : null,
+    ].filter(Boolean).join('\n\n'));
+    return { task: 'strategy_draft', built, schema: this.schema(), maxTokens: 8_000, read: (data) => this.collect(reply.parse(data), wanted, open, fine, sourcesOf) };
+  }
+
   /**
-   * Another look at what is in use (design 3.4): only sections worth changing come back, each resting on something other
-   * than the strategy itself. `declined`: what the owner already said no to. Null when nothing readable came back.
+   * Another look (design 3.4): only sections worth changing come back, each resting on something other than the strategy
+   * itself. `declined`: what the owner already said no to.
    */
-  async refresh(facts: StrategyFacts, sections: StrategySection[], declined: string[], knowledge: ResolvedKnowledge): Promise<StrategyProposal[] | null> {
-    const { brand } = facts;
-    const route = await this.route('strategy_refresh', brand.id);
-    if (!route) return null;
-    try {
-      const { built, fine, sourcesOf } = this.ask('strategy_refresh', facts, knowledge, [
-        `Các mục được phép đề xuất đổi: ${sections.map((section) => `${section} (${strategySectionLabels[section]})`).join('; ')}.`,
-        declined.length ? `Họ đã từ chối những bản này, đừng đưa lại:\n${declined.map((text) => `- ${text.replace(/\s+/g, ' ')}`).join('\n')}` : null,
-      ].filter(Boolean).join('\n\n'));
-      const { data } = await this.client.complete({
-        task: 'strategy_refresh', brandId: brand.id, provider: route.provider, model: route.model, system: built.system, prompt: built.prompt, schema: this.refreshSchema(sections),
-        maxTokens: 6_000, effort: route.effort, promptVersion: built.promptVersion, contextReads: built.reads,
-      });
+  refreshRequest(facts: StrategyFacts, sections: StrategySection[], declined: string[], knowledge: ResolvedKnowledge): TaskRequest<StrategyProposal[]> {
+    const { built, fine, sourcesOf } = this.ask('strategy_refresh', facts, knowledge, [
+      `Các mục được phép đề xuất đổi: ${sections.map((section) => `${section} (${strategySectionLabels[section]})`).join('; ')}.`,
+      declined.length ? `Họ đã từ chối những bản này, đừng đưa lại:\n${declined.map((text) => `- ${text.replace(/\s+/g, ' ')}`).join('\n')}` : null,
+    ].filter(Boolean).join('\n\n'));
+    return { task: 'strategy_refresh', built, schema: this.refreshSchema(sections), maxTokens: 6_000, read: (data) => {
       const own = new Set((knowledge.strategy ?? []).map((row) => row.ref.id));
       const made = new Map<StrategySection, StrategyProposal>();
       for (const raw of refreshReply.parse(data).changes) {
@@ -165,10 +172,7 @@ export class StrategyDrafter {
         }
       }
       return strategySections.flatMap((section) => made.get(section) ?? []);
-    } catch (error) {
-      this.logger.warn(`Không xem lại được chiến lược của ${brand.id}: ${error instanceof Error ? error.message : String(error)}`);
-      return null;
-    }
+    } };
   }
 
   private pillarsFrom(raws: unknown[], fine: Fine) {

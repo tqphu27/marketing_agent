@@ -1,17 +1,20 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { appTaskWaitDays } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
 import { Database } from '../../core/database';
 import { JobsService, queues } from '../jobs/jobs.service';
-import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
-import { figureGroups, groupsOf, revisionGroups } from '../knowledge/learning-signals';
-import { LessonExtractor } from '../knowledge/lesson-extractor';
+import { KnowledgeService, videoStream, type ResolvedKnowledge } from '../knowledge/knowledge.service';
+import { figureGroups, groupsOf, revisionGroups, type LearningGroup } from '../knowledge/learning-signals';
+import { LessonExtractor, type FoundLesson } from '../knowledge/lesson-extractor';
 import { LessonService } from '../knowledge/lessons';
+import { AppTasks, waitsForApp, type AppWork } from './app-tasks';
 import { createAssistantCard } from './assistant-cards';
 import { lockBrand } from './credit-balance';
 import { StrategyPlans } from './strategy';
 import { draftLostAfterMs } from './week';
 
 type Tx = Prisma.TransactionClient;
+type LessonContext = { groups: LearningGroup[]; known: string[]; knowledge: ResolvedKnowledge };
 const day = 86_400_000;
 /** A look that failed is not tried again before this long. */
 const retryAfterMs = day;
@@ -24,16 +27,18 @@ const cardDays = 14;
  * It runs when something new came in or a member opens the chat, so an idle brand spends nothing.
  */
 @Injectable()
-export class LearningLoop {
+export class LearningLoop implements AppWork {
   private readonly logger = new Logger('LearningLoop');
 
   constructor(
     private readonly database: Database, private readonly jobs: JobsService, private readonly knowledge: KnowledgeService,
     private readonly lessons: LessonService, private readonly extractor: LessonExtractor, private readonly strategy: StrategyPlans,
+    private readonly apps: AppTasks,
   ) {}
 
   private async lessonsDue(db: Tx, brandId: string) {
-    const last = await db.brandLessonRun.findFirst({ where: { brandId }, orderBy: { createdAt: 'desc' }, select: { status: true, createdAt: true } });
+    const last = await db.brandLessonRun.findFirst({ where: { brandId }, orderBy: { createdAt: 'desc' }, select: { id: true, status: true, createdAt: true } });
+    if (last?.status === 'drafting' && await waitsForApp(db, last.id)) return null;
     const age = last ? Date.now() - last.createdAt.getTime() : Infinity;
     if ((last?.status === 'drafting' && age < draftLostAfterMs) || (last?.status === 'failed' && age < retryAfterMs)) return null;
     const requests = await revisionGroups(db, brandId);
@@ -67,19 +72,49 @@ export class LearningLoop {
     }
   }
 
-  /** The background job. The model is asked before the lock; a second run finds the work done. */
+  /** The background job. The model is asked before the lock; a second run finds the work done. An outside app is waited for. */
   async run(runId: string) {
     const run = await this.database.brandLessonRun.findUnique({ where: { id: runId } });
-    if (run?.status !== 'drafting') return;
-    const { brandId, requestedById: userId } = run;
+    const context = await this.prepare(runId);
+    if (!run || !context) return;
+    const { brandId } = run;
+    if (await this.extractor.byApp(brandId)) {
+      await this.database.$transaction(async (tx) => {
+        await lockBrand(tx, brandId);
+        if (!await tx.brandLessonRun.count({ where: { id: runId, status: 'drafting' } })) return;
+        await this.apps.open(tx, { task: 'lesson_extract', brandId, subjectId: runId, waitUntil: new Date(Date.now() + appTaskWaitDays * day) });
+      });
+      return;
+    }
+    await this.finish(runId, context, await this.extractor.find(brandId, context.groups, context.known, context.knowledge));
+  }
+
+  async giveUp(runId: string) {
+    return this.finish(runId, {}, null);
+  }
+
+  async prepare(runId: string): Promise<LessonContext | null> {
+    const run = await this.database.brandLessonRun.findUnique({ where: { id: runId } });
+    if (run?.status !== 'drafting') return null;
     const [known, knowledge] = await Promise.all([
-      this.database.brandLesson.findMany({ where: { brandId, expiresAt: { gt: new Date() } }, orderBy: { createdAt: 'desc' }, take: 30, select: { text: true } }),
-      this.knowledge.resolveFor(this.database, brandId, videoStream),
+      this.database.brandLesson.findMany({ where: { brandId: run.brandId, expiresAt: { gt: new Date() } }, orderBy: { createdAt: 'desc' }, take: 30, select: { text: true } }),
+      this.knowledge.resolveFor(this.database, run.brandId, videoStream),
     ]);
-    const found = await this.extractor.find(brandId, groupsOf(run.groups), known.map((row) => row.text), knowledge);
-    await this.database.$transaction(async (tx) => {
+    return { groups: groupsOf(run.groups), known: known.map((row) => row.text), knowledge };
+  }
+
+  question(context: object) {
+    const { groups, known, knowledge } = context as LessonContext;
+    return this.extractor.request(groups, known, knowledge);
+  }
+
+  /** `result`: lessons that held up, or null when nothing readable came back. */
+  async finish(runId: string, _context: object, result: unknown): Promise<string | null> {
+    const found = result as FoundLesson[] | null;
+    const { brandId, requestedById: userId } = await this.database.brandLessonRun.findUniqueOrThrow({ where: { id: runId } });
+    return this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);
-      if (!await tx.brandLessonRun.count({ where: { id: runId, status: 'drafting' } })) return;
+      if (!await tx.brandLessonRun.count({ where: { id: runId, status: 'drafting' } })) return null;
       let made = 0;
       for (const { text, contentIds, basis } of found ?? []) {
         const lesson = await this.lessons.propose(tx, brandId, { text, sourceContentIds: contentIds }, userId);
@@ -89,6 +124,7 @@ export class LearningLoop {
           'Đội nhận ra một điều lặp lại. Bạn thấy đúng thì các bài sau đội làm theo nhé.', new Date(Date.now() + cardDays * day));
       }
       await tx.brandLessonRun.update({ where: { id: runId }, data: { status: found === null ? 'failed' : made ? 'done' : 'empty', finishedAt: new Date() } });
+      return made ? `Đã tạo ${made} bài học đề xuất, chờ thành viên xác nhận trên thẻ.` : 'Không bài học nào qua được kiểm tra nguồn, nên không đề xuất gì.';
     });
   }
 }

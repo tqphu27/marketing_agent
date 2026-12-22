@@ -590,3 +590,13 @@
 - Lời dặn dùng khối nằm trong code, chỉ gửi khi có dịp. Vì sao: lời dặn đang phát hành trong kho không phải sửa, và không có dịp thì prompt giữ nguyên như cũ.
 - Mô hình ghi ý nào thuộc dịp nào; `idea_bank.use_until` giữ ngày cuối của dịp đó. Quá ngày thì ý không được dùng nữa, và bài trong kế hoạch tuần không xếp sau dịp. Vì sao: ý nằm lâu trong kho, không có hạn thì ý về Tết có thể lên bài vào tháng 4.
 - Kho đã đủ ý nhưng có dịp sắp tới mà chưa có ý nào gắn dịp thì kế hoạch tuần vẫn hỏi mô hình. Vì sao: nếu không, quán có sẵn nhiều ý sẽ không bao giờ thấy dịp.
+
+## 22/12/2026 · Chọn ý, chiến lược, bài học chạy qua MCP
+
+- `idea_suggest`, `strategy_draft`, `strategy_refresh`, `lesson_extract` đặt được người làm là app ngoài. Các việc của chat và trích hồ sơ vẫn chỉ chạy qua API.
+- Bốn việc này chờ ở bảng riêng `app_tasks`, không vào `job_runs`. Vì sao: chúng không phải bước của một bài, còn `job_runs` gắn với bài và máy trạng thái của bài. App ngoài vẫn dùng ba công cụ cũ; `lay_viec_tiep_theo` thêm `loai_viec` để chọn loại việc.
+- Mỗi việc tách thành phần hỏi và phần đọc câu trả lời (`TaskRequest`). API và MCP dùng chung cả hai phần, rồi chung chỗ ghi kết quả. Kết quả vẫn là đề xuất hoặc kế hoạch chờ thành viên duyệt.
+- Không ghi `ai_calls`, không trừ và không đòi hạn mức, như việc viết qua MCP.
+- Kế hoạch tuần chờ app ngoài chọn ý tối đa 24 giờ, chat báo cho chủ quán ngay từ đầu; quá hạn thì soạn từ ý sẵn có và ý theo khung. Vì sao không soạn theo khung ngay: khi đó ý của app chỉ dùng được cho tuần sau, không thử được chất lượng.
+- Nút tự lên một bài không chờ app ngoài, luôn chọn theo khung, vì có người đang đợi.
+- Chiến lược và bài học chờ tối đa 7 ngày rồi dừng. Trong lúc chờ không bị coi là hỏng và không mở việc thứ hai. Đổi tuyến khỏi MCP thì trong khoảng một phút việc được làm theo tuyến mới.

@@ -1670,6 +1670,43 @@ model ExecutorHold {
   @@map("executor_holds")
 }
 
+/// Work outside a post's pipeline that waits for an outside app over MCP: picking a week's ideas, the strategy, lessons.
+/// Who holds it is on the row; the row stays after the answer, as its history.
+model AppTask {
+  id            String    @id @default(uuid()) @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// `appAiTaskSchema` in packages/shared.
+  task          String
+  brandId       String    @map("brand_id") @db.Uuid
+  /// The week draft, strategy run or lesson run the answer is for.
+  subjectId     String    @map("subject_id") @db.Uuid
+  /// waiting, done, dropped (no longer needed), expired (nobody answered) or moved (its route left MCP).
+  state         String    @default("waiting")
+  waitUntil     DateTime  @map("wait_until") @db.Timestamptz(3)
+  userId        String?   @map("user_id") @db.Uuid
+  tokenId       String?   @map("token_id") @db.Uuid
+  /// What the app says it is and which model it runs; not verifiable.
+  app           String?
+  model         String?
+  heldAt        DateTime? @map("held_at") @db.Timestamptz(3)
+  /// Held while in the future.
+  heldUntil     DateTime? @map("held_until") @db.Timestamptz(3)
+  /// What the last brief was built from.
+  context       Json?
+  promptVersion String?   @map("prompt_version")
+  contextReads  String[]  @default([]) @map("context_reads")
+  /// Times an app took it.
+  tries         Int       @default(0)
+  answer        Json?
+  /// What came of the answer, or why it went back.
+  detail        String?
+  finishedAt    DateTime? @map("finished_at") @db.Timestamptz(3)
+
+  @@index([state, createdAt])
+  @@index([subjectId])
+  @@map("app_tasks")
+}
+
 /// Chat tokens and cost per brand per Vietnam day (plan 10.7), updated under lockBrand to hold CHAT_DAILY_TOKEN_CAP.
 model ChatUsageDaily {
   brandId      String @map("brand_id") @db.Uuid

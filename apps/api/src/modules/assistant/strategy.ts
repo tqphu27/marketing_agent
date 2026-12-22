@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, Injectable, Logger, Param, Post, Req } from '@nestjs/common';
 import {
-  brandStrategySchema, cardBodySchemas, postsForLesson, strategyConfirmInputSchema, strategySections, strategyWaitDays,
-  type SessionUser, type StrategyConfirmInput, type StrategySection, type StrategyVersion,
+  appTaskWaitDays, brandStrategySchema, cardBodySchemas, postsForLesson, strategyConfirmInputSchema, strategySections, strategyWaitDays,
+  type Assumption, type SessionUser, type StrategyConfirmInput, type StrategySection, type StrategyVersion,
 } from '@campaign/shared';
 import type { BrandStrategyRun, BrandStrategySection, Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -11,32 +11,34 @@ import { ApiError, ZodBody, type AuthenticatedRequest } from '../../core/http';
 import { Roles } from '../auth/access.guard';
 import { BrandsService } from '../brands/brands.service';
 import { JobsService, queues } from '../jobs/jobs.service';
-import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
+import { KnowledgeService, videoStream, type ResolvedKnowledge } from '../knowledge/knowledge.service';
 import { postFigures } from '../knowledge/learning-signals';
 import { StrategyDrafter, type StrategyFacts } from '../knowledge/strategy-drafter';
 import { StrategyStore, strategyDataOf, strategySourcesOf, type StrategyProposal } from '../knowledge/strategy';
 import { ProfileQuestions } from '../owner-chat/profile-questions';
+import { AppTasks, strategyDrafting, type AppWork } from './app-tasks';
 import { createAssistantCard, type CardPayload } from './assistant-cards';
 import { lockBrand } from './credit-balance';
 import { learningOf, refreshDueSince } from './learning-state';
-import { draftLostAfterMs, vnDate } from './week';
+import { vnDate } from './week';
 
 type Tx = Prisma.TransactionClient;
 type Made = { row: BrandStrategySection; current: BrandStrategySection | null };
 
-const working = (db: Tx, brandId: string) => db.brandStrategyRun.findFirst({ where: { brandId, status: 'drafting', createdAt: { gt: new Date(Date.now() - draftLostAfterMs) } }, select: { id: true } });
+type StrategyContext = { facts: StrategyFacts; sections: StrategySection[]; knowledge: ResolvedKnowledge; open: Assumption[]; declined: { section: string; body: string }[] };
 
 /**
  * "Chiến lược" (design section 3): drafted in the background once the profile is complete, then put to the brand's own
  * members on one card. Nothing is in use before they say yes, and nothing they confirmed is written over.
  */
 @Injectable()
-export class StrategyPlans {
+export class StrategyPlans implements AppWork {
   private readonly logger = new Logger('StrategyPlans');
 
   constructor(
     private readonly database: Database, private readonly brands: BrandsService, private readonly jobs: JobsService, private readonly knowledge: KnowledgeService,
     private readonly store: StrategyStore, private readonly drafter: StrategyDrafter, private readonly questions: ProfileQuestions,
+    private readonly apps: AppTasks,
   ) {}
 
   /** Sections with nothing in use and nothing waiting: all a draft fills. */
@@ -56,7 +58,7 @@ export class StrategyPlans {
       db.brandStrategySection.findMany({ where: { brandId, status: 'confirmed' } }),
       this.store.waiting(db, brandId), this.knowledge.brandVoice(db, brandId),
       db.brandAnswer.findFirst({ where: { brandId, field: 'facts.avoid', status: 'confirmed' }, select: { text: true } }),
-      this.questions.missing(db, brandId), working(db, brandId), this.empty(db, brandId), this.drafter.ready(brandId),
+      this.questions.missing(db, brandId), strategyDrafting(db, brandId), this.empty(db, brandId), this.drafter.ready(brandId),
       db.actionCard.findFirst({ where: { brandId, kind: 'strategy_review', state: 'pending', expiresAt: { gt: new Date() } }, orderBy: { createdAt: 'desc' }, select: { id: true } }),
       learningOf(db, brandId),
     ]);
@@ -69,7 +71,7 @@ export class StrategyPlans {
       brandName: brand.name, canEdit,
       sections: strategySections.map((section) => ({ section, confirmed: view(confirmed.find((row) => row.section === section)), proposed: view(waiting.find((row) => row.section === section)) })),
       voice: { text: voice ? `Xưng "${voice.payload.selfPronoun}", gọi "${voice.payload.audiencePronoun}". ${voice.payload.language ?? ''}`.trim() : null, avoid: avoid?.text ?? null },
-      missing: missing.length, drafting: Boolean(drafting), canDraft: canEdit && ready && !missing.length && !drafting && empty.length > 0, cardId: card?.id ?? null, learning,
+      missing: missing.length, drafting, canDraft: canEdit && ready && !missing.length && !drafting && empty.length > 0, cardId: card?.id ?? null, learning,
     });
   }
 
@@ -82,7 +84,7 @@ export class StrategyPlans {
       const missing = (await this.questions.missing(tx, brandId)).length;
       if (missing) throw ruleViolation('PROFILE_INCOMPLETE', `Hồ sơ còn thiếu ${missing} câu. Bạn trả lời xong thì đội mới soạn được.`);
       if (!(await this.empty(tx, brandId)).length) throw ruleViolation('NOTHING_TO_DRAFT', 'Mục nào cũng đã có nội dung. Muốn đổi mục nào, bạn nhắn đội ở khung chat nhé.');
-      if (!await working(tx, brandId)) await this.start(tx, brandId, user.id);
+      if (!await strategyDrafting(tx, brandId)) await this.start(tx, brandId, user.id);
       return this.read(tx, brandId, true);
     });
   }
@@ -120,7 +122,7 @@ export class StrategyPlans {
 
   /** A month after the last look, or 8 more posts with numbers, whichever comes first (design 3.4); only once a strategy is in use. */
   async refreshDue(db: Tx, brandId: string) {
-    if (!await this.drafter.ready(brandId, 'strategy_refresh') || await working(db, brandId)) return false;
+    if (!await this.drafter.ready(brandId, 'strategy_refresh') || await strategyDrafting(db, brandId)) return false;
     const first = await db.brandStrategySection.findFirst({ where: { brandId, status: 'confirmed', section: { not: 'assumptions' } }, orderBy: { confirmedAt: 'asc' }, select: { confirmedAt: true } });
     if (!first?.confirmedAt || !(await this.refreshable(db, brandId)).length) return false;
     const runs = await db.brandStrategyRun.findMany({ where: { brandId }, orderBy: { createdAt: 'desc' }, take: 20, select: { kind: true, status: true, createdAt: true } });
@@ -140,20 +142,76 @@ export class StrategyPlans {
     if (!await this.jobs.send(tx, queues.strategyDraft, { runId: run.id })) throw new Error('Không thể xếp lịch soạn chiến lược.');
   }
 
-  /** The background job. The model is asked before the lock, because it takes a while; a second run finds the work done. */
+  /** The background job. The model is asked before the lock, because it takes a while; a second run finds the work done. An outside app is waited for. */
   async run(runId: string) {
     const run = await this.database.brandStrategyRun.findUnique({ where: { id: runId } });
-    if (run?.status !== 'drafting') return;
-    if (run.kind === 'refresh') return this.runRefresh(run);
-    const { brandId, requestedById: userId } = run;
-    const [facts, wanted, held, knowledge] = await Promise.all([
-      this.facts(brandId), this.empty(this.database, brandId), this.store.assumptions(this.database, brandId), this.knowledge.resolveFor(this.database, brandId, videoStream),
+    const context = await this.prepare(runId);
+    if (!run || !context) return;
+    const { brandId } = run;
+    const task = run.kind === 'refresh' ? 'strategy_refresh' : 'strategy_draft';
+    if (await this.drafter.byApp(brandId, task)) {
+      await this.database.$transaction(async (tx) => {
+        await lockBrand(tx, brandId);
+        if (!await tx.brandStrategyRun.count({ where: { id: runId, status: 'drafting' } })) return;
+        await this.apps.open(tx, { task, brandId, subjectId: runId, waitUntil: new Date(Date.now() + appTaskWaitDays * 86_400_000) });
+      });
+      return;
+    }
+    const { facts, sections, open, declined, knowledge } = context;
+    await this.finish(runId, context, task === 'strategy_refresh' ? await this.drafter.refresh(facts, sections, declined.map((row) => row.body), knowledge) : await this.drafter.draft(facts, sections, open, knowledge));
+  }
+
+  async giveUp(runId: string) {
+    const context = await this.prepare(runId);
+    return context && this.finish(runId, context, null);
+  }
+
+  /** A run with no section left to look at is finished here: there is nothing to ask. */
+  async prepare(runId: string) {
+    const context = await this.gather(runId);
+    if (!context || context.sections.length) return context;
+    await this.finish(runId, context, []);
+    return null;
+  }
+
+  private async gather(runId: string): Promise<(StrategyContext & { kind: string }) | null> {
+    const run = await this.database.brandStrategyRun.findUnique({ where: { id: runId } });
+    if (run?.status !== 'drafting') return null;
+    const { brandId, kind } = run;
+    const [facts, knowledge] = await Promise.all([this.facts(brandId), this.knowledge.resolveFor(this.database, brandId, videoStream)]);
+    if (kind !== 'refresh') {
+      const [sections, held] = await Promise.all([this.empty(this.database, brandId), this.store.assumptions(this.database, brandId)]);
+      return { kind, facts, sections, knowledge, open: held?.items.filter((item) => item.status === 'open') ?? [], declined: [] };
+    }
+    const [figures, sections, declined] = await Promise.all([
+      postFigures(this.database, brandId), this.refreshable(this.database, brandId),
+      this.database.brandStrategySection.findMany({ where: { brandId, status: 'rejected' }, orderBy: { proposedAt: 'desc' }, take: 10, select: { section: true, body: true } }),
     ]);
-    const open = held?.items.filter((item) => item.status === 'open') ?? [];
-    const drafted = wanted.length ? await this.drafter.draft(facts, wanted, open, knowledge) : [];
-    await this.database.$transaction(async (tx) => {
+    // Too few posts to compare: their numbers are left out rather than read into.
+    const posts = figures.posts.length < postsForLesson ? [] : figures.posts.slice(0, 30).map((post) => ({
+      id: post.id, text: `«${post.topic}» (${post.traits.map((trait) => `${trait.label} ${trait.value}`).join(', ')}): ${post.views} lượt xem sau ${figures.hours} giờ, ${post.above ? 'cao hơn' : 'không cao hơn'} mức giữa ${figures.median}`,
+    }));
+    return { kind, facts: { ...facts, posts }, sections, knowledge, open: [], declined };
+  }
+
+  question(context: object) {
+    const { kind, facts, sections, open, declined, knowledge } = context as StrategyContext & { kind: string };
+    return kind === 'refresh' ? this.drafter.refreshRequest(facts, sections, declined.map((row) => row.body), knowledge) : this.drafter.draftRequest(facts, sections, open, knowledge);
+  }
+
+  /** `result`: proposals that passed their checks, or null when nothing readable came back. Everything stays a proposal until a member says yes. */
+  async finish(runId: string, context: object, result: unknown): Promise<string | null> {
+    const run = await this.database.brandStrategyRun.findUniqueOrThrow({ where: { id: runId } });
+    const proposed = result as StrategyProposal[] | null;
+    const made = run.kind === 'refresh' ? await this.finishRefresh(run, (context as StrategyContext).declined, proposed) : await this.finishDraft(run, proposed);
+    if (made === null) return null;
+    return made ? `Đã tạo ${made} mục đề xuất, chờ thành viên duyệt trên thẻ.` : 'Không mục nào qua được kiểm tra nguồn, nên không đề xuất gì.';
+  }
+
+  private finishDraft({ id: runId, brandId, requestedById: userId }: BrandStrategyRun, drafted: StrategyProposal[] | null) {
+    return this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);
-      if (!await tx.brandStrategyRun.count({ where: { id: runId, status: 'drafting' } })) return;
+      if (!await tx.brandStrategyRun.count({ where: { id: runId, status: 'drafting' } })) return null;
       // Answered or proposed while the draft was being written: their own words stay.
       const still = new Set<StrategySection>([...await this.empty(tx, brandId), 'assumptions']);
       const made: Made[] = [];
@@ -172,23 +230,14 @@ export class StrategyPlans {
         await tx.chatMessage.create({ data: { brandId, role: 'assistant', text: drafted === null
           ? 'Đội chưa soạn xong được chiến lược. Bạn mở mục Chiến lược rồi bấm soạn lại giúp mình nhé.' : 'Đội xem lại rồi, chiến lược chưa có gì cần thêm.' } });
       }
+      return made.length;
     });
   }
 
-  private async runRefresh({ id, brandId, requestedById: userId }: BrandStrategyRun) {
-    const [facts, figures, sections, declined, knowledge] = await Promise.all([
-      this.facts(brandId), postFigures(this.database, brandId), this.refreshable(this.database, brandId),
-      this.database.brandStrategySection.findMany({ where: { brandId, status: 'rejected' }, orderBy: { proposedAt: 'desc' }, take: 10, select: { section: true, body: true } }),
-      this.knowledge.resolveFor(this.database, brandId, videoStream),
-    ]);
-    // Too few posts to compare: their numbers are left out rather than read into.
-    const posts = figures.posts.length < postsForLesson ? [] : figures.posts.slice(0, 30).map((post) => ({
-      id: post.id, text: `«${post.topic}» (${post.traits.map((trait) => `${trait.label} ${trait.value}`).join(', ')}): ${post.views} lượt xem sau ${figures.hours} giờ, ${post.above ? 'cao hơn' : 'không cao hơn'} mức giữa ${figures.median}`,
-    }));
-    const proposed = sections.length ? await this.drafter.refresh({ ...facts, posts }, sections, declined.map((row) => row.body), knowledge) : [];
-    await this.database.$transaction(async (tx) => {
+  private finishRefresh({ id, brandId, requestedById: userId }: BrandStrategyRun, declined: StrategyContext['declined'], proposed: StrategyProposal[] | null) {
+    return this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);
-      if (!await tx.brandStrategyRun.count({ where: { id, status: 'drafting' } })) return;
+      if (!await tx.brandStrategyRun.count({ where: { id, status: 'drafting' } })) return null;
       const still = new Set(await this.refreshable(tx, brandId));
       const made: Made[] = [];
       for (const proposal of proposed ?? []) {
@@ -199,6 +248,7 @@ export class StrategyPlans {
       // Nobody asked for this look, so nothing is said when it changes nothing.
       await tx.brandStrategyRun.update({ where: { id }, data: { status: proposed === null ? 'failed' : made.length ? 'done' : 'empty', finishedAt: new Date() } });
       if (made.length) await this.card(tx, brandId, made, `Đội xem lại chiến lược theo những bài gần đây và đề xuất đổi ${made.length} mục. Bạn xem trước và sau, bỏ tích mục nào chưa đúng rồi duyệt nhé. Bản đang dùng giữ nguyên tới khi bạn duyệt.`);
+      return made.length;
     });
   }
 

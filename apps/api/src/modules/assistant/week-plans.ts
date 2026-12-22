@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Inject, Injectable, Param, Post, Req } from '@nestjs/common';
 import {
-  cardBodySchemas, defaultWeekPosts, ideaBankChangeSchema, ideaBankSchema, maxPostDaysAhead, weekDraftInputSchema, weekDraftResponseSchema,
+  cardBodySchemas, defaultWeekPosts, weekAppWaitHours, ideaBankChangeSchema, ideaBankSchema, maxPostDaysAhead, weekDraftInputSchema, weekDraftResponseSchema,
   type IdeaBankChange, type SessionUser, type WeekDraftInput, type WeekDraftResponse,
 } from '@campaign/shared';
 import type { ActionCard, Prisma, WeekDraft } from '@prisma/client';
@@ -13,12 +13,14 @@ import { ApiError, ZodBody, type AuthenticatedRequest } from '../../core/http';
 import { Roles } from '../auth/access.guard';
 import { BrandsService } from '../brands/brands.service';
 import { JobsService, queues } from '../jobs/jobs.service';
+import type { PickedIdea, PickOptions } from '../knowledge/idea-suggester';
 import { openOccasions } from '../occasions/open-occasions';
 import { confirmedStrategy } from '../knowledge/strategy';
 import { SettingsService } from '../settings/settings.service';
+import { AppTasks, waitsForApp, type AppWork } from './app-tasks';
 import type { CardPayload } from './assistant-cards';
 import { lockBrand } from './credit-balance';
-import { IdeaBank, pickWeek, pillarTurns, placeWeek } from './idea-bank';
+import { IdeaBank, type Known, pickWeek, pillarTurns, placeWeek } from './idea-bank';
 import { dishNeeded, personaOf } from './ideas';
 import type { Actor } from './pipeline-events';
 import { PostChanges } from './post-changes';
@@ -31,6 +33,7 @@ type Tx = Prisma.TransactionClient;
 const enoughDays = 3;
 /** Nobody is watching a button here, so the model may take longer than for a single post. */
 const suggestWaitMs = 90_000;
+type WeekContext = { known: Known; from: string | null; options: PickOptions; /** The bank alone is not enough. */ ask: boolean };
 const dayMonth = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
 
 /**
@@ -38,11 +41,11 @@ const dayMonth = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
  * Approving the card approves every post left on it; nothing is charged until each post is delivered.
  */
 @Injectable()
-export class WeekPlans {
+export class WeekPlans implements AppWork {
   constructor(
     private readonly database: Database, private readonly brands: BrandsService, private readonly settings: SettingsService,
     private readonly jobs: JobsService, private readonly workflow: VideoWorkflow, private readonly bank: IdeaBank,
-    private readonly posts: PostChanges, @Inject(CONFIG) private readonly config: Config,
+    private readonly posts: PostChanges, private readonly apps: AppTasks, @Inject(CONFIG) private readonly config: Config,
   ) {}
 
   /** From the plan screen the team also says it in the chat, where the card will arrive. */
@@ -87,7 +90,7 @@ export class WeekPlans {
     for (const draft of drafts) {
       const answer = (status: 'drafting' | 'waiting', count: number, cardId: string | null = null) => weekDraftResponseSchema.parse({ status, already: true, weekStart, count, cardId });
       if (draft.status === 'drafting') {
-        if (draft.createdAt.getTime() > Date.now() - draftLostAfterMs) return answer('drafting', draft.count);
+        if (draft.createdAt.getTime() > Date.now() - draftLostAfterMs || await waitsForApp(tx, draft.id)) return answer('drafting', draft.count);
         await tx.weekDraft.update({ where: { id: draft.id }, data: { status: 'failed' } });
         continue;
       }
@@ -127,25 +130,69 @@ export class WeekPlans {
     return Array.from({ length: 7 }, (_, index) => addDays(weekStart, index)).filter((day) => day > today && !busy.has(day));
   }
 
-  /** The background job. Ideas are asked for before the lock, because a model takes a while; a second run finds the draft done. */
+  /**
+   * The background job. Ideas are asked for before the lock, because a model takes a while; a second run finds the draft
+   * done. When an outside app picks the ideas, the week waits for it at most a day, and the chat says so.
+   */
   async run(draftId: string) {
+    const context = await this.prepare(draftId);
+    if (!context) return;
+    const brandId = context.known.brand.id;
+    if (context.ask && await this.bank.byApp(brandId)) return this.handOver(draftId, brandId);
+    await this.finish(draftId, context, context.ask ? await this.bank.suggest(context.known, { ...context.options, waitMs: suggestWaitMs }) : null);
+  }
+
+  private handOver(draftId: string, brandId: string) {
+    return this.database.$transaction(async (tx) => {
+      await lockBrand(tx, brandId);
+      const draft = await tx.weekDraft.findUniqueOrThrow({ where: { id: draftId } });
+      if (draft.status !== 'drafting') return;
+      const waitUntil = new Date(Date.now() + weekAppWaitHours * 3_600_000);
+      if (!await this.apps.open(tx, { task: 'idea_suggest', brandId, subjectId: draftId, waitUntil })) return;
+      await tx.chatMessage.create({ data: { brandId, role: 'assistant', text: `Đội đang chọn ý cho tuần ${dayMonth(weekStartOfDraft(draft))}, lần này có thể lâu hơn thường lệ. Chậm nhất ${weekAppWaitHours} giờ nữa đội dùng những ý sẵn có để soạn tiếp. Bạn không cần chờ ở đây, soạn xong đội gửi thẻ để bạn duyệt.` } });
+    });
+  }
+
+  /** Nobody picked in time: the week is drafted from the bank and by rule, as with no model. */
+  async giveUp(draftId: string) {
+    const context = await this.prepare(draftId);
+    return context && this.finish(draftId, context, null);
+  }
+
+  async prepare(draftId: string): Promise<WeekContext | null> {
     const draft = await this.database.weekDraft.findUnique({ where: { id: draftId } });
-    if (draft?.status !== 'drafting') return;
+    if (draft?.status !== 'drafting') return null;
     const { brandId, count, note } = draft;
     const known = await this.bank.read(brandId);
     const ahead = await this.freeDays(this.database, brandId, weekStartOfDraft(draft));
-    const from = ahead[0];
-    const waiting = await this.bank.ready(this.database, brandId, known.knowledge, from);
+    const from = ahead[0] ?? null;
+    const waiting = await this.bank.ready(this.database, brandId, known.knowledge, from ?? undefined);
     const occasions = from ? await openOccasions(this.database, known.brand.industry, from, ahead.at(-1)) : [];
     // A bank full of older ideas would hide an occasion, so one ahead with no idea yet is reason enough to ask.
     const missed = occasions.length > 0 && !waiting.some((idea) => idea.useUntil);
-    const suggested = known.dishes.length && (note || missed || waiting.length < count + 2)
-      ? await this.bank.suggest(known, { count: Math.min(10, count + 3), note: note ?? undefined, waiting: waiting.slice(0, 30).map((idea) => idea.topic), waitMs: suggestWaitMs, occasions }) : null;
+    return {
+      known, from, ask: known.dishes.length > 0 && (Boolean(note) || missed || waiting.length < count + 2),
+      options: { count: Math.min(10, count + 3), note: note ?? undefined, waiting: waiting.slice(0, 30).map((idea) => idea.topic), occasions },
+    };
+  }
 
-    await this.database.$transaction(async (tx) => {
+  question(context: object) {
+    const { known, options } = context as WeekContext;
+    return this.bank.request(revived(known), options);
+  }
+
+  /** `suggested`: ideas that passed their checks, or null when nobody was asked or answered. */
+  async finish(draftId: string, context: object, result: unknown): Promise<string | null> {
+    const { from: firstDay, ...rest } = context as WeekContext;
+    const suggested = result as PickedIdea[] | null;
+    const known = revived(rest.known);
+    const from = firstDay ?? undefined;
+    const draft = await this.database.weekDraft.findUniqueOrThrow({ where: { id: draftId } });
+    const { brandId, count, note } = draft;
+    return this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);
       const current = await tx.weekDraft.findUniqueOrThrow({ where: { id: draftId } });
-      if (current.status !== 'drafting') return;
+      if (current.status !== 'drafting') return null;
       const added = new Set(await this.bank.keep(tx, brandId, known, this.bank.allowed(known, suggested ?? []).fresh));
       let ready = await this.bank.ready(tx, brandId, known.knowledge, from);
       const { mix } = known;
@@ -173,7 +220,7 @@ export class WeekPlans {
         await tx.chatMessage.create({ data: { brandId, role: 'assistant', text: free.length
           ? 'Đội chưa có ý nào đủ mới cho tuần này. Bạn kể thêm một chuyện thật hoặc thêm món, chủ đề vào Hồ sơ rồi nhờ đội soạn lại nhé.'
           : `Tuần ${dayMonth(weekStartOfDraft(draft))} vừa kín lịch nên đội không thêm bài nữa.` } });
-        return;
+        return 'Tuần này không xếp được bài nào.';
       }
       const [{ business }, brand, user, member, branches, used] = await Promise.all([
         this.settings.get(tx),
@@ -196,6 +243,8 @@ export class WeekPlans {
         await tx.ideaBankItem.update({ where: { id: idea.id }, data: { status: 'used', ideaId } });
         await this.workflow.enqueue(tx, brandId, ideaId, 'plan_draft', undefined, { actor: 'owner', actorId: draft.requestedById });
       }
+      const chosen = week.filter(({ idea }) => added.has(idea.topic.trim().toLocaleLowerCase('vi-VN'))).length;
+      return `Giữ ${added.size}/${suggested?.length ?? 0} ý vào kho. Kế hoạch tuần có ${week.length} bài, trong đó ${chosen} bài từ các ý này; chủ thương hiệu nhận thẻ để duyệt.`;
     });
   }
 
@@ -229,6 +278,8 @@ export class WeekPlans {
   }
 }
 
+/** What came back from JSON has its dates as text. */
+const revived = (known: Known): Known => ({ ...known, posts: known.posts.map((row) => ({ ...row, scheduledAt: new Date(row.scheduledAt) })) });
 const weekStartOfDraft = (draft: WeekDraft) => draft.weekStart.toISOString().slice(0, 10);
 const uuid = new ZodBody(z.uuid());
 

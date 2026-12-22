@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  aiExecutorLabels, aiRouteTrialLatestSchema, aiRoutesSchema, judgeEvidence, mcpHoldMinutes, mcpOverviewSchema,
+  aiExecutorLabels, aiRouteTrialLatestSchema, aiRoutesSchema, judgeEvidence, mcpHoldMinutes, mcpOverviewSchema, mcpTasks, weekAppWaitHours, appTaskWaitDays,
   type AiEffort, type AiExecutor, type AiProvider, type AiRoute, type AiRoutes, type AiRouteTrial, type AiRouteValue, type AiTaskStats,
 } from '@campaign/shared';
 import { useEffect, useState } from 'react';
@@ -18,8 +18,8 @@ const percent = (part: number, whole: number) => (whole ? `${Math.round((part / 
 const routeText = (route: Pick<AiRouteValue, 'executor' | 'provider' | 'model' | 'effort' | 'enabled'>) =>
   !route.enabled ? 'Theo khung' : route.executor === 'mcp' ? aiExecutorLabels.mcp : `${route.model} · ${effortLabels[route.effort]}`;
 /** Steps an outside app may work over MCP (plan 9.9). */
-const appTasks = new Set(['script_write', 'caption_write', 'edit_spec_write']);
-const jobNames: Record<string, string> = { script_write: 'Kịch bản', caption_write: 'Caption', edit_spec_write: 'Brief quay dựng' };
+const appTasks = new Set<string>(mcpTasks);
+const jobNames: Record<string, string> = { script_write: 'Kịch bản', caption_write: 'Caption', edit_spec_write: 'Brief quay dựng', idea_suggest: 'Chọn ý cho tuần', strategy_draft: 'Soạn chiến lược', strategy_refresh: 'Xem lại chiến lược', lesson_extract: 'Rút bài học' };
 type Brands = { id: string; name: string }[];
 
 function TaskRow({ task, routes, stats, open }: { task: AiRoutes['tasks'][number]; routes: AiRoute[]; stats?: AiTaskStats; open: () => void }) {
@@ -120,7 +120,10 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
       </div>
     </section>
 
-    {byApp && <p className="text-sm text-muted">Bài của thương hiệu ở bước này chờ một app ngoài (Claude Code, Claude app…) nhận qua MCP, giữ tối đa {mcpHoldMinutes} phút rồi nộp. Bài nộp vẫn qua mọi kiểm tra như bài do mô hình viết. App ngoài không thử được trên bộ bài mẫu nên lưu cần lý do. Kết nối ở mục App ngoài bên dưới danh sách việc.</p>}
+    {byApp && !task.trial && <p className="text-sm text-muted">Việc này chờ một app ngoài (Claude Code, Claude app…) nhận qua MCP, giữ tối đa {mcpHoldMinutes} phút rồi nộp. Câu trả lời qua mọi kiểm tra như của mô hình, rồi thành đề xuất chờ thành viên thương hiệu xác nhận. {task.key === 'idea_suggest'
+      ? `Chỉ kế hoạch tuần chờ app, tối đa ${weekAppWaitHours} giờ; quá hạn thì đội soạn từ ý sẵn có. Nút «Lên bài giúp mình» không chờ mà chọn theo khung.`
+      : `Quá ${appTaskWaitDays} ngày không ai nhận thì việc dừng.`} Kết nối ở mục App ngoài bên dưới danh sách việc.</p>}
+    {byApp && task.trial && <p className="text-sm text-muted">Bài của thương hiệu ở bước này chờ một app ngoài (Claude Code, Claude app…) nhận qua MCP, giữ tối đa {mcpHoldMinutes} phút rồi nộp. Bài nộp vẫn qua mọi kiểm tra như bài do mô hình viết. App ngoài không thử được trên bộ bài mẫu nên lưu cần lý do. Kết nối ở mục App ngoài bên dưới danh sách việc.</p>}
 
     {needsTrial && <section className="grid gap-3">
       <h3 className="text-sm font-semibold">Thử trên bộ bài mẫu</h3>

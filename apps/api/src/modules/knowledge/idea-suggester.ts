@@ -9,6 +9,7 @@ import type { ResolvedKnowledge } from './knowledge.service';
 import { MODEL_CLIENT, type ModelClient } from './model-client';
 import { occasionsBlock, type OpenOccasion } from '../occasions/open-occasions';
 import { pillarsOf, strategyBlock } from './strategy';
+import { askModel, type TaskRequest } from './task-request';
 
 const ideasJsonSchema = {
   type: 'object',
@@ -59,6 +60,8 @@ export type BrandHistory = {
 /** `story` is null when no story told before fits: the owner is then asked for one, as for any post. */
 export type PickedIdea = IdeaSuggestion & { dish: number; story: number | null; angle: IdeaAngle | null; pillar?: string | null; /** Last day it makes sense, for one about an occasion. */ useUntil?: string | null };
 
+export type PickOptions = { count?: number; note?: string; waiting?: string[]; occasions?: OpenOccasion[] };
+
 /** Asking for a post costs the shop nothing yet, so the calls are capped: past this many in 24 hours it gets the templates. */
 export const suggestCallsPerDay = 20;
 /** Someone is waiting on the button: past this they get the templates. */
@@ -74,55 +77,64 @@ export class IdeaSuggester {
     @Inject(MODEL_CLIENT) private readonly client: ModelClient,
   ) {}
 
-  /**
-   * `note`: what the owner asked for this time; `waiting`: ideas already kept for this brand, not to be given again;
-   * `occasions`: the ones ahead that the model may pick from, or leave.
-   */
-  async pick({ brand, dishes, posts, stories }: BrandHistory, knowledge: ResolvedKnowledge, options: { count?: number; note?: string; waiting?: string[]; waitMs?: number; occasions?: OpenOccasion[] } = {}): Promise<PickedIdea[] | null> {
-    const count = options.count ?? 3;
-    const occasions = options.occasions ?? [];
+  /** True when an outside app picks for this brand over MCP: only work that can wait asks it. */
+  async byApp(brandId: string) {
+    return (await this.routes.routeOf('idea_suggest', brandId))?.executor === 'mcp';
+  }
+
+  async pick(history: BrandHistory, knowledge: ResolvedKnowledge, options: PickOptions & { waitMs?: number } = {}): Promise<PickedIdea[] | null> {
+    const { brand } = history;
     const route = await this.routes.routeOf('idea_suggest', brand.id);
-    if (!route || !this.client.readyFor(route.provider)) return null;
+    if (route?.executor !== 'api' || !this.client.readyFor(route.provider)) return null;
     const calls = await this.database.aiCall.count({ where: { task: 'idea_suggest', brandId: brand.id, createdAt: { gt: new Date(Date.now() - 24 * 3_600_000) } } });
     if (calls >= suggestCallsPerDay) return null;
-    const list = (title: string, rows: string[]) => (rows.length ? [title, ...rows.map((row) => `- ${row}`)].join('\n') : null);
-    const pillars = pillarsOf(knowledge.strategy).map((row) => row.name);
     let timer: NodeJS.Timeout | undefined;
     try {
-      const built = buildPrompt('idea_suggest', knowledge.prompts[promptKeyOf('idea_suggest')], {
-        brand_profile: [
-          `${brand.channelType === 'personal' ? 'Kênh cá nhân' : 'Thương hiệu'}: ${brand.name} (ngành ${brand.industry})`,
-          `Danh sách để chọn:\n${dishes.map((dish, index) => `${index + 1}. ${dish}`).join('\n')}`,
-          stories.length ? `Chuyện đã kể:\n${stories.map((row, index) => `${index + 1}. ${row.dish ? `(về ${row.dish}${row.used ? ', đã dùng' : ''}) ` : ''}${row.text}`).join('\n')}` : null,
-        ].filter(Boolean).join('\n\n'),
-        brand_answers: answersBlock(knowledge.answers, 'idea'),
-        brand_strategy: strategyBlock(knowledge.strategy, 'plan'),
-        brand_lessons: list('Bài học từ các bài trước:', knowledge.lessons.map((row) => row.text)),
-        brand_facts: list('Điều đã xác nhận:', knowledge.memory.map((row) => row.text)),
-        occasions: occasionsBlock(occasions),
-        post: list('Các bài đã làm, mới nhất trước:', posts.map((row) => `${row.day}, ${row.dish}: ${row.topic}${row.views === null ? '' : ` (${row.views} lượt xem)`}${row.cancelled ? ' (đã bỏ, không làm)' : ''}`)) ?? 'Chưa làm bài nào.',
-      }, [
-        options.waiting?.length ? list('Ý đã có sẵn, đừng đưa lại:', options.waiting) : null,
-        options.note ? `Chủ thương hiệu dặn cho lần này (làm theo khi không trái luật bắt buộc): "${options.note}"` : null,
-        occasions.length ? 'Khối occasions chỉ để gợi ý: dịp nào hợp với mục trong danh sách và với kênh này thì dùng, không hợp thì bỏ qua. Nhiều nhất một nửa số phương án gắn với dịp, trừ khi chủ dặn khác. Không nói họ có món, ưu đãi hay sự kiện riêng cho dịp đó nếu dữ liệu không nói. Bài nhắc tới dịp nào thì ghi số của dịp đó vào occasion.' : null,
-        `Chọn bài tiếp theo: đúng ${count} phương án, tốt nhất đứng đầu.${count > 3 ? ' Các phương án sẽ đăng gần nhau nên trải ra nhiều mục và nhiều góc kể, không có hai chủ đề na ná.' : ''}${pillars.length ? ' Chia các phương án theo tỉ lệ trụ cột đã duyệt.' : ''}`,
-      ].filter(Boolean).join('\n\n'));
-      const call = this.client.complete({
-        task: 'idea_suggest', brandId: brand.id, provider: route.provider, model: route.model, system: built.system, prompt: built.prompt,
-        schema: schemaFor(pillars, occasions.length), maxTokens: 4_000, effort: route.effort, promptVersion: built.promptVersion, contextReads: built.reads,
-      });
+      const call = askModel(this.client, route, brand.id, this.request(history, knowledge, options));
       const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('Quá thời gian chờ.')), options.waitMs ?? waitMs); });
-      const parsed = answerSchema.parse((await Promise.race([call, late])).data);
-      return parsed.ideas.flatMap((raw) => {
-        const row = pickSchema.safeParse(raw).data;
-        if (!row || !dishes[row.dish - 1]) return [];
-        return [{ topic: row.topic, keyMessage: row.keyMessage, dish: row.dish - 1, story: stories[row.story - 1] ? row.story - 1 : null, angle: row.angle ?? null, pillar: pillars.find((name) => name === row.pillar) ?? null, useUntil: occasions[(row.occasion ?? 0) - 1]?.endsOn ?? null }];
-      });
+      return await Promise.race([call, late]);
     } catch (error) {
       this.logger.warn(`Không tự chọn được bài mới: ${error instanceof Error ? error.message : String(error)}`);
       return null;
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * `note`: what the owner asked for this time; `waiting`: ideas already kept for this brand, not to be given again;
+   * `occasions`: the ones ahead that the model may pick from, or leave.
+   */
+  request({ brand, dishes, posts, stories }: BrandHistory, knowledge: ResolvedKnowledge, options: PickOptions = {}): TaskRequest<PickedIdea[]> {
+    const count = options.count ?? 3;
+    const occasions = options.occasions ?? [];
+    const list = (title: string, rows: string[]) => (rows.length ? [title, ...rows.map((row) => `- ${row}`)].join('\n') : null);
+    const pillars = pillarsOf(knowledge.strategy).map((row) => row.name);
+    const built = buildPrompt('idea_suggest', knowledge.prompts[promptKeyOf('idea_suggest')], {
+      brand_profile: [
+        `${brand.channelType === 'personal' ? 'Kênh cá nhân' : 'Thương hiệu'}: ${brand.name} (ngành ${brand.industry})`,
+        `Danh sách để chọn:\n${dishes.map((dish, index) => `${index + 1}. ${dish}`).join('\n')}`,
+        stories.length ? `Chuyện đã kể:\n${stories.map((row, index) => `${index + 1}. ${row.dish ? `(về ${row.dish}${row.used ? ', đã dùng' : ''}) ` : ''}${row.text}`).join('\n')}` : null,
+      ].filter(Boolean).join('\n\n'),
+      brand_answers: answersBlock(knowledge.answers, 'idea'),
+      brand_strategy: strategyBlock(knowledge.strategy, 'plan'),
+      brand_lessons: list('Bài học từ các bài trước:', knowledge.lessons.map((row) => row.text)),
+      brand_facts: list('Điều đã xác nhận:', knowledge.memory.map((row) => row.text)),
+      occasions: occasionsBlock(occasions),
+      post: list('Các bài đã làm, mới nhất trước:', posts.map((row) => `${row.day}, ${row.dish}: ${row.topic}${row.views === null ? '' : ` (${row.views} lượt xem)`}${row.cancelled ? ' (đã bỏ, không làm)' : ''}`)) ?? 'Chưa làm bài nào.',
+    }, [
+      options.waiting?.length ? list('Ý đã có sẵn, đừng đưa lại:', options.waiting) : null,
+      options.note ? `Chủ thương hiệu dặn cho lần này (làm theo khi không trái luật bắt buộc): "${options.note}"` : null,
+      occasions.length ? 'Khối occasions chỉ để gợi ý: dịp nào hợp với mục trong danh sách và với kênh này thì dùng, không hợp thì bỏ qua. Nhiều nhất một nửa số phương án gắn với dịp, trừ khi chủ dặn khác. Không nói họ có món, ưu đãi hay sự kiện riêng cho dịp đó nếu dữ liệu không nói. Bài nhắc tới dịp nào thì ghi số của dịp đó vào occasion.' : null,
+      `Chọn bài tiếp theo: đúng ${count} phương án, tốt nhất đứng đầu.${count > 3 ? ' Các phương án sẽ đăng gần nhau nên trải ra nhiều mục và nhiều góc kể, không có hai chủ đề na ná.' : ''}${pillars.length ? ' Chia các phương án theo tỉ lệ trụ cột đã duyệt.' : ''}`,
+    ].filter(Boolean).join('\n\n'));
+    return {
+      task: 'idea_suggest', built, schema: schemaFor(pillars, occasions.length), maxTokens: 4_000,
+      read: (data) => answerSchema.parse(data).ideas.flatMap((raw) => {
+        const row = pickSchema.safeParse(raw).data;
+        if (!row || !dishes[row.dish - 1]) return [];
+        return [{ topic: row.topic, keyMessage: row.keyMessage, dish: row.dish - 1, story: stories[row.story - 1] ? row.story - 1 : null, angle: row.angle ?? null, pillar: pillars.find((name) => name === row.pillar) ?? null, useUntil: occasions[(row.occasion ?? 0) - 1]?.endsOn ?? null }];
+      }),
+    };
   }
 }

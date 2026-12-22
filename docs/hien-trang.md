@@ -73,7 +73,7 @@ content_ideas (nút "Làm bài mới" trong chat, hoặc seed)
 - **Playbook** (spec 4.2) thành kho kiến thức phân tầng có phiên bản và phát hành, do ops soạn và admin phát hành.
 - **Thêm trạng thái chờ câu chuyện thật** (`waiting_user`) theo báo cáo mục 8.4; spec không có.
 - **Thanh 5 bước** ở đầu chat gộp thành một nút "Bước x/5" (bố cục chat v2).
-- **MCP** (spec để sau, cờ `FEATURE_MCP`): đã làm sớm nhưng cho **nhân viên**, không cho khách. Admin, ops nối Claude Code (token cá nhân) hoặc ChatGPT, Claude app (OAuth) để làm thay bước viết kịch bản, caption, brief quay dựng; bài nộp vẫn qua cùng kiểm tra. Khách (chủ quán) không viết bài qua MCP; từ 19/12 họ có kết nối riêng chỉ đọc bản cuối các bài đã giao (xem mục chưa làm bên dưới và kế hoạch 9.10). Theo kế hoạch bộ não mục 9.9.
+- **MCP** (spec để sau, cờ `FEATURE_MCP`): đã làm sớm nhưng cho **nhân viên**, không cho khách. Admin, ops nối Claude Code (token cá nhân) hoặc ChatGPT, Claude app (OAuth) để làm thay bước viết kịch bản, caption, brief quay dựng; bài nộp vẫn qua cùng kiểm tra. Từ 22/12 app ngoài làm được cả chọn ý cho kế hoạch tuần, soạn và xem lại chiến lược, rút bài học (bảng `app_tasks`); kết quả là đề xuất chờ thành viên quán duyệt. Mới thử bằng test, chưa thử với app ngoài thật. Khách (chủ quán) không viết bài qua MCP; từ 19/12 họ có kết nối riêng chỉ đọc bản cuối các bài đã giao (xem mục chưa làm bên dưới và kế hoạch 9.10). Theo kế hoạch bộ não mục 9.9.
 
 ## Vùng bộ não
 
