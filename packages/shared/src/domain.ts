@@ -59,6 +59,8 @@ export const metaResponseSchema = z.object({
   knowledgeStreams: z.array(catalogItem).min(1).default(defaultKnowledgeStreams),
   /** Documents loaded into the knowledge store, with their modules, so staff review one module at a time. */
   knowledgeSources: z.array(catalogItem.extend({ sections: z.array(catalogItem).max(40) })).max(50).default(defaultKnowledgeSources),
+  /** Sites research never takes a claim from, subdomains included: fake reviews, sellers of personal data. */
+  researchBlockedDomains: z.array(z.hostname()).max(500).default([]),
 });
 export type Meta = z.infer<typeof metaResponseSchema>;
 

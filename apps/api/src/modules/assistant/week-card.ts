@@ -18,7 +18,7 @@ async function weekBody(tx: Tx, draft: { id: string; brandId: string; noteRead: 
   if (!posts.length) return null;
   const ideas = posts.map((post) => post.idea!);
   const told = new Set((await tx.brandMaterial.findMany({ where: { brandId: draft.brandId, key: { in: ideas.map((idea) => idea.materialKey) } }, select: { key: true } })).map((row) => row.key));
-  const bank = new Map((await tx.ideaBankItem.findMany({ where: { brandId: draft.brandId, ideaId: { in: ideas.map((idea) => idea.id) } }, select: { ideaId: true, angle: true, pillar: true } })).map((row) => [row.ideaId, row]));
+  const bank = new Map((await tx.ideaBankItem.findMany({ where: { brandId: draft.brandId, ideaId: { in: ideas.map((idea) => idea.id) } }, select: { ideaId: true, angle: true, pillar: true, occasion: true } })).map((row) => [row.ideaId, row]));
   const { balance } = await nextCreditEntry(tx, draft.brandId);
   const byPillar = ideas.every((idea) => bank.get(idea.id)?.pillar);
   return {
@@ -28,7 +28,7 @@ async function weekBody(tx: Tx, draft: { id: string; brandId: string; noteRead: 
       : 'Đội chưa theo được hết lời dặn của bạn. Bạn bỏ bớt bài chưa hợp nhé.' }),
     posts: posts.map((post) => ({
       postId: post.id, at: post.scheduledAt.toISOString(), topic: post.topic, about: post.idea!.menuItem.name,
-      angle: ideaAngleSchema.safeParse(bank.get(post.idea!.id)?.angle).data ?? null, pillar: bank.get(post.idea!.id)?.pillar ?? null, hasStory: told.has(post.idea!.materialKey), credits: post.estimateCredits,
+      angle: ideaAngleSchema.safeParse(bank.get(post.idea!.id)?.angle).data ?? null, pillar: bank.get(post.idea!.id)?.pillar ?? null, occasion: bank.get(post.idea!.id)?.occasion ?? null, hasStory: told.has(post.idea!.materialKey), credits: post.estimateCredits,
     })),
   };
 }

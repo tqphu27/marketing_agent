@@ -60,6 +60,18 @@ export class LinkReader {
     }
   }
 
+  /** All the words of a page, to look a quote up in; null when it cannot be opened or stands behind a sign-in. */
+  async readText(link: string): Promise<{ host: string; text: string } | null> {
+    try {
+      const { url, html } = await this.fetch(link);
+      if (gated(url)) return null;
+      const { title, description, text } = readHtml(html, maxBytes);
+      return { host: hostOf(url.href), text: [title, description, text].join('\n') };
+    } catch {
+      return null;
+    }
+  }
+
   private async fetch(link: string) {
     const signal = AbortSignal.timeout(timeoutMs);
     let url = new URL(link);

@@ -78,7 +78,7 @@ export class AiRouteService {
 
   /** What a task runs on when no admin row covers it: the server's default, for the tasks that call a model and are worth the cost. */
   defaultRoute(task: AiTaskKey): AiRouteValue | null {
-    if (!this.config.AI_DEFAULT_ROUTE || !aiTaskOf(task).wired || task === 'script_judge') return null;
+    if (!this.config.AI_DEFAULT_ROUTE || !aiTaskOf(task).wired || task === 'script_judge' || task === 'research') return null;
     const [provider, model, effort] = this.config.AI_DEFAULT_ROUTE.split('/');
     return { executor: 'api', provider: aiProviderSchema.parse(provider), model, effort: aiEffortSchema.parse(effort), enabled: true };
   }

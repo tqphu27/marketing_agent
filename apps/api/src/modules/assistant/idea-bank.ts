@@ -3,6 +3,7 @@ import { ideaAngles, ideaAngleSchema, ideaBankItemSchema, ideaSuggestionSchema, 
 import type { Prisma } from '@prisma/client';
 import { Database } from '../../core/database';
 import { notFound } from '../../core/domain-error';
+import { confirmedResearch } from '../knowledge/brand-researcher';
 import { IdeaSuggester, type BrandHistory, type PickedIdea, type PickOptions } from '../knowledge/idea-suggester';
 import { KnowledgeService, videoStream, type ResolvedKnowledge } from '../knowledge/knowledge.service';
 import { pillarsOf } from '../knowledge/strategy';
@@ -33,7 +34,7 @@ export class IdeaBank {
 
   /** What a pick reads: the brand, what it can post about, its past posts newest first, and the stories it told. */
   async read(brandId: string, options: { menuItemId?: string; newDish?: Omit<Dish, 'id'> } = {}) {
-    const [brand, menu, posts, materials, knowledge, used] = await Promise.all([
+    const [brand, menu, posts, materials, knowledge, used, research] = await Promise.all([
       this.database.brand.findUniqueOrThrow({ where: { id: brandId }, select: { id: true, name: true, channelType: true, industry: true } }),
       this.database.menuItem.findMany({ where: { brandId, archivedAt: null, id: options.menuItemId }, orderBy: { name: 'asc' }, take: 200, select: { id: true, name: true, kind: true, note: true } }),
       this.database.contentIdea.findMany({
@@ -46,6 +47,7 @@ export class IdeaBank {
       this.database.brandMaterial.findMany({ where: { brandId }, orderBy: { key: 'asc' }, take: 50, select: { key: true, text: true } }),
       this.knowledge.resolveFor(this.database, brandId, videoStream),
       this.database.ideaBankItem.findMany({ where: { brandId, status: 'used', pillar: { not: null } }, select: { ideaId: true, pillar: true } }),
+      confirmedResearch(this.database, brandId),
     ]);
     const dishes = (options.newDish ? [{ id: null, ...options.newDish }] : menu).map((row): Dish => ({ ...row, kind: itemKindSchema.parse(row.kind) }));
     const toldFor = new Map(posts.map((row) => [row.materialKey, row.menuItem.name]));
@@ -53,7 +55,7 @@ export class IdeaBank {
     const pillarOf = new Map(used.map((row) => [row.ideaId, row.pillar]));
     const pillars = pillarsOf(knowledge.strategy);
     const past = posts.filter((row) => row.planItem?.status !== 'cancelled').flatMap((row) => pillars.find(({ name }) => name === pillarOf.get(row.id))?.name ?? []).slice(0, pillarPostsBack);
-    return { brand, dishes, posts, stories, knowledge, mix: { pillars, past } satisfies PillarMix };
+    return { brand, dishes, posts, stories, knowledge, research, mix: { pillars, past } satisfies PillarMix };
   }
 
   /** The model's picks, best first; null when no model is set for this or it failed. `waiting`: ideas already in the bank. */
@@ -72,7 +74,7 @@ export class IdeaBank {
 
   private history(known: Known): BrandHistory {
     return {
-      brand: known.brand, stories: known.stories,
+      brand: known.brand, stories: known.stories, research: known.research,
       dishes: known.dishes.map((row) => `${row.name}${row.kind === 'dish' ? '' : ` (${itemKindLabels[row.kind].toLowerCase()})`}${row.note ? `: ${row.note}` : ''}`),
       posts: known.posts.slice(0, 30).map((row) => ({
         topic: row.topic, dish: row.menuItem.name, day: vnDate(row.scheduledAt), views: row.planItem?.content?.metrics[0]?.views ?? null, cancelled: row.planItem?.status === 'cancelled',
@@ -145,7 +147,7 @@ export class IdeaBank {
       if (!menuItemId || have.has(folded(idea.topic))) return [];
       have.add(folded(idea.topic));
       // Their order is their rank, so the times differ.
-      return [{ brandId, menuItemId, topic: idea.topic, keyMessage: idea.keyMessage, angle: idea.angle, pillar: idea.pillar ?? null, useUntil: idea.useUntil ? dateOf(idea.useUntil) : null, materialKey: idea.story === null ? null : known.stories[idea.story].key, createdAt: new Date(start + index) }];
+      return [{ brandId, menuItemId, topic: idea.topic, keyMessage: idea.keyMessage, angle: idea.angle, pillar: idea.pillar ?? null, useUntil: idea.useUntil ? dateOf(idea.useUntil) : null, occasion: idea.occasion ?? null, materialKey: idea.story === null ? null : known.stories[idea.story].key, createdAt: new Date(start + index) }];
     });
     // A dish deleted from the profile meanwhile takes its ideas with it.
     const alive = new Set((await tx.menuItem.findMany({ where: { brandId, archivedAt: null }, select: { id: true } })).map((row) => row.id));

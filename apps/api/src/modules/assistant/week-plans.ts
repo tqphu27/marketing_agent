@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Inject, Injectable, Param, Post, Req } from '@nestjs/common';
 import {
-  cardBodySchemas, defaultWeekPosts, weekAppWaitHours, ideaBankChangeSchema, ideaBankSchema, maxPostDaysAhead, weekDraftInputSchema, weekDraftResponseSchema,
+  cardBodySchemas, defaultWeekPosts, rhythmNote, weekAppWaitHours, weekOptionsSchema, ideaBankChangeSchema, ideaBankSchema, maxPostDaysAhead, weekDraftInputSchema, weekDraftResponseSchema,
   type IdeaBankChange, type SessionUser, type WeekDraftInput, type WeekDraftResponse,
 } from '@campaign/shared';
 import type { ActionCard, Prisma, WeekDraft } from '@prisma/client';
@@ -17,15 +17,16 @@ import type { PickedIdea, PickOptions } from '../knowledge/idea-suggester';
 import { openOccasions } from '../occasions/open-occasions';
 import { confirmedStrategy } from '../knowledge/strategy';
 import { SettingsService } from '../settings/settings.service';
-import { AppTasks, waitsForApp, type AppWork } from './app-tasks';
+import { AppTasks, weekDrafting, type AppWork } from './app-tasks';
 import type { CardPayload } from './assistant-cards';
 import { lockBrand } from './credit-balance';
 import { IdeaBank, type Known, pickWeek, pillarTurns, placeWeek } from './idea-bank';
 import { dishNeeded, personaOf } from './ideas';
 import type { Actor } from './pipeline-events';
 import { PostChanges } from './post-changes';
+import { BrandResearchService } from './research';
 import { VideoWorkflow } from './video-workflow';
-import { addDays, draftLostAfterMs, vnDate, weekRange, weekStartOf } from './week';
+import { addDays, vnDate, weekRange, weekStartOf } from './week';
 import { sendWeekCard, weekPosts } from './week-card';
 
 type Tx = Prisma.TransactionClient;
@@ -45,7 +46,7 @@ export class WeekPlans implements AppWork {
   constructor(
     private readonly database: Database, private readonly brands: BrandsService, private readonly settings: SettingsService,
     private readonly jobs: JobsService, private readonly workflow: VideoWorkflow, private readonly bank: IdeaBank,
-    private readonly posts: PostChanges, private readonly apps: AppTasks, @Inject(CONFIG) private readonly config: Config,
+    private readonly posts: PostChanges, private readonly apps: AppTasks, private readonly research: BrandResearchService, @Inject(CONFIG) private readonly config: Config,
   ) {}
 
   /** From the plan screen the team also says it in the chat, where the card will arrive. */
@@ -57,7 +58,11 @@ export class WeekPlans implements AppWork {
       if (!options.fromChat && !asked.already) {
         const now = Date.now();
         await tx.chatMessage.create({ data: { brandId, role: 'user', authorId: user.id, createdAt: new Date(now), text: `Soạn kế hoạch tuần ${dayMonth(asked.weekStart)}${input.note ? `: ${input.note}` : ''}` } });
-        await tx.chatMessage.create({ data: { brandId, role: 'assistant', createdAt: new Date(now + 1), text: `Đội đang soạn ${asked.count} bài cho tuần ${dayMonth(asked.weekStart)}. Xong đội gửi một thẻ ở đây để bạn duyệt cả tuần.` } });
+        await tx.chatMessage.create({ data: { brandId, role: 'assistant', createdAt: new Date(now + 1), text: [
+          asked.researching ? `Đội tìm hiểu trước rồi mới soạn ${asked.count} bài cho tuần ${dayMonth(asked.weekStart)}. Tìm xong đội gửi thẻ ở đây để bạn xác nhận; chậm nhất ${weekAppWaitHours} giờ nữa đội soạn với những gì đã có.`
+            : `Đội đang soạn ${asked.count} bài cho tuần ${dayMonth(asked.weekStart)}. Xong đội gửi một thẻ ở đây để bạn duyệt cả tuần.`,
+          rhythmNote(asked.count, asked.usual),
+        ].filter(Boolean).join(' ') } });
       }
       return asked;
     });
@@ -77,11 +82,23 @@ export class WeekPlans implements AppWork {
     const free = await this.freeDays(tx, brandId, weekStart);
     if (!free.length) throw ruleViolation('WEEK_FULL', `Tuần ${dayMonth(weekStart)} không còn ngày trống. Bạn chọn tuần khác, hoặc dời, huỷ bớt bài trong tuần đó.`);
     // Not said: as many as the confirmed strategy sets for a week.
-    const usual = (await confirmedStrategy(tx, brandId)).find((row) => row.section === 'rhythm')?.perWeek ?? defaultWeekPosts;
-    const count = Math.min(input.count ?? usual, free.length);
-    const draft = await tx.weekDraft.create({ data: { brandId, weekStart: new Date(`${weekStart}T00:00:00Z`), count, note: input.note, requestedById: userId } });
-    if (!await this.jobs.send(tx, queues.weekDraft, { draftId: draft.id })) throw new Error('Không thể xếp lịch soạn kế hoạch tuần.');
-    return weekDraftResponseSchema.parse({ status: 'drafting', already: false, weekStart, count, cardId: null });
+    const usual = await this.usual(tx, brandId);
+    const count = Math.min(input.count ?? usual ?? defaultWeekPosts, free.length);
+    const researching = Boolean(input.research?.length);
+    const draft = await tx.weekDraft.create({ data: { brandId, weekStart: new Date(`${weekStart}T00:00:00Z`), count, note: input.note, requestedById: userId, researchUntil: researching ? new Date(Date.now() + weekAppWaitHours * 3_600_000) : null } });
+    if (researching) await this.research.request(tx, brandId, input.research!, userId, draft.id);
+    else if (!await this.jobs.send(tx, queues.weekDraft, { draftId: draft.id })) throw new Error('Không thể xếp lịch soạn kế hoạch tuần.');
+    return weekDraftResponseSchema.parse({ status: 'drafting', already: false, weekStart, count, cardId: null, usual, researching });
+  }
+
+  /** Posts a week in the confirmed strategy. */
+  private async usual(db: Tx, brandId: string) {
+    return (await confirmedStrategy(db, brandId)).find((row) => row.section === 'rhythm')?.perWeek ?? null;
+  }
+
+  async options(brandId: string, user: SessionUser) {
+    await this.brands.access(user, brandId);
+    return weekOptionsSchema.parse({ usual: await this.usual(this.database, brandId) });
   }
 
   /** A week being drafted or waiting for the owner is not drafted twice. A new request goes onto its card, for them to send. */
@@ -90,7 +107,7 @@ export class WeekPlans implements AppWork {
     for (const draft of drafts) {
       const answer = (status: 'drafting' | 'waiting', count: number, cardId: string | null = null) => weekDraftResponseSchema.parse({ status, already: true, weekStart, count, cardId });
       if (draft.status === 'drafting') {
-        if (draft.createdAt.getTime() > Date.now() - draftLostAfterMs || await waitsForApp(tx, draft.id)) return answer('drafting', draft.count);
+        if (await weekDrafting(tx, draft)) return answer('drafting', draft.count);
         await tx.weekDraft.update({ where: { id: draft.id }, data: { status: 'failed' } });
         continue;
       }
@@ -169,9 +186,11 @@ export class WeekPlans implements AppWork {
     const waiting = await this.bank.ready(this.database, brandId, known.knowledge, from ?? undefined);
     const occasions = from ? await openOccasions(this.database, known.brand.industry, from, ahead.at(-1)) : [];
     // A bank full of older ideas would hide an occasion, so one ahead with no idea yet is reason enough to ask.
+    // What the owner just confirmed is only of use to ideas picked after it.
+    const learnt = await this.database.brandResearch.count({ where: { weekDraftId: draftId, status: 'confirmed' } }) > 0;
     const missed = occasions.length > 0 && !waiting.some((idea) => idea.useUntil);
     return {
-      known, from, ask: known.dishes.length > 0 && (Boolean(note) || missed || waiting.length < count + 2),
+      known, from, ask: known.dishes.length > 0 && (Boolean(note) || missed || learnt || waiting.length < count + 2),
       options: { count: Math.min(10, count + 3), note: note ?? undefined, waiting: waiting.slice(0, 30).map((idea) => idea.topic), occasions },
     };
   }
@@ -292,6 +311,11 @@ export class WeekPlansController {
   @HttpCode(200)
   ask(@Param('id', uuid) id: string, @Body(new ZodBody(weekDraftInputSchema)) body: WeekDraftInput, @Req() request: AuthenticatedRequest) {
     return this.weeks.ask(id, body, request.session.user);
+  }
+
+  @Get('week-options')
+  options(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.weeks.options(id, request.session.user);
   }
 
   @Get('idea-bank')

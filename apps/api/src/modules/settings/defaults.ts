@@ -36,6 +36,7 @@ export const defaultMeta: Meta = {
     { id: 'instagram', label: 'Instagram', domains: ['instagram.com'] },
     { id: 'facebook', label: 'Facebook', domains: ['facebook.com', 'fb.watch'] },
   ],
+  researchBlockedDomains: [],
   contentTypes: [
     { id: 'short_video', label: 'Video ngắn' },
     { id: 'photo_post', label: 'Bài ảnh' },

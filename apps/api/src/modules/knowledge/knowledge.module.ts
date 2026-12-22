@@ -19,6 +19,7 @@ import { ModelGateway } from './model-gateway';
 import { AiRouteService } from './ai-routes';
 import { PromptDefaults } from './prompt-defaults';
 import { IdeaSuggester } from './idea-suggester';
+import { BrandResearcher } from './brand-researcher';
 import { BrandExtractor } from './brand-extractor';
 import { LinkReader } from './link-reader';
 import { ProfileExtractor } from './profile-extractor';
@@ -322,7 +323,7 @@ export class FactController {
 @Module({
   imports: [AuditModule, SettingsModule],
   controllers: [KnowledgeController, LessonController, FactController],
-  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, AiRouteService, PromptDefaults, ScriptJudgeService, IdeaSuggester, ProfileExtractor, BrandExtractor, LinkReader, LessonService, LessonExtractor, FactService, BrandAnswerService, StrategyStore, StrategyDrafter, ModelGateway, { provide: MODEL_CLIENT, useExisting: ModelGateway }, { provide: CHAT_MODEL, useExisting: ModelGateway }],
-  exports: [MODEL_CLIENT, KnowledgeService, TrialService, VideoWriter, AiRouteService, CHAT_MODEL, ScriptJudgeService, IdeaSuggester, ProfileExtractor, BrandExtractor, LinkReader, LessonService, LessonExtractor, FactService, BrandAnswerService, StrategyStore, StrategyDrafter],
+  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, AiRouteService, PromptDefaults, ScriptJudgeService, IdeaSuggester, ProfileExtractor, BrandExtractor, LinkReader, BrandResearcher, LessonService, LessonExtractor, FactService, BrandAnswerService, StrategyStore, StrategyDrafter, ModelGateway, { provide: MODEL_CLIENT, useExisting: ModelGateway }, { provide: CHAT_MODEL, useExisting: ModelGateway }],
+  exports: [MODEL_CLIENT, KnowledgeService, TrialService, VideoWriter, AiRouteService, CHAT_MODEL, ScriptJudgeService, IdeaSuggester, ProfileExtractor, BrandExtractor, LinkReader, BrandResearcher, LessonService, LessonExtractor, FactService, BrandAnswerService, StrategyStore, StrategyDrafter],
 })
 export class KnowledgeModule {}

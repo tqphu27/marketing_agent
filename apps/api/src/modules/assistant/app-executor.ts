@@ -6,10 +6,11 @@ import { ApiError } from '../../core/http';
 import { AiRouteService } from '../knowledge/ai-routes';
 import { ModelWriteError } from '../knowledge/model-client';
 import { VideoWriter } from '../knowledge/video-writer';
-import { AppTasks, type AppWork } from './app-tasks';
+import { AnswerRefused, AppTasks, type AppWork } from './app-tasks';
 import { lockBrand } from './credit-balance';
 import { LearningLoop } from './learning';
 import { activePause, recordAttempt } from './pipeline-events';
+import { BrandResearchService } from './research';
 import { StrategyPlans } from './strategy';
 import type { VideoContext } from './video-generation';
 import { VideoWorkflow } from './video-workflow';
@@ -42,9 +43,9 @@ export class AppExecutor {
     private readonly writer: VideoWriter,
     private readonly routes: AiRouteService,
     private readonly tasks: AppTasks,
-    weeks: WeekPlans, strategy: StrategyPlans, learning: LearningLoop,
+    weeks: WeekPlans, strategy: StrategyPlans, learning: LearningLoop, research: BrandResearchService,
   ) {
-    this.works = { idea_suggest: weeks, strategy_draft: strategy, strategy_refresh: strategy, lesson_extract: learning };
+    this.works = { idea_suggest: weeks, strategy_draft: strategy, strategy_refresh: strategy, lesson_extract: learning, research };
   }
 
   private workOf(task: AppTask) {
@@ -258,7 +259,14 @@ export class AppExecutor {
       await this.tasks.release(task, detail);
       return { outcome: 'rejected' as const, detail: `${detail} Việc đã trở về hàng đợi.` };
     }
-    const detail = await work.finish(task.subjectId, context, result);
+    let detail: string | null;
+    try {
+      detail = await work.finish(task.subjectId, context, result);
+    } catch (error) {
+      if (!(error instanceof AnswerRefused)) throw error;
+      await this.tasks.release(task, error.message);
+      return { outcome: 'rejected' as const, detail: `${error.message} Việc đã trở về hàng đợi.` };
+    }
     await this.tasks.close(task.id, detail === null ? 'dropped' : 'done', { answer: data as Prisma.InputJsonValue, detail: detail ?? undefined });
     if (detail === null) return { outcome: 'dropped' as const, detail: 'Việc này đã xong ở chỗ khác; câu trả lời không được dùng.' };
     return { outcome: 'passed' as const, detail };

@@ -64,7 +64,7 @@ function itemOf(node: Record<string, unknown>): PageItem | null {
  * One pass over the page, always moving forward, so a hostile page costs no more than its length. Not a full HTML
  * parser: it only needs readable text, the head's descriptions and the schema.org data shops publish for search engines.
  */
-export function readHtml(html: string): PageContent {
+export function readHtml(html: string, limit = maxText): PageContent {
   const meta: Record<string, string> = {};
   const data: string[] = [];
   const lower = html.toLowerCase().length === html.length ? html.toLowerCase() : html;
@@ -74,7 +74,7 @@ export function readHtml(html: string): PageContent {
   while (at < html.length) {
     const open = html.indexOf('<', at);
     const chunk = html.slice(at, open < 0 ? html.length : open);
-    if (body.length < maxText * 3) body += chunk;
+    if (body.length < limit * 3) body += chunk;
     if (open < 0) break;
     if (html.startsWith('<!--', open)) {
       const end = html.indexOf('-->', open + 4);
@@ -129,6 +129,6 @@ export function readHtml(html: string): PageContent {
   return {
     title: oneLine(meta['og:title'] ?? title, 200),
     description: oneLine(meta['og:description'] ?? meta.description ?? '', 300) || about,
-    text: clean(body).slice(0, maxText), phone, hours, items,
+    text: clean(body).slice(0, limit), phone, hours, items,
   };
 }

@@ -238,6 +238,7 @@ export function knowledgeUsedBy(kind: KnowledgeKind, key: string): string[] {
   if (kind === 'prompt' && key === promptKeyOf('strategy_draft')) return ['Soạn chiến lược'];
   if (kind === 'prompt' && key === promptKeyOf('strategy_refresh')) return ['Xem lại chiến lược'];
   if (kind === 'prompt' && key === promptKeyOf('lesson_extract')) return ['Rút bài học'];
+  if (kind === 'prompt' && key === promptKeyOf('research')) return ['Tìm hiểu thị trường'];
   if (kind === 'voice' && key === knowledgeSlots.brandVoice) return ['Kịch bản (lời chào, cách xưng)', 'Caption (khi dùng mô hình)', 'Chấm kịch bản'];
   return [];
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { researchKinds, researchKindSchema } from './research';
 
 /** How a post comes at its subject. A week mixes them, so posts do not all open the same way. */
 export const ideaAngles = ['why', 'craft', 'people', 'first', 'behind', 'question'] as const;
@@ -25,8 +26,18 @@ export const weekDraftInputSchema = z.object({
   weekStart: z.iso.date().optional(),
   count: z.int().min(1, 'Chọn ít nhất 1 bài.').max(maxWeekPosts, `Tối đa ${maxWeekPosts} bài mỗi tuần.`).optional(),
   note: z.string().trim().min(3, 'Viết ít nhất 3 ký tự, hoặc để trống.').max(500, 'Tối đa 500 ký tự.').optional(),
+  /** Looked into first; the week is drafted once the owner has answered what was found. */
+  research: z.array(researchKindSchema).max(researchKinds.length).optional(),
 }).strict();
 export type WeekDraftInput = z.infer<typeof weekDraftInputSchema>;
 /** `drafting`: the team is on it, now or from an earlier request. `waiting`: a card for that week already waits for the owner. */
-export const weekDraftResponseSchema = z.object({ status: z.enum(['drafting', 'waiting']), already: z.boolean(), weekStart: z.iso.date(), count: z.int(), cardId: z.uuid().nullable() });
+export const weekDraftResponseSchema = z.object({ status: z.enum(['drafting', 'waiting']), already: z.boolean(), weekStart: z.iso.date(), count: z.int(), cardId: z.uuid().nullable(),
+  /** Posts a week in the confirmed strategy; null while it says none. */
+  usual: z.int().nullable().default(null),
+  /** The week waits for what the team is looking into. */
+  researching: z.boolean().default(false),
+});
+/** Said when a week is asked for with another number of posts than the owner approved; null when they agree. */
+export const rhythmNote = (count: number, usual: number | null | undefined) => (usual && usual !== count ? `Nhịp đăng bạn đã duyệt là ${usual} bài mỗi tuần, lần này là ${count} bài.` : null);
+export const weekOptionsSchema = z.object({ usual: z.int().nullable() });
 export type WeekDraftResponse = z.infer<typeof weekDraftResponseSchema>;

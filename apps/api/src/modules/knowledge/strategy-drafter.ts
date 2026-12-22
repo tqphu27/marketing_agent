@@ -26,6 +26,8 @@ export type StrategyFacts = {
   stories: { id: string; text: string }[];
   /** Posts with numbers, newest first. */
   posts: { id: string; text: string }[];
+  /** Finds from the web the owner confirmed, one row for each. */
+  research: { id: string; text: string }[];
 };
 
 /** Asked when a section is left empty and the model gave no question of its own. */
@@ -103,6 +105,7 @@ export class StrategyDrafter {
       brand_profile: [`${brand.channelType === 'personal' ? 'Kênh cá nhân' : 'Thương hiệu'}: ${brand.name} (ngành ${brand.industry})`, facts.dishes.length ? `Món, sản phẩm, dịch vụ, chủ đề: ${facts.dishes.join('; ')}` : null].filter(Boolean).join('\n'),
       brand_answers: list('Hồ sơ, chính họ xác nhận:', evidence('A', 'owner', fields)),
       brand_strategy: list(task === 'strategy_draft' ? 'Các mục chiến lược đã duyệt, giữ nguyên và viết phần còn lại cho khớp:' : 'Chiến lược đang dùng, họ đã duyệt:', evidence('C', 'owner', (knowledge.strategy ?? []).filter((row) => row.section !== 'assumptions').map((row) => ({ id: row.ref.id, text: `${strategySectionLabels[row.section]}: ${row.text}` })))),
+      brand_research: list('Tìm được trên mạng, họ đã xác nhận. Là chuyện của nơi khác, chỉ để tham khảo:', evidence('W', 'research', facts.research)),
       brand_story: list('Chuyện thật họ kể:', evidence('S', 'owner', facts.stories)),
       brand_facts: list('Điều đội đã ghi nhớ, họ đã xác nhận:', evidence('F', 'owner', knowledge.memory.map((row) => ({ id: row.ref.id, text: row.text })))),
       brand_lessons: list('Bài học từ các bài trước:', evidence('L', 'lesson', knowledge.lessons.map((row) => ({ id: row.ref.id, text: row.text })))),

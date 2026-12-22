@@ -1,8 +1,8 @@
 import { cardKindSchema, cardLabels } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
 import { nextCreditEntry } from '../assistant/credit-balance';
-import { waitsForApp } from '../assistant/app-tasks';
-import { addDays, draftLostAfterMs, startOfVnDay, vnDate, weekStartOf } from '../assistant/week';
+import { weekDrafting } from '../assistant/app-tasks';
+import { addDays, startOfVnDay, vnDate, weekStartOf } from '../assistant/week';
 import { SettingsService } from '../settings/settings.service';
 import { waitingSince } from '../knowledge/strategy';
 import { ProfileQuestions } from './profile-questions';
@@ -27,8 +27,8 @@ const list = (title: string, rows: string[]) => (rows.length ? [`${title}:`, ...
 
 /** Weeks the team is still putting together: no card yet, so nothing else shows them. */
 export async function weeksInProgress(db: Db, brandId: string, now = new Date()) {
-  const drafts = await db.weekDraft.findMany({ where: { brandId, status: { in: ['drafting', 'planned'] }, createdAt: { gt: new Date(now.getTime() - 86_400_000) } }, orderBy: { createdAt: 'desc' } });
-  const open = await Promise.all(drafts.map(async (draft) => (draft.status === 'drafting' ? draft.createdAt.getTime() > now.getTime() - draftLostAfterMs || await waitsForApp(db, draft.id)
+  const drafts = await db.weekDraft.findMany({ where: { brandId, status: { in: ['drafting', 'planned'] }, createdAt: { gt: new Date(now.getTime() - 4 * 86_400_000) } }, orderBy: { createdAt: 'desc' } });
+  const open = await Promise.all(drafts.map(async (draft) => (draft.status === 'drafting' ? await weekDrafting(db, draft)
     : await db.jobRun.count({ where: { brandId, kind: 'plan_draft', state: 'queued', idea: { weekDraftId: draft.id } } }) > 0)));
   return drafts.filter((_, index) => open[index]).map((draft) => ({ weekStart: draft.weekStart.toISOString().slice(0, 10), count: draft.count, note: draft.note }));
 }

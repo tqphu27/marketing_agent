@@ -13,6 +13,7 @@ import { carryText } from '@/features/assistant/chat';
 import { api } from '@/lib/api';
 import { dateTime } from '@/lib/format';
 import { useApi } from '@/lib/use-api';
+import { ResearchSection } from './research';
 import { BrandFilterMenu, useBrandScope } from './brand-switch';
 
 /** "Chiến lược": what the team follows when it picks and writes posts. `staff`: staff with a brand of their own, inside the admin area. */
@@ -71,6 +72,7 @@ function Strategy({ brandId, home }: { brandId: string; home: string }) {
           {section === 'tried' && <Learned learning={data.learning} cardHref={data.canEdit ? (cardId) => `${chat}&card=${cardId}` : undefined} />}
         </Row>;
       })}</ol>
+      <ResearchSection brandId={brandId} chat={chat} />
     </div>}
   </Load>;
 }

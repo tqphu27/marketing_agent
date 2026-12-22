@@ -76,6 +76,7 @@ export * from './video';
 export * from './job-runs';
 export * from './brand-fields';
 export * from './strategy';
+export * from './research';
 export * from './knowledge';
 export * from './pipeline';
 export * from './blueprint';

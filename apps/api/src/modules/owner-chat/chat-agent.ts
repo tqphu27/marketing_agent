@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
-  type AdminProposalTool, addressableCardKinds, cardLabels, cardKindSchema, chatBannedWords, chatDoneClaims, chatToolInputSchemas, brandFieldLabels, brandFieldSchema, chatToolNames, factInputTopicSchema, maxPostDaysAhead, subIndustryLabels, itemKindLabels, itemKindSchema, promptKeyOf,
+  rhythmNote, type AdminProposalTool, addressableCardKinds, cardLabels, cardKindSchema, chatBannedWords, chatDoneClaims, chatToolInputSchemas, brandFieldLabels, brandFieldSchema, chatToolNames, factInputTopicSchema, maxPostDaysAhead, subIndustryLabels, itemKindLabels, itemKindSchema, promptKeyOf,
   type ChatMessageAction, type ChatSubjectView, type ChatToolName, type AutoIdeaResponse, type NewIdeaInput, type SessionUser,
   checkpointHours, linksInputSchema, usualItemKind, type ProfileChange, type Results, type WeekDraftInput, type WeekDraftResponse, type PostFigures, videoEditSpecSchema, videoScriptSchema, pillarsText, strategyBodyLimit,
 } from '@campaign/shared';
@@ -524,9 +524,10 @@ export class ChatAgent {
         tiep_theo: input.dan_do ? 'Tuần này đã có thẻ chờ duyệt. Lời dặn đã ghi sẵn vào thẻ; chủ thương hiệu bấm "Soạn lại" để gửi thì đội mới soạn lại.' : 'Tuần này đã có thẻ chờ duyệt. Mời chủ thương hiệu xem thẻ, bỏ bài chưa ưng rồi duyệt, hoặc bấm "Soạn lại".',
       };
     }
+    const rhythm = rhythmNote(asked.count, asked.usual);
     if (asked.already) return { ...week, dang_soan_tu_truoc: true, tiep_theo: 'Đội đang soạn tuần này, xong sẽ gửi thẻ.' };
     return {
-      ...week, ...await this.noStrategy(turn.brandId), da_nhan: true, ...(input.so_bai && asked.count < input.so_bai ? { ly_do_it_hon: 'Tuần đó không còn đủ ngày trống, mỗi ngày một bài.' } : {}),
+      ...week, ...await this.noStrategy(turn.brandId), da_nhan: true, ...(rhythm ? { nhac_nhip_dang: `Nói lại cho chủ thương hiệu biết: ${rhythm}` } : {}), ...(input.so_bai && asked.count < input.so_bai ? { ly_do_it_hon: 'Tuần đó không còn đủ ngày trống, mỗi ngày một bài.' } : {}),
       tiep_theo: 'Đội đang soạn, xong sẽ gửi một thẻ để duyệt cả tuần. Chưa có bài nào để kể, chưa trừ credit.',
     };
   }

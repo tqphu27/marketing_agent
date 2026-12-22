@@ -87,7 +87,7 @@ export function brandFieldReadBy(field: BrandField, use: BrandFieldUse) {
 export const brandFieldAdds = (field: BrandField) => field === 'facts.avoid' || field === 'audience.target';
 
 export const brandAnswerLimit = 600;
-export const brandAnswerSourceSchema = z.enum(['owner', 'staff', 'chat', 'link']);
+export const brandAnswerSourceSchema = z.enum(['owner', 'staff', 'chat', 'link', 'research']);
 export type BrandAnswerSource = z.infer<typeof brandAnswerSourceSchema>;
 /** One `confirmed` and at most one `proposed` per field; `replaced` and `rejected` are its history. */
 export const brandAnswerStatusSchema = z.enum(['proposed', 'confirmed', 'rejected', 'replaced']);

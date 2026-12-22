@@ -1,12 +1,13 @@
 'use client';
 
-import { brandAnswerLimit, cardActionDataSchemas, cardBodySchemas, ideaAngleLabels, noteRequiredOnSecondary, percentsAddUp, strategySectionLabels, strategySourceLabels, type ActionCard } from '@campaign/shared';
+import { brandAnswerLimit, cardActionDataSchemas, cardBodySchemas, brandFieldLabels, ideaAngleLabels, noteRequiredOnSecondary, percentsAddUp, strategySectionLabels, strategySourceLabels, type ActionCard } from '@campaign/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Clapperboard, Download, Image as ImageIcon, Layers, Video } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button, ErrorText } from '@/components/ui';
 import { api } from '@/lib/api';
 import { dateTime } from '@/lib/format';
+import { Finding } from '@/features/brand/research';
 import { DueChip } from './due';
 import { MediaThumb, MediaViewer } from './media';
 
@@ -14,13 +15,13 @@ const number = new Intl.NumberFormat('vi-VN');
 
 
 type Found = { id: string; label: string; text: string };
-type WeekPost = { postId: string; at: string; topic: string; about: string; angle: keyof typeof ideaAngleLabels | null; pillar?: string | null; hasStory: boolean; credits: number };
+type WeekPost = { postId: string; at: string; topic: string; about: string; angle: keyof typeof ideaAngleLabels | null; pillar?: string | null; occasion?: string | null; hasStory: boolean; credits: number };
 const dayOf = new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
 
 /** One post of a drafted week: its day, what it is about, and whether a true story is on file for it. */
 function WeekPostText({ post }: { post: WeekPost }) {
   return <span><small>{dayOf.format(new Date(post.at))} · {number.format(post.credits)} credit</small>{post.topic}
-    <small>{[post.pillar && `Trụ cột: ${post.pillar}`, post.about, post.angle && ideaAngleLabels[post.angle], post.hasStory ? 'có chuyện thật' : 'đội sẽ hỏi thêm chuyện'].filter(Boolean).join(' · ')}</small></span>;
+    <small>{[post.occasion && `Dịp: ${post.occasion}`, post.pillar && `Trụ cột: ${post.pillar}`, post.about, post.angle && ideaAngleLabels[post.angle], post.hasStory ? 'có chuyện thật' : 'đội sẽ hỏi thêm chuyện'].filter(Boolean).join(' · ')}</small></span>;
 }
 
 type StrategyRow = NonNullable<ReturnType<typeof cardBodySchemas.strategy_review.safeParse>['data']>['sections'][number];
@@ -35,6 +36,16 @@ function StrategyText({ row }: { row: StrategyRow }) {
   </span>;
 }
 
+const researchBody = (card: ActionCard) => cardBodySchemas.research_review.safeParse(card.body).data;
+/** Everything on a research card, one row for each tick: what the web says, then what it would fill in the profile. */
+const researchRows = (card: ActionCard) => {
+  const body = researchBody(card);
+  return [
+    ...(body?.findings ?? []).map((row) => ({ id: row.id, text: <Finding row={row} /> })),
+    ...(body?.answers ?? []).map((row) => ({ id: row.id, text: <span><small>Điền vào Hồ sơ · {brandFieldLabels[row.field]}</small>{row.text}</span> })),
+  ];
+};
+
 function Body({ card }: { card: ActionCard }) {
   const parsed = cardBodySchemas[card.kind].safeParse(card.body);
   if (!parsed.success) return null;
@@ -47,6 +58,7 @@ function Body({ card }: { card: ActionCard }) {
     // A waiting card lists them with ticks instead.
     case 'link_review': return <ul className="ai-found">{(data.found as Found[]).map((row) => <li key={row.id}><span><small>{row.label}</small>{row.text}</span></li>)}</ul>;
     case 'strategy_review': return <ul className="ai-found">{strategyRows(card).map((row) => <li key={row.id}><StrategyText row={row} /></li>)}</ul>;
+    case 'research_review': return <ul className="ai-found">{researchRows(card).map((row) => <li key={row.id}>{row.text}</li>)}</ul>;
     case 'week_review': return <ul className="ai-found">{(data.posts as WeekPost[]).map((post) => <li key={post.postId}><WeekPostText post={post} /></li>)}</ul>;
     case 'brand_review': return <dl className="ai-facts">
       <dt>Thương hiệu</dt><dd>{data.name}<span>{data.description}</span></dd>
@@ -162,6 +174,11 @@ function resultSummary(card: ActionCard): string | null {
       const kept = strategyRows(card).filter((row) => (data.keep as string[]).includes(row.id));
       return kept.length ? `Đã duyệt: ${kept.map((row) => strategySectionLabels[row.section]).join(', ')}` : null;
     }
+    case 'research_review': {
+      const body = researchBody(card);
+      const kept = [...(body?.findings ?? []).map((row) => ({ id: row.id, text: row.claim })), ...(body?.answers ?? [])].filter((row) => (data.keep as string[]).includes(row.id));
+      return `Đã xác nhận:\n${kept.map((row) => row.text).join('\n')}`;
+    }
     case 'question': return String(data.answer);
     case 'metrics_request': return `${metricFields.map(([key, label]) => `${number.format(Number(data[key] ?? 0))} ${label.toLowerCase()}`).join(' · ')} · Khách nhập`;
     case 'publish_pack': return data.postUrl ? String(data.postUrl) : 'Chưa có link bài';
@@ -177,6 +194,7 @@ function primaryData(card: ActionCard, fields: Fields) {
   switch (card.kind) {
     case 'link_input': return { links: (fields.links ?? '').split(/\s+/).map((link) => link.trim()).filter(Boolean) };
     case 'link_review': return { keep: ((card.body.found ?? []) as Found[]).filter((row) => !fields[`drop:${row.id}`]).map((row) => row.id) };
+    case 'research_review': return { keep: researchRows(card).filter((row) => !fields[`drop:${row.id}`]).map((row) => row.id) };
     case 'strategy_review': {
       const rows = strategyRows(card).filter((row) => !fields[`drop:${row.id}`]);
       const pillars = rows.find((row) => row.pillars)?.pillars;
@@ -205,6 +223,12 @@ function Inputs({ card, fields, set, revealed }: { card: ActionCard; fields: Fie
         </label>)}
       </fieldset>;
     }
+    case 'research_review': return <fieldset className="ai-found"><legend className="ai-muted">Tìm trên mạng, chưa chắc đúng với bạn. Bỏ tích điều bạn thấy sai.</legend>
+      {researchRows(card).map((row) => <label key={row.id}>
+        <input type="checkbox" checked={!fields[`drop:${row.id}`]} onChange={(e) => set(`drop:${row.id}`, e.currentTarget.checked ? '' : '1')} />
+        {row.text}
+      </label>)}
+    </fieldset>;
     case 'strategy_review': return <fieldset className="ai-found"><legend className="ai-muted">Bỏ tích mục bạn thấy chưa đúng.</legend>
       {strategyRows(card).map((row) => {
         const kept = !fields[`drop:${row.id}`];
@@ -340,7 +364,7 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
       <header><h3>{card.title}</h3></header>
       <div className="ai-card-body"><Body card={card} /></div>
       <p className="ai-muted">{card.kind === 'question' && card.body.field ? 'Câu này đã đóng. Bạn xem hoặc trả lời ở Hồ sơ.'
-        : card.kind === 'link_review' ? 'Thẻ đã đóng. Những điều chờ xác nhận vẫn còn ở Hồ sơ.' : card.kind === 'strategy_review' ? 'Thẻ đã đóng. Bạn xem ở mục Chiến lược.' : 'Hết hạn, hỏi lại trong chat.'}</p>
+        : card.kind === 'link_review' ? 'Thẻ đã đóng. Những điều chờ xác nhận vẫn còn ở Hồ sơ.' : card.kind === 'strategy_review' ? 'Thẻ đã đóng. Bạn xem ở mục Chiến lược.' : card.kind === 'research_review' ? 'Thẻ đã đóng, đội không dùng những điều này. Bạn nhờ tìm lại ở mục Chiến lược.' : 'Hết hạn, hỏi lại trong chat.'}</p>
     </div>;
   }
   if (readOnly) {
@@ -373,7 +397,7 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
   return <div className="ai-card" data-state="pending">
     <header><h3>{card.title}</h3>{card.dueAt && <DueChip at={card.dueAt} />}</header>
     {card.context && <p className="ai-muted">{card.context}</p>}
-    <div className="ai-card-body">{card.kind !== 'link_review' && card.kind !== 'week_review' && card.kind !== 'strategy_review' && <Body card={card} />}
+    <div className="ai-card-body">{card.kind !== 'link_review' && card.kind !== 'week_review' && card.kind !== 'strategy_review' && card.kind !== 'research_review' && <Body card={card} />}
       <Inputs card={card} fields={fields} set={set} revealed={revealed} />
       {asking && <textarea className="control ai-note-input" rows={2} value={note} onChange={(e) => { setInvalid(null); setNote(e.currentTarget.value); }}
         aria-label="Bạn muốn sửa gì" placeholder="Bạn muốn sửa gì?" autoFocus={!draftNote} />}

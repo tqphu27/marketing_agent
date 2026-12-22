@@ -1,10 +1,11 @@
 'use client';
 
-import { defaultWeekPosts, ideaAngleLabels, ideaBankSchema, maxWeekPosts, weekDraftInputSchema, weekDraftResponseSchema, type IdeaBankItemView } from '@campaign/shared';
+import { defaultWeekPosts, ideaAngleLabels, ideaBankSchema, maxWeekPosts, rhythmNote, weekAppWaitHours, weekDraftInputSchema, weekDraftResponseSchema, weekOptionsSchema, type IdeaBankItemView, type ResearchKind } from '@campaign/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CalendarPlus } from 'lucide-react';
 import { useState } from 'react';
 import { Button, ErrorText, Field, LinkButton, Load, Modal } from '@/components/ui';
+import { ResearchPicker, useResearch } from '@/features/brand/research';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/use-api';
 
@@ -23,7 +24,14 @@ function WeekDraftForm({ brands, weeks, initialWeek, onDone }: { brands: { id: s
   const client = useQueryClient();
   const [brandId, setBrandId] = useState(brands[0].id);
   const [weekStart, setWeekStart] = useState(initialWeek);
-  const [count, setCount] = useState(defaultWeekPosts);
+  const [picked, setPicked] = useState<number | null>(null);
+  const [research, setResearch] = useState<ResearchKind[]>([]);
+  const options = useApi(`/brands/${brandId}/week-options`, weekOptionsSchema);
+  const looks = useResearch(brandId);
+  const usual = options.data?.usual;
+  // Starts from the approved rhythm until they pick a number themselves.
+  const count = picked ?? usual ?? defaultWeekPosts;
+  const rhythm = rhythmNote(count, usual);
   const [note, setNote] = useState('');
   const [invalid, setInvalid] = useState<string | null>(null);
   const ask = useMutation({
@@ -31,32 +39,39 @@ function WeekDraftForm({ brands, weeks, initialWeek, onDone }: { brands: { id: s
     onSuccess: () => client.invalidateQueries({ predicate: ({ queryKey }) => String(queryKey[0]).startsWith(`/brands/${brandId}/`) }),
   });
   if (ask.data) {
-    const { status, already, count: posts } = ask.data;
+    const { status, already, count: posts, researching } = ask.data;
     return <div className="week-draft">
       <p role="status">{status === 'waiting' ? `Tuần này đã có ${posts} bài đang chờ bạn duyệt trong chat.${note.trim() ? ' Lời dặn vừa rồi đã ghi sẵn vào thẻ, bạn bấm "Soạn lại" để gửi.' : ''}`
-        : already ? 'Đội đang soạn tuần này rồi. Xong đội gửi thẻ trong chat.' : `Đội đang soạn ${posts} bài. Xong đội gửi một thẻ trong chat để bạn duyệt.`}</p>
+        : already ? 'Đội đang soạn tuần này rồi. Xong đội gửi thẻ trong chat.' : researching ? `Đội tìm hiểu trước rồi mới soạn ${posts} bài. Tìm xong đội gửi thẻ trong chat để bạn xác nhận; chậm nhất ${weekAppWaitHours} giờ nữa đội soạn với những gì đã có.`
+        : `Đội đang soạn ${posts} bài. Xong đội gửi một thẻ trong chat để bạn duyệt.`}</p>
       <div className="cal-detail-actions"><LinkButton href="/brand" variant="primary">Mở chat</LinkButton><Button variant="ghost" onClick={onDone}>Đóng</Button></div>
     </div>;
   }
   return <form className="week-draft" onSubmit={(event) => {
     event.preventDefault();
-    const checked = weekDraftInputSchema.safeParse({ weekStart, count, note: note.trim() || undefined });
+    const checked = weekDraftInputSchema.safeParse({ weekStart, count, note: note.trim() || undefined, research: research.length ? research : undefined });
     if (!checked.success) { setInvalid(checked.error.issues[0].message); return; }
     setInvalid(null);
     ask.mutate(checked.data);
   }}>
-    {brands.length > 1 && <Field label="Thương hiệu">{(props) => <select {...props} className="control" value={brandId} onChange={(event) => setBrandId(event.currentTarget.value)}>
+    {brands.length > 1 && <Field label="Thương hiệu">{(props) => <select {...props} className="control" value={brandId} onChange={(event) => { setBrandId(event.currentTarget.value); setPicked(null); setResearch([]); }}>
       {brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}
     </select>}</Field>}
     <div className="cal-change-fields">
       <Field label="Tuần">{(props) => <select {...props} className="control" value={weekStart} onChange={(event) => setWeekStart(event.currentTarget.value)}>
         {weeks.map((week) => <option key={week.start} value={week.start}>{week.label}</option>)}
       </select>}</Field>
-      <Field label="Số bài">{(props) => <select {...props} className="control" value={count} onChange={(event) => setCount(Number(event.currentTarget.value))}>
+      <Field label="Số bài">{(props) => <select {...props} className="control" value={count} onChange={(event) => setPicked(Number(event.currentTarget.value))}>
         {Array.from({ length: maxWeekPosts }, (_, index) => index + 1).map((value) => <option key={value} value={value}>{value} bài</option>)}
       </select>}</Field>
     </div>
+    {rhythm && <p className="text-sm text-muted" role="status">{rhythm}</p>}
     <Field label="Dặn đội (không bắt buộc)">{(props) => <textarea {...props} className="control" rows={2} maxLength={500} value={note} onChange={(event) => setNote(event.currentTarget.value)} placeholder="Ví dụ: ưu tiên món mới, cuối tuần có khách đoàn" />}</Field>
+    {looks.data && looks.data.canEdit && looks.data.kinds.length > 0 && <details className="week-research">
+      <summary>Tìm hiểu thêm trước khi lên kế hoạch{research.length > 0 && ` (${research.length})`}</summary>
+      <p className="text-sm text-muted">Đội tìm trên mạng, gửi bạn xác nhận rồi mới soạn. Có thể mất tới {weekAppWaitHours} giờ.</p>
+      <ResearchPicker list={looks.data} picked={research} onPick={setResearch} />
+    </details>}
     <IdeaList key={brandId} brandId={brandId} />
     {invalid && <p className="ai-failed" role="alert">{invalid}</p>}
     <ErrorText error={ask.error} />

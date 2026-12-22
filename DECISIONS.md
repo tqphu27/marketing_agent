@@ -600,3 +600,14 @@
 - Kế hoạch tuần chờ app ngoài chọn ý tối đa 24 giờ, chat báo cho chủ quán ngay từ đầu; quá hạn thì soạn từ ý sẵn có và ý theo khung. Vì sao không soạn theo khung ngay: khi đó ý của app chỉ dùng được cho tuần sau, không thử được chất lượng.
 - Nút tự lên một bài không chờ app ngoài, luôn chọn theo khung, vì có người đang đợi.
 - Chiến lược và bài học chờ tối đa 7 ngày rồi dừng. Trong lúc chờ không bị coi là hỏng và không mở việc thứ hai. Đổi tuyến khỏi MCP thì trong khoảng một phút việc được làm theo tuyến mới.
+
+## 22/12/2026 · Tìm hiểu thị trường qua MCP (bước 7)
+
+- Làm bước 7 trước bước 6 theo ý người dùng: app ngoài tự tìm web, máy chủ chưa có công cụ tìm. Task `research` vì vậy chỉ nhận người làm là app ngoài. Bảng `brand_research`, phần kiểm và thẻ dùng chung được khi có đường API.
+- App nộp nhận định kèm địa chỉ trang và câu trích. Máy chủ tự mở trang (qua `LinkReader`, chặn địa chỉ nội bộ) và bỏ nhận định khi câu trích không có nguyên văn, claim có số ngoài câu trích, có số điện thoại hoặc email, hay trang nằm trong `researchBlockedDomains`. Không câu nào qua thì việc về lại hàng đợi kèm lý do. Kiểm được câu trích có thật; việc claim có diễn đúng ý câu trích thì chủ quán đọc và quyết.
+- Trang cần đăng nhập, trang chỉ hiện chữ bằng JavaScript và PDF không kiểm được nên không dùng được làm nguồn.
+- Chủ quán chọn từng điều trên thẻ `research_review`. Trước đó không bước nào đọc. Điều đã xác nhận vào chọn ý, soạn và xem lại chiến lược; hết 60 ngày (khu vực 90 ngày) thì thôi đọc. Nguồn `research` điền được ba mục khách mục tiêu trong hồ sơ, không đè câu chủ đã trả lời.
+- Khác mục 5.3 của thiết kế: không có cột `summary` vì tóm tắt của mô hình không kiểm được bằng code; không có `job_run_id` vì việc chờ ở `app_tasks` như bốn việc trước. Mỗi góc tìm hiểu là một bản ghi, một thẻ.
+- Kế hoạch tuần có chọn tìm hiểu thì chờ chủ quán trả lời hết các thẻ, tối đa 24 giờ rồi soạn với những gì đã có. Nếu chọn ý cũng chạy qua app ngoài thì có thể chờ thêm tối đa 24 giờ.
+- Số bài xin khác nhịp đăng đã duyệt thì nhắc trong hộp soạn và trong chat, không chặn. Hộp soạn lấy sẵn số bài theo nhịp đã duyệt.
+- `idea_bank.occasion` giữ tên dịp lúc tạo ý, để thẻ kế hoạch tuần ghi bài thuộc dịp nào. Ý tạo trước hôm nay không có tên dịp.

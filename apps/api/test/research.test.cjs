@@ -1,0 +1,288 @@
+require('reflect-metadata');
+
+const { randomUUID } = require('node:crypto');
+const http = require('node:http');
+const { Client: McpClient } = require('@modelcontextprotocol/sdk/client/index.js');
+const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js');
+const { Test } = require('@nestjs/testing');
+const request = require('supertest');
+const { AppModule } = require('../dist/app.module');
+const { CONFIG, loadConfig } = require('../dist/core/config');
+const { Database } = require('../dist/core/database');
+const { AppExecutor } = require('../dist/modules/assistant/app-executor');
+const { BrandResearchService } = require('../dist/modules/assistant/research');
+const { WeekPlans } = require('../dist/modules/assistant/week-plans');
+const { CHAT_MODEL, MODEL_CLIENT } = require('../dist/modules/knowledge/model-client');
+const { BrandResearcher, confirmedResearch } = require('../dist/modules/knowledge/brand-researcher');
+const { LinkReader } = require('../dist/modules/knowledge/link-reader');
+const { setup } = require('../dist/setup');
+
+jest.setTimeout(30_000);
+
+let app;
+let config;
+let database;
+let token;
+/** The server's own model must never be called for a brand whose route is an outside app. */
+let complete;
+const clients = [];
+const signIn = async (email) => {
+  const agent = request.agent(app.getHttpAdapter().getInstance());
+  await agent.post('/api/v1/auth/otp/request').set('Origin', config.WEB_ORIGIN).send({ identifier: email }).expect(200);
+  await agent.post('/api/v1/auth/otp/verify').set('Origin', config.WEB_ORIGIN).send({ identifier: email, code: config.DEV_OTP_CODE }).expect(200);
+  return agent;
+};
+let admin;
+/** Pages on this machine stand in for the web; nothing outside is asked. */
+let server;
+let site;
+const pages = {};
+
+beforeAll(async () => {
+  config = loadConfig();
+  if (!config.TEST_DATABASE_URL || config.TEST_DATABASE_URL === config.DATABASE_URL) throw new Error('Cần database kiểm thử riêng.');
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(CONFIG).useValue({ ...config, DATABASE_URL: config.TEST_DATABASE_URL, WORKERS_ENABLED: false, FEATURE_CREATOR_MARKET: false, FEATURE_MCP: true })
+    .overrideProvider(CHAT_MODEL).useValue({ readyFor: () => false, converse: async () => { throw new Error('Không dùng chat ở đây.'); } })
+    .compile();
+  app = moduleRef.createNestApplication();
+  setup(app);
+  await app.init();
+  await app.listen(0, '127.0.0.1');
+  database = app.get(Database);
+  const email = `${randomUUID()}@research.test`;
+  await database.user.create({ data: { name: 'Admin', email, role: 'admin' } });
+  admin = await signIn(email);
+  token = (await tokenFor('App thử')).token;
+  server = http.createServer((req, res) => {
+    const page = pages[req.url];
+    if (!page) { res.writeHead(404).end(); return; }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(`<html><head><title>Báo thử</title></head><body>${page}</body></html>`);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  site = `http://127.0.0.1:${server.address().port}`;
+});
+beforeEach(() => {
+  const client = app.get(MODEL_CLIENT);
+  app.get(LinkReader).allow = () => true;
+  jest.spyOn(client, 'readyFor').mockReturnValue(true);
+  complete = jest.spyOn(client, 'complete').mockRejectedValue(new Error('Không được gọi mô hình của máy chủ.'));
+});
+afterEach(() => jest.restoreAllMocks());
+afterAll(async () => {
+  for (const client of clients) await client.close();
+  if (database) {
+    await database.appTask.updateMany({ where: { state: 'waiting' }, data: { state: 'dropped' } });
+    await database.$executeRaw`DELETE FROM pgboss.job WHERE name IN ('assistant.strategy_draft', 'assistant.lesson_extract', 'assistant.week_draft', 'assistant.video_workflow', 'assistant.chat_compact') AND state = 'created'`;
+  }
+  await app?.close();
+  await new Promise((resolve) => (server ? server.close(resolve) : resolve()));
+});
+
+const tokenFor = async (name) => {
+  const { body } = await admin.post('/api/v1/admin/mcp-tokens').set('Origin', config.WEB_ORIGIN).send({ name, scope: 'admin' });
+  return body;
+};
+async function mcp(bearer = token) {
+  const { port } = app.getHttpServer().address();
+  const client = new McpClient({ name: 'test-app', version: '1.0.0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/api/v1/mcp`), { requestInit: { headers: { Authorization: `Bearer ${bearer}` } } }));
+  clients.push(client);
+  return async (name, args) => {
+    const result = await client.callTool({ name, arguments: args });
+    const text = result.content[0].text;
+    let body;
+    try { body = JSON.parse(text); } catch { body = text; }
+    return { error: Boolean(result.isError), body };
+  };
+}
+const profile = {
+  'goals.goal': 'Có thêm khách buổi sáng', 'usp.products': 'Bánh cuốn nóng', 'usp.usp': 'Tráng bánh theo mẻ nhỏ', 'audience.target': 'Dân văn phòng quanh quán',
+  'resources.setting': 'Bếp', 'resources.crew': 'Lan tự quay', 'resources.cast': 'Lan', 'resources.capacity': '4 video mỗi tháng',
+};
+const mcpRoute = { executor: 'mcp', provider: 'anthropic', model: 'claude-sonnet-5-6', effort: 'low', enabled: true };
+const setRoute = (sample, task, route) => admin.post('/api/v1/admin/ai-routes').set('Origin', config.WEB_ORIGIN).send({ task, brandId: sample.brand.id, route, reason: 'Thử app ngoài' })
+  .expect((res) => { if (res.status >= 300) throw new Error(`${res.status} ${JSON.stringify(res.body)}`); });
+/** No allowance is granted: work done by an outside app costs the brand nothing. */
+async function shop(tasks) {
+  const email = `${randomUUID()}@research.test`;
+  const owner = await database.user.create({ data: { name: 'Chị Lan', email, role: 'brand_owner' } });
+  const brand = await database.brand.create({ data: { name: 'Bánh cuốn Lan', industry: 'fnb', members: { create: { userId: owner.id, role: 'brand_owner' } } } });
+  await database.branch.create({ data: { brandId: brand.id, name: 'Lan', address: '12 Hàng Gà', areaCode: 'HN' } });
+  await database.menuItem.create({ data: { brandId: brand.id, name: 'Bánh cuốn trứng', priceVnd: 35000 } });
+  await database.creditLedger.create({ data: { accountId: brand.id, type: 'topup', credits: 500, balanceAfter: 500 } });
+  for (const [field, text] of Object.entries(profile)) await database.brandAnswer.create({ data: { brandId: brand.id, field, text, source: 'owner', status: 'confirmed', createdById: owner.id } });
+  const sample = { brand, owner, agent: await signIn(email) };
+  for (const task of tasks) await setRoute(sample, task, mcpRoute);
+  return sample;
+}
+const base = (sample) => `/api/v1/brands/${sample.brand.id}`;
+const open = (sample) => sample.agent.get(`${base(sample)}/chat`).expect(200);
+const cardsOf = (sample, kind) => database.actionCard.findMany({ where: { brandId: sample.brand.id, kind }, orderBy: { createdAt: 'asc' } });
+const tasksOf = (sample) => database.appTask.findMany({ where: { brandId: sample.brand.id }, orderBy: { createdAt: 'asc' } });
+const take = (call, sample, loai_viec) => call('lay_viec_tiep_theo', { ten_app: 'App thử', mo_hinh: 'claude-sonnet-5-6', ma_quan: sample.brand.id, ...(loai_viec && { loai_viec }) });
+const codeOf = (prompt, text) => prompt.match(new RegExp(`\\[([A-Z]\\d+)\\][^\\n]*${text}`))?.[1];
+const none = 'Không có việc nào đang chờ app ngoài.';
+
+const nextMonday = () => {
+  const now = new Date(Date.now() + 7 * 3_600_000);
+  return new Date(now.getTime() + (8 - (now.getUTCDay() || 7)) * 86_400_000).toISOString().slice(0, 10);
+};
+const draftOf = (draft) => database.weekDraft.findUniqueOrThrow({ where: { id: draft.id } });
+const lines = async (sample) => (await database.chatMessage.findMany({ where: { brandId: sample.brand.id, role: 'assistant' } })).map((row) => row.text).join('\n');
+
+const post = (sample, path, body) => sample.agent.post(`/api/v1${path}`).set('Origin', config.WEB_ORIGIN).send(body);
+const act = (sample, card, body) => post(sample, `/cards/${card.id}/act`, body).set('Idempotency-Key', randomUUID());
+const askWeek = (sample, body) => post(sample, `/brands/${sample.brand.id}/week-drafts`, { weekStart: nextMonday(), ...body }).expect((res) => { if (res.status >= 300) throw new Error(`${res.status} ${JSON.stringify(res.body)}`); });
+const looks = (sample) => database.brandResearch.findMany({ where: { brandId: sample.brand.id }, orderBy: { createdAt: 'asc' } });
+const weekJobs = async (draft) => (await database.$queryRaw`SELECT count(*)::int AS n FROM pgboss.job WHERE name = 'assistant.week_draft' AND data->>'draftId' = ${draft.id}`)[0].n;
+const quote = 'Khách văn phòng ở đây thường ăn sáng trước 8 giờ và ngại xếp hàng';
+const article = `<p>Phóng sự phố nghề.</p><p>Khách văn phòng ở đây  thường ăn sáng <b>trước 8 giờ</b> và ngại xếp hàng.</p>${'<p>Chuyện phố cổ.</p>'.repeat(1500)}<p>Người xem thích đoạn quay cảnh tráng bánh ngay từ giây đầu.</p>`;
+const good = () => ({ claim: 'Khách văn phòng quanh đây ăn sáng sớm, trước 8 giờ.', url: `${site}/bai`, quote });
+const reply = (findings, profileRows = []) => ({ findings, profile: profileRows });
+async function look(sample, answer, kinds = ['audience']) {
+  await post(sample, `/brands/${sample.brand.id}/research`, { kinds }).expect(200);
+  const call = await mcp();
+  const job = await take(call, sample, 'research');
+  const done = await call('nop_ket_qua', { ma_viec: job.body.jobId, ket_qua: answer });
+  if (done.error) throw new Error(JSON.stringify([job.body, done.body]).slice(0, 1500));
+  return { call, job, done };
+}
+beforeAll(() => { pages['/bai'] = article; });
+
+test('nothing is offered while nobody searches, and the server is never set to search by itself', async () => {
+  const sample = await shop([]);
+  await open(sample);
+  expect((await sample.agent.get(`${base(sample)}/research`).expect(200)).body).toEqual({ canEdit: true, kinds: [], data: [] });
+  await post(sample, `/brands/${sample.brand.id}/research`, { kinds: ['audience'] }).expect((res) => expect(res.status).toBeGreaterThanOrEqual(400));
+  await admin.post('/api/v1/admin/ai-routes').set('Origin', config.WEB_ORIGIN).send({ task: 'research', brandId: sample.brand.id, route: { ...mcpRoute, executor: 'api' }, reason: 'Thử máy chủ' }).expect(400);
+  expect(await looks(sample)).toEqual([]);
+});
+
+test('only quotes really on their page are kept; the owner confirms before anything reads them', async () => {
+  const sample = await shop(['research']);
+  await open(sample);
+  pages['/xau'] = '<p>Gọi ngay 0912 345 678 để được tư vấn mở quán nhé bạn</p>';
+  const { done } = await look(sample, reply([
+    good(),
+    { ...good(), quote: 'Khách văn phòng ở đây luôn khen bánh cuốn Lan ngon nhất phố' },
+    { ...good(), claim: 'Có 90 phần trăm khách văn phòng ăn sáng sớm.' },
+    { claim: 'Trang này không mở được đâu.', url: `${site}/khong-co`, quote },
+    { claim: 'Có nơi nhận tư vấn mở quán.', url: `${site}/xau`, quote: 'Gọi ngay 0912 345 678 để được tư vấn mở quán' },
+    { ...good(), quote: '\u200b'.repeat(20) },
+    // Far down a long page still counts.
+    { claim: 'Người xem thích thấy cảnh tráng bánh từ đầu.', url: `${site}/bai`, quote: 'Người xem thích đoạn quay cảnh tráng bánh ngay từ giây đầu.' },
+    { claim: 'Sai kiểu địa chỉ trang.', url: 'file:///etc/passwd', quote },
+  ], [
+    { field: 'audience.gap', text: 'Ít kênh quay cảnh tráng bánh lúc sáng sớm.', findings: [1, 7] },
+    { field: 'audience.market', text: 'Các kênh hay khoe đông khách.', findings: [2] },
+  ]));
+  expect(done).toMatchObject({ error: false, body: { outcome: 'passed', detail: expect.stringContaining('Giữ 2 nhận định, đề xuất điền 1 mục') } });
+  expect(done.body.detail).toContain('Nhận định 2: câu trích không có nguyên văn');
+  const [card] = await cardsOf(sample, 'research_review');
+  const { body } = card.payload;
+  expect(body.findings.map((row) => row.claim)).toEqual([good().claim, 'Người xem thích thấy cảnh tráng bánh từ đầu.']);
+  expect(body.answers).toEqual([expect.objectContaining({ field: 'audience.gap' })]);
+  expect(await confirmedResearch(database, sample.brand.id)).toEqual([]);
+  expect(await database.brandAnswer.count({ where: { brandId: sample.brand.id, field: 'audience.gap', status: 'confirmed' } })).toBe(0);
+  // One find is right, and so is the line for the profile.
+  await act(sample, card, { action: 'primary', data: { keep: [body.findings[0].id, body.answers[0].id] } }).expect(200);
+  expect((await confirmedResearch(database, sample.brand.id)).map((row) => row.claims)).toEqual([[good().claim]]);
+  expect(await database.brandAnswer.findFirst({ where: { brandId: sample.brand.id, field: 'audience.gap', status: 'confirmed' } })).toMatchObject({ source: 'research' });
+  // Past its days nothing reads it, and the owner can take it away.
+  const [row] = await looks(sample);
+  await database.brandResearch.update({ where: { id: row.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+  expect(await confirmedResearch(database, sample.brand.id)).toEqual([]);
+  expect((await sample.agent.get(`${base(sample)}/research`).expect(200)).body.data[0]).toMatchObject({ status: 'confirmed', old: true });
+  const stranger = await shop([]);
+  await stranger.agent.delete(`/api/v1/research/${row.id}`).set('Origin', config.WEB_ORIGIN).expect((res) => expect(res.status).toBeGreaterThanOrEqual(400));
+  await sample.agent.delete(`/api/v1/research/${row.id}`).set('Origin', config.WEB_ORIGIN).expect(200);
+  expect(await looks(sample)).toEqual([]);
+  expect(complete).not.toHaveBeenCalled();
+});
+
+test('an answer with no true quote goes back to the queue with the reasons; blocked sites and this machine are refused', async () => {
+  const sample = await shop(['research']);
+  await open(sample);
+  const { call, job, done } = await look(sample, reply([{ ...good(), quote: 'Câu này không hề có trong trang báo đó đâu' }]));
+  expect(done.body).toMatchObject({ outcome: 'rejected', detail: expect.stringContaining('câu trích không có nguyên văn') });
+  expect(await cardsOf(sample, 'research_review')).toEqual([]);
+  const read = jest.spyOn(app.get(LinkReader), 'readText');
+  const blocked = await app.get(BrandResearcher).check({ findings: [{ at: 1, row: { ...good(), url: 'https://tin.trang-xau.test/bai' } }], profile: [] }, ['trang-xau.test'], []);
+  expect(blocked).toMatchObject({ findings: [], dropped: [expect.stringContaining('danh sách không dùng')] });
+  expect(read).not.toHaveBeenCalled();
+  // The reader's own rule: nothing on this machine is ever opened.
+  app.get(LinkReader).allow = new LinkReader().allow;
+  await take(call, sample, 'research');
+  expect((await call('nop_ket_qua', { ma_viec: job.body.jobId, ket_qua: reply([good()]) })).body).toMatchObject({ outcome: 'rejected', detail: expect.stringContaining('không mở được') });
+  // Nothing found is an honest answer.
+  await take(call, sample, 'research');
+  expect((await call('nop_ket_qua', { ma_viec: job.body.jobId, ket_qua: reply([]) })).body.outcome).toBe('passed');
+  expect(await looks(sample)).toEqual([expect.objectContaining({ status: 'failed' })]);
+});
+
+test('a week waits for what was asked first, starts once it is answered, and starts anyway when time is up', async () => {
+  const sample = await shop(['research']);
+  await open(sample);
+  const { body } = await askWeek(sample, { count: 2, research: ['audience', 'content_trends'] });
+  expect(body).toMatchObject({ researching: true, usual: null });
+  const draft = await database.weekDraft.findFirstOrThrow({ where: { brandId: sample.brand.id } });
+  expect(await weekJobs(draft)).toBe(0);
+  // Hours later it still waits, and asking again does not start another.
+  await database.weekDraft.update({ where: { id: draft.id }, data: { createdAt: new Date(Date.now() - 5 * 3_600_000) } });
+  expect((await askWeek(sample, { count: 2 })).body.already).toBe(true);
+  const call = await mcp();
+  for (const last of [false, true]) {
+    const job = await take(call, sample, 'research');
+    expect((await call('nop_ket_qua', { ma_viec: job.body.jobId, ket_qua: reply([good()]) })).body.outcome).toBe('passed');
+    const card = (await cardsOf(sample, 'research_review')).find((row) => row.state === 'pending');
+    await act(sample, card, last ? { action: 'secondary' } : { action: 'primary', data: { keep: [card.payload.body.findings[0].id] } }).expect(200);
+    expect(await weekJobs(draft)).toBe(last ? 1 : 0);
+  }
+  expect((await looks(sample)).map((row) => row.status).sort()).toEqual(['confirmed', 'rejected']);
+  expect(await draftOf(draft)).toMatchObject({ researchUntil: null, startedAt: expect.any(Date) });
+
+  const other = await shop(['research']);
+  await open(other);
+  await askWeek(other, { count: 1, research: ['audience'] });
+  const late = await database.weekDraft.findFirstOrThrow({ where: { brandId: other.brand.id } });
+  await app.get(BrandResearchService).settleWeeks();
+  expect(await weekJobs(late)).toBe(0);
+  await database.weekDraft.update({ where: { id: late.id }, data: { researchUntil: new Date(Date.now() - 1000) } });
+  await app.get(BrandResearchService).settleWeeks();
+  await app.get(BrandResearchService).settleWeeks();
+  expect(await weekJobs(late)).toBe(1);
+});
+
+test('ideas are asked for with what the owner confirmed, never with what still waits', async () => {
+  const sample = await shop(['research', 'idea_suggest']);
+  await open(sample);
+  const { call } = await look(sample, reply([good()]));
+  const [card] = await cardsOf(sample, 'research_review');
+  const occasion = await database.occasion.create({ data: { name: 'Hội phố thử nghiệm', year: Number(nextMonday().slice(0, 4)), startsOn: new Date(`${nextMonday()}T00:00:00Z`), endsOn: new Date(Date.parse(`${nextMonday()}T00:00:00Z`) + 6 * 86_400_000), leadDays: 30, industries: ['fnb'] } });
+  try {
+    await askWeek(sample, { count: 1 });
+    const draft = await database.weekDraft.findFirstOrThrow({ where: { brandId: sample.brand.id } });
+    await app.get(WeekPlans).run(draft.id);
+    const job = await take(call, sample, 'idea_suggest');
+    const before = JSON.stringify((await call('xem_brief', { ma_viec: job.body.jobId })).body);
+    expect(before).not.toContain(good().claim);
+    await call('bao_loi', { ma_viec: job.body.jobId, ly_do: 'Thử lại sau khi chủ xác nhận.' });
+    await act(sample, card, { action: 'primary', data: { keep: [card.payload.body.findings[0].id] } }).expect(200);
+    const again = await take(call, sample, 'idea_suggest');
+    const brief = JSON.stringify((await call('xem_brief', { ma_viec: again.body.jobId })).body);
+    expect(brief).toContain(good().claim);
+    expect(brief).toContain('Hội phố thử nghiệm');
+  } finally {
+    await database.occasion.delete({ where: { id: occasion.id } });
+  }
+});
+
+test('a number of posts other than the approved rhythm is pointed out, never refused', async () => {
+  const sample = await shop([]);
+  await open(sample);
+  await database.brandStrategySection.create({ data: { brandId: sample.brand.id, section: 'rhythm', body: 'Bốn bài mỗi tuần.', data: { perWeek: 4 }, status: 'confirmed', confirmedAt: new Date(), confirmedById: sample.owner.id } });
+  expect((await sample.agent.get(`${base(sample)}/week-options`).expect(200)).body).toEqual({ usual: 4 });
+  expect((await askWeek(sample, { count: 2 })).body).toMatchObject({ count: 2, usual: 4 });
+  expect(await lines(sample)).toContain('Nhịp đăng bạn đã duyệt là 4 bài mỗi tuần, lần này là 2 bài.');
+});

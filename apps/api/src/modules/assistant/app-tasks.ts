@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { mcpHoldMinutes, type AppAiTask } from '@campaign/shared';
-import type { AppTask, Prisma } from '@prisma/client';
+import type { AppTask, Prisma, WeekDraft } from '@prisma/client';
 import { Database } from '../../core/database';
 import type { TaskRequest } from '../knowledge/task-request';
 import { draftLostAfterMs } from './week';
@@ -33,7 +33,14 @@ export async function strategyDrafting(db: Tx, brandId: string) {
   return false;
 }
 
-/** Work outside the post pipeline waiting for an outside app (plan 9.9): picking ideas, the strategy, lessons. */
+/** A week still being drafted: waiting for research or an outside app, or started lately. */
+export const weekDrafting = async (db: Tx, draft: WeekDraft) => draft.status === 'drafting'
+  && (Boolean(draft.researchUntil) || (draft.startedAt ?? draft.createdAt).getTime() > Date.now() - draftLostAfterMs || await waitsForApp(db, draft.id));
+
+/** Right shape, but nothing in it held up: the work goes back to waiting, and the app is told why. */
+export class AnswerRefused extends Error {}
+
+/** Work outside the post pipeline waiting for an outside app (plan 9.9): picking ideas, the strategy, lessons, research. */
 @Injectable()
 export class AppTasks {
   constructor(private readonly database: Database) {}

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { adminProposalToolSchema } from './chat-agent';
 import { brandFieldSchema } from './brand-fields';
+import { maxResearchFindings, researchFields, researchReviewBodySchema } from './research';
 import { ideaAngleSchema } from './week-plan';
 import { askedSectionSchema, percentsAddUp, pillarsSchema, strategyBodyLimit, strategySections, strategySectionSchema, strategySourceTypeSchema } from './strategy';
 import { itemKindSchema, videoEditSpecSchema, videoScriptSchema } from './video';
@@ -8,7 +9,7 @@ import { itemKindSchema, videoEditSpecSchema, videoScriptSchema } from './video'
 /** Action cards of the AI marketing team (spec 2.3). Labels live here so API and web always agree. */
 export const cardKinds = [
   'link_input', 'question', 'brand_review', 'plan_review', 'asset_request',
-  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report', 'fact_review', 'link_review', 'post_change', 'week_review', 'admin_proposal', 'strategy_review',
+  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report', 'fact_review', 'link_review', 'post_change', 'week_review', 'admin_proposal', 'strategy_review', 'research_review',
 ] as const;
 export const cardKindSchema = z.enum(cardKinds);
 export type CardKind = z.infer<typeof cardKindSchema>;
@@ -31,6 +32,7 @@ export const cardLabels: Record<CardKind, Labels> = {
   post_change: { primary: 'Đồng ý', secondary: 'Giữ như cũ', todo: 'Xác nhận', done: { primary: 'Đã đồng ý', secondary: 'Giữ như cũ' } },
   week_review: { primary: 'Duyệt kế hoạch tuần', secondary: 'Soạn lại', todo: 'Duyệt tuần', done: { primary: 'Đã duyệt kế hoạch tuần', secondary: 'Đã nhờ soạn lại' } },
   strategy_review: { primary: 'Duyệt mục đã chọn', secondary: 'Bỏ hết', todo: 'Duyệt chiến lược', done: { primary: 'Đã duyệt chiến lược', secondary: 'Đã bỏ' } },
+  research_review: { primary: 'Xác nhận điều đã chọn', secondary: 'Bỏ hết', todo: 'Xem điều đội tìm được', done: { primary: 'Đã xác nhận', secondary: 'Đã bỏ' } },
   admin_proposal: { primary: 'Đồng ý', secondary: 'Từ chối', todo: 'Xem đề xuất', done: { primary: 'Đã đồng ý đề xuất', secondary: 'Đã từ chối đề xuất' } },
 };
 
@@ -111,6 +113,8 @@ export const cardBodySchemas = {
       before: z.string().max(strategyBodyLimit).nullable(), reason: line.nullable(), sources: z.array(strategySourceTypeSchema),
     })).min(1).max(strategySections.length),
   }),
+  /** What the web says, each with its page and the words on it, and what it would fill in the profile. */
+  research_review: researchReviewBodySchema,
   admin_proposal: z.object({
     tool: adminProposalToolSchema, input: z.record(z.string(), z.json()), details: z.array(z.string().max(2200)).max(10),
   }),
@@ -118,7 +122,7 @@ export const cardBodySchemas = {
   week_review: z.object({
     draftId: z.uuid(), planId: z.uuid(), balance: z.number().int().nonnegative(), note: line.optional(),
     posts: z.array(z.object({
-      postId: z.uuid(), at: z.iso.datetime(), topic: line, about: line, angle: ideaAngleSchema.nullable(), pillar: line.nullish(), hasStory: z.boolean(), credits: z.number().int().nonnegative(),
+      postId: z.uuid(), at: z.iso.datetime(), topic: line, about: line, angle: ideaAngleSchema.nullable(), pillar: line.nullish(), occasion: line.nullish(), hasStory: z.boolean(), credits: z.number().int().nonnegative(),
     })).min(1).max(14),
   }),
 } as const;
@@ -255,6 +259,7 @@ export const cardActionDataSchemas = {
     /** The pillars' shares in the card's order, when the owner changed them. */
     percents: z.array(z.coerce.number({ error: 'Nhập số.' }).int('Nhập số nguyên.').min(1, 'Mỗi trụ cột từ 1%.').max(100)).max(5).refine(percentsAddUp, 'Tỉ lệ các trụ cột phải cộng đúng 100%.').optional(),
   }),
+  research_review: z.object({ keep: z.array(z.uuid()).min(1, 'Chọn ít nhất một điều, hoặc bấm Bỏ hết.').max(maxResearchFindings + researchFields.length) }),
   budget_raise: z.object({ credits: z.preprocess((value) => (blank(value) ? Number.NaN : value), z.coerce.number({ error: 'Chọn số credit muốn nạp.' }).int()).pipe(z.number().min(50, 'Nạp tối thiểu 50 credit.').max(5000, 'Nạp tối đa 5.000 credit mỗi lần.')) }),
 } as const satisfies Partial<Record<CardKind, z.ZodType>>;
 /** Secondary actions that need the customer to say what to change. */

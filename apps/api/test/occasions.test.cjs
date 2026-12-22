@@ -156,6 +156,7 @@ test('a week asks about an occasion ahead even with a full bank, places its post
   expect(posts).toHaveLength(3);
   const dated = posts.find((row) => row.topic === 'Đĩa bánh cho ngày hội phố');
   expect(vnDate(new Date(dated.at)) <= tuesday).toBe(true);
+  expect(posts.map((row) => [row.topic, row.occasion ?? null]).filter(([, name]) => name)).toEqual([['Đĩa bánh cho ngày hội phố', 'Ngày hội phố']]);
   expect(posts.map((row) => row.topic)).not.toContain('Dịp đã qua');
   const saved = await database.ideaBankItem.findMany({ where: { brandId: brand.id, topic: { in: ['Đĩa bánh cho ngày hội phố', 'Ý thường ngày', 'Số dịp lạ'] } } });
   expect(Object.fromEntries(saved.map((row) => [row.topic, row.useUntil?.toISOString().slice(0, 10) ?? null]))).toEqual({ 'Đĩa bánh cho ngày hội phố': tuesday, 'Ý thường ngày': null, 'Số dịp lạ': null });

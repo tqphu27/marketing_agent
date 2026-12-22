@@ -34,10 +34,11 @@ export async function refreshDueSince(db: Tx, brandId: string, since: Date) {
   if (Date.now() - since.getTime() < strategyRefreshDays * day) return false;
   if (fresh) return true;
   const after = { gt: since };
-  const [lessons, facts, answers] = await Promise.all([
+  const [lessons, facts, answers, research] = await Promise.all([
     db.brandLesson.count({ where: { brandId, status: 'confirmed', confirmedAt: after, expiresAt: { gt: new Date() } } }),
     db.brandFact.count({ where: { ...readableFacts(brandId), lastConfirmedAt: after } }),
     db.brandAnswer.count({ where: { brandId, status: 'confirmed', confirmedAt: after } }),
+    db.brandResearch.count({ where: { brandId, status: 'confirmed', confirmedAt: after } }),
   ]);
-  return lessons + facts + answers > 0;
+  return lessons + facts + answers + research > 0;
 }

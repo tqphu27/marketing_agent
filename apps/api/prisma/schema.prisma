@@ -1670,6 +1670,39 @@ model ExecutorHold {
   @@map("executor_holds")
 }
 
+/// One look into the market for a brand (design 5.3): claims from the web, each with its page and a quote code found there.
+/// Planning steps read only confirmed ones still in date.
+model BrandResearch {
+  id            String    @id @default(uuid()) @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  brandId       String    @map("brand_id") @db.Uuid
+  /// `brand`; `niche:<code>` is kept for research shared across brands, which nothing writes yet.
+  scope         String    @default("brand")
+  /// `researchKinds` in packages/shared.
+  kind          String
+  /// A in the chat, B asked for before a plan, C with paid sources.
+  tier          String    @default("B")
+  question      String
+  /// List of {id, claim, url, quote, fetchedAt}; after the owner's answer, only what they kept.
+  findings      Json      @default("[]")
+  /// `researchStatusSchema` in packages/shared.
+  status        String    @default("running")
+  /// Zero when an outside app did it.
+  costMicroUsd  Int       @default(0) @map("cost_micro_usd")
+  requestedById String    @map("requested_by_id") @db.Uuid
+  /// The week that waits for it.
+  weekDraftId   String?   @map("week_draft_id") @db.Uuid
+  finishedAt    DateTime? @map("finished_at") @db.Timestamptz(3)
+  confirmedAt   DateTime? @map("confirmed_at") @db.Timestamptz(3)
+  confirmedById String?   @map("confirmed_by_id") @db.Uuid
+  expiresAt     DateTime? @map("expires_at") @db.Timestamptz(3)
+  isDemo        Boolean   @default(false) @map("is_demo")
+
+  @@index([brandId, status])
+  @@index([weekDraftId])
+  @@map("brand_research")
+}
+
 /// Work outside a post's pipeline that waits for an outside app over MCP: picking a week's ideas, the strategy, lessons.
 /// Who holds it is on the row; the row stays after the answer, as its history.
 model AppTask {
@@ -1809,6 +1842,8 @@ model IdeaBankItem {
   materialKey String?  @map("material_key")
   /// Last day a post from it makes sense, copied from its occasion; empty for one that fits any time.
   useUntil    DateTime? @map("use_until") @db.Date
+  /// Name of the occasion it is about, as it was then.
+  occasion    String?
   /// new, kept, dropped or used.
   status      String   @default("new")
   /// The post made from it.
@@ -1834,6 +1869,10 @@ model WeekDraft {
   status        String    @default("drafting")
   cardId        String?   @map("card_id") @db.Uuid
   requestedById String    @map("requested_by_id") @db.Uuid
+  /// Set while the week waits for research the owner asked for first; it starts by then at the latest.
+  researchUntil DateTime? @map("research_until") @db.Timestamptz(3)
+  /// When it started after such a wait.
+  startedAt     DateTime? @map("started_at") @db.Timestamptz(3)
   ideas         ContentIdea[]
 
   @@index([brandId, weekStart])

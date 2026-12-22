@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { Database } from '../../core/database';
 import { AiRouteService } from './ai-routes';
 import { answersBlock } from './brand-answers';
+import { researchBlock, type ResearchItem } from './brand-researcher';
 import { buildPrompt } from './context-builder';
 import type { ResolvedKnowledge } from './knowledge.service';
 import { MODEL_CLIENT, type ModelClient } from './model-client';
@@ -56,9 +57,11 @@ export type BrandHistory = {
   /** Newest first. */
   posts: { topic: string; dish: string; day: string; views: number | null; cancelled: boolean }[];
   stories: { text: string; dish: string | null; used: boolean }[];
+  /** What the owner confirmed from the web. */
+  research?: ResearchItem[];
 };
 /** `story` is null when no story told before fits: the owner is then asked for one, as for any post. */
-export type PickedIdea = IdeaSuggestion & { dish: number; story: number | null; angle: IdeaAngle | null; pillar?: string | null; /** Last day it makes sense, for one about an occasion. */ useUntil?: string | null };
+export type PickedIdea = IdeaSuggestion & { dish: number; story: number | null; angle: IdeaAngle | null; pillar?: string | null; /** Last day it makes sense, for one about an occasion. */ useUntil?: string | null; occasion?: string | null };
 
 export type PickOptions = { count?: number; note?: string; waiting?: string[]; occasions?: OpenOccasion[] };
 
@@ -105,7 +108,7 @@ export class IdeaSuggester {
    * `note`: what the owner asked for this time; `waiting`: ideas already kept for this brand, not to be given again;
    * `occasions`: the ones ahead that the model may pick from, or leave.
    */
-  request({ brand, dishes, posts, stories }: BrandHistory, knowledge: ResolvedKnowledge, options: PickOptions = {}): TaskRequest<PickedIdea[]> {
+  request({ brand, dishes, posts, stories, research }: BrandHistory, knowledge: ResolvedKnowledge, options: PickOptions = {}): TaskRequest<PickedIdea[]> {
     const count = options.count ?? 3;
     const occasions = options.occasions ?? [];
     const list = (title: string, rows: string[]) => (rows.length ? [title, ...rows.map((row) => `- ${row}`)].join('\n') : null);
@@ -118,6 +121,7 @@ export class IdeaSuggester {
       ].filter(Boolean).join('\n\n'),
       brand_answers: answersBlock(knowledge.answers, 'idea'),
       brand_strategy: strategyBlock(knowledge.strategy, 'plan'),
+      brand_research: researchBlock(research),
       brand_lessons: list('Bài học từ các bài trước:', knowledge.lessons.map((row) => row.text)),
       brand_facts: list('Điều đã xác nhận:', knowledge.memory.map((row) => row.text)),
       occasions: occasionsBlock(occasions),
@@ -133,7 +137,7 @@ export class IdeaSuggester {
       read: (data) => answerSchema.parse(data).ideas.flatMap((raw) => {
         const row = pickSchema.safeParse(raw).data;
         if (!row || !dishes[row.dish - 1]) return [];
-        return [{ topic: row.topic, keyMessage: row.keyMessage, dish: row.dish - 1, story: stories[row.story - 1] ? row.story - 1 : null, angle: row.angle ?? null, pillar: pillars.find((name) => name === row.pillar) ?? null, useUntil: occasions[(row.occasion ?? 0) - 1]?.endsOn ?? null }];
+        return [{ topic: row.topic, keyMessage: row.keyMessage, dish: row.dish - 1, story: stories[row.story - 1] ? row.story - 1 : null, angle: row.angle ?? null, pillar: pillars.find((name) => name === row.pillar) ?? null, useUntil: occasions[(row.occasion ?? 0) - 1]?.endsOn ?? null, occasion: occasions[(row.occasion ?? 0) - 1]?.name ?? null }];
       }),
     };
   }

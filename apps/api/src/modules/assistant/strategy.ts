@@ -11,6 +11,7 @@ import { ApiError, ZodBody, type AuthenticatedRequest } from '../../core/http';
 import { Roles } from '../auth/access.guard';
 import { BrandsService } from '../brands/brands.service';
 import { JobsService, queues } from '../jobs/jobs.service';
+import { confirmedResearch } from '../knowledge/brand-researcher';
 import { KnowledgeService, videoStream, type ResolvedKnowledge } from '../knowledge/knowledge.service';
 import { postFigures } from '../knowledge/learning-signals';
 import { StrategyDrafter, type StrategyFacts } from '../knowledge/strategy-drafter';
@@ -253,7 +254,7 @@ export class StrategyPlans implements AppWork {
   }
 
   private async facts(brandId: string): Promise<StrategyFacts> {
-    const [brand, menu, stories, posts] = await Promise.all([
+    const [brand, menu, stories, posts, research] = await Promise.all([
       this.database.brand.findUniqueOrThrow({ where: { id: brandId }, select: { id: true, name: true, channelType: true, industry: true } }),
       this.database.menuItem.findMany({ where: { brandId, archivedAt: null }, orderBy: { name: 'asc' }, take: 60, select: { name: true } }),
       this.database.brandMaterial.findMany({ where: { brandId }, orderBy: { key: 'asc' }, take: 12, select: { id: true, text: true } }),
@@ -261,9 +262,10 @@ export class StrategyPlans implements AppWork {
         where: { brandId, status: 'posted', metrics: { some: {} } }, orderBy: [{ postedAt: 'desc' }, { id: 'asc' }], take: 20,
         select: { id: true, postedAt: true, planItem: { select: { topic: true, channel: true } }, metrics: { orderBy: { checkpointHours: 'desc' }, take: 1 } },
       }),
+      confirmedResearch(this.database, brandId),
     ]);
     return {
-      brand, dishes: menu.map((row) => row.name), stories: stories.map((row) => ({ id: row.id, text: row.text.slice(0, 600) })),
+      brand, research: research.flatMap((row) => row.claims.map((text) => ({ id: row.id, text }))), dishes: menu.map((row) => row.name), stories: stories.map((row) => ({ id: row.id, text: row.text.slice(0, 600) })),
       posts: posts.map(({ id, postedAt, planItem, metrics: [row] }) => ({
         id, text: `${postedAt ? `${vnDate(postedAt)}, ` : ''}${planItem.channel}, «${planItem.topic}»: ${row.views} lượt xem, ${row.likes} thích, ${row.comments} bình luận, ${row.shares} chia sẻ, ${row.saves} lưu`,
       })),

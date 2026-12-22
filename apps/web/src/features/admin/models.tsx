@@ -19,7 +19,7 @@ const routeText = (route: Pick<AiRouteValue, 'executor' | 'provider' | 'model' |
   !route.enabled ? 'Theo khung' : route.executor === 'mcp' ? aiExecutorLabels.mcp : `${route.model} · ${effortLabels[route.effort]}`;
 /** Steps an outside app may work over MCP (plan 9.9). */
 const appTasks = new Set<string>(mcpTasks);
-const jobNames: Record<string, string> = { script_write: 'Kịch bản', caption_write: 'Caption', edit_spec_write: 'Brief quay dựng', idea_suggest: 'Chọn ý cho tuần', strategy_draft: 'Soạn chiến lược', strategy_refresh: 'Xem lại chiến lược', lesson_extract: 'Rút bài học' };
+const jobNames: Record<string, string> = { script_write: 'Kịch bản', caption_write: 'Caption', edit_spec_write: 'Brief quay dựng', idea_suggest: 'Chọn ý cho tuần', strategy_draft: 'Soạn chiến lược', strategy_refresh: 'Xem lại chiến lược', lesson_extract: 'Rút bài học', research: 'Tìm hiểu thị trường' };
 type Brands = { id: string; name: string }[];
 
 function TaskRow({ task, routes, stats, open }: { task: AiRoutes['tasks'][number]; routes: AiRoute[]; stats?: AiTaskStats; open: () => void }) {
@@ -40,7 +40,7 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
   const [brandId, setBrandId] = useState<string | null>(null);
   const saved = data.data.find((row) => row.task === task.key && row.brandId === brandId);
   const start = (): AiRouteValue => saved ? { executor: saved.executor, provider: saved.provider, model: saved.model, effort: saved.effort, enabled: saved.enabled }
-    : { executor: 'api', ...task.suggested, enabled: false };
+    : { executor: task.key === 'research' ? 'mcp' : 'api', ...task.suggested, enabled: false };
   const [route, setRoute] = useState<AiRouteValue>(start);
   const [reason, setReason] = useState('');
   const [forcing, setForcing] = useState(false);
@@ -99,7 +99,7 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
         </label>
         {route.enabled && appTasks.has(task.key) && <Field label="Người làm">{(props) => <select {...props} className="control" value={route.executor}
           onChange={(event) => setRoute({ ...route, executor: event.currentTarget.value as AiExecutor })}>
-          {(['api', 'mcp'] as const).map((key) => <option key={key} value={key}>{aiExecutorLabels[key]}</option>)}
+          {(task.key === 'research' ? ['mcp'] as const : ['api', 'mcp'] as const).map((key) => <option key={key} value={key}>{aiExecutorLabels[key]}</option>)}
         </select>}</Field>}
         {route.enabled && !byApp && <>
           <Field label="Nhà cung cấp" error={ready ? undefined : 'Máy chủ chưa có khoá'}>{(props) => <select {...props} className="control" value={route.provider}
@@ -122,7 +122,7 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
 
     {byApp && !task.trial && <p className="text-sm text-muted">Việc này chờ một app ngoài (Claude Code, Claude app…) nhận qua MCP, giữ tối đa {mcpHoldMinutes} phút rồi nộp. Câu trả lời qua mọi kiểm tra như của mô hình, rồi thành đề xuất chờ thành viên thương hiệu xác nhận. {task.key === 'idea_suggest'
       ? `Chỉ kế hoạch tuần chờ app, tối đa ${weekAppWaitHours} giờ; quá hạn thì đội soạn từ ý sẵn có. Nút «Lên bài giúp mình» không chờ mà chọn theo khung.`
-      : `Quá ${appTaskWaitDays} ngày không ai nhận thì việc dừng.`} Kết nối ở mục App ngoài bên dưới danh sách việc.</p>}
+      : `Quá ${appTaskWaitDays} ngày không ai nhận thì việc dừng.`}{task.key === 'research' && ' App phải có công cụ tìm web; máy chủ tự mở từng trang để kiểm câu trích.'} Kết nối ở mục App ngoài bên dưới danh sách việc.</p>}
     {byApp && task.trial && <p className="text-sm text-muted">Bài của thương hiệu ở bước này chờ một app ngoài (Claude Code, Claude app…) nhận qua MCP, giữ tối đa {mcpHoldMinutes} phút rồi nộp. Bài nộp vẫn qua mọi kiểm tra như bài do mô hình viết. App ngoài không thử được trên bộ bài mẫu nên lưu cần lý do. Kết nối ở mục App ngoài bên dưới danh sách việc.</p>}
 
     {needsTrial && <section className="grid gap-3">

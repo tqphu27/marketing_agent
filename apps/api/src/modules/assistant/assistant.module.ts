@@ -61,6 +61,7 @@ import { IdeasController, IdeasService } from './ideas';
 import { PostChanges } from './post-changes';
 import { PostReports } from './post-reports';
 import { IdeaBank } from './idea-bank';
+import { BrandResearchController, BrandResearchService } from './research';
 import { LearningLoop } from './learning';
 import { addDays, weekStartOf } from './week';
 import { WeekPlans, WeekPlansController } from './week-plans';
@@ -93,6 +94,7 @@ const acknowledgements: Partial<Record<ActionCard['kind'], Partial<Record<'prima
   link_review: { secondary: 'Được, đội bỏ hết những điều đó.' },
   post_change: { secondary: 'Được, đội giữ bài như cũ.' },
   strategy_review: { secondary: 'Được, đội bỏ những mục đó.' },
+  research_review: { secondary: 'Được, đội bỏ hết những điều đó.' },
 };
 
 /** Placeholder until the model loop exists (spec 9.1 step 2): fixed text so the interface can be exercised. */
@@ -132,7 +134,7 @@ export class AssistantService {
     private readonly videoWorkflow: VideoWorkflow, @Inject(CONFIG) private readonly config: Config,
     private readonly chatAgent: ChatAgent, private readonly chatArchive: ChatArchive, private readonly ideas: IdeasService, private readonly facts: FactService, private readonly answers: BrandAnswerService,
     private readonly questions: ProfileQuestions, private readonly links: LinkProfileService,
-    private readonly profile: BrandProfileService, private readonly insights: InsightsService, private readonly posts: PostChanges, private readonly weeks: WeekPlans, private readonly settings: SettingsService,
+    private readonly profile: BrandProfileService, private readonly insights: InsightsService, private readonly posts: PostChanges, private readonly weeks: WeekPlans, private readonly research: BrandResearchService, private readonly settings: SettingsService,
     private readonly jobs: JobsService, private readonly reports: PostReports, private readonly turns: ChatTurns, private readonly files: FilesService,
     private readonly strategy: StrategyPlans, private readonly strategyStore: StrategyStore,
     private readonly learning: LearningLoop, private readonly lessons: LessonService,
@@ -568,7 +570,7 @@ export class AssistantService {
       const answered = asked && about && input.action === 'primary' ? { ...asked, text: String(data?.answer ?? '') } : null;
       if (answered && answered.text.length > brandAnswerLimit) throw new ApiError(400, 'INVALID_INPUT', `Bạn viết gọn trong ${brandAnswerLimit} ký tự giúp mình nhé.`);
       const settledNow = await this.database.$transaction(async (tx) => {
-        if (payload.workflowRunId || kind === 'budget_raise' || kind === 'fact_review' || kind === 'link_input' || kind === 'link_review' || kind === 'post_change' || kind === 'week_review' || kind === 'weekly_report' || kind === 'strategy_review' || kind === 'asset_review' || (kind === 'metrics_request' && input.action === 'primary') || about) await lockBrand(tx, card.brandId);
+        if (payload.workflowRunId || kind === 'budget_raise' || kind === 'fact_review' || kind === 'link_input' || kind === 'link_review' || kind === 'post_change' || kind === 'week_review' || kind === 'weekly_report' || kind === 'strategy_review' || kind === 'research_review' || kind === 'asset_review' || (kind === 'metrics_request' && input.action === 'primary') || about) await lockBrand(tx, card.brandId);
         const now = new Date();
         const won = await tx.actionCard.updateMany({
           where: { id: cardId, state: 'pending', expiresAt: { gt: now } },
@@ -580,7 +582,7 @@ export class AssistantService {
         if (!won.count) return false;
         if (input.action === 'secondary') {
           const declined = kind === 'fact_review' || kind === 'post_change' || kind === 'admin_proposal';
-          const skipped = ['link_input', 'question', 'link_review', 'metrics_request', 'budget_raise', 'weekly_report', 'publish_pack', 'strategy_review'].includes(kind);
+          const skipped = ['link_input', 'question', 'link_review', 'metrics_request', 'budget_raise', 'weekly_report', 'publish_pack', 'strategy_review', 'research_review'].includes(kind);
           if (declined || skipped) await tx.cardEngagementEvent.create({
             data: { cardId, brandId: card.brandId, kind, actorId: user.id, outcome: declined ? 'declined' : 'skipped', createdAt: now },
           });
@@ -633,6 +635,7 @@ export class AssistantService {
         if (kind === 'link_input' && data) await this.links.start(tx, card, data.links as string[], user.id);
         if (kind === 'link_review') text = await this.links.settle(tx, card, (data?.keep as string[] | undefined) ?? [], user.id) ?? text;
         if (kind === 'strategy_review') text = await this.strategy.settle(tx, card, (data?.keep as string[] | undefined) ?? [], data?.percents as number[] | undefined, user.id);
+        if (kind === 'research_review') text = await this.research.settle(tx, card, (data?.keep as string[] | undefined) ?? [], user.id);
         if (answered) await this.keepAnswer(tx, card.brandId, answered, user.id);
         // After a profile question or the first card, the owner may go on at their own pace.
         // While the links are being read their answers may be among the questions, so those wait for the result.
@@ -756,7 +759,7 @@ class AssistantWorker implements OnApplicationBootstrap {
   constructor(
     private readonly assistant: AssistantService, private readonly jobs: JobsService, private readonly videoWorkflow: VideoWorkflow,
     private readonly monitor: PipelineMonitorService, private readonly links: LinkProfileService, private readonly weeks: WeekPlans,
-    private readonly strategy: StrategyPlans, private readonly learning: LearningLoop, private readonly executor: AppExecutor,
+    private readonly strategy: StrategyPlans, private readonly learning: LearningLoop, private readonly executor: AppExecutor, private readonly research: BrandResearchService,
   ) {}
 
   async onApplicationBootstrap() {
@@ -764,6 +767,7 @@ class AssistantWorker implements OnApplicationBootstrap {
       await this.assistant.expireAll();
       await this.videoWorkflow.expireWaits();
       await this.executor.settleTasks();
+      await this.research.settleWeeks();
     });
     await this.jobs.schedule(queues.cardExpire, '* * * * *');
     await this.jobs.listen<{ jobRunId: string }>(queues.videoWorkflow, ({ jobRunId }) => this.videoWorkflow.run(jobRunId));
@@ -777,5 +781,5 @@ class AssistantWorker implements OnApplicationBootstrap {
   }
 }
 
-@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, StrategyController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, PostReports, IdeaBank, WeekPlans, StrategyPlans, LearningLoop, AppTasks, AppExecutor], exports: [AppExecutor, AssistantService] })
+@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, StrategyController, BrandResearchController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, PostReports, IdeaBank, WeekPlans, StrategyPlans, LearningLoop, AppTasks, BrandResearchService, AppExecutor], exports: [AppExecutor, AssistantService] })
 export class AssistantModule {}
