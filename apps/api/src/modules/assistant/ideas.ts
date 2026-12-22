@@ -14,6 +14,7 @@ import { BrandsService } from '../brands/brands.service';
 import { BrandAnswerService } from '../knowledge/brand-answers';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { bannedPhraseIn, hasContactOrPrice } from '../knowledge/text-rules';
+import { openOccasions } from '../occasions/open-occasions';
 import { SettingsService } from '../settings/settings.service';
 import { lockBrand } from './credit-balance';
 import { IdeaBank, restOf } from './idea-bank';
@@ -78,18 +79,17 @@ export class IdeasService {
     ]);
     const { dishes, posts: ideas, stories } = known;
     if (!dishes.length) throw dishNeeded();
-    const picked = await this.bank.suggest(known) ?? [];
+    // Each post takes its own day, so asking for several does not stack them on one morning.
+    const busy = new Set(ideas.filter((row) => row.planItem?.status !== 'cancelled').map((row) => vnDate(row.scheduledAt)));
+    let day = options.day ?? addDays(vnDate(new Date()), 1);
+    while (!options.day && busy.has(day)) day = addDays(day, 1);
+    const picked = await this.bank.suggest(known, { occasions: await openOccasions(this.database, known.brand.industry, day) }) ?? [];
     const { fresh, repeated } = this.bank.allowed(known, [...picked, ...this.bank.byRule(known)]);
     const chosen = fresh[0] ?? repeated[0];
     const dish = dishes[chosen.dish];
 
     const uses = (id: string) => ideas.filter((row) => row.branchId === id).length;
     const branchId = [...branches].sort((a, b) => uses(a.id) - uses(b.id))[0]?.id;
-    // Each post takes its own day, so asking for several does not stack them on one morning.
-    const busy = new Set(ideas.filter((row) => row.planItem?.status !== 'cancelled').map((row) => vnDate(row.scheduledAt)));
-    let day = options.day ?? addDays(vnDate(new Date()), 1);
-    while (!options.day && busy.has(day)) day = addDays(day, 1);
-
     const why = input.newDish ? '' : restOf(known, dish.id) === Infinity ? ` vì ${unnamedItem[dish.kind]} chưa có bài nào` : '';
     const made = await this.create(brandId, {
       ...(dish.id ? { menuItemId: dish.id } : { newDish: input.newDish }), ...(branchId ? { branchId } : input.newBranch ? { newBranch: input.newBranch } : {}),

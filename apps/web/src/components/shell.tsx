@@ -2,7 +2,7 @@
 
 import { APP_NAME, pageResponseSchema, taskResponseSchema, type Role } from '@campaign/shared';
 import {
-  ArrowUpRight, Bell, ChevronsUpDown, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, ClipboardCheck, Coins, Compass, ContactRound, FolderOpen, History,
+  ArrowUpRight, Bell, ChevronsUpDown, BriefcaseBusiness, CalendarDays, CalendarHeart, ChartNoAxesColumnIncreasing, ClipboardCheck, Coins, Compass, ContactRound, FolderOpen, History,
   Images, Inbox, LayoutDashboard, ListTodo, LogOut, Megaphone, Menu, MessagesSquare, Moon, PanelLeftClose, PanelLeftOpen,
   Settings, ShieldCheck, SlidersHorizontal, Store, Sun, UserRound, UsersRound, Wallet, Workflow, BrainCircuit, BookOpen, UtensilsCrossed, type LucideIcon,
 } from 'lucide-react';
@@ -64,6 +64,7 @@ const nav: Record<Area, Group[]> = {
     { path: '/admin/brain', title: 'brain', icon: BrainCircuit, roles: ['ops', 'admin'] },
     { path: '/admin/knowledge', title: 'knowledge', icon: BookOpen, roles: ['ops', 'admin'] },
     { path: '/admin/runs', title: 'runs', icon: Workflow, roles: ['ops', 'admin'] },
+    { path: '/admin/occasions', title: 'occasions', icon: CalendarHeart, roles: ['ops', 'admin'] },
   ] }, { label: 'Quản trị', items: [
     { path: '/admin/brands', title: 'brands', icon: Store, roles: ['ops', 'admin'] },
     { path: '/admin/users', title: 'users', icon: UsersRound, roles: ['ops', 'admin'] },

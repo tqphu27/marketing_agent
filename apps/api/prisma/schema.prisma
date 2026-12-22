@@ -1770,6 +1770,8 @@ model IdeaBankItem {
   pillar      String?
   /// A true story already on file that fits it.
   materialKey String?  @map("material_key")
+  /// Last day a post from it makes sense, copied from its occasion; empty for one that fits any time.
+  useUntil    DateTime? @map("use_until") @db.Date
   /// new, kept, dropped or used.
   status      String   @default("new")
   /// The post made from it.
@@ -1799,4 +1801,26 @@ model WeekDraft {
 
   @@index([brandId, weekStart])
   @@map("week_drafts")
+}
+
+/// An occasion or season of one year, entered by staff and read when ideas are picked. Not tied to a brand.
+model Occasion {
+  id         String   @id @default(uuid()) @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  name       String
+  /// Year of `startsOn`.
+  year       Int
+  /// Solar days; a lunar occasion is entered again for each year.
+  startsOn   DateTime @map("starts_on") @db.Date
+  endsOn     DateTime @map("ends_on") @db.Date
+  leadDays   Int      @map("lead_days")
+  /// Industry codes; empty means every industry.
+  industries String[]
+  note       String   @default("")
+  source     String   @default("")
+
+  @@unique([year, name])
+  @@index([startsOn])
+  @@map("occasions")
 }

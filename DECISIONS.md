@@ -581,3 +581,12 @@
 - Bài học dùng thẻ `fact_review` có sẵn (thêm `lessonId`, `basis`), chờ 14 ngày. Trả lời ở màn Kết quả thì thẻ tự khép.
 - `strategy_refresh` chỉ chạy khi đã có mục được duyệt. Mốc một tháng cần có dữ liệu mới (số liệu, bài học, ghi nhớ hoặc câu trả lời hồ sơ), không thì không chạy. Mỗi đề xuất phải có căn cứ ngoài bản đang dùng; chỉ dựa vào số liệu thì từ 3 bài. Bản đã bị từ chối không đưa lại.
 - Cả hai việc chạy khi có lời sửa, số liệu mới hoặc thành viên mở chat, không quét định kỳ. Vì sao: quán không hoạt động thì không tốn token. Chưa có tuyến mô hình thì không chạy gì.
+
+## 22/12/2026 · Dịp và mùa vụ (bước 5)
+
+- Bảng `occasions` dùng chung cho mọi quán; ops và admin nhập ở `/admin/occasions`. Ngày là ngày dương của từng năm, dịp âm lịch nhập lại mỗi năm. `year` lấy từ ngày bắt đầu; một năm không có hai dịp cùng tên.
+- Khối `occasions` vào `idea_suggest`: dịp bắt đầu từ ngày đăng trở đi, đã tới hạn `lead_days`, đúng ngành (mã ngành, chưa xét nhóm nhỏ). Hạn tính theo ngày đăng bài, không theo hôm nay, vì kế hoạch hay soạn cho tuần sau. Dịp đã bắt đầu thì không gợi ý thêm.
+- `plan_draft` chỉ khai báo khối này, vì bước đó hiện điền khung, chưa gọi mô hình. Dịp vào kế hoạch qua bước chọn ý tưởng. Không có mô hình thì đội không gợi ý dịp.
+- Lời dặn dùng khối nằm trong code, chỉ gửi khi có dịp. Vì sao: lời dặn đang phát hành trong kho không phải sửa, và không có dịp thì prompt giữ nguyên như cũ.
+- Mô hình ghi ý nào thuộc dịp nào; `idea_bank.use_until` giữ ngày cuối của dịp đó. Quá ngày thì ý không được dùng nữa, và bài trong kế hoạch tuần không xếp sau dịp. Vì sao: ý nằm lâu trong kho, không có hạn thì ý về Tết có thể lên bài vào tháng 4.
+- Kho đã đủ ý nhưng có dịp sắp tới mà chưa có ý nào gắn dịp thì kế hoạch tuần vẫn hỏi mô hình. Vì sao: nếu không, quán có sẵn nhiều ý sẽ không bao giờ thấy dịp.

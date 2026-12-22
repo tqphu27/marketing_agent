@@ -46,7 +46,7 @@ const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'med
 const cheap = { provider: 'anthropic', model: 'claude-haiku-5-5', effort: 'low' } as const;
 
 export const aiTasks: readonly AiTask[] = [
-  { key: 'plan_draft', label: 'Lên kế hoạch bài', reads: ['rules', 'brand_profile', 'brand_answers', 'brand_strategy', 'brand_facts'], fallback: 'template', wired: false, trial: true, suggested: sonnet },
+  { key: 'plan_draft', label: 'Lên kế hoạch bài', reads: ['rules', 'brand_profile', 'brand_answers', 'brand_strategy', 'brand_facts', 'occasions'], fallback: 'template', wired: false, trial: true, suggested: sonnet },
   {
     key: 'script_write', label: 'Viết kịch bản',
     reads: ['rules', 'knowledge:script', 'knowledge:principles', 'knowledge:concepts', 'knowledge:exemplars', 'brand_profile', 'brand_answers', 'brand_strategy', 'brand_story', 'brand_voice', 'brand_lessons', 'brand_facts', 'post', 'revision'],
@@ -56,7 +56,7 @@ export const aiTasks: readonly AiTask[] = [
   { key: 'edit_spec_write', label: 'Viết hướng dẫn dựng', reads: ['rules', 'knowledge:edit_spec', 'brand_profile', 'brand_answers', 'brand_story', 'post', 'script', 'revision'], fallback: 'template', wired: true, trial: true, suggested: sonnet },
   { key: 'script_judge', label: 'Chấm kịch bản', reads: ['rules', 'knowledge:script_qc', 'brand_answers', 'brand_story', 'brand_voice', 'post', 'script'], fallback: 'skip', wired: true, trial: false, suggested: sonnet },
   // Picks the dish and angle when the owner asks for a post without an idea; they still approve the plan on its card.
-  { key: 'idea_suggest', label: 'Tự chọn bài mới', reads: ['rules', 'brand_profile', 'brand_answers', 'brand_strategy', 'brand_lessons', 'brand_facts', 'post'], fallback: 'template', wired: true, trial: false, suggested: { ...sonnet, effort: 'low' } },
+  { key: 'idea_suggest', label: 'Tự chọn bài mới', reads: ['rules', 'brand_profile', 'brand_answers', 'brand_strategy', 'brand_lessons', 'brand_facts', 'occasions', 'post'], fallback: 'template', wired: true, trial: false, suggested: { ...sonnet, effort: 'low' } },
   // Runs rarely and steers every later post, so it has its own, stronger route (Q24). The owner confirms each section.
   { key: 'strategy_draft', label: 'Soạn chiến lược', reads: ['rules', 'brand_profile', 'brand_answers', 'brand_strategy', 'brand_story', 'brand_facts', 'brand_lessons', 'post'], fallback: 'skip', wired: true, trial: false, suggested: opus },
   // Once a month or after enough new posts: proposes changes beside what is in use, never over it.

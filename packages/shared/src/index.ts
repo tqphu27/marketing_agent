@@ -84,3 +84,4 @@ export * from './ai-tasks';
 export * from './chat-agent';
 export * from './week-plan';
 export * from './learning';
+export * from './occasions';

@@ -4,6 +4,7 @@ import type { Prisma } from '@prisma/client';
 import { Database } from '../../core/database';
 import { notFound } from '../../core/domain-error';
 import { IdeaSuggester, type PickedIdea } from '../knowledge/idea-suggester';
+import type { OpenOccasion } from '../occasions/open-occasions';
 import { KnowledgeService, videoStream, type ResolvedKnowledge } from '../knowledge/knowledge.service';
 import { pillarsOf } from '../knowledge/strategy';
 import { bannedPhraseIn, hasContactOrPrice } from '../knowledge/text-rules';
@@ -19,7 +20,7 @@ const pillarPostsBack = 20;
 const folded = (text: string) => text.trim().toLocaleLowerCase('vi-VN');
 
 /** Ready to become a post: everything it names is still in the profile. */
-export type ReadyIdea = IdeaSuggestion & { id: string; menuItemId: string; angle: IdeaAngle | null; materialKey: string | null; kept: boolean; pillar?: string | null };
+export type ReadyIdea = IdeaSuggestion & { id: string; menuItemId: string; angle: IdeaAngle | null; materialKey: string | null; kept: boolean; pillar?: string | null; useUntil?: string | null };
 /** The confirmed pillars, and which of them the latest posts belonged to. */
 export type PillarMix = { pillars: Pillar[]; past: string[] };
 
@@ -57,7 +58,7 @@ export class IdeaBank {
   }
 
   /** The model's picks, best first; null when no model is set for this or it failed. `waiting`: ideas already in the bank. */
-  async suggest(known: Known, options: { count?: number; note?: string; waiting?: string[]; waitMs?: number } = {}) {
+  async suggest(known: Known, options: { count?: number; note?: string; waiting?: string[]; waitMs?: number; occasions?: OpenOccasion[] } = {}) {
     return this.suggester.pick({
       brand: known.brand, stories: known.stories,
       dishes: known.dishes.map((row) => `${row.name}${row.kind === 'dish' ? '' : ` (${itemKindLabels[row.kind].toLowerCase()})`}${row.note ? `: ${row.note}` : ''}`),
@@ -132,7 +133,7 @@ export class IdeaBank {
       if (!menuItemId || have.has(folded(idea.topic))) return [];
       have.add(folded(idea.topic));
       // Their order is their rank, so the times differ.
-      return [{ brandId, menuItemId, topic: idea.topic, keyMessage: idea.keyMessage, angle: idea.angle, pillar: idea.pillar ?? null, materialKey: idea.story === null ? null : known.stories[idea.story].key, createdAt: new Date(start + index) }];
+      return [{ brandId, menuItemId, topic: idea.topic, keyMessage: idea.keyMessage, angle: idea.angle, pillar: idea.pillar ?? null, useUntil: idea.useUntil ? dateOf(idea.useUntil) : null, materialKey: idea.story === null ? null : known.stories[idea.story].key, createdAt: new Date(start + index) }];
     });
     // A dish deleted from the profile meanwhile takes its ideas with it.
     const alive = new Set((await tx.menuItem.findMany({ where: { brandId, archivedAt: null }, select: { id: true } })).map((row) => row.id));
@@ -141,10 +142,13 @@ export class IdeaBank {
     return saved.map((row) => folded(row.topic));
   }
 
-  /** What can be used now: still in the profile, still allowed, not already a post. Kept ones first, then oldest first. */
-  async ready(tx: Tx, brandId: string, knowledge: ResolvedKnowledge): Promise<ReadyIdea[]> {
+  /**
+   * What a post on `from` or later can use: still in the profile, still allowed, not already a post, its occasion not
+   * over. Kept ones first, then those for an occasion by how soon it ends, then oldest first.
+   */
+  async ready(tx: Tx, brandId: string, knowledge: ResolvedKnowledge, from = vnDate(new Date())): Promise<ReadyIdea[]> {
     const [rows, posts, materials] = await Promise.all([
-      tx.ideaBankItem.findMany({ where: { brandId, status: { in: ['new', 'kept'] }, menuItem: { archivedAt: null } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
+      tx.ideaBankItem.findMany({ where: { brandId, status: { in: ['new', 'kept'] }, menuItem: { archivedAt: null }, ...stillFits(from) }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
       tx.contentIdea.findMany({ where: { brandId }, select: { topic: true } }),
       tx.brandMaterial.findMany({ where: { brandId }, select: { key: true, text: true } }),
     ]);
@@ -154,13 +158,14 @@ export class IdeaBank {
       .map((row) => ({
         id: row.id, menuItemId: row.menuItemId, topic: row.topic, keyMessage: row.keyMessage, angle: ideaAngleSchema.safeParse(row.angle).data ?? null,
         materialKey: row.materialKey && told.has(row.materialKey) ? row.materialKey : null, kept: row.status === 'kept', pillar: row.pillar,
+        useUntil: row.useUntil?.toISOString().slice(0, 10) ?? null,
       }))
-      .sort((a, b) => Number(b.kept) - Number(a.kept));
+      .sort((a, b) => Number(b.kept) - Number(a.kept) || (a.useUntil ?? '9999').localeCompare(b.useUntil ?? '9999'));
   }
 
   async list(brandId: string) {
     const rows = await this.database.ideaBankItem.findMany({
-      where: { brandId, status: { in: ['new', 'kept'] }, menuItem: { archivedAt: null } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 60, include: { menuItem: { select: { name: true } } },
+      where: { brandId, status: { in: ['new', 'kept'] }, menuItem: { archivedAt: null }, ...stillFits(vnDate(new Date())) }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 60, include: { menuItem: { select: { name: true } } },
     });
     return rows.sort((a, b) => Number(b.status === 'kept') - Number(a.status === 'kept')).map((row) => ideaBankItemSchema.parse({
       id: row.id, topic: row.topic, keyMessage: row.keyMessage, about: row.menuItem.name, angle: ideaAngleSchema.safeParse(row.angle).data ?? null, hasStory: row.materialKey !== null, status: row.status,
@@ -176,6 +181,8 @@ export class IdeaBank {
   }
 }
 
+const dateOf = (day: string) => new Date(`${day}T00:00:00Z`);
+const stillFits = (day: string) => ({ OR: [{ useUntil: null }, { useUntil: { gte: dateOf(day) } }] });
 export type Known = Awaited<ReturnType<IdeaBank['read']>>;
 
 const usable = (text: string, knowledge: ResolvedKnowledge) => !hasContactOrPrice(text) && !bannedPhraseIn(text, knowledge.bannedPhrases);
@@ -231,4 +238,23 @@ export function spread(days: string[], count: number): string[] {
   if (count >= days.length) return days;
   if (count === 1) return [days[Math.floor((days.length - 1) / 2)]];
   return Array.from({ length: count }, (_, index) => days[Math.round((index * (days.length - 1)) / (count - 1))]);
+}
+
+/**
+ * A day for each idea of the week, spread out as above. One about an occasion goes no later than the occasion's end: those
+ * take the earlier days when they must, and one with no free day in time is left in the bank.
+ */
+export function placeWeek<T extends { useUntil?: string | null }>(week: T[], free: string[]): { idea: T; day: string }[] {
+  const days = spread(free, week.length);
+  const late = (idea: T, day: string) => Boolean(idea.useUntil && idea.useUntil < day);
+  if (!week.some((idea, index) => late(idea, days[index]))) return week.map((idea, index) => ({ idea, day: days[index] }));
+  const order = [...week].sort((a, b) => (a.useUntil ?? '9999').localeCompare(b.useUntil ?? '9999'));
+  const used = new Set(days.filter((day, index) => !late(order[index], day)));
+  return order.flatMap((idea, index) => {
+    if (!late(idea, days[index])) return [{ idea, day: days[index] }];
+    const day = free.filter((item) => !used.has(item) && !late(idea, item)).at(-1);
+    if (!day) return [];
+    used.add(day);
+    return [{ idea, day }];
+  }).sort((a, b) => a.day.localeCompare(b.day));
 }

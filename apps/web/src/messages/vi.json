@@ -20,7 +20,8 @@
     "earnings": "Thu nhập", "profile": "Hồ sơ", "queue": "Hàng chờ", "verify": "Xác minh",
     "disputes": "Tranh chấp", "payouts": "Chi trả", "users": "Người dùng", "brands": "Thương hiệu", "audit": "Nhật ký",
     "leads": "Liên hệ tư vấn", "runs": "Quy trình nội dung", "brain": "Bộ não", "knowledge": "Kho kiến thức", "home": "Trang chủ", "brand": "Cho thương hiệu", "creator": "Cho người sáng tạo",
-    "myBrand": "Thương hiệu của tôi", "brandProfile": "Hồ sơ thương hiệu", "strategy": "Chiến lược"
+    "myBrand": "Thương hiệu của tôi", "brandProfile": "Hồ sơ thương hiệu", "strategy": "Chiến lược",
+    "occasions": "Dịp và mùa vụ"
   },
   "status": { "conversation_viewed": "Đã xem chat",
     "draft": "Nháp", "pending_review": "Chờ duyệt", "pending_payment": "Chờ thanh toán",
@@ -32,7 +33,8 @@
     "ready": "Chờ chi", "held": "Đang giữ", "void": "Đã bác", "pending": "Chờ xác minh",
     "rejected": "Từ chối", "open": "Đang mở", "resolved": "Đã xử lý", "refunded": "Đã hoàn tiền",
     "active": "Hoạt động", "locked": "Đã khoá", "restricted": "Đang hạn chế", "warned": "Đã cảnh báo",
-    "new": "Mới", "contacted": "Đã liên hệ"
+    "new": "Mới", "contacted": "Đã liên hệ",
+    "created": "Đã thêm", "updated": "Đã sửa", "deleted": "Đã xoá"
   },
   "landing": {
     "tag": "Dành cho ngành ẩm thực và đồ uống",

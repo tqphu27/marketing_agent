@@ -13,11 +13,12 @@ import { ApiError, ZodBody, type AuthenticatedRequest } from '../../core/http';
 import { Roles } from '../auth/access.guard';
 import { BrandsService } from '../brands/brands.service';
 import { JobsService, queues } from '../jobs/jobs.service';
+import { openOccasions } from '../occasions/open-occasions';
 import { confirmedStrategy } from '../knowledge/strategy';
 import { SettingsService } from '../settings/settings.service';
 import type { CardPayload } from './assistant-cards';
 import { lockBrand } from './credit-balance';
-import { IdeaBank, pickWeek, pillarTurns, spread } from './idea-bank';
+import { IdeaBank, pickWeek, pillarTurns, placeWeek } from './idea-bank';
 import { dishNeeded, personaOf } from './ideas';
 import type { Actor } from './pipeline-events';
 import { PostChanges } from './post-changes';
@@ -132,16 +133,21 @@ export class WeekPlans {
     if (draft?.status !== 'drafting') return;
     const { brandId, count, note } = draft;
     const known = await this.bank.read(brandId);
-    const waiting = await this.bank.ready(this.database, brandId, known.knowledge);
-    const suggested = known.dishes.length && (note || waiting.length < count + 2)
-      ? await this.bank.suggest(known, { count: Math.min(10, count + 3), note: note ?? undefined, waiting: waiting.slice(0, 30).map((idea) => idea.topic), waitMs: suggestWaitMs }) : null;
+    const ahead = await this.freeDays(this.database, brandId, weekStartOfDraft(draft));
+    const from = ahead[0];
+    const waiting = await this.bank.ready(this.database, brandId, known.knowledge, from);
+    const occasions = from ? await openOccasions(this.database, known.brand.industry, from, ahead.at(-1)) : [];
+    // A bank full of older ideas would hide an occasion, so one ahead with no idea yet is reason enough to ask.
+    const missed = occasions.length > 0 && !waiting.some((idea) => idea.useUntil);
+    const suggested = known.dishes.length && (note || missed || waiting.length < count + 2)
+      ? await this.bank.suggest(known, { count: Math.min(10, count + 3), note: note ?? undefined, waiting: waiting.slice(0, 30).map((idea) => idea.topic), waitMs: suggestWaitMs, occasions }) : null;
 
     await this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);
       const current = await tx.weekDraft.findUniqueOrThrow({ where: { id: draftId } });
       if (current.status !== 'drafting') return;
       const added = new Set(await this.bank.keep(tx, brandId, known, this.bank.allowed(known, suggested ?? []).fresh));
-      let ready = await this.bank.ready(tx, brandId, known.knowledge);
+      let ready = await this.bank.ready(tx, brandId, known.knowledge, from);
       const { mix } = known;
       const turns = pillarTurns(mix, count);
       let filled = false;
@@ -150,17 +156,18 @@ export class WeekPlans {
         // Two more than needed, so the week can still mix its subjects.
         if (short > 0) filled = (await this.bank.keep(tx, brandId, known, this.bank.byRuleForPillar(known, pillar), short + 2)).length > 0 || filled;
       }
-      if (filled) ready = await this.bank.ready(tx, brandId, known.knowledge);
+      if (filled) ready = await this.bank.ready(tx, brandId, known.knowledge, from);
       if (ready.length < count) {
         await this.bank.keep(tx, brandId, known, this.bank.byRuleForWeek(known), count + 3 - ready.length);
-        ready = await this.bank.ready(tx, brandId, known.knowledge);
+        ready = await this.bank.ready(tx, brandId, known.knowledge, from);
       }
       const free = await this.freeDays(tx, brandId, weekStartOfDraft(draft));
       const size = Math.min(count, free.length);
       // Only ideas written after the owner's request follow it, so those go first.
       const asked = note ? pickWeek(ready.filter((idea) => idea.kept || added.has(idea.topic.trim().toLocaleLowerCase('vi-VN'))), size, mix) : [];
       const past = [...mix.past, ...asked.flatMap((idea) => mix.pillars.find((row) => row.name === idea.pillar)?.name ?? [])];
-      const week = [...asked, ...pickWeek(ready.filter((idea) => !asked.includes(idea)), size - asked.length, { ...mix, past })];
+      const picks = [...asked, ...pickWeek(ready.filter((idea) => !asked.includes(idea)), size - asked.length, { ...mix, past })];
+      const week = placeWeek(picks, free);
       if (!week.length) {
         await tx.weekDraft.update({ where: { id: draftId }, data: { status: 'failed' } });
         await tx.chatMessage.create({ data: { brandId, role: 'assistant', text: free.length
@@ -168,7 +175,6 @@ export class WeekPlans {
           : `Tuần ${dayMonth(weekStartOfDraft(draft))} vừa kín lịch nên đội không thêm bài nữa.` } });
         return;
       }
-      const days = spread(free, week.length);
       const [{ business }, brand, user, member, branches, used] = await Promise.all([
         this.settings.get(tx),
         tx.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true, channelType: true } }),
@@ -178,14 +184,14 @@ export class WeekPlans {
         tx.contentIdea.groupBy({ by: ['branchId'], where: { brandId }, _count: true }),
       ]);
       const uses = new Map(branches.map(({ id }) => [id, used.find((row) => row.branchId === id)?._count ?? 0]));
-      await tx.weekDraft.update({ where: { id: draftId }, data: { status: 'planned', count: week.length, noteRead: !note || asked.length === week.length } });
-      for (const [index, idea] of week.entries()) {
+      await tx.weekDraft.update({ where: { id: draftId }, data: { status: 'planned', count: week.length, noteRead: !note || asked.length === picks.length } });
+      for (const { idea, day } of week) {
         const branchId = [...uses].sort((a, b) => a[1] - b[1])[0]?.[0];
         if (branchId) uses.set(branchId, uses.get(branchId)! + 1);
         const ideaId = randomUUID();
         await tx.contentIdea.create({ data: {
           id: ideaId, brandId, menuItemId: idea.menuItemId, branchId, topic: idea.topic, keyMessage: idea.keyMessage, materialKey: idea.materialKey ?? `idea.${ideaId}`,
-          scheduledAt: new Date(`${days[index]}T07:30:00+07:00`), personaName: personaOf(brand, member?.role, user.name), credits: business.VIDEO_IDEA_CREDITS, weekDraftId: draftId,
+          scheduledAt: new Date(`${day}T07:30:00+07:00`), personaName: personaOf(brand, member?.role, user.name), credits: business.VIDEO_IDEA_CREDITS, weekDraftId: draftId,
         } });
         await tx.ideaBankItem.update({ where: { id: idea.id }, data: { status: 'used', ideaId } });
         await this.workflow.enqueue(tx, brandId, ideaId, 'plan_draft', undefined, { actor: 'owner', actorId: draft.requestedById });
