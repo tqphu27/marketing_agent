@@ -1,28 +1,44 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { brandFieldAdds, brandFieldLabels, brandFieldQuestion, brandFieldRequired, brandFieldSchema, brandFields, mainItemField, type BrandField } from '@campaign/shared';
+import {
+  askedSections, brandFieldAdds, brandFieldLabels, brandFieldQuestion, brandFieldRequired, brandFields, cardBodySchemas, mainItemField, strategyQuestion, strategySectionLabels, type BrandField,
+} from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
 import { CONFIG, type Config } from '../../core/config';
 import { Database } from '../../core/database';
 import { createAssistantCard } from '../assistant/assistant-cards';
 import { lockBrand } from '../assistant/credit-balance';
-import { startOfVnDay, vnDate } from '../assistant/week';
+import { draftLostAfterMs, startOfVnDay, vnDate } from '../assistant/week';
 import { BrandAnswerService } from '../knowledge/brand-answers';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { ProfileExtractor } from '../knowledge/profile-extractor';
+import { StrategyStore } from '../knowledge/strategy';
 import { ownerSaid } from './owner-words';
 
 type Tx = Prisma.TransactionClient;
 type Missing = { field: BrandField; question: string; hint: string | null };
+/** What a question card is about: a part of the profile, of the strategy, something the team guessed, or how customers took a post. */
+type About = { field: string } | { section: string } | { assumptionId: string } | { reactionTo: string };
+type Question = { about: About; title: string; question: string; hint: string | null };
 
 /** A question left to expire this many times is not brought up again by the team; "Trả lời tiếp" still offers it. */
 const maxUnanswered = 2;
 /** At most this many extra things picked out of one answer, so it never turns into a pile of cards. */
 const maxExtras = 2;
-const fieldOf = (payload: unknown) => brandFieldSchema.safeParse((payload as { body?: { field?: unknown } } | null)?.body?.field).data ?? null;
+/** A question about a post comes only while its numbers are this fresh. */
+const reactionDays = 3;
+const keyOf = (about: { field?: string; section?: string; assumptionId?: string; reactionTo?: string }) =>
+  about.field ?? about.section ?? about.assumptionId ?? about.reactionTo ?? null;
+/** Null for a post's own question (its story), which is not the team getting to know the brand. */
+const bodyOf = (payload: unknown) => cardBodySchemas.question.safeParse((payload as { body?: unknown } | null)?.body).data;
+const aboutOf = (payload: unknown) => {
+  const body = bodyOf(payload);
+  return body ? keyOf(body) : null;
+};
 
 /**
- * Asks for what the profile still needs, one question at a time, on a card in the chat (plan 14.3, 8d). Code picks the
- * question, model or not. The team brings one up at most once a day, and never while another question is waiting.
+ * Asks for what the team still needs to know, one question at a time, on a card in the chat (plan 14.3, 8d; design 4):
+ * first the profile, then the goal and what was tried, then what the strategy only guesses. Code picks the question, model
+ * or not. The team brings one up at most once a day whatever it is about, and never while another question is waiting.
  */
 @Injectable()
 export class ProfileQuestions {
@@ -30,7 +46,7 @@ export class ProfileQuestions {
 
   constructor(
     private readonly database: Database, private readonly knowledge: KnowledgeService, private readonly answers: BrandAnswerService,
-    private readonly extractor: ProfileExtractor, @Inject(CONFIG) private readonly config: Config,
+    private readonly extractor: ProfileExtractor, private readonly strategy: StrategyStore, @Inject(CONFIG) private readonly config: Config,
   ) {}
 
   private expiry = () => new Date(Date.now() + this.config.CARD_TTL_HOURS * 3_600_000);
@@ -49,16 +65,62 @@ export class ProfileQuestions {
       .map((field) => ({ field, question: asked.get(field)?.text ?? brandFieldQuestion(field), hint: asked.get(field)?.hint ?? null }));
   }
 
-  /** The missing fields the chat may still ask about: one the owner skipped is left to the profile page. */
+  /** What the chat may still ask, in order: one the owner skipped is left to the pages. */
   async askable(db: Tx, brandId: string) {
     const [missing, cards] = await Promise.all([this.missing(db, brandId), this.cards(db, brandId)]);
-    const skipped = new Set(cards.filter((card) => (card.result as { action?: string } | null)?.action === 'secondary').map((card) => fieldOf(card.payload)));
-    return { open: missing.filter((row) => !skipped.has(row.field)), cards };
+    const skipped = new Set(cards.filter((card) => (card.result as { action?: string } | null)?.action === 'secondary').map((card) => aboutOf(card.payload)));
+    const all: Question[] = [
+      ...missing.map(({ field, question, hint }) => ({ about: { field }, title: brandFieldLabels[field], question, hint })),
+      ...(missing.length ? [] : await this.aboutStrategy(db, brandId)), ...await this.guesses(db, brandId),
+    ];
+    return { open: all.filter((row) => !skipped.has(keyOf(row.about))), cards };
+  }
+
+  /** The goal and what was tried, once the profile is complete, while the strategy says nothing on them and no draft is on its way. */
+  private async aboutStrategy(db: Tx, brandId: string): Promise<Question[]> {
+    if (await db.brandStrategyRun.count({ where: { brandId, status: 'drafting', createdAt: { gt: new Date(Date.now() - draftLostAfterMs) } } })) return [];
+    const [{ channelType }, confirmed, waiting, asked] = await Promise.all([
+      db.brand.findUniqueOrThrow({ where: { id: brandId }, select: { channelType: true } }),
+      db.brandStrategySection.findMany({ where: { brandId, status: 'confirmed' }, select: { section: true } }), this.strategy.waiting(db, brandId),
+      this.knowledge.profileQuestions(db, brandId),
+    ]);
+    const has = new Set([...confirmed, ...waiting].map((row) => row.section));
+    return askedSections.filter((section) => !has.has(section)).map((section) => ({
+      about: { section }, title: strategySectionLabels[section], question: asked.get(section)?.text ?? strategyQuestion(section, channelType), hint: asked.get(section)?.hint ?? null,
+    }));
+  }
+
+  /** What the strategy still leaves open. A gap is no longer one when its section is in use; the goal and what was tried have questions of their own. */
+  private async guesses(db: Tx, brandId: string): Promise<Question[]> {
+    const items = (await this.strategy.assumptions(db, brandId))?.items.filter((item) => item.status === 'open') ?? [];
+    if (!items.length) return [];
+    const confirmed = new Set((await db.brandStrategySection.findMany({ where: { brandId, status: 'confirmed' }, select: { section: true } })).map((row) => row.section));
+    return items.filter((item) => item.kind === 'guess' || !item.section || !(confirmed.has(item.section) || (askedSections as readonly string[]).includes(item.section)))
+      .map((item) => ({ about: { assumptionId: item.id }, title: 'Đội hỏi lại cho chắc', question: item.question, hint: null }));
+  }
+
+  /** How customers took a post whose numbers just came in, once per post. */
+  private async reaction(db: Tx, brandId: string, cards: { payload: unknown }[], contentId?: string): Promise<Question | null> {
+    const row = await db.contentMetric.findFirst({
+      where: { brandId, contentId: contentId ?? { notIn: cards.flatMap((card) => bodyOf(card.payload)?.reactionTo ?? []) }, source: 'manual', updatedAt: { gt: new Date(Date.now() - reactionDays * 86_400_000) }, content: { status: 'posted' } },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }], select: { contentId: true, content: { select: { planItem: { select: { topic: true } } } } },
+    });
+    if (!row || cards.some((card) => aboutOf(card.payload) === row.contentId)) return null;
+    const { topic } = row.content.planItem;
+    return { about: { reactionTo: row.contentId }, title: 'Khách phản ứng thế nào', question: `Bài «${topic.length > 120 ? `${topic.slice(0, 119)}…` : topic}» khách phản ứng thế nào, có ai nhắc tới không?`, hint: null };
+  }
+
+  /** The owner just gave a post's numbers: ask about it now, unless today's question was already asked. Callers hold the lock. */
+  async askAfterFigures(tx: Tx, brandId: string, contentId: string) {
+    const cards = await this.cards(tx, brandId);
+    if (await this.waiting(tx, brandId) || cards.some((card) => card.createdAt >= startOfVnDay(vnDate(new Date())))) return;
+    const question = await this.reaction(tx, brandId, cards, contentId);
+    if (question) await this.ask(tx, brandId, question);
   }
 
   private async cards(db: Tx, brandId: string) {
     const rows = await db.actionCard.findMany({ where: { brandId, kind: 'question' }, select: { id: true, state: true, payload: true, result: true, createdAt: true, expiresAt: true } });
-    return rows.filter((card) => fieldOf(card.payload));
+    return rows.filter((card) => aboutOf(card.payload));
   }
 
   private waiting(db: Tx, brandId: string) {
@@ -69,8 +131,9 @@ export class ProfileQuestions {
   async askNext(tx: Tx, brandId: string): Promise<{ cardId: string; question: string | null } | null> {
     const waiting = await this.waiting(tx, brandId);
     if (waiting) return { cardId: waiting.id, question: null };
-    const { open } = await this.askable(tx, brandId);
-    return open[0] ? { cardId: await this.ask(tx, brandId, open[0]), question: open[0].question } : null;
+    const { open, cards } = await this.askable(tx, brandId);
+    const next = open[0] ?? await this.reaction(tx, brandId, cards);
+    return next ? { cardId: await this.ask(tx, brandId, next), question: next.question } : null;
   }
 
   next(brandId: string) {
@@ -94,18 +157,19 @@ export class ProfileQuestions {
     }
   }
 
-  private async dueToday(db: Tx, brandId: string): Promise<Missing | null> {
+  private async dueToday(db: Tx, brandId: string): Promise<Question | null> {
     const today = startOfVnDay(vnDate(new Date()));
     if (!await db.chatMessage.findFirst({ where: { brandId, createdAt: { lt: today } }, select: { id: true } })) return null;
     if (await this.waiting(db, brandId)) return null;
     const { open, cards } = await this.askable(db, brandId);
     if (cards.some((card) => card.createdAt >= today)) return null;
-    return open.find((row) => cards.filter((card) => fieldOf(card.payload) === row.field).length < maxUnanswered) ?? null;
+    // A post is asked about while it is fresh; everything else can wait a day.
+    return await this.reaction(db, brandId, cards) ?? open.find((row) => cards.filter((card) => aboutOf(card.payload) === keyOf(row.about)).length < maxUnanswered) ?? null;
   }
 
-  private async ask(tx: Tx, brandId: string, { field, question, hint }: Missing) {
+  private async ask(tx: Tx, brandId: string, { about, title, question, hint }: Question) {
     const card = await createAssistantCard(tx, brandId, 'question', {
-      title: brandFieldLabels[field], body: { field, question, options: [], ...(hint ? { hint } : {}) },
+      title, body: { ...about, question, options: [], ...('field' in about ? {} : { long: true }), ...(hint ? { hint } : {}) },
     }, 'Đội hỏi thêm một câu để làm bài đúng ý bạn hơn nhé.', this.expiry());
     return card.id;
   }

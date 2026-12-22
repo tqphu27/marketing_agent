@@ -177,6 +177,10 @@ export function AssistantHome({ focusCard, brand }: { focusCard?: string; brand?
 const LAST_CHAT = 'campaign-last-chat';
 /** Text carried to another brand's chat when the owner wrote it in the wrong one. Kept in the tab, never in the address. */
 const carriedText = (brandId: string) => `campaign-chat-draft:${brandId}`;
+/** Words to be waiting in a brand's chat box when it opens next. */
+export function carryText(brandId: string, text: string) {
+  try { sessionStorage.setItem(carriedText(brandId), text); } catch { /* Storage can be disabled: the chat still opens. */ }
+}
 const OVERVIEW_PREF = 'campaign-chat-overview';
 
 /** The list of conversations, one per brand, beside the open one. `action` sits at the list's head (e.g. add a brand). */
@@ -389,7 +393,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
     if (action.type === 'open_card') { void showCard(action.cardId); return; }
     if (action.type === 'ask_next') { askNext.mutate(); return; }
     if (choice === 'keep') { void send(action.text, undefined, true); return; }
-    try { sessionStorage.setItem(carriedText(action.brandId), action.text); } catch { /* Storage can be disabled: the chat still opens. */ }
+    carryText(action.brandId, action.text);
     router.push((links?.brand ?? brandHref)(action.brandId));
   };
 

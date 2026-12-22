@@ -12,6 +12,7 @@ const { ChatArchive } = require('../dist/modules/owner-chat/chat-archive');
 const { CHAT_ARCHIVE_STORAGE } = require('../dist/modules/owner-chat/chat-archive-storage');
 const { ChatMemory } = require('../dist/modules/owner-chat/chat-memory');
 const { ownerLink, ownerNamedIt, ownerNumbers, wrongBrandOf } = require('../dist/modules/owner-chat/owner-words');
+const { weekStartOf } = require('../dist/modules/assistant/week');
 const { setup } = require('../dist/setup');
 
 jest.setTimeout(30_000);
@@ -81,7 +82,7 @@ const inDays = (days) => new Date(Date.now() + days * 86_400_000 + 7 * 3_600_000
 /** A post waiting for the owner's approval, as the content line leaves it: plan item, content and card. */
 async function waitingPost(sample, topic) {
   const brandId = sample.brand.id;
-  const weekStart = new Date('2026-12-14T00:00:00Z');
+  const weekStart = new Date(`${weekStartOf(new Date())}T00:00:00Z`);
   const plan = await database.plan.upsert({ where: { brandId_weekStart: { brandId, weekStart } }, update: {}, create: { brandId, weekStart, status: 'review' } });
   const item = await database.planItem.create({ data: { brandId, planId: plan.id, type: 'video', channel: 'tiktok', topic, scheduledAt: new Date(Date.now() + 86_400_000), status: 'approved' } });
   const content = await database.content.create({ data: { brandId, planItemId: item.id, status: 'review', caption: `Caption ${topic}` } });

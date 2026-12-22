@@ -1,0 +1,237 @@
+import { Body, Controller, Get, HttpCode, Injectable, Logger, Param, Post, Req } from '@nestjs/common';
+import {
+  brandStrategySchema, cardBodySchemas, strategyConfirmInputSchema, strategySections, strategyWaitDays,
+  type SessionUser, type StrategyConfirmInput, type StrategySection, type StrategyVersion,
+} from '@campaign/shared';
+import type { BrandStrategySection, Prisma } from '@prisma/client';
+import { z } from 'zod';
+import { Database } from '../../core/database';
+import { ruleViolation } from '../../core/domain-error';
+import { ApiError, ZodBody, type AuthenticatedRequest } from '../../core/http';
+import { Roles } from '../auth/access.guard';
+import { BrandsService } from '../brands/brands.service';
+import { JobsService, queues } from '../jobs/jobs.service';
+import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
+import { StrategyDrafter, type StrategyFacts } from '../knowledge/strategy-drafter';
+import { StrategyStore, strategyDataOf, strategySourcesOf, type StrategyProposal } from '../knowledge/strategy';
+import { ProfileQuestions } from '../owner-chat/profile-questions';
+import { createAssistantCard, type CardPayload } from './assistant-cards';
+import { lockBrand } from './credit-balance';
+import { draftLostAfterMs, vnDate } from './week';
+
+type Tx = Prisma.TransactionClient;
+type Made = { row: BrandStrategySection; current: BrandStrategySection | null };
+
+const working = (db: Tx, brandId: string) => db.brandStrategyRun.findFirst({ where: { brandId, status: 'drafting', createdAt: { gt: new Date(Date.now() - draftLostAfterMs) } }, select: { id: true } });
+
+/**
+ * "Chiến lược" (design section 3): drafted in the background once the profile is complete, then put to the brand's own
+ * members on one card. Nothing is in use before they say yes, and nothing they confirmed is written over.
+ */
+@Injectable()
+export class StrategyPlans {
+  private readonly logger = new Logger('StrategyPlans');
+
+  constructor(
+    private readonly database: Database, private readonly brands: BrandsService, private readonly jobs: JobsService, private readonly knowledge: KnowledgeService,
+    private readonly store: StrategyStore, private readonly drafter: StrategyDrafter, private readonly questions: ProfileQuestions,
+  ) {}
+
+  /** Sections with nothing in use and nothing waiting: all a draft fills. */
+  private async empty(db: Tx, brandId: string): Promise<StrategySection[]> {
+    const rows = [...await db.brandStrategySection.findMany({ where: { brandId, status: 'confirmed' } }), ...await this.store.waiting(db, brandId)];
+    return strategySections.filter((section) => section !== 'assumptions' && !rows.some((row) => row.section === section));
+  }
+
+  async get(brandId: string, user: SessionUser) {
+    const { member } = await this.brands.access(user, brandId);
+    return this.read(this.database, brandId, member);
+  }
+
+  private async read(db: Tx, brandId: string, canEdit: boolean) {
+    const [brand, confirmed, waiting, voice, avoid, missing, drafting, empty, ready, card] = await Promise.all([
+      db.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true } }),
+      db.brandStrategySection.findMany({ where: { brandId, status: 'confirmed' } }),
+      this.store.waiting(db, brandId), this.knowledge.brandVoice(db, brandId),
+      db.brandAnswer.findFirst({ where: { brandId, field: 'facts.avoid', status: 'confirmed' }, select: { text: true } }),
+      this.questions.missing(db, brandId), working(db, brandId), this.empty(db, brandId), this.drafter.ready(brandId),
+      db.actionCard.findFirst({ where: { brandId, kind: 'strategy_review', state: 'pending', expiresAt: { gt: new Date() } }, orderBy: { createdAt: 'desc' }, select: { id: true } }),
+    ]);
+    const people = await db.user.findMany({ where: { id: { in: confirmed.flatMap((row) => row.confirmedById ?? []) } }, select: { id: true, name: true } });
+    const view = (row?: BrandStrategySection): StrategyVersion | null => row ? {
+      id: row.id, body: row.body, pillars: strategyDataOf(row).pillars ?? null, sources: [...new Set(strategySourcesOf(row).map((source) => source.type))], reason: row.reason,
+      at: (row.confirmedAt ?? row.proposedAt).toISOString(), byName: people.find((person) => person.id === row.confirmedById)?.name ?? null, isDemo: row.isDemo,
+    } : null;
+    return brandStrategySchema.parse({
+      brandName: brand.name, canEdit,
+      sections: strategySections.map((section) => ({ section, confirmed: view(confirmed.find((row) => row.section === section)), proposed: view(waiting.find((row) => row.section === section)) })),
+      voice: { text: voice ? `Xưng "${voice.payload.selfPronoun}", gọi "${voice.payload.audiencePronoun}". ${voice.payload.language ?? ''}`.trim() : null, avoid: avoid?.text ?? null },
+      missing: missing.length, drafting: Boolean(drafting), canDraft: canEdit && ready && !missing.length && !drafting && empty.length > 0, cardId: card?.id ?? null,
+    });
+  }
+
+  /** "Soạn chiến lược": whoever asks is a member, and the card comes to them (Q25). No limit on how often; the plan's allowance is the only one. */
+  async ask(brandId: string, user: SessionUser) {
+    await this.brands.requireMember(user, brandId);
+    if (!await this.drafter.ready(brandId)) throw ruleViolation('STRATEGY_UNAVAILABLE', 'Đội chưa soạn chiến lược được lúc này. Bạn thử lại sau nhé.');
+    return this.database.$transaction(async (tx) => {
+      await lockBrand(tx, brandId);
+      const missing = (await this.questions.missing(tx, brandId)).length;
+      if (missing) throw ruleViolation('PROFILE_INCOMPLETE', `Hồ sơ còn thiếu ${missing} câu. Bạn trả lời xong thì đội mới soạn được.`);
+      if (!(await this.empty(tx, brandId)).length) throw ruleViolation('NOTHING_TO_DRAFT', 'Mục nào cũng đã có nội dung. Muốn đổi mục nào, bạn nhắn đội ở khung chat nhé.');
+      if (!await working(tx, brandId)) await this.start(tx, brandId, user.id);
+      return this.read(tx, brandId, true);
+    });
+  }
+
+  /** The first draft starts by itself when the profile is complete, once per brand. */
+  private async due(db: Tx, brandId: string) {
+    return !await db.brandStrategyRun.count({ where: { brandId } }) && !(await this.questions.missing(db, brandId)).length && (await this.empty(db, brandId)).length > 0;
+  }
+
+  /** Inside a member's action that may have completed the profile. Callers hold the lock. */
+  async startIfDue(tx: Tx, brandId: string, userId: string) {
+    if (!await this.due(tx, brandId) || !await this.drafter.ready(brandId)) return false;
+    await this.start(tx, brandId, userId);
+    return true;
+  }
+
+  /** When a member opens the chat: the profile may have been completed on its own page. */
+  async startOnVisit(brandId: string, userId: string) {
+    try {
+      if (!await this.due(this.database, brandId) || !await this.drafter.ready(brandId)) return;
+      await this.database.$transaction(async (tx) => {
+        await lockBrand(tx, brandId);
+        await this.startIfDue(tx, brandId, userId);
+      });
+    } catch (error) {
+      this.logger.error(`Không xếp được việc soạn chiến lược cho ${brandId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private async start(tx: Tx, brandId: string, userId: string) {
+    const run = await tx.brandStrategyRun.create({ data: { brandId, requestedById: userId } });
+    if (!await this.jobs.send(tx, queues.strategyDraft, { runId: run.id })) throw new Error('Không thể xếp lịch soạn chiến lược.');
+  }
+
+  /** The background job. The model is asked before the lock, because it takes a while; a second run finds the work done. */
+  async run(runId: string) {
+    const run = await this.database.brandStrategyRun.findUnique({ where: { id: runId } });
+    if (run?.status !== 'drafting') return;
+    const { brandId, requestedById: userId } = run;
+    const [facts, wanted, held, knowledge] = await Promise.all([
+      this.facts(brandId), this.empty(this.database, brandId), this.store.assumptions(this.database, brandId), this.knowledge.resolveFor(this.database, brandId, videoStream),
+    ]);
+    const open = held?.items.filter((item) => item.status === 'open') ?? [];
+    const drafted = wanted.length ? await this.drafter.draft(facts, wanted, open, knowledge) : [];
+    await this.database.$transaction(async (tx) => {
+      await lockBrand(tx, brandId);
+      if (!await tx.brandStrategyRun.count({ where: { id: runId, status: 'drafting' } })) return;
+      // Answered or proposed while the draft was being written: their own words stay.
+      const still = new Set<StrategySection>([...await this.empty(tx, brandId), 'assumptions']);
+      const made: Made[] = [];
+      for (const proposal of drafted ?? []) {
+        if (!still.has(proposal.section)) continue;
+        const saved = await this.store.propose(tx, brandId, proposal, userId);
+        if (saved.row) made.push(saved);
+      }
+      const written = made.some((item) => item.row.section !== 'assumptions');
+      await tx.brandStrategyRun.update({ where: { id: runId }, data: { status: drafted === null ? 'failed' : written ? 'done' : 'empty', finishedAt: new Date() } });
+      if (made.length) {
+        await this.card(tx, brandId, made, written
+          ? 'Đội soạn xong chiến lược cho kênh rồi. Bạn bỏ tích mục nào chưa đúng rồi duyệt nhé. Mục còn trống đội sẽ hỏi bạn dần.'
+          : 'Đội chưa đủ thông tin để viết chiến lược. Đây là những điều đội cần hỏi thêm, bạn xem giúp nhé.');
+      } else {
+        await tx.chatMessage.create({ data: { brandId, role: 'assistant', text: drafted === null
+          ? 'Đội chưa soạn xong được chiến lược. Bạn mở mục Chiến lược rồi bấm soạn lại giúp mình nhé.' : 'Đội xem lại rồi, chiến lược chưa có gì cần thêm.' } });
+      }
+    });
+  }
+
+  private async facts(brandId: string): Promise<StrategyFacts> {
+    const [brand, menu, stories, posts] = await Promise.all([
+      this.database.brand.findUniqueOrThrow({ where: { id: brandId }, select: { id: true, name: true, channelType: true, industry: true } }),
+      this.database.menuItem.findMany({ where: { brandId, archivedAt: null }, orderBy: { name: 'asc' }, take: 60, select: { name: true } }),
+      this.database.brandMaterial.findMany({ where: { brandId }, orderBy: { key: 'asc' }, take: 12, select: { id: true, text: true } }),
+      this.database.content.findMany({
+        where: { brandId, status: 'posted', metrics: { some: {} } }, orderBy: [{ postedAt: 'desc' }, { id: 'asc' }], take: 20,
+        select: { id: true, postedAt: true, planItem: { select: { topic: true, channel: true } }, metrics: { orderBy: { checkpointHours: 'desc' }, take: 1 } },
+      }),
+    ]);
+    return {
+      brand, dishes: menu.map((row) => row.name), stories: stories.map((row) => ({ id: row.id, text: row.text.slice(0, 600) })),
+      posts: posts.map(({ id, postedAt, planItem, metrics: [row] }) => ({
+        id, text: `${postedAt ? `${vnDate(postedAt)}, ` : ''}${planItem.channel}, «${planItem.topic}»: ${row.views} lượt xem, ${row.likes} thích, ${row.comments} bình luận, ${row.shares} chia sẻ, ${row.saves} lưu`,
+      })),
+    };
+  }
+
+  /** Waits two weeks; after that the proposals leave the card and stay in the history. */
+  private card(tx: Tx, brandId: string, made: Made[], text: string) {
+    const body = cardBodySchemas.strategy_review.parse({ sections: made.map(({ row, current }) => ({
+      id: row.id, section: row.section, body: row.body, pillars: strategyDataOf(row).pillars, before: current?.body ?? null, reason: row.reason?.slice(0, 300) ?? null,
+      sources: [...new Set(strategySourcesOf(row).map((source) => source.type))],
+    })) });
+    return createAssistantCard(tx, brandId, 'strategy_review', { title: made.length > 1 ? 'Chiến lược cho kênh' : 'Sửa chiến lược', body }, text, new Date(Date.now() + strategyWaitDays * 86_400_000));
+  }
+
+  /** A change asked for in the chat: a proposal beside what is in use, on a card that shows both. */
+  proposeChange(brandId: string, proposal: StrategyProposal, userId: string): Promise<'made' | 'waiting' | 'same'> {
+    return this.database.$transaction(async (tx) => {
+      await lockBrand(tx, brandId);
+      const saved = await this.store.propose(tx, brandId, proposal, userId);
+      if (!saved.row) return saved.known === 'confirmed' ? 'same' : 'waiting';
+      await this.card(tx, brandId, [saved], saved.current ? 'Đội ghi lại điều bạn vừa nói. Bạn xem trước và sau, đúng thì duyệt nhé.' : 'Đội ghi điều này vào chiến lược, bạn xem rồi duyệt nhé.');
+      return 'made';
+    });
+  }
+
+  /** The owner's answer on the card. Returns what to say back. Callers hold the lock. */
+  async settle(tx: Tx, card: { brandId: string; payload: unknown }, keep: string[], percents: number[] | undefined, userId: string) {
+    const { sections } = cardBodySchemas.strategy_review.parse((card.payload as CardPayload).body);
+    if (keep.some((id) => !sections.some((row) => row.id === id))) throw new ApiError(400, 'INVALID_INPUT', 'Thẻ vừa đổi. Tải lại rồi chọn lại giúp mình nhé.');
+    let saved = 0;
+    for (const row of sections) {
+      const right = keep.includes(row.id);
+      if (await this.store.settle(tx, card.brandId, row.id, right, userId, right && row.pillars ? percents : undefined) && right) saved += 1;
+    }
+    await this.store.tidyCards(tx, card.brandId, userId);
+    if (!keep.length) return 'Được, đội bỏ những mục đó. Chiến lược đang dùng giữ nguyên.';
+    return saved ? `Đã duyệt ${saved} mục chiến lược. Từ bài sau đội làm theo hướng này.` : 'Các mục này đã được xử lý trước đó nên không có gì đổi.';
+  }
+
+  /** "Duyệt các mục chờ" on the page. */
+  async confirm(brandId: string, { ids }: StrategyConfirmInput, user: SessionUser) {
+    await this.brands.requireMember(user, brandId);
+    return this.database.$transaction(async (tx) => {
+      await lockBrand(tx, brandId);
+      await this.store.confirm(tx, brandId, ids, user.id);
+      return this.read(tx, brandId, true);
+    });
+  }
+}
+
+const uuid = new ZodBody(z.uuid());
+
+@Roles('brand_owner', 'brand_member', 'ops', 'admin')
+@Controller('brands/:id/strategy')
+export class StrategyController {
+  constructor(private readonly strategy: StrategyPlans) {}
+
+  @Get()
+  get(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.strategy.get(id, request.session.user);
+  }
+
+  @Post('draft')
+  @HttpCode(200)
+  draft(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.strategy.ask(id, request.session.user);
+  }
+
+  @Post('confirm')
+  @HttpCode(200)
+  confirm(@Param('id', uuid) id: string, @Body(new ZodBody(strategyConfirmInputSchema)) body: StrategyConfirmInput, @Req() request: AuthenticatedRequest) {
+    return this.strategy.confirm(id, body, request.session.user);
+  }
+}

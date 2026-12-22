@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { jobRunKindSchema, jobRunStateSchema, knowledgeRefSchema } from './job-runs';
 import { brandFieldSchema } from './brand-fields';
 import { itemKindSchema } from './video';
+import { askedSectionSchema, strategyOverviewSchema } from './strategy';
 
 /**
  * Layered knowledge (report 7 and 8.5): System → Industry → Sub-industry → Brand. Each piece is versioned; staff edit a
@@ -136,6 +137,8 @@ export const questionSetPayloadSchema = z.object({
     id, text: text(300), hint: text(300).optional(),
     /** The profile field this question fills, and whether the profile needs it (plan 14.4). */
     field: brandFieldSchema.optional(), required: z.boolean().optional(),
+    /** Or the strategy section it fills once the profile is complete. */
+    section: askedSectionSchema.optional(),
   }).strict()).min(1).max(20),
 }).strict();
 export type QuestionSetPayload = z.infer<typeof questionSetPayloadSchema>;
@@ -232,6 +235,7 @@ export function knowledgeUsedBy(kind: KnowledgeKind, key: string): string[] {
   if (kind === 'prompt' && key === promptKeyOf('edit_spec_write')) return ['Brief quay/dựng (khi dùng mô hình)'];
   if ((kind === 'prompt' && key === promptKeyOf('script_judge')) || (kind === 'rubric' && key === knowledgeSlots.scriptQc)) return ['Chấm kịch bản'];
   if (kind === 'prompt' && key === promptKeyOf('idea_suggest')) return ['Tự chọn bài mới (khi dùng mô hình)'];
+  if (kind === 'prompt' && key === promptKeyOf('strategy_draft')) return ['Soạn chiến lược'];
   if (kind === 'voice' && key === knowledgeSlots.brandVoice) return ['Kịch bản (lời chào, cách xưng)', 'Caption (khi dùng mô hình)', 'Chấm kịch bản'];
   return [];
 }
@@ -336,6 +340,7 @@ export const brainOverviewSchema = z.object({
   checks: z.object({ attempts: z.int(), passed: z.int(), needsInput: z.int(), failed: z.array(z.object({ rule: z.string(), count: z.int() })) }),
   approval: z.object({ plansWaiting: z.int(), cardsPending: z.int(), waitingCredit: z.int(), charged: z.int(), chargedCredits: z.int() }),
   output: z.object({ review: z.int(), approved: z.int(), posted: z.int() }),
+  strategy: strategyOverviewSchema,
   metrics: z.object({ snapshots: z.int(), posts: z.int() }),
   lessons: z.object({ active: z.int() }),
 });
@@ -487,17 +492,19 @@ export function scriptSameness(results: EvalResult[]): SamenessPair[] {
 }
 
 /** What the team remembers about a shop (plan 7.4, 4d): a fixed list of topics. */
-export const factTopicSchema = z.enum(['hours', 'tone', 'avoid', 'audience', 'promotion', 'branch', 'other']);
+export const factTopicSchema = z.enum(['hours', 'tone', 'avoid', 'audience', 'promotion', 'branch', 'reaction', 'other']);
 export type FactTopic = z.infer<typeof factTopicSchema>;
 export const factTopicLabels: Record<FactTopic, string> = {
-  hours: 'Giờ mở cửa', tone: 'Giọng văn', avoid: 'Điều cần tránh', audience: 'Khách mục tiêu', promotion: 'Khuyến mãi', branch: 'Chi nhánh', other: 'Khác',
+  hours: 'Giờ mở cửa', tone: 'Giọng văn', avoid: 'Điều cần tránh', audience: 'Khách mục tiêu', promotion: 'Khuyến mãi', branch: 'Chi nhánh', reaction: 'Khách phản ứng', other: 'Khác',
 };
 /** Hours, things to avoid and the audience have their own place in the profile since 8b, so a new note cannot be about them. */
-export const factInputTopicSchema = factTopicSchema.exclude(['hours', 'avoid', 'audience']);
+export const factInputTopicSchema = factTopicSchema.exclude(['hours', 'avoid', 'audience', 'reaction']);
 export const factStatusSchema = z.enum(['proposed', 'confirmed', 'rejected']);
 export const factStatusLabels = { proposed: 'Đề xuất', confirmed: 'Đã xác nhận', rejected: 'Không đúng' } as const;
 /** A writer reads at most this many of a shop's confirmed facts, newest confirmed first. */
 export const factLimit = 10;
+/** Of those, at most this many say how customers took a post, so they never push the lasting ones out. */
+export const reactionLimit = 3;
 export const brandFactSchema = z.object({
   id: z.uuid(), topic: factTopicSchema, text: z.string(), status: factStatusSchema,
   /** Confirmed and neither invalidated nor replaced: writers may read it. */

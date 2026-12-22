@@ -3,7 +3,7 @@ import {
   brainOverviewSchema, jobCheckSchema, jobRunKindSchema, knowledgeImportSchema, knowledgeInputSchema, knowledgeLevelSchema, knowledgeLevels,
   knowledgeSectionPublishSchema, knowledgeUpdateSchema, knowledgeUsedBy, evalCaseInputSchema, evalFromAttemptSchema, knowledgePublishSchema,
   knowledgeRollbackSchema, aiRouteInputSchema, aiRouteTrialInputSchema, routableAiTaskSchema, lessonInputSchema, lessonPromoteInputSchema,
-  factInputSchema, type FactInput, type LessonInput, type LessonPromoteInput,
+  strategySections, factInputSchema, type FactInput, type LessonInput, type LessonPromoteInput,
   type EvalCaseInput, type AiRouteInput, type AiRouteTrialInput, type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeLevel, type KnowledgeUpdate,
 } from '@campaign/shared';
 import { z } from 'zod';
@@ -27,6 +27,8 @@ import { VideoWriter } from './video-writer';
 import { LessonService } from './lessons';
 import { BrandAnswerService } from './brand-answers';
 import { FactService } from './facts';
+import { StrategyDrafter } from './strategy-drafter';
+import { StrategyStore, waitingSince } from './strategy';
 
 const uuid = new ZodBody(z.uuid());
 const routeTrialQuery = new ZodBody(z.object({
@@ -48,7 +50,8 @@ export class BrainService {
   async overview() {
     const since = new Date(Date.now() - 30 * day);
     const db = this.database;
-    const [published, drafts, publishedKeys, brands, menuItems, branches, materials, jobs, checked, plansWaiting, cardsPending, waitingCredit, charges, contents, snapshots, posts, lessons] = await Promise.all([
+    const [published, drafts, publishedKeys, brands, menuItems, branches, materials, jobs, checked, plansWaiting, cardsPending, waitingCredit, charges, contents, snapshots, posts, lessons, strategy, overdue] = await Promise.all([
+
       db.knowledgeItem.groupBy({ by: ['level'], where: { status: 'published' }, _count: { _all: true } }),
       db.knowledgeItem.count({ where: { status: 'draft' } }),
       db.knowledgeItem.findMany({ where: { status: 'published' }, select: { kind: true, key: true } }),
@@ -63,6 +66,8 @@ export class BrainService {
       db.contentMetric.count(),
       db.contentMetric.groupBy({ by: ['contentId'] }).then((rows) => rows.length),
       db.brandLesson.count({ where: { expiresAt: { gt: new Date() } } }),
+      db.brandStrategySection.groupBy({ by: ['section', 'status'], where: { OR: [{ status: 'confirmed' }, { status: 'proposed', proposedAt: { gt: waitingSince() } }] }, _count: { _all: true } }),
+      db.brandStrategySection.groupBy({ by: ['section'], where: { status: 'proposed', proposedAt: { lte: waitingSince() } }, _count: { _all: true } }),
     ]);
 
     let attempts = 0; let passed = 0; let needsInput = 0;
@@ -92,6 +97,10 @@ export class BrainService {
       checks: { attempts, passed, needsInput, failed: [...failed.entries()].map(([rule, count]) => ({ rule, count })).sort((a, b) => b.count - a.count) },
       approval: { plansWaiting, cardsPending, waitingCredit, charged: charges._count._all, chargedCredits: Math.abs(charges._sum.credits ?? 0) },
       output: { review: contentCount('review'), approved: contentCount('approved'), posted: contentCount('posted') },
+      strategy: strategySections.map((section) => {
+        const count = (status: string) => strategy.find((row) => row.section === section && row.status === status)?._count._all ?? 0;
+        return { section, confirmed: count('confirmed'), waiting: count('proposed'), overdue: overdue.find((row) => row.section === section)?._count._all ?? 0 };
+      }),
       metrics: { snapshots, posts },
       lessons: { active: lessons },
     });
@@ -312,7 +321,7 @@ export class FactController {
 @Module({
   imports: [AuditModule, SettingsModule],
   controllers: [KnowledgeController, LessonController, FactController],
-  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, AiRouteService, PromptDefaults, ScriptJudgeService, IdeaSuggester, ProfileExtractor, BrandExtractor, LinkReader, LessonService, FactService, BrandAnswerService, ModelGateway, { provide: MODEL_CLIENT, useExisting: ModelGateway }, { provide: CHAT_MODEL, useExisting: ModelGateway }],
-  exports: [MODEL_CLIENT, KnowledgeService, TrialService, VideoWriter, AiRouteService, CHAT_MODEL, ScriptJudgeService, IdeaSuggester, ProfileExtractor, BrandExtractor, LinkReader, LessonService, FactService, BrandAnswerService],
+  providers: [KnowledgeService, BrainService, TrialService, VideoWriter, AiRouteService, PromptDefaults, ScriptJudgeService, IdeaSuggester, ProfileExtractor, BrandExtractor, LinkReader, LessonService, FactService, BrandAnswerService, StrategyStore, StrategyDrafter, ModelGateway, { provide: MODEL_CLIENT, useExisting: ModelGateway }, { provide: CHAT_MODEL, useExisting: ModelGateway }],
+  exports: [MODEL_CLIENT, KnowledgeService, TrialService, VideoWriter, AiRouteService, CHAT_MODEL, ScriptJudgeService, IdeaSuggester, ProfileExtractor, BrandExtractor, LinkReader, LessonService, FactService, BrandAnswerService, StrategyStore, StrategyDrafter],
 })
 export class KnowledgeModule {}

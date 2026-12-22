@@ -5,7 +5,7 @@ import { Database } from '../../core/database';
 import { notFound } from '../../core/domain-error';
 import { ApiError } from '../../core/http';
 import { AuditService } from '../audit/audit.service';
-import { readableFacts } from './knowledge.service';
+import { factsRead, readableFacts } from './knowledge.service';
 
 /**
  * What the team remembers about a shop (plan 7.4, 4d). Staff propose facts; an admin confirms or turns them down; a
@@ -19,9 +19,7 @@ export class FactService {
   async list(brandId: string) {
     if (!await this.database.brand.findUnique({ where: { id: brandId }, select: { id: true } })) throw notFound();
     const rows = await this.database.brandFact.findMany({ where: { brandId, scope: 'brand' }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], take: 200 });
-    const read = new Set((await this.database.brandFact.findMany({
-      where: readableFacts(brandId), orderBy: [{ lastConfirmedAt: 'desc' }, { id: 'asc' }], take: factLimit, select: { id: true },
-    })).map((row) => row.id));
+    const read = new Set((await factsRead(this.database, brandId)).map((row) => row.id));
     const people = new Set(rows.flatMap((row) => [row.confirmedById, row.createdById]).filter((id): id is string => Boolean(id)));
     const users = await this.database.user.findMany({ where: { id: { in: [...people] } }, select: { id: true, name: true } });
     const nameOf = (id: string | null) => users.find((user) => user.id === id)?.name ?? null;
@@ -50,6 +48,13 @@ export class FactService {
       await this.audit.record(tx, { entity: 'brand_fact', entityId: fact.id, to: 'proposed', actorId, reason: input.replacesId ? 'Đề xuất thay ghi nhớ' : 'Thêm ghi nhớ' });
       return { id: fact.id };
     });
+  }
+
+  /** What a member answered to the team's own question: their words, in use at once. Callers hold the brand's lock. */
+  async told(tx: Prisma.TransactionClient, brandId: string, topic: 'reaction' | 'other', text: string, userId: string) {
+    const now = new Date();
+    const fact = await tx.brandFact.create({ data: { brandId, topic, text, status: 'confirmed', createdById: userId, confirmedById: userId, lastConfirmedAt: now, validFrom: now } });
+    await this.audit.record(tx, { entity: 'brand_fact', entityId: fact.id, to: 'confirmed', actorId: userId, reason: 'Trả lời câu hỏi của đội' });
   }
 
   /**

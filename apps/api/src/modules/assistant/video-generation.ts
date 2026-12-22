@@ -8,7 +8,8 @@ import {
 import type { GenerationJobKind } from '@prisma/client';
 import type { Writer } from '@campaign/shared';
 import type { ModelUsage } from '../knowledge/model-client';
-import { bannedPhraseIn, hasContactOrPrice } from '../knowledge/text-rules';
+import { strategyFor, type StrategyItem } from '../knowledge/strategy';
+import { bannedPhraseIn, hasContactOrPrice, numbersIn } from '../knowledge/text-rules';
 
 export { hasContactOrPrice };
 
@@ -40,6 +41,8 @@ export type VideoKnowledge = {
   memory?: WritingItem[];
   /** The brand's confirmed profile answers (plan 14, 8b), read by the model writer only. Missing in snapshots taken before 8b. */
   answers?: AnswerItem[];
+  /** The confirmed sections of the brand's strategy, read by the model writer only. Missing in snapshots taken before 22/12/2026. */
+  strategy?: StrategyItem[];
 };
 export type WritingItem = { text: string; ref: KnowledgeRef };
 
@@ -231,7 +234,6 @@ export const keepsStoryDetail = (line: string, story: string) => {
   const told = pairs(line);
   return [...pairs(story)].some((pair) => told.has(pair));
 };
-const numbersIn = (text: string) => text.normalize('NFC').match(/\d+(?:[.,]\d+)*/g)?.map((value) => value.replace(/[.,]/g, '')) ?? [];
 /**
  * What the model may say with a number: the price as an amount, and any number in the story, the plan or the shop's
  * address. A number from nowhere (opening hours, a discount, a year) is a fact the shop never gave.
@@ -249,6 +251,7 @@ const knownNumbers = (context: VideoContext, use: 'words' | 'shoot') => new Set(
   ...numbersIn(context.revision?.request ?? ''),
   // And what its profile says, as far as this step reads it.
   ...answersFor(context.knowledge.answers, use).flatMap((row) => numbersIn(row.text)),
+  ...(use === 'words' ? strategyFor(context.knowledge.strategy, 'words').flatMap((row) => numbersIn(row.text)) : []),
 ]);
 /** The first number in the texts that the shop, the plan, the story or the script never gave. */
 const unknownNumber = (texts: string[], context: VideoContext, use: 'words' | 'shoot' = 'words') => {

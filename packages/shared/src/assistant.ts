@@ -2,12 +2,13 @@ import { z } from 'zod';
 import { adminProposalToolSchema } from './chat-agent';
 import { brandFieldSchema } from './brand-fields';
 import { ideaAngleSchema } from './week-plan';
+import { askedSectionSchema, percentsAddUp, pillarsSchema, strategyBodyLimit, strategySections, strategySectionSchema, strategySourceTypeSchema } from './strategy';
 import { itemKindSchema, videoEditSpecSchema, videoScriptSchema } from './video';
 
 /** Action cards of the AI marketing team (spec 2.3). Labels live here so API and web always agree. */
 export const cardKinds = [
   'link_input', 'question', 'brand_review', 'plan_review', 'asset_request',
-  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report', 'fact_review', 'link_review', 'post_change', 'week_review', 'admin_proposal',
+  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report', 'fact_review', 'link_review', 'post_change', 'week_review', 'admin_proposal', 'strategy_review',
 ] as const;
 export const cardKindSchema = z.enum(cardKinds);
 export type CardKind = z.infer<typeof cardKindSchema>;
@@ -29,6 +30,7 @@ export const cardLabels: Record<CardKind, Labels> = {
   link_review: { primary: 'Lưu vào hồ sơ', secondary: 'Bỏ hết', todo: 'Xem điều đội tìm được', done: { primary: 'Đã lưu vào hồ sơ', secondary: 'Đã bỏ' } },
   post_change: { primary: 'Đồng ý', secondary: 'Giữ như cũ', todo: 'Xác nhận', done: { primary: 'Đã đồng ý', secondary: 'Giữ như cũ' } },
   week_review: { primary: 'Duyệt kế hoạch tuần', secondary: 'Soạn lại', todo: 'Duyệt tuần', done: { primary: 'Đã duyệt kế hoạch tuần', secondary: 'Đã nhờ soạn lại' } },
+  strategy_review: { primary: 'Duyệt mục đã chọn', secondary: 'Bỏ hết', todo: 'Duyệt chiến lược', done: { primary: 'Đã duyệt chiến lược', secondary: 'Đã bỏ' } },
   admin_proposal: { primary: 'Đồng ý', secondary: 'Từ chối', todo: 'Xem đề xuất', done: { primary: 'Đã đồng ý đề xuất', secondary: 'Đã từ chối đề xuất' } },
 };
 
@@ -67,8 +69,11 @@ export type PostFigures = z.infer<typeof postFiguresSchema>;
 export const cardBodySchemas = {
   /** `reading`: the team is still opening the links. */
   link_input: z.object({ reading: z.boolean().default(false) }),
-  /** `field`: the answer goes into that part of the profile. */
-  question: z.object({ field: brandFieldSchema.optional(), question: line, options: z.array(line).max(6).default([]), long: z.boolean().default(false), hint: line.optional() }),
+  /**
+   * `field`: the answer goes into that part of the profile. `section`: into that part of the strategy. `assumptionId`: it
+   * settles something the team only guessed. `reactionTo`: how customers took that post (`contents.id`).
+   */
+  question: z.object({ field: brandFieldSchema.optional(), section: askedSectionSchema.optional(), assumptionId: z.uuid().optional(), reactionTo: z.uuid().optional(), question: line, options: z.array(line).max(6).default([]), long: z.boolean().default(false), hint: line.optional() }),
   brand_review: z.object({
     name: line, description: line, topItems: z.array(line).max(5), tone: line, audience: line, banned: z.array(line),
     unconfirmed: z.array(line).default([]),
@@ -99,6 +104,13 @@ export const cardBodySchemas = {
     })).min(1).max(30),
   }),
   post_change: z.object({ postId: z.uuid(), change: postChangeSchema, text: z.string().max(1000) }),
+  /** Sections waiting for the owner. `before`: what the section says now; `percents` of the pillars can be changed here. */
+  strategy_review: z.object({
+    sections: z.array(z.object({
+      id: z.uuid(), section: strategySectionSchema, body: z.string().max(strategyBodyLimit), pillars: pillarsSchema.optional(),
+      before: z.string().max(strategyBodyLimit).nullable(), reason: line.nullable(), sources: z.array(strategySourceTypeSchema),
+    })).min(1).max(strategySections.length),
+  }),
   admin_proposal: z.object({
     tool: adminProposalToolSchema, input: z.record(z.string(), z.json()), details: z.array(z.string().max(2200)).max(10),
   }),
@@ -238,6 +250,11 @@ export const cardActionDataSchemas = {
   metrics_request: z.object({ views: requiredCount, likes: optionalCount, comments: optionalCount, shares: optionalCount, saves: optionalCount }),
   publish_pack: z.object({ postUrl: httpsUrl.nullable().default(null) }),
   week_review: z.object({ drop: z.array(z.uuid()).max(14).default([]) }),
+  strategy_review: z.object({
+    keep: z.array(z.uuid()).min(1, 'Chọn ít nhất một mục, hoặc bấm Bỏ hết.').max(strategySections.length),
+    /** The pillars' shares in the card's order, when the owner changed them. */
+    percents: z.array(z.coerce.number({ error: 'Nhập số.' }).int('Nhập số nguyên.').min(1, 'Mỗi trụ cột từ 1%.').max(100)).max(5).refine(percentsAddUp, 'Tỉ lệ các trụ cột phải cộng đúng 100%.').optional(),
+  }),
   budget_raise: z.object({ credits: z.preprocess((value) => (blank(value) ? Number.NaN : value), z.coerce.number({ error: 'Chọn số credit muốn nạp.' }).int()).pipe(z.number().min(50, 'Nạp tối thiểu 50 credit.').max(5000, 'Nạp tối đa 5.000 credit mỗi lần.')) }),
 } as const satisfies Partial<Record<CardKind, z.ZodType>>;
 /** Secondary actions that need the customer to say what to change. */

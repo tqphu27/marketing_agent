@@ -1,0 +1,175 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  maxAssumptions, maxPillars, minPillars, pillarSchema, pillarsSchema, pillarsText, promptKeyOf, sharePercents, strategyBodyLimit, strategySectionHints, strategySectionLabels, strategySections,
+  assumptionsText, type Assumption, type StrategySection, type StrategySource, type StrategySourceType, brandFieldLabels,
+} from '@campaign/shared';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { Database } from '../../core/database';
+import { AiRouteService } from './ai-routes';
+import { answersFor } from './brand-answers';
+import { buildPrompt } from './context-builder';
+import type { ResolvedKnowledge } from './knowledge.service';
+import { remainingModelAllowance } from './model-allowance';
+import { MODEL_CLIENT, type ModelClient } from './model-client';
+import type { StrategyProposal } from './strategy';
+import { bannedPhraseIn, hasContactOrPrice, numbersIn } from './text-rules';
+
+/** Sections the team writes as text; pillars and guesses have a shape of their own. */
+const written = ['goal', 'audience', 'position', 'rhythm', 'tried'] as const;
+
+export type StrategyFacts = {
+  brand: { id: string; name: string; channelType: string; industry: string };
+  dishes: string[];
+  stories: { id: string; text: string }[];
+  /** Posts with numbers, newest first. */
+  posts: { id: string; text: string }[];
+};
+
+/** Asked when a section is left empty and the model gave no question of its own. */
+const gapQuestions: Record<Exclude<StrategySection, 'assumptions'>, string> = {
+  goal: 'Ba tháng tới bạn muốn thấy điều gì thay đổi? Đo bằng gì?', audience: 'Người bạn muốn thấy bài nhất là ai, họ đang cần gì?',
+  position: 'Điều gì ở bạn mà nơi khác không có, và có chuyện nào chứng minh?', pillars: 'Bạn muốn kênh nói về những mảng nào là chính?',
+  rhythm: 'Mỗi tuần bạn muốn đăng mấy bài, và ngày nào hợp nhất?', tried: 'Bạn từng đăng kiểu nào mà được phản ứng tốt?',
+};
+
+const strings = (description: string) => ({ type: 'array', items: { type: 'string' }, description });
+const sourcesJson = strings('Mã các dữ liệu làm căn cứ, ví dụ A1, S2, M1.');
+const reply = z.object({ sections: z.array(z.unknown()), pillars: z.array(z.unknown()), pillarSources: z.array(z.string()), assumptions: z.array(z.unknown()) });
+const sectionReply = z.object({ section: z.enum(written), body: z.string().trim().min(5).max(strategyBodyLimit), sources: z.array(z.string()), perWeek: z.int() });
+const pillarReply = pillarSchema.extend({ percent: z.number().positive() });
+const assumptionReply = z.object({
+  kind: z.enum(['guess', 'gap']), section: z.string(), text: z.string().trim().min(2).max(240), question: z.string().trim().min(5).max(240),
+});
+
+/**
+ * Drafts a brand's strategy when a route for `strategy_draft` can run (design 3.4). Every section names the data it
+ * rests on, and code looks each one up: a section with no real source, or with a number nobody gave, is left empty and
+ * becomes a question instead.
+ */
+@Injectable()
+export class StrategyDrafter {
+  private readonly logger = new Logger('StrategyDrafter');
+
+  constructor(private readonly database: Database, private readonly routes: AiRouteService, @Inject(MODEL_CLIENT) private readonly client: ModelClient) {}
+
+  private async route(brandId: string) {
+    const route = await this.routes.routeOf('strategy_draft', brandId);
+    return route?.executor === 'api' && this.client.readyFor(route.provider) ? route : null;
+  }
+
+  async ready(brandId: string) {
+    return Boolean(await this.route(brandId)) && await remainingModelAllowance(this.database, brandId) > 0;
+  }
+
+  /** `wanted`: the sections to fill. Null when nothing usable came back. */
+  async draft(facts: StrategyFacts, wanted: StrategySection[], open: Assumption[], knowledge: ResolvedKnowledge): Promise<StrategyProposal[] | null> {
+    const { brand } = facts;
+    const route = await this.route(brand.id);
+    if (!route) return null;
+    const known = new Map<string, StrategySource>();
+    const texts: string[] = [];
+    const evidence = (letter: string, type: StrategySourceType, rows: { id: string; text: string }[]) => rows.map((row, index) => {
+      known.set(`${letter}${index + 1}`, { type, ref: row.id, quote: row.text.replace(/\s+/g, ' ').slice(0, 300) });
+      texts.push(row.text);
+      return `[${letter}${index + 1}] ${row.text}`;
+    });
+    const list = (title: string, rows: string[]) => (rows.length ? [title, ...rows].join('\n') : null);
+    const fields = answersFor(knowledge.answers, 'idea').map((row) => ({ id: row.ref.id, text: `${brandFieldLabels[row.field]}: ${row.text}` }));
+    try {
+      const built = buildPrompt('strategy_draft', knowledge.prompts[promptKeyOf('strategy_draft')], {
+        brand_profile: [`${brand.channelType === 'personal' ? 'Kênh cá nhân' : 'Thương hiệu'}: ${brand.name} (ngành ${brand.industry})`, facts.dishes.length ? `Món, sản phẩm, dịch vụ, chủ đề: ${facts.dishes.join('; ')}` : null].filter(Boolean).join('\n'),
+        brand_answers: list('Hồ sơ, chính họ xác nhận:', evidence('A', 'owner', fields)),
+        brand_strategy: list('Các mục chiến lược đã duyệt, giữ nguyên và viết phần còn lại cho khớp:', evidence('C', 'owner', (knowledge.strategy ?? []).filter((row) => row.section !== 'assumptions').map((row) => ({ id: row.ref.id, text: `${strategySectionLabels[row.section]}: ${row.text}` })))),
+        brand_story: list('Chuyện thật họ kể:', evidence('S', 'owner', facts.stories)),
+        brand_facts: list('Điều đội đã ghi nhớ, họ đã xác nhận:', evidence('F', 'owner', knowledge.memory.map((row) => ({ id: row.ref.id, text: row.text })))),
+        brand_lessons: list('Bài học từ các bài trước:', evidence('L', 'lesson', knowledge.lessons.map((row) => ({ id: row.ref.id, text: row.text })))),
+        post: list('Bài đã đăng có số liệu, mới nhất trước:', evidence('M', 'metric', facts.posts)),
+      }, [
+        `Viết các mục sau: ${wanted.map((section) => `${section} (${strategySectionLabels[section]}: ${strategySectionHints[section]})`).join('; ')}.`,
+        open.length ? `Những điều đang chờ hỏi, đừng đưa lại:\n${open.map((item) => `- ${item.question}`).join('\n')}` : null,
+      ].filter(Boolean).join('\n\n'));
+      const { data } = await this.client.complete({
+        task: 'strategy_draft', brandId: brand.id, provider: route.provider, model: route.model, system: built.system, prompt: built.prompt, schema: this.schema(),
+        maxTokens: 8_000, effort: route.effort, promptVersion: built.promptVersion, contextReads: built.reads,
+      });
+      const parsed = reply.parse(data);
+      const allowed = new Set([...texts, ...facts.dishes].flatMap(numbersIn));
+      const fine = (text: string) => !hasContactOrPrice(text) && !bannedPhraseIn(text, knowledge.bannedPhrases)
+        && numbersIn(text).every((value) => value.length < 2 || value === '90' || allowed.has(value));
+      const sourcesOf = (codes: string[]) => [...new Set(codes.map((code) => code.replace(/[[\]\s]/g, '')))].flatMap((code) => known.get(code) ?? []);
+      return this.collect(parsed, wanted, open, fine, sourcesOf);
+    } catch (error) {
+      this.logger.warn(`Không soạn được chiến lược cho ${brand.id}: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }
+  }
+
+  private collect(parsed: z.infer<typeof reply>, wanted: StrategySection[], open: Assumption[], fine: (text: string) => boolean, sourcesOf: (codes: string[]) => StrategySource[]) {
+    const made = new Map<StrategySection, StrategyProposal>();
+    for (const raw of parsed.sections) {
+      const row = sectionReply.safeParse(raw).data;
+      const sources = row ? sourcesOf(row.sources) : [];
+      if (!row || !wanted.includes(row.section) || made.has(row.section) || !sources.length || !fine(row.body)) continue;
+      const perWeek = row.section === 'rhythm' && row.perWeek >= 1 && row.perWeek <= 7 ? row.perWeek : undefined;
+      made.set(row.section, { section: row.section, body: row.body, sources, ...(perWeek ? { data: { perWeek } } : {}) });
+    }
+    const rows = parsed.pillars.flatMap((raw) => pillarReply.safeParse(raw).data ?? []).slice(0, maxPillars);
+    const sources = sourcesOf(parsed.pillarSources);
+    if (wanted.includes('pillars') && sources.length && rows.length >= minPillars && new Set(rows.map((row) => row.name.toLocaleLowerCase('vi-VN'))).size === rows.length) {
+      const percents = sharePercents(rows.map((row) => row.percent));
+      const pillars = pillarsSchema.safeParse(rows.map((row, index) => ({ ...row, percent: percents[index] }))).data;
+      const words = pillars?.map((row) => [row.name, row.purpose, ...row.angles].join('. ')).join('\n') ?? '';
+      const body = pillars ? pillarsText(pillars) : '';
+      if (pillars && fine(words) && body.length <= strategyBodyLimit) made.set('pillars', { section: 'pillars', body, data: { pillars }, sources });
+    }
+
+    // A section left empty is a question to ask, never something made up.
+    const asked = parsed.assumptions.flatMap((raw) => {
+      const row = assumptionReply.safeParse(raw).data;
+      if (!row) return [];
+      const section = strategySections.find((item) => item === row.section) ?? null;
+      return [{ ...row, section }];
+    });
+    const gaps = wanted.filter((section): section is Exclude<StrategySection, 'assumptions'> => section !== 'assumptions' && !made.has(section) && !open.some((item) => item.kind === 'gap' && item.section === section))
+      .map((section) => ({ kind: 'gap' as const, section, text: `Chưa đủ thông tin cho mục ${strategySectionLabels[section].toLowerCase()}.`, question: asked.find((row) => row.kind === 'gap' && row.section === section)?.question ?? gapQuestions[section] }));
+    const guesses = made.size ? asked.filter((row) => row.kind === 'guess' && !open.some((item) => item.question === row.question)) : [];
+    const added = [...gaps, ...guesses].map((row): Assumption => ({ ...row, id: randomUUID(), status: 'open' }));
+    if (added.length) {
+      const assumptions = [...open, ...added].slice(0, maxAssumptions);
+      made.set('assumptions', { section: 'assumptions', body: assumptionsText(assumptions), data: { assumptions }, sources: [], reason: open.length ? 'Thêm điều đội chưa chắc khi soạn phần còn thiếu.' : null });
+    }
+    return strategySections.flatMap((section) => made.get(section) ?? []);
+  }
+
+  private schema() {
+    return {
+      type: 'object', required: ['sections', 'pillars', 'pillarSources', 'assumptions'], additionalProperties: false,
+      properties: {
+        sections: { type: 'array', description: 'Các mục viết bằng chữ. Mục không đủ căn cứ thì bỏ ra.', items: {
+          type: 'object', required: ['section', 'body', 'sources', 'perWeek'], additionalProperties: false,
+          properties: {
+            section: { type: 'string', enum: [...written] }, body: { type: 'string', description: 'Một đến bốn câu ngắn, dưới 600 ký tự.' }, sources: sourcesJson,
+            perWeek: { type: 'integer', description: 'Chỉ cho rhythm: số bài mỗi tuần, 1 đến 7. Mục khác hoặc chưa rõ thì 0.' },
+          },
+        } },
+        pillars: { type: 'array', description: '3 đến 5 trụ cột, tỉ lệ cộng đúng 100. Không được yêu cầu hoặc không đủ căn cứ thì để trống.', items: {
+          type: 'object', required: ['name', 'percent', 'purpose', 'angles'], additionalProperties: false,
+          properties: {
+            name: { type: 'string', description: 'Tên ngắn, dưới 60 ký tự.' }, percent: { type: 'integer' }, purpose: { type: 'string', description: 'Trụ này để làm gì, dưới 160 ký tự.' },
+            angles: strings('Tối đa 4 góc kể hay dùng, mỗi góc vài chữ.'),
+          },
+        } },
+        pillarSources: sourcesJson,
+        assumptions: { type: 'array', description: 'Tối đa 6 điều cần hỏi lại.', items: {
+          type: 'object', required: ['kind', 'section', 'text', 'question'], additionalProperties: false,
+          properties: {
+            kind: { type: 'string', enum: ['guess', 'gap'], description: 'guess: điều bạn suy ra mà chưa ai xác nhận; gap: mục bỏ trống vì thiếu dữ liệu.' },
+            section: { type: 'string', enum: strategySections.filter((section) => section !== 'assumptions') },
+            text: { type: 'string', description: 'Điều đang đoán hoặc đang thiếu, một câu.' }, question: { type: 'string', description: 'Một câu hỏi ngắn cho chủ, trả lời được ngay, xưng "mình", gọi "bạn".' },
+          },
+        } },
+      },
+    };
+  }
+}

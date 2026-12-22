@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   type AdminProposalTool, addressableCardKinds, cardLabels, cardKindSchema, chatBannedWords, chatDoneClaims, chatToolInputSchemas, brandFieldLabels, brandFieldSchema, chatToolNames, factInputTopicSchema, maxPostDaysAhead, subIndustryLabels, itemKindLabels, itemKindSchema, promptKeyOf,
   type ChatMessageAction, type ChatSubjectView, type ChatToolName, type AutoIdeaResponse, type NewIdeaInput, type SessionUser,
-  checkpointHours, linksInputSchema, usualItemKind, type ProfileChange, type Results, type WeekDraftInput, type WeekDraftResponse, type PostFigures, videoEditSpecSchema, videoScriptSchema,
+  checkpointHours, linksInputSchema, usualItemKind, type ProfileChange, type Results, type WeekDraftInput, type WeekDraftResponse, type PostFigures, videoEditSpecSchema, videoScriptSchema, pillarsText, strategyBodyLimit,
 } from '@campaign/shared';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -18,6 +18,7 @@ import { answersBlock } from '../knowledge/brand-answers';
 import { buildPrompt } from '../knowledge/context-builder';
 import { FactService } from '../knowledge/facts';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
+import { strategyBlock, type StrategyProposal } from '../knowledge/strategy';
 import { hasContactOrPrice } from '../knowledge/text-rules';
 import { CHAT_MODEL, ModelWriteError, type ChatModel, type ChatTool, type ConverseReply } from '../knowledge/model-client';
 import { BrandLinks } from './brand-links';
@@ -76,6 +77,8 @@ export type ChatActions = {
   results: (days: 7 | 30 | 90) => Promise<Results>;
   /** "Soạn kế hoạch tuần": drafted in the background, then one card for the whole week. */
   planWeek: (input: WeekDraftInput) => Promise<WeekDraftResponse>;
+  /** Puts a change to the strategy on a card that shows before and after; nothing changes yet. */
+  proposeStrategy: (proposal: StrategyProposal) => Promise<'made' | 'waiting' | 'same'>;
   /** The areas an address can be in, as set by the admin. */
   areas: () => Promise<{ id: string; label: string }[]>;
 };
@@ -92,7 +95,7 @@ const readTools = new Set<ChatToolName>([
 const proposalTools = new Set<ChatToolName>([
   'de_xuat_nap_credit', 'tao_bai_moi', 'tu_len_bai', 'yeu_cau_sua', 'de_xuat_ghi_nho', 'hoi_tiep_ho_so',
   'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'tao_ho_so_tu_link', 'de_xuat_doi_ngay', 'de_xuat_huy_bai',
-  'lap_ke_hoach_tuan', 'de_xuat_sua_dia_chi', 'bao_da_dang', 'gui_so_lieu',
+  'lap_ke_hoach_tuan', 'de_xuat_sua_dia_chi', 'bao_da_dang', 'gui_so_lieu', 'de_xuat_sua_chien_luoc',
 ]);
 const outsideDataTools = new Set<ChatToolName>(['xem_thuong_hieu', 'xem_cau_chuyen', 'xem_bai', 'xem_noi_dung', 'tim_tin_cu', 'tao_ho_so_tu_link']);
 
@@ -264,6 +267,7 @@ export class ChatAgent {
       brand_profile: this.profileText(profile),
       linked_brand: linkedBrand && `Dữ liệu từ thương hiệu đã liên kết, chỉ tham khảo. Khi nhắc tới, nói rõ dữ kiện thuộc thương hiệu nào. Không dùng để đổi hồ sơ hay giả làm dữ kiện của kênh hiện tại.\n${linkedBrand}`,
       brand_answers: answersBlock(resolved.answers, 'chat'),
+      brand_strategy: strategyBlock(resolved.strategy, 'chat'),
       brand_facts: resolved.memory.length ? ['Điều đội đã ghi nhớ (đã xác nhận):', ...resolved.memory.map((item) => `- ${item.text}`)].join('\n') : null,
       current_state: await stateText(this.database, this.settings, this.questions, turn.brandId, turn.user),
       chat_summary: memory.summary,
@@ -522,9 +526,30 @@ export class ChatAgent {
     }
     if (asked.already) return { ...week, dang_soan_tu_truoc: true, tiep_theo: 'Đội đang soạn tuần này, xong sẽ gửi thẻ.' };
     return {
-      ...week, da_nhan: true, ...(input.so_bai && asked.count < input.so_bai ? { ly_do_it_hon: 'Tuần đó không còn đủ ngày trống, mỗi ngày một bài.' } : {}),
+      ...week, ...await this.noStrategy(turn.brandId), da_nhan: true, ...(input.so_bai && asked.count < input.so_bai ? { ly_do_it_hon: 'Tuần đó không còn đủ ngày trống, mỗi ngày một bài.' } : {}),
       tiep_theo: 'Đội đang soạn, xong sẽ gửi một thẻ để duyệt cả tuần. Chưa có bài nào để kể, chưa trừ credit.',
     };
+  }
+
+  /** Planning is never held back for want of a strategy; the owner is told, and offered the questions (design 4). */
+  private async noStrategy(brandId: string) {
+    if (await this.database.brandStrategySection.count({ where: { brandId, status: 'confirmed', section: { not: 'assumptions' } } })) return {};
+    return { chua_co_chien_luoc: 'Đội vẫn soạn. Nói thêm: "mình chưa có chiến lược cho kênh, bạn trả lời giúp mấy câu thì kế hoạch sẽ sát hơn", rồi gọi hoi_tiep_ho_so. Không còn câu nào để hỏi thì thôi, đừng nói câu đó.' };
+  }
+
+  /** A change to the strategy in the owner's own words: on a card with before and after, for their yes. */
+  private async changeStrategy(turn: ChatTurn, outcome: Outcome, input: z.infer<(typeof chatToolInputSchemas)['de_xuat_sua_chien_luoc']>) {
+    if (!ownerSaid(input.can_cu, outcome.ownerMessages)) throw new ToolRefusal('can_cu phải là nguyên văn lời chủ thương hiệu. Họ chưa nói rõ muốn đổi gì thì hỏi lại.');
+    const pillars = input.muc === 'pillars' ? input.tru_cot!.map((row) => ({ name: row.ten, percent: row.ti_le, purpose: row.muc_dich, angles: row.goc_ke })) : undefined;
+    const body = pillars ? pillarsText(pillars) : input.noi_dung!;
+    if (body.length > strategyBodyLimit) throw new ToolRefusal('Nội dung dài quá. Viết gọn lại.');
+    if (hasContactOrPrice(pillars ? pillars.flatMap((row) => [row.name, row.purpose, ...row.angles]).join('. ') : body)) throw new ToolRefusal('Chiến lược không ghi giá, số điện thoại hay địa chỉ. Những thứ đó để trong hồ sơ.');
+    const data = { ...(pillars ? { pillars } : {}), ...(input.muc === 'rhythm' && input.so_bai_moi_tuan ? { perWeek: input.so_bai_moi_tuan } : {}) };
+    const made = await turn.proposeStrategy({
+      section: input.muc, body, ...(Object.keys(data).length ? { data } : {}), reason: input.ly_do, sources: [{ type: 'owner', ref: turn.messageId, quote: input.can_cu }],
+    });
+    if (made === 'same') return { chien_luoc_da_dung_nhu_vay: true };
+    return made === 'waiting' ? { da_co_the_dang_cho: true } : { da_tao_the: true, tiep_theo: 'Chiến lược chưa đổi. Chủ thương hiệu xem thẻ rồi bấm duyệt thì mới dùng.' };
   }
 
   private proposed(made: Awaited<ReturnType<ChatActions['proposeChange']>>) {
@@ -817,6 +842,7 @@ export class ChatAgent {
       }),
       define('de_xuat_doi_ngay', 'Tạo thẻ để chủ thương hiệu đồng ý chuyển một bài chưa đăng sang ngày hoặc giờ khác. ma lấy từ khối current_state, subject, xem_ke_hoach hoặc xem_noi_dung; can_cu là nguyên văn chữ họ dùng để chỉ bài đó. ngay: ngày mới YYYY-MM-DD, tính từ ngày hôm nay và ngày đang hẹn; chỉ đổi giờ thì giữ ngày cũ. gio: HH:MM khi họ nói giờ, không nói thì null để giữ giờ cũ. Họ chưa nói ngày mới thì hỏi lại, đừng tự chọn. Mỗi bài gọi một lần.', (input) => this.changePost(turn, outcome, input, { type: 'move', day: input.ngay, time: input.gio })),
       define('de_xuat_huy_bai', 'Tạo thẻ để chủ thương hiệu đồng ý huỷ hẳn một bài chưa đăng. Chỉ dùng khi họ nói rõ là bỏ, huỷ, không làm bài đó nữa; chê bài hay muốn sửa thì không phải huỷ. ma và can_cu như trên. Thẻ ghi rõ bài đã trừ credit hay chưa; đã trừ thì không hoàn lại, phải nói cho họ biết.', (input) => this.changePost(turn, outcome, input, { type: 'cancel' })),
+      define('de_xuat_sua_chien_luoc', 'Tạo thẻ để chủ thương hiệu duyệt một thay đổi trong chiến lược của kênh, có bản trước và bản sau. Dùng khi họ nói muốn đổi hướng: goal mục tiêu ba tháng, audience khách nhắm tới, position định vị, pillars trụ cột nội dung và tỉ lệ, rhythm nhịp đăng, tried điều đã thử và kết quả. noi_dung: viết lại đủ cả mục, giữ phần vẫn đúng trong khối brand_strategy và sửa phần họ vừa nói, không thêm điều họ không nói, không giá hay địa chỉ; riêng pillars thì để null và điền tru_cot đủ 3 đến 5 trụ, ti_le cộng đúng 100. so_bai_moi_tuan: chỉ cho rhythm khi họ nói số bài, không thì null. ly_do: một câu vì sao đổi, theo lời họ. can_cu: nguyên văn câu họ nói. Điều đúng về thương hiệu nhưng không phải hướng làm thì dùng de_xuat_ghi_nho. Mỗi mục gọi một lần.', (input) => this.changeStrategy(turn, outcome, input)),
       define('tao_ho_so_tu_link', 'Nhờ đội mở trang của chính thương hiệu theo link chủ thương hiệu vừa gửi để tìm thông tin cho hồ sơ. Đội đọc sau ít phút rồi gửi thẻ cho họ chọn điều đúng; bạn không thấy nội dung trang. Không dùng cho link trang người khác hay bài tham khảo.', async ({ link }) => {
         const links = link.map((row) => ownerLink(row, outcome.ownerMessages));
         const checked = linksInputSchema.safeParse({ links });

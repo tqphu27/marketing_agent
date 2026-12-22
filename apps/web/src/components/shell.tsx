@@ -2,7 +2,7 @@
 
 import { APP_NAME, pageResponseSchema, taskResponseSchema, type Role } from '@campaign/shared';
 import {
-  ArrowUpRight, Bell, ChevronsUpDown, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, ClipboardCheck, Coins, ContactRound, FolderOpen, History,
+  ArrowUpRight, Bell, ChevronsUpDown, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, ClipboardCheck, Coins, Compass, ContactRound, FolderOpen, History,
   Images, Inbox, LayoutDashboard, ListTodo, LogOut, Megaphone, Menu, MessagesSquare, Moon, PanelLeftClose, PanelLeftOpen,
   Settings, ShieldCheck, SlidersHorizontal, Store, Sun, UserRound, UsersRound, Wallet, Workflow, BrainCircuit, BookOpen, UtensilsCrossed, type LucideIcon,
 } from 'lucide-react';
@@ -34,6 +34,7 @@ const nav: Record<Area, Group[]> = {
     { path: '/brand/results', title: 'results', icon: ChartNoAxesColumnIncreasing, assistant: true },
     { path: '/brand/billing', title: 'billing', icon: Coins, assistant: true },
     { path: '/brand/profile', title: 'brandProfile', icon: Store, assistant: true },
+    { path: '/brand/strategy', title: 'strategy', icon: Compass, assistant: true },
   ] }, { label: 'Chiến dịch', items: [
     { path: '/brand/campaigns', title: 'campaigns', icon: Megaphone, market: true },
     { path: '/brand/reviews', title: 'reviews', icon: ClipboardCheck, market: true },
@@ -52,6 +53,7 @@ const nav: Record<Area, Group[]> = {
   admin: [{ items: [
     { path: '/admin/my-brand', title: 'myBrand', icon: UtensilsCrossed, roles: ['ops', 'admin'] },
     { path: '/admin/my-brand/profile', title: 'brandProfile', icon: Store, roles: ['ops', 'admin'] },
+    { path: '/admin/my-brand/strategy', title: 'strategy', icon: Compass, roles: ['ops', 'admin'] },
   ] }, { label: 'Xử lý', items: [
     { path: '/admin', title: 'queue', icon: Inbox, roles: ['ops', 'admin'], market: true },
     { path: '/admin/verifications', title: 'verify', icon: ShieldCheck, roles: ['ops', 'admin'], market: true },

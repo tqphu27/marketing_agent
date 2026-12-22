@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { brandAnswerLimit, brandFields, brandFieldSchema } from './brand-fields';
 import { itemKindSchema } from './video';
 import { maxWeekPosts } from './week-plan';
+import { maxPillars, minPillars, strategyBodyLimit } from './strategy';
 
 /**
  * Tools the chat may call (plan 10.4, steps 6a and 6b). Read tools return short JSON. `tao_bai_moi` and `tu_len_bai` hand the team a post
@@ -14,7 +15,7 @@ export const chatToolNames = [
   'xem_so_lieu', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'tao_ho_so_tu_link',
   'de_xuat_doi_ngay', 'de_xuat_huy_bai',
   'lap_ke_hoach_tuan', 'de_xuat_sua_dia_chi',
-  'xem_bai', 'xem_cau_chuyen', 'tim_tin_cu', 'bao_da_dang', 'gui_so_lieu',
+  'xem_bai', 'xem_cau_chuyen', 'tim_tin_cu', 'bao_da_dang', 'gui_so_lieu', 'de_xuat_sua_chien_luoc',
 ] as const;
 export type ChatToolName = (typeof chatToolNames)[number];
 
@@ -81,6 +82,15 @@ export const chatToolInputSchemas = {
   gui_so_lieu: z.object({
     ma: z.uuid(), can_cu: canCu, luot_xem: figure, thich: figure.nullable(), binh_luan: figure.nullable(), chia_se: figure.nullable(), luu: figure.nullable(),
   }).strict(),
+  de_xuat_sua_chien_luoc: z.object({
+    muc: z.enum(['goal', 'audience', 'position', 'pillars', 'rhythm', 'tried']), noi_dung: z.string().trim().min(5).max(strategyBodyLimit).nullable(),
+    tru_cot: z.array(z.object({
+      ten: z.string().trim().min(2).max(60), ti_le: z.int().min(1).max(100), muc_dich: z.string().trim().min(2).max(160), goc_ke: z.array(z.string().trim().min(2).max(80)).max(4),
+    }).strict()).min(minPillars).max(maxPillars).nullable(),
+    so_bai_moi_tuan: z.int().min(1).max(maxWeekPosts).nullable(), ly_do: z.string().trim().min(5).max(300), can_cu: canCu,
+  }).strict()
+    .refine((row) => (row.muc === 'pillars' ? row.tru_cot !== null : row.noi_dung !== null), 'Mục pillars điền tru_cot, mục khác điền noi_dung.')
+    .refine((row) => row.muc !== 'pillars' || (row.tru_cot ?? []).reduce((sum, item) => sum + item.ti_le, 0) === 100, 'Tỉ lệ các trụ cột phải cộng đúng 100.'),
 } satisfies Record<ChatToolName, z.ZodType>;
 
 /** Words the reply must not show the owner (CLAUDE.md: never mention AI, models or internal systems). */
@@ -103,11 +113,11 @@ export const chatDoneClaims: readonly { pattern: RegExp; tools: readonly ChatToo
   // A card made this turn by one of the tools that make cards; "gửi thẻ" is left out because a card from an earlier turn can be pointed at.
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (tạo|đưa|làm) (\d+ |các |những )?thẻ/i, tools: [
     'de_xuat_ghi_nho', 'yeu_cau_sua', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'hoi_tiep_ho_so', 'de_xuat_nap_credit', 'de_xuat_doi_ngay', 'de_xuat_huy_bai',
-    'de_xuat_sua_dia_chi', 'bao_da_dang', 'gui_so_lieu', 'tao_ho_so_tu_link', 'lap_ke_hoach_tuan',
+    'de_xuat_sua_dia_chi', 'bao_da_dang', 'gui_so_lieu', 'tao_ho_so_tu_link', 'lap_ke_hoach_tuan', 'de_xuat_sua_chien_luoc',
   ] },
-  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (ghi lại|ghi nhớ|ghi chú|lưu)/i, tools: ['de_xuat_ghi_nho', 'yeu_cau_sua', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen'] },
-  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (ghi|điền) sẵn/i, tools: ['de_xuat_ghi_nho', 'yeu_cau_sua', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'lap_ke_hoach_tuan', 'bao_da_dang', 'gui_so_lieu'] },
-  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (sửa|đổi|cập nhật|thêm|bỏ|ngừng) (lại )?(giá|tên|món|sản phẩm|dịch vụ|địa chỉ|chi nhánh)/i, tools: [] },
+  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (ghi lại|ghi nhớ|ghi chú|lưu)/i, tools: ['de_xuat_ghi_nho', 'yeu_cau_sua', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'de_xuat_sua_chien_luoc'] },
+  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (ghi|điền) sẵn/i, tools: ['de_xuat_ghi_nho', 'yeu_cau_sua', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'lap_ke_hoach_tuan', 'bao_da_dang', 'gui_so_lieu', 'de_xuat_sua_chien_luoc'] },
+  { pattern: /(mình|đội|bên mình)( vừa| đã)+ (sửa|đổi|cập nhật|thêm|bỏ|ngừng) (lại )?(giá|tên|món|sản phẩm|dịch vụ|địa chỉ|chi nhánh|chiến lược|trụ cột|mục tiêu)/i, tools: [] },
   { pattern: /(mình|đội|bên mình)( vừa| đã)+ (dời|chuyển|đổi|lùi|huỷ|hủy|bỏ) (xong |lại )?(ngày|lịch|giờ|bài|video|clip)/i, tools: [] },
 ];
 

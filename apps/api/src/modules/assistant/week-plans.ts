@@ -13,6 +13,7 @@ import { ApiError, ZodBody, type AuthenticatedRequest } from '../../core/http';
 import { Roles } from '../auth/access.guard';
 import { BrandsService } from '../brands/brands.service';
 import { JobsService, queues } from '../jobs/jobs.service';
+import { confirmedStrategy } from '../knowledge/strategy';
 import { SettingsService } from '../settings/settings.service';
 import type { CardPayload } from './assistant-cards';
 import { lockBrand } from './credit-balance';
@@ -71,7 +72,9 @@ export class WeekPlans {
     if (open) return open;
     const free = await this.freeDays(tx, brandId, weekStart);
     if (!free.length) throw ruleViolation('WEEK_FULL', `Tuần ${dayMonth(weekStart)} không còn ngày trống. Bạn chọn tuần khác, hoặc dời, huỷ bớt bài trong tuần đó.`);
-    const count = Math.min(input.count ?? defaultWeekPosts, free.length);
+    // Not said: as many as the confirmed strategy sets for a week.
+    const usual = (await confirmedStrategy(tx, brandId)).find((row) => row.section === 'rhythm')?.perWeek ?? defaultWeekPosts;
+    const count = Math.min(input.count ?? usual, free.length);
     const draft = await tx.weekDraft.create({ data: { brandId, weekStart: new Date(`${weekStart}T00:00:00Z`), count, note: input.note, requestedById: userId } });
     if (!await this.jobs.send(tx, queues.weekDraft, { draftId: draft.id })) throw new Error('Không thể xếp lịch soạn kế hoạch tuần.');
     return weekDraftResponseSchema.parse({ status: 'drafting', already: false, weekStart, count, cardId: null });

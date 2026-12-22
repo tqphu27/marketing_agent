@@ -7,6 +7,7 @@ import { answersBlock } from './brand-answers';
 import { buildPrompt } from './context-builder';
 import type { ResolvedKnowledge } from './knowledge.service';
 import { MODEL_CLIENT, type ModelClient } from './model-client';
+import { strategyBlock } from './strategy';
 
 const ideasJsonSchema = {
   type: 'object',
@@ -77,6 +78,7 @@ export class IdeaSuggester {
           stories.length ? `Chuyện đã kể:\n${stories.map((row, index) => `${index + 1}. ${row.dish ? `(về ${row.dish}${row.used ? ', đã dùng' : ''}) ` : ''}${row.text}`).join('\n')}` : null,
         ].filter(Boolean).join('\n\n'),
         brand_answers: answersBlock(knowledge.answers, 'idea'),
+        brand_strategy: strategyBlock(knowledge.strategy, 'plan'),
         brand_lessons: list('Bài học từ các bài trước:', knowledge.lessons.map((row) => row.text)),
         brand_facts: list('Điều đã xác nhận:', knowledge.memory.map((row) => row.text)),
         post: list('Các bài đã làm, mới nhất trước:', posts.map((row) => `${row.day}, ${row.dish}: ${row.topic}${row.views === null ? '' : ` (${row.views} lượt xem)`}${row.cancelled ? ' (đã bỏ, không làm)' : ''}`)) ?? 'Chưa làm bài nào.',

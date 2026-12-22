@@ -115,6 +115,8 @@ model Brand {
   lessons            BrandLesson[]
   facts              BrandFact[]
   answers            BrandAnswer[]
+  strategySections   BrandStrategySection[]
+  strategyRuns       BrandStrategyRun[]
   libraryItems       LibraryItem[]
   contentAssets      ContentAsset[]
   contentVersions    ContentVersion[]
@@ -1200,7 +1202,7 @@ model BrandFact {
   /// brand | campaign (GĐ7); a campaign fact names its campaign.
   scope           String    @default("brand")
   campaignId      String?   @map("campaign_id") @db.Uuid
-  /// hours | tone | avoid | audience | promotion | branch | other
+  /// hours | tone | avoid | audience | promotion | branch | reaction | other
   topic           String
   text            String
   /// proposed | confirmed | rejected
@@ -1245,6 +1247,48 @@ model BrandAnswer {
 
   @@index([brandId, status])
   @@map("brand_answers")
+}
+
+/// One version of a section of the brand's strategy (design 3.3). At most one `confirmed` and one `proposed` per section
+/// (partial indexes in the migration); the others are its history. Writers read only confirmed ones.
+model BrandStrategySection {
+  id            String    @id @default(uuid()) @db.Uuid
+  brandId       String    @map("brand_id") @db.Uuid
+  /// A code from strategySections in packages/shared, such as `goal`.
+  section       String
+  body          String
+  /// `pillars` with their percents, `assumptions` with what is still open, or how many posts a week.
+  data          Json?
+  /// proposed | confirmed | rejected | superseded
+  status        String    @default("proposed")
+  /// [{ type: owner | research | metric | lesson, ref, quote? }]
+  sources       Json      @default("[]")
+  /// Why the team proposes to change what is confirmed.
+  reason        String?
+  proposedAt    DateTime  @default(now()) @map("proposed_at") @db.Timestamptz(3)
+  confirmedAt   DateTime? @map("confirmed_at") @db.Timestamptz(3)
+  confirmedById String?   @map("confirmed_by_id") @db.Uuid
+  replacesId    String?   @map("replaces_id") @db.Uuid
+  isDemo        Boolean   @default(false) @map("is_demo")
+  brand         Brand     @relation(fields: [brandId], references: [id])
+
+  @@index([brandId, status])
+  @@map("brand_strategy_sections")
+}
+
+/// One time the team drafted a brand's strategy in the background.
+model BrandStrategyRun {
+  id            String    @id @default(uuid()) @db.Uuid
+  brandId       String    @map("brand_id") @db.Uuid
+  /// drafting | done | empty | failed
+  status        String    @default("drafting")
+  requestedById String    @map("requested_by_id") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  finishedAt    DateTime? @map("finished_at") @db.Timestamptz(3)
+  brand         Brand     @relation(fields: [brandId], references: [id])
+
+  @@index([brandId, createdAt])
+  @@map("brand_strategy_runs")
 }
 
 /// A clip or photo the brand sent once and reuses (spec 7, library_item). kind: video, image.

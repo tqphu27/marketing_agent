@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { nextCreditEntry } from '../assistant/credit-balance';
 import { addDays, draftLostAfterMs, startOfVnDay, vnDate, weekStartOf } from '../assistant/week';
 import { SettingsService } from '../settings/settings.service';
+import { waitingSince } from '../knowledge/strategy';
 import { ProfileQuestions } from './profile-questions';
 
 type Db = Prisma.TransactionClient;
@@ -41,7 +42,7 @@ const shown = 8;
 export async function stateText(database: Db & { $transaction: <T>(run: (tx: Db) => Promise<T>) => Promise<T> }, settings: SettingsService, questions: ProfileQuestions, brandId: string, user: { id: string; name: string }) {
   const now = new Date();
   const today = vnDate(now);
-  const [credit, { business }, plan, waiting, waitingCount, settled, posts, jobs, member, missing, weeks] = await Promise.all([
+  const [credit, { business }, plan, waiting, waitingCount, settled, posts, jobs, member, missing, weeks, strategy, strategyWaiting] = await Promise.all([
     database.$transaction((tx) => nextCreditEntry(tx, brandId)),
     settings.get(database),
     database.plan.findUnique({ where: { brandId_weekStart: { brandId, weekStart: new Date(`${weekStartOf(now)}T00:00:00Z`) } }, select: { status: true, _count: { select: { items: true } } } }),
@@ -56,6 +57,8 @@ export async function stateText(database: Db & { $transaction: <T>(run: (tx: Db)
     database.brandMember.findFirst({ where: { brandId, userId: user.id }, select: { role: true } }),
     questions.missing(database, brandId),
     weeksInProgress(database, brandId, now),
+    database.brandStrategySection.findMany({ where: { brandId, status: 'confirmed', section: { not: 'assumptions' } }, select: { section: true } }),
+    database.brandStrategySection.count({ where: { brandId, status: 'proposed', proposedAt: { gt: waitingSince() } } }),
   ]);
   const cardText = (card: { kind: string; payload: unknown }) => {
     const kind = cardKindSchema.safeParse(card.kind).data;
@@ -81,5 +84,6 @@ export async function stateText(database: Db & { $transaction: <T>(run: (tx: Db)
       return `${text} → ${kind && result.action ? cardLabels[kind].done[result.action] : 'đã xong'}${said ? ` («${oneLine(said, 200)}»)` : ''}, ${vnDate(card.confirmedAt!)}`;
     })),
     missing.length ? `Hồ sơ còn thiếu: ${missing.map((row) => row.question).join(' | ')}` : 'Hồ sơ: đã đủ phần cần thiết',
+    `Chiến lược: ${[strategy.length ? `đã duyệt ${strategy.length} mục` : 'chưa có', ...(strategyWaiting ? [`${strategyWaiting} mục chờ duyệt`] : [])].join(', ')}`,
   ].join('\n');
 }

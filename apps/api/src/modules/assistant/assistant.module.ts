@@ -49,6 +49,8 @@ const contentOf = (card: { payload: unknown }) => {
 };
 import { ChatTurns } from '../owner-chat/chat-turns';
 import { ProfileQuestions } from '../owner-chat/profile-questions';
+import { StrategyStore } from '../knowledge/strategy';
+import { StrategyController, StrategyPlans } from './strategy';
 import { InsightsController, InsightsService } from './insights';
 import { BrandProfileController, BrandProfileService } from './brand-profile';
 import { LinkProfileService } from './link-profile';
@@ -86,6 +88,7 @@ const acknowledgements: Partial<Record<ActionCard['kind'], Partial<Record<'prima
   fact_review: { primary: 'Cảm ơn bạn, đội sẽ nhớ điều này khi làm bài.', secondary: 'Được, đội bỏ điều này.' },
   link_review: { secondary: 'Được, đội bỏ hết những điều đó.' },
   post_change: { secondary: 'Được, đội giữ bài như cũ.' },
+  strategy_review: { secondary: 'Được, đội bỏ những mục đó.' },
 };
 
 /** Placeholder until the model loop exists (spec 9.1 step 2): fixed text so the interface can be exercised. */
@@ -111,6 +114,7 @@ export class AssistantService {
     private readonly questions: ProfileQuestions, private readonly links: LinkProfileService,
     private readonly profile: BrandProfileService, private readonly insights: InsightsService, private readonly posts: PostChanges, private readonly weeks: WeekPlans, private readonly settings: SettingsService,
     private readonly jobs: JobsService, private readonly reports: PostReports, private readonly turns: ChatTurns, private readonly files: FilesService,
+    private readonly strategy: StrategyPlans, private readonly strategyStore: StrategyStore,
   ) {}
 
   /** Members act on their brand whatever their system role; ops and admin read any other brand (BrandsService.access). */
@@ -235,6 +239,7 @@ export class AssistantService {
     const { member } = await this.access(user, brandId);
     if (!cursor.after && !cursor.before && member) {
       await this.start(brandId);
+      await this.strategy.startOnVisit(brandId, user.id);
       await this.questions.askToday(brandId);
     }
     const syncedAt = new Date();
@@ -384,6 +389,7 @@ export class AssistantService {
       reportFigures: (postId, told) => this.reports.proposeFigures(brandId, postId, told),
       results: (days) => this.insights.results(brandId, user, days),
       planWeek: (input) => this.weeks.ask(brandId, input, user, { fromChat: true }),
+      proposeStrategy: (proposal) => this.strategy.proposeChange(brandId, proposal, user.id),
       areas: async () => (await this.settings.get(this.database)).meta.areas,
     };
   }
@@ -482,6 +488,19 @@ export class AssistantService {
     }
   }
 
+  /** The team's own question, answered: into the profile, the strategy, or the brand's notes, always in their words. */
+  private async keepAnswer(tx: Prisma.TransactionClient, brandId: string, asked: z.infer<typeof cardBodySchemas.question> & { text: string }, userId: string) {
+    if (asked.field) await this.answers.answer(tx, brandId, asked.field, asked.text, userId);
+    else if (asked.section) await this.strategyStore.answer(tx, brandId, asked.section, asked.text, userId);
+    else if (asked.assumptionId) {
+      await this.facts.told(tx, brandId, 'other', `Đội hỏi «${asked.question}», bạn ấy trả lời: ${asked.text}`, userId);
+      await this.strategyStore.closeAssumption(tx, brandId, asked.assumptionId);
+    } else if (asked.reactionTo) {
+      const post = await tx.content.findFirst({ where: { id: asked.reactionTo, brandId }, select: { planItem: { select: { topic: true } } } });
+      if (post) await this.facts.told(tx, brandId, 'reaction', `Bài «${post.planItem.topic}»: ${asked.text}`, userId);
+    }
+  }
+
   private async recordMetrics(tx: Prisma.TransactionClient, brandId: string, contentId: string, hours: number, data: Record<string, unknown>) {
     if (!await tx.content.findFirst({ where: { id: contentId, brandId }, select: { id: true } })) return;
     const values = { views: Number(data.views), likes: Number(data.likes), comments: Number(data.comments), shares: Number(data.shares), saves: Number(data.saves), source: 'manual' };
@@ -523,10 +542,11 @@ export class AssistantService {
       const payload = card.payload as CardPayload;
       // A profile question: the answer goes straight into that part of the profile, in their own words.
       const asked = kind === 'question' ? cardBodySchemas.question.safeParse(payload.body).data : undefined;
-      const answered = asked?.field && input.action === 'primary' ? { field: asked.field, question: asked.question, text: String(data?.answer ?? '') } : null;
+      const about = asked && (asked.field ?? asked.section ?? asked.assumptionId ?? asked.reactionTo);
+      const answered = asked && about && input.action === 'primary' ? { ...asked, text: String(data?.answer ?? '') } : null;
       if (answered && answered.text.length > brandAnswerLimit) throw new ApiError(400, 'INVALID_INPUT', `Bạn viết gọn trong ${brandAnswerLimit} ký tự giúp mình nhé.`);
       const settledNow = await this.database.$transaction(async (tx) => {
-        if (payload.workflowRunId || kind === 'budget_raise' || kind === 'fact_review' || kind === 'link_input' || kind === 'link_review' || kind === 'post_change' || kind === 'week_review' || kind === 'weekly_report' || asked?.field) await lockBrand(tx, card.brandId);
+        if (payload.workflowRunId || kind === 'budget_raise' || kind === 'fact_review' || kind === 'link_input' || kind === 'link_review' || kind === 'post_change' || kind === 'week_review' || kind === 'weekly_report' || kind === 'strategy_review' || (kind === 'metrics_request' && input.action === 'primary') || about) await lockBrand(tx, card.brandId);
         const now = new Date();
         const won = await tx.actionCard.updateMany({
           where: { id: cardId, state: 'pending', expiresAt: { gt: now } },
@@ -538,7 +558,7 @@ export class AssistantService {
         if (!won.count) return false;
         if (input.action === 'secondary') {
           const declined = kind === 'fact_review' || kind === 'post_change' || kind === 'admin_proposal';
-          const skipped = ['link_input', 'question', 'link_review', 'metrics_request', 'budget_raise', 'weekly_report', 'publish_pack'].includes(kind);
+          const skipped = ['link_input', 'question', 'link_review', 'metrics_request', 'budget_raise', 'weekly_report', 'publish_pack', 'strategy_review'].includes(kind);
           if (declined || skipped) await tx.cardEngagementEvent.create({
             data: { cardId, brandId: card.brandId, kind, actorId: user.id, outcome: declined ? 'declined' : 'skipped', createdAt: now },
           });
@@ -586,18 +606,25 @@ export class AssistantService {
         }
         if (kind === 'link_input' && data) await this.links.start(tx, card, data.links as string[], user.id);
         if (kind === 'link_review') text = await this.links.settle(tx, card, (data?.keep as string[] | undefined) ?? [], user.id) ?? text;
-        if (answered) await this.answers.answer(tx, card.brandId, answered.field, answered.text, user.id);
+        if (kind === 'strategy_review') text = await this.strategy.settle(tx, card, (data?.keep as string[] | undefined) ?? [], data?.percents as number[] | undefined, user.id);
+        if (answered) await this.keepAnswer(tx, card.brandId, answered, user.id);
         // After a profile question or the first card, the owner may go on at their own pace.
         // While the links are being read their answers may be among the questions, so those wait for the result.
-        const left = asked?.field || kind === 'link_review' || (kind === 'link_input' && input.action === 'secondary') ? (await this.questions.askable(tx, card.brandId)).open.length : 0;
-        if (answered) text = left ? `Mình đã ghi vào hồ sơ. Còn ${left} câu nữa, bạn trả lời tiếp lúc nào cũng được.` : 'Mình đã ghi vào hồ sơ. Vậy là đủ điều đội cần biết, cảm ơn bạn.';
+        const left = (about && !asked.reactionTo) || kind === 'link_review' || (kind === 'link_input' && input.action === 'secondary') ? (await this.questions.askable(tx, card.brandId)).open.length : 0;
+        // The profile may be complete now, which is when the first strategy is written.
+        const drafting = (answered?.field || kind === 'fact_review' || kind === 'link_review') && input.action === 'primary' && await this.strategy.startIfDue(tx, card.brandId, user.id);
+        const kept = answered?.field ? 'Mình đã ghi vào hồ sơ.' : 'Mình đã ghi lại.';
+        if (answered?.reactionTo) text = 'Cảm ơn bạn, đội ghi lại để chọn bài sau cho sát hơn.';
+        else if (answered && !drafting) text = left ? `${kept} Còn ${left} câu nữa, bạn trả lời tiếp lúc nào cũng được.` : `${kept} Vậy là đủ điều đội cần biết, cảm ơn bạn.`;
+        if (drafting) text = `${answered ? `${kept} Hồ sơ đã đủ.` : text} Đội bắt đầu soạn chiến lược cho kênh, xong sẽ gửi thẻ ở đây.`;
         await tx.chatMessage.create({ data: {
-          brandId: card.brandId, role: 'assistant', text, ...await subjectColumns(tx, card.brandId, payload), ...(left ? { action: { type: 'ask_next' } } : {}),
+          brandId: card.brandId, role: 'assistant', text, ...await subjectColumns(tx, card.brandId, payload), ...(left && !drafting ? { action: { type: 'ask_next' } } : {}),
         } });
+        if (kind === 'metrics_request' && input.action === 'primary' && link.contentId) await this.questions.askAfterFigures(tx, card.brandId, link.contentId);
         return true;
       });
       // Not waited for: the answer is saved, and anything more found in it arrives as its own card.
-      if (answered && settledNow) void this.questions.readMore(card.brandId, answered.question, answered.text, user.id);
+      if (answered?.field && settledNow) void this.questions.readMore(card.brandId, answered.question, answered.text, user.id);
     }
     const settled = await this.database.actionCard.findUniqueOrThrow({ where: { id: cardId } });
     if (settled.state === 'expired' || (settled.state === 'pending' && settled.expiresAt <= new Date())) {
@@ -701,6 +728,7 @@ class AssistantWorker implements OnApplicationBootstrap {
   constructor(
     private readonly assistant: AssistantService, private readonly jobs: JobsService, private readonly videoWorkflow: VideoWorkflow,
     private readonly monitor: PipelineMonitorService, private readonly links: LinkProfileService, private readonly weeks: WeekPlans,
+    private readonly strategy: StrategyPlans,
   ) {}
 
   async onApplicationBootstrap() {
@@ -713,10 +741,11 @@ class AssistantWorker implements OnApplicationBootstrap {
     await this.jobs.listen<{ cardId: string }>(queues.adminProposal, ({ cardId }) => this.assistant.runMcpProposal(cardId));
     await this.jobs.listen<{ cardId: string }>(queues.brandExtract, ({ cardId }) => this.links.run(cardId));
     await this.jobs.listen<{ draftId: string }>(queues.weekDraft, ({ draftId }) => this.weeks.run(draftId));
+    await this.jobs.listen<{ runId: string }>(queues.strategyDraft, ({ runId }) => this.strategy.run(runId));
     await this.jobs.listen(queues.pipelineSweep, () => this.monitor.sweep());
     await this.jobs.schedule(queues.pipelineSweep, '* * * * *');
   }
 }
 
-@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, PostReports, IdeaBank, WeekPlans, AppExecutor], exports: [AppExecutor, AssistantService] })
+@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, StrategyController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, PostReports, IdeaBank, WeekPlans, StrategyPlans, AppExecutor], exports: [AppExecutor, AssistantService] })
 export class AssistantModule {}

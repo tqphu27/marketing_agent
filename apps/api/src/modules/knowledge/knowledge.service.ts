@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import {
   evalRunSchema, knowledgeDetailSchema, knowledgeItemSchema, knowledgeReleaseSchema, knowledgeLevels, knowledgeListSchema, knowledgePayloadSchemas, knowledgeResolvedSchema,
   defaultOpenQuestion, defaultOpenTemplate, knowledgeSlots, knowledgeSourceSchema, requiredPlaceholdersIn, knowledgeUsedBy, knowledgeLevelLabels, placeholdersIn, questionSetPayloadSchema, rulePayloadSchema,
-  factLimit, factTopicLabels, formulaTemplatePayloadSchema, personalFormulaKeys, storyTemplatePayloadSchema, voicePayloadSchema,
+  factLimit, factTopicLabels, reactionLimit, type AskedSection, formulaTemplatePayloadSchema, personalFormulaKeys, storyTemplatePayloadSchema, voicePayloadSchema,
   type KnowledgeInput, type KnowledgeSectionPublish, type KnowledgeIssue, type KnowledgeLevel, type KnowledgeRef, type KnowledgeUpdate,
   profileQuestionPrefix, type BrandField, type QuestionSetPayload, type ScriptTemplatePayload, type VoicePayload,
 } from '@campaign/shared';
@@ -13,6 +13,7 @@ import { ApiError } from '../../core/http';
 import { AuditService } from '../audit/audit.service';
 import { SettingsService } from '../settings/settings.service';
 import { confirmedAnswers, type AnswerItem } from './brand-answers';
+import { confirmedStrategy, type StrategyItem } from './strategy';
 import { bannedPhraseIn, hasContactOrPrice } from './text-rules';
 
 type Db = Prisma.TransactionClient | Database;
@@ -60,6 +61,8 @@ export type ResolvedKnowledge = {
   memory: WritingItem[];
   /** The brand's confirmed profile answers (plan 14, 8b); each reader takes the fields meant for it. */
   answers: AnswerItem[];
+  /** The confirmed sections of its strategy (design 3.5); empty until the brand has one, and nothing changes then. */
+  strategy: StrategyItem[];
 };
 
 /** Examples are long; the writer reads at most this many (plan 8.2), the first by key. */
@@ -77,6 +80,14 @@ export const factRef = (fact: { id: string; text: string }): KnowledgeRef => ({
 });
 /** The facts writers read: confirmed, neither invalidated nor replaced, of the whole shop (not of a campaign). */
 export const readableFacts = (brandId: string) => ({ brandId, scope: 'brand', status: 'confirmed', invalidatedAt: null, supersededById: null });
+
+/** The facts a reader gets, newest confirmed first: the lasting ones, and only the latest few about how a post was taken. */
+export async function factsRead(db: Pick<Prisma.TransactionClient, 'brandFact'>, brandId: string) {
+  const orderBy = [{ lastConfirmedAt: 'desc' as const }, { id: 'asc' as const }];
+  const reactions = await db.brandFact.findMany({ where: { ...readableFacts(brandId), topic: 'reaction' }, orderBy, take: reactionLimit });
+  const lasting = await db.brandFact.findMany({ where: { ...readableFacts(brandId), topic: { not: 'reaction' } }, orderBy, take: factLimit - reactions.length });
+  return [...lasting, ...reactions];
+}
 
 type Placed = { item: KnowledgeItem; effective: boolean; note: string | null };
 
@@ -198,20 +209,22 @@ export class KnowledgeService {
     const lessons = brand.id ? (await db.brandLesson.findMany({
       where: { brandId: brand.id, status: 'confirmed', expiresAt: { gt: new Date() } }, orderBy: [{ confirmedAt: 'desc' }, { id: 'asc' }], take: lessonLimit,
     })).map((lesson) => ({ text: lesson.text, ref: lessonRef(lesson) })) : [];
-    const memory = brand.id ? (await db.brandFact.findMany({
-      where: readableFacts(brand.id), orderBy: [{ lastConfirmedAt: 'desc' }, { id: 'asc' }], take: factLimit,
-    })).map((fact) => ({ text: `${factTopicLabels[fact.topic as keyof typeof factTopicLabels] ?? fact.topic}: ${fact.text}`, ref: factRef(fact) })) : [];
+    const memory = brand.id ? (await factsRead(db, brand.id)).map((fact) => ({ text: `${factTopicLabels[fact.topic as keyof typeof factTopicLabels] ?? fact.topic}: ${fact.text}`, ref: factRef(fact) })) : [];
     const answers = brand.id ? await confirmedAnswers(db, brand.id) : [];
-    return { template, question, open, bannedPhrases, refs: used.map(refOf), prompts, personalFormulas, writing, scriptQc, voice, lessons, memory, answers };
+    const strategy = brand.id ? await confirmedStrategy(db, brand.id) : [];
+    return { template, question, open, bannedPhrases, refs: used.map(refOf), prompts, personalFormulas, writing, scriptQc, voice, lessons, memory, answers, strategy };
   }
 
-  /** The wording of the profile's questions as published for this brand, by field; the most specific tier wins. */
+  /** The wording of the profile's questions, and of the two about the strategy, as published for this brand; the most specific tier wins. */
   async profileQuestions(db: Db, brandId: string) {
     const brand = await db.brand.findUniqueOrThrow({ where: { id: brandId }, select: { id: true, industry: true, subIndustry: true, channelType: true } });
-    const asked = new Map<BrandField, QuestionSetPayload['questions'][number]>();
+    const asked = new Map<BrandField | AskedSection, QuestionSetPayload['questions'][number]>();
     for (const { item, effective } of await this.applicable(db, brand)) {
       if (!effective || item.kind !== 'question_set' || !item.key.startsWith(profileQuestionPrefix)) continue;
-      for (const question of questionSetPayloadSchema.safeParse(item.payload).data?.questions ?? []) if (question.field) asked.set(question.field, question);
+      for (const question of questionSetPayloadSchema.safeParse(item.payload).data?.questions ?? []) {
+        const about = question.field ?? question.section;
+        if (about) asked.set(about, question);
+      }
     }
     return asked;
   }

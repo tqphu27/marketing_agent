@@ -541,3 +541,25 @@
 - Kiểm vai trò admin ở mỗi yêu cầu MCP. Phạm vi `writer` chỉ có bộ nhận và nộp việc, còn `admin` có quyền đọc thương hiệu và lời dặn viết. Token thương hiệu vẫn giới hạn ở một quán.
 - Bất kỳ đề xuất nào từ MCP đều vào chat thành thẻ chờ chủ thương hiệu xác nhận. Ghi nhật ký gọi công cụ theo thương hiệu. Trả lý do chặn qua MCP; phần văn bản của lượt chat chỉ ở trang nội bộ.
 - Kiểm tra kết nối ChatGPT app trên một DB chứa dữ liệu mẫu riêng, với khóa API của các hãng để trống.
+
+## 22/12/2026 · Chốt thiết kế chiến lược, buổi hỏi, research (Q17–Q25)
+
+- Thiết kế đầy đủ ở `docs/thiet-ke-chien-luoc-va-research.md`. Chưa có code; làm theo thứ tự ở mục 11.2.
+- Mỗi thương hiệu một tài liệu chiến lược tám mục, kênh cá nhân cũng dùng tám mục (câu hỏi đổi theo loại kênh). Cập nhật theo cái tới trước: một tháng hoặc 8 bài có số liệu. Mục đã xác nhận không bị ghi đè; chỉ có bản đề xuất mới.
+- Không giới hạn số lượt research, chỉ có một kho token của gói (theo A9). Chỉ giữ trần kỹ thuật mỗi lần chạy để chống chạy mất kiểm soát. Tiền Apify cộng vào cùng kho, không có credit riêng cho research sâu. Vì một lần chạy sâu ăn phần lớn kho, chủ phải bấm chọn và thấy "dự kiến dùng X% kho" trước.
+- Admin không duyệt gì. Ai chạy thì người đó xem và duyệt (thành viên quán duyệt cho quán mình). Vì vậy research không chia sẻ giữa các quán ở bản đầu.
+- Chưa mở research sâu (Apify) cho khách cho tới khi hỏi người am hiểu pháp lý; thành viên quán thử thì tự bấm chạy.
+- Chưa làm "dùng khoá của bạn"; xem lại khi có khách dùng hết kho.
+- `strategy_draft` và `research_*` có route riêng, mạnh hơn mô hình chat.
+- Gợi ý research đặt trong hộp "Soạn kế hoạch tuần/tháng", trong chat và ở mục còn trống của trang Chiến lược; mặc định tắt, không có trang Research riêng.
+
+## 22/12/2026 · Triển khai chiến lược và mở rộng buổi hỏi (bước 1–3)
+
+- Thêm bảng `brand_strategy_runs` bên cạnh `brand_strategy_sections`: đánh dấu một lần soạn đang chạy, để trang nói được "đang soạn" và bản đầu chỉ tự soạn một lần. Không giới hạn số lần bấm soạn; chỉ không chạy hai lần cùng lúc.
+- Bản đầu tự soạn khi hồ sơ đủ các trường bắt buộc và `strategy_draft` đã có tuyến mô hình. Chưa có tuyến thì không soạn gì, mọi thứ chạy như cũ. Gợi ý Opus cho task này; admin là người chọn.
+- Code tra từng mã nguồn mô hình đưa ra. Mục không có nguồn thật, có số không nằm trong dữ liệu, có giá hoặc liên hệ thì bỏ trống và thành câu hỏi. Vì sao: để trống tốt hơn bịa.
+- Trên thẻ duyệt, mục bị bỏ tích là bị từ chối. Tỉ lệ trụ cột sửa bằng ô số, tổng phải đúng 100%, thay cho kéo.
+- Câu trả lời cho `goal`, `tried` vào thẳng chiến lược vì là lời chủ. Câu trả lời kiểm giả định và "khách phản ứng thế nào" vào `brand_facts`, dùng ngay; chủ đề mới `reaction`, người viết đọc tối đa 3 cái mới nhất. Câu trả lời trái với một mục đã duyệt không tự đổi mục đó.
+- Mọi loại câu hỏi dùng chung suất một câu mỗi ngày. Câu về bài vừa có số liệu được hỏi trước vì chỉ còn mới trong 3 ngày.
+- Chủ không nói số bài thì kế hoạch tuần lấy theo nhịp đăng đã duyệt.
+- Câu hỏi cho `goal`, `tried` nằm trong kho dưới dạng bản nháp; chưa phát hành thì chat dùng câu mặc định trong code.

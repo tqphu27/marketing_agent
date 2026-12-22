@@ -1,5 +1,9 @@
-import { knowledgeSlots, profileAnswerInputSchema, profileDishInputSchema, profileStoryInputSchema, voicePayloadSchema, type BrandField, type ProfileDishInput, type VoicePayload } from '@campaign/shared';
+import {
+  assumptionsText, cardBodySchemas, pillarsText, strategyDataSchema, strategySections, strategyWaitDays, type StrategyData, type StrategySection,
+  knowledgeSlots, profileAnswerInputSchema, profileDishInputSchema, profileStoryInputSchema, voicePayloadSchema, type BrandField, type ProfileDishInput, type VoicePayload,
+} from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
+import { createAssistantCard } from '../src/modules/assistant/assistant-cards';
 import { hasContactOrPrice } from '../src/modules/knowledge/text-rules';
 
 /**
@@ -14,7 +18,10 @@ export type DemoProfile = {
   proposals?: Partial<Record<BrandField, string>>;
   stories: Record<string, string>;
   voice?: VoicePayload;
+  /** What the owner confirmed, and what the team put on a card for them. `from`: the profile answers it rests on. */
+  strategy?: { confirmed: DemoStrategy; proposed?: DemoStrategy };
 };
+type DemoStrategy = Partial<Record<StrategySection, { body?: string; data?: StrategyData; from: BrandField[] }>>;
 
 export const demoProfiles = {
   bepLaMo: {
@@ -66,6 +73,18 @@ export const demoProfiles = {
       language: 'Giọng miền Nam, gần gũi, câu ngắn.', emotion: 'Ấm, vui vừa phải.', closing: 'Mời ghé ăn sáng, không hối thúc.',
       length: 'Mỗi câu dưới 15 chữ.', catchphrases: 'Nóng mới ngon', avoidWords: 'siêu phẩm, đỉnh cao, cháy hàng',
     },
+    strategy: { confirmed: {
+      goal: { body: 'Sáng thứ Hai tới thứ Tư đông khách hơn. Đo bằng số bàn có khách trước 9 giờ, chủ quán ghi mỗi tuần.', from: ['goals.goal', 'usp.problems'] },
+      audience: { body: 'Dân văn phòng quanh quán, cần bữa sáng nóng và nhanh trước 8 giờ.\nGia đình trong khu, ăn sáng cuối tuần.', from: ['audience.target', 'audience.secondary'] },
+      position: { body: 'Bánh chỉ tráng khi khách gọi nên lên bàn còn nóng.\nNước chấm theo cách của bà ngoại, nấu mỗi sáng.', from: ['usp.usp', 'usp.untold'] },
+      pillars: { data: { pillars: [
+        { name: 'Bếp buổi sáng', percent: 45, purpose: 'Cho thấy bánh làm tại chỗ, còn nóng', angles: ['tay tráng bánh', 'nồi hấp', 'pha nước chấm'] },
+        { name: 'Người trong quán', percent: 30, purpose: 'Để khách nhớ mặt và quay lại', angles: ['cô Sáu', 'khách quen'] },
+        { name: 'Ăn sáng kịp giờ làm', percent: 25, purpose: 'Nhắc dân văn phòng ghé đầu tuần', angles: ['bữa sáng gọn', 'chỗ để xe'] },
+      ] }, from: ['usp.products', 'audience.pain', 'resources.actions'] },
+      rhythm: { body: 'Mỗi tuần 2 bài trên TikTok và Facebook, đăng tối Chủ nhật và tối thứ Ba.', data: { perWeek: 2 }, from: ['resources.capacity', 'resources.time'] },
+      tried: { body: 'Chủ quán nói cảnh tráng bánh được khen nhiều, ảnh thực đơn ít người để ý.', from: ['usp.praise'] },
+    } },
   },
   boHien: {
     subIndustry: 'ca-phe',
@@ -103,6 +122,24 @@ export const demoProfiles = {
       'audience.target': 'Người đi làm ghé ăn sáng.',
     },
     stories: {},
+    strategy: {
+      confirmed: {
+        goal: { body: 'Có thêm khách mới buổi sáng. Đo bằng số khách lạ mỗi sáng, chủ quán ghi cuối tuần.', from: ['goals.goal'] },
+        audience: { body: 'Người đi làm ghé ăn sáng, cần nhanh và nóng.', from: ['audience.target'] },
+      },
+      proposed: {
+        position: { body: 'Tráng bánh theo mẻ nhỏ nên bánh tới bàn vẫn nóng.', from: ['usp.usp'] },
+        pillars: { data: { pillars: [
+          { name: 'Mẻ bánh mới', percent: 50, purpose: 'Cho thấy bánh nóng vì làm mẻ nhỏ', angles: ['tay tráng bánh', 'khói bếp'] },
+          { name: 'Chuyện của Mai', percent: 30, purpose: 'Để khách biết ai đứng bếp', angles: ['dậy sớm', 'khách quen'] },
+          { name: 'Ghé trước giờ làm', percent: 20, purpose: 'Rủ người đi làm ghé thử', angles: ['bữa sáng gọn'] },
+        ] }, from: ['usp.usp', 'resources.cast', 'audience.target'] },
+        rhythm: { body: 'Mỗi tuần 1 bài, vừa với một buổi quay mỗi tháng.', data: { perWeek: 1 }, from: ['resources.capacity'] },
+        assumptions: { data: { assumptions: [
+          { id: '5b0a6f0e-3f0c-4a55-9a43-0a4a5f6d1c01', kind: 'guess', section: 'audience', text: 'Khách chính làm việc ngay quanh quán.', question: 'Mình đang cho rằng khách chính làm việc ngay quanh quán, đúng không bạn?', status: 'open' },
+        ] }, from: [] },
+      },
+    },
   },
   minhAnh: {
     items: [
@@ -164,6 +201,8 @@ export async function seedProfile(tx: Prisma.TransactionClient, brandId: string,
     }));
   await tx.brandAnswer.createMany({ data: [...rows(profile.answers, 'confirmed'), ...rows(profile.proposals ?? {}, 'proposed')] });
 
+  if (profile.strategy) await seedStrategy(tx, brandId, profile.strategy, userId);
+
   const scope = `brand:${brandId}`;
   const key = knowledgeSlots.brandVoice;
   if (profile.voice && !await tx.knowledgeItem.count({ where: { scope, key } })) {
@@ -174,4 +213,38 @@ export async function seedProfile(tx: Prisma.TransactionClient, brandId: string,
       },
     });
   }
+}
+
+/** The demo strategy, written anew; a section a person has worked on is left as it is. What is proposed comes on a card, as from the team. */
+async function seedStrategy(tx: Prisma.TransactionClient, brandId: string, strategy: NonNullable<DemoProfile['strategy']>, userId: string) {
+  if (await tx.brandStrategySection.count({ where: { brandId, isDemo: true, status: 'proposed' } })) {
+    await tx.actionCard.updateMany({ where: { brandId, kind: 'strategy_review', state: 'pending' }, data: { state: 'expired' } });
+  }
+  await tx.brandStrategySection.deleteMany({ where: { brandId, isDemo: true } });
+  const own = new Set((await tx.brandStrategySection.findMany({ where: { brandId }, select: { section: true } })).map((row) => row.section));
+  const answers = new Map((await tx.brandAnswer.findMany({ where: { brandId, status: 'confirmed' } })).map((row) => [row.field, row]));
+  const add = async (rows: DemoStrategy, status: 'confirmed' | 'proposed') => {
+    const made = [];
+    for (const section of strategySections) {
+      const row = rows[section];
+      if (!row || own.has(section)) continue;
+      const data = strategyDataSchema.parse(row.data ?? {});
+      const body = row.body ?? (data.pillars ? pillarsText(data.pillars) : assumptionsText(data.assumptions ?? []));
+      if (hasContactOrPrice(body)) throw new Error(`Chiến lược mẫu ${section} có giá hoặc liên hệ.`);
+      made.push(await tx.brandStrategySection.create({ data: {
+        brandId, section, body, data, status, isDemo: true,
+        sources: row.from.flatMap((field) => { const answer = answers.get(field); return answer ? [{ type: 'owner', ref: answer.id, quote: answer.text.slice(0, 300) }] : []; }),
+        ...(status === 'confirmed' ? { confirmedAt: new Date(), confirmedById: userId } : {}),
+      } }));
+    }
+    return made;
+  };
+  await add(strategy.confirmed, 'confirmed');
+  const waiting = await add(strategy.proposed ?? {}, 'proposed');
+  if (!waiting.length) return;
+  const body = cardBodySchemas.strategy_review.parse({ sections: waiting.map((row) => ({
+    id: row.id, section: row.section, body: row.body, pillars: strategyDataSchema.parse(row.data).pillars, before: null, reason: null, sources: (row.sources as unknown[]).length ? ['owner'] : [],
+  })) });
+  await createAssistantCard(tx, brandId, 'strategy_review', { title: 'Chiến lược cho kênh', body },
+    'Đội soạn xong chiến lược cho kênh rồi. Bạn bỏ tích mục nào chưa đúng rồi duyệt nhé.', new Date(Date.now() + strategyWaitDays * 86_400_000));
 }

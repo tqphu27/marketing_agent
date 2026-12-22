@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  brainOverviewSchema, brandStrategySchema, strategySectionLabels,
   itemKindLabels, itemKindSchema,
   brainDesignSchema, brainLiveSchema, brainSampleSchema, brainTrendSchema, evalCaseListSchema, evalOutcomeLabels, jobAttemptOutcomeLabels, jobRunKindLabels,
   pausableStepSchema, jobCheckRuleLabels, knowledgeKindLabels, knowledgeLevelLabels,
@@ -523,12 +524,33 @@ function Promote({ group, done }: { group: LessonPromotion; done: () => void }) 
   </form>;
 }
 
+/** Where strategies stand: one brand's sections, or for each section how many brands confirmed it, are asked, or let it pass. */
+function Strategies({ brand }: { brand: string }) {
+  const all = useApi('/admin/brain', brainOverviewSchema, !brand);
+  const one = useApi(`/brands/${brand}/strategy`, brandStrategySchema, Boolean(brand));
+  const query = brand ? one : all;
+  return <Load loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>
+    <section className="brain-section">
+      <h2>Chiến lược</h2>
+      <ul className="brain-tree">
+        {brand ? one.data?.sections.map((row) => <li key={row.section}>
+          <span>{strategySectionLabels[row.section]}</span>
+          <Dot tone={row.proposed ? 'warning' : 'ok'}>{row.confirmed ? 'đã xác nhận' : 'chưa có'}{row.proposed ? ' · chờ duyệt' : ''}</Dot>
+        </li>) : all.data?.strategy.map((row) => <li key={row.section}>
+          <span>{strategySectionLabels[row.section]}</span>
+          <Dot tone={row.overdue ? 'warning' : 'ok'}>{n.format(row.confirmed)} đã xác nhận{row.waiting ? ` · ${n.format(row.waiting)} chờ duyệt` : ''}{row.overdue ? ` · ${n.format(row.overdue)} quá hạn` : ''}</Dot>
+        </li>)}
+      </ul>
+    </section>
+  </Load>;
+}
+
 function Knowledge({ brand }: { brand: string }) {
   const list = useApi('/admin/knowledge?level=all&drafts=0', knowledgeListSchema, !brand);
   const session = useSession();
   const meta = useMeta();
   const open = (id: string) => { window.location.href = `/admin/knowledge?open=${id}`; };
-  if (brand) return <><BrandKnowledge brand={brand} /><BrandLessons brand={brand} /><BrandMemory brand={brand} /><Link className="inline-link" href="/admin/knowledge">Mở kho kiến thức</Link></>;
+  if (brand) return <><BrandKnowledge brand={brand} /><Strategies brand={brand} /><BrandLessons brand={brand} /><BrandMemory brand={brand} /><Link className="inline-link" href="/admin/knowledge">Mở kho kiến thức</Link></>;
   return <Load loading={list.isLoading} error={list.error} retry={() => void list.refetch()}>
     {list.data && <>
       <section className="brain-section">
@@ -538,6 +560,7 @@ function Knowledge({ brand }: { brand: string }) {
           <span className="text-sm text-muted">{[branch.live ? `${n.format(branch.live)} đang dùng` : null, branch.drafts ? `${n.format(branch.drafts)} nháp` : null].filter(Boolean).join(' · ') || '—'}</span>
         </li>)}</ul>
       </section>
+      <Strategies brand="" />
       <Samples />
       <LessonPromotions />
       <section className="brain-section">

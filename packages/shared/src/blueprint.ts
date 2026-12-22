@@ -92,6 +92,7 @@ const designed: BlueprintStep[] = [
       { label: 'Kế hoạch đã duyệt', source: 'previous' },
       { label: 'Tên món, giá, địa chỉ từ hồ sơ', source: 'facts' },
       { label: 'Câu chuyện thật chủ thương hiệu đã xác nhận', source: 'owner' },
+      { label: 'Chiến lược đã xác nhận: khách mục tiêu, định vị, đã thử gì (chỉ khi dùng mô hình)', source: 'owner' },
       template, { label: 'Câu hỏi xin câu chuyện', source: 'knowledge', knowledgeKey: 'story_video.question' }, rules,
     ],
     makes: 'Kịch bản: hook, câu chuyện, lời mời ghé thăm, với thời lượng từng cảnh theo khung.',

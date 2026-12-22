@@ -23,3 +23,6 @@ export function bannedPhraseIn(text: string, phrases: readonly string[]): string
   }
   return null;
 }
+
+/** The numbers in a text, without their separators: "35.000đ" gives 35000. */
+export const numbersIn = (text: string) => text.normalize('NFC').match(/\d+(?:[.,]\d+)*/g)?.map((value) => value.replace(/[.,]/g, '')) ?? [];

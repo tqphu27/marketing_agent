@@ -6,6 +6,7 @@ import { briefOf, storyStops, templateFor, type StepWriter, type VideoContext, t
 import { AiRouteService } from './ai-routes';
 import { answersBlock, answersFor } from './brand-answers';
 import { buildPrompt } from './context-builder';
+import { strategyBlock, strategyFor } from './strategy';
 import { MODEL_CLIENT, ModelWriteError, type ModelClient, type ModelProvider, type ModelUsage } from './model-client';
 
 /** The model writes only the three spoken lines; the code puts them into the template's beats with the plan's facts. */
@@ -96,6 +97,7 @@ export function scriptPrompt(context: VideoContext) {
     'knowledge:exemplars': list('Bài mẫu đội thấy tốt (học cách viết, không chép ý hay dữ kiện):', writing?.exemplars),
     brand_profile: profile(context),
     brand_answers: answersBlock(context.knowledge.answers, 'words'),
+    brand_strategy: strategyBlock(context.knowledge.strategy, 'words'),
     brand_story: context.material ? `Câu chuyện thật của thương hiệu: ${context.material.text}` : null,
     brand_voice: voiceBlock(context),
     brand_lessons: list('Bài học từ các bài trước của thương hiệu (đã được xác nhận; dùng khi hợp với bài này):', context.knowledge.lessons),
@@ -148,6 +150,7 @@ export function captionPrompt(context: VideoContext) {
     ].join('\n'),
     brand_profile: profile(context),
     brand_answers: answersBlock(context.knowledge.answers, 'words'),
+    brand_strategy: strategyBlock(context.knowledge.strategy, 'words'),
     brand_story: context.material ? `Câu chuyện thật của thương hiệu: ${context.material.text}` : null,
     brand_voice: voiceBlock(context),
     post: postBlock(context),
@@ -314,6 +317,7 @@ export class VideoWriter {
       ...(read.has('brand_lessons') ? context.knowledge.lessons ?? [] : []),
       ...(read.has('brand_facts') ? context.knowledge.memory ?? [] : []),
       ...answersFor(context.knowledge.answers, 'words'),
+      ...strategyFor(context.knowledge.strategy, 'words'),
     ].map((item) => 'ref' in item ? item.ref : item);
     return { generated, writer: 'model', usage: reply.usage, refs };
   }
@@ -328,7 +332,7 @@ export class VideoWriter {
     const seen = new Set<string>();
     const hashtags = [...team, ...parsed.data.hashtags].filter((tag) => !seen.has(tag.toLowerCase()) && seen.add(tag.toLowerCase())).slice(0, 5);
     const generated = { caption: parsed.data.caption, hashtags } satisfies VideoCaption;
-    return { generated, writer: 'model', usage: reply.usage, refs: [...(built.promptRef ? [built.promptRef] : []), ...answersFor(context.knowledge.answers, 'words').map((row) => row.ref)] };
+    return { generated, writer: 'model', usage: reply.usage, refs: [...(built.promptRef ? [built.promptRef] : []), ...answersFor(context.knowledge.answers, 'words').map((row) => row.ref), ...strategyFor(context.knowledge.strategy, 'words').map((row) => row.ref)] };
   }
 
   /** The brief from the model: only what to film; each shot keeps the template's on-screen words and the script's timing. */

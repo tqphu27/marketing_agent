@@ -1,6 +1,6 @@
 'use client';
 
-import { brandAnswerLimit, cardActionDataSchemas, cardBodySchemas, ideaAngleLabels, noteRequiredOnSecondary, type ActionCard } from '@campaign/shared';
+import { brandAnswerLimit, cardActionDataSchemas, cardBodySchemas, ideaAngleLabels, noteRequiredOnSecondary, percentsAddUp, strategySectionLabels, strategySourceLabels, type ActionCard } from '@campaign/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Clapperboard, Download, Image as ImageIcon, Layers, Video } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -23,6 +23,18 @@ function WeekPostText({ post }: { post: WeekPost }) {
     <small>{[post.about, post.angle && ideaAngleLabels[post.angle], post.hasStory ? 'có chuyện thật' : 'đội sẽ hỏi thêm chuyện'].filter(Boolean).join(' · ')}</small></span>;
 }
 
+type StrategyRow = NonNullable<ReturnType<typeof cardBodySchemas.strategy_review.safeParse>['data']>['sections'][number];
+const strategyRows = (card: ActionCard): StrategyRow[] => cardBodySchemas.strategy_review.safeParse(card.body).data?.sections ?? [];
+
+/** One section of a strategy: what the team proposes, what is in use now, and what it rests on. */
+function StrategyText({ row }: { row: StrategyRow }) {
+  return <span className="strategy-card-row"><small>{[strategySectionLabels[row.section], ...row.sources.map((source) => strategySourceLabels[source])].join(' · ')}</small>
+    <p>{row.pillars ? row.pillars.map((pillar) => `${pillar.name}: ${pillar.purpose}`).join('\n') : row.body.replace(/^- /gm, '• ')}</p>
+    {row.before && <p className="strategy-before">Đang dùng: {row.before}</p>}
+    {row.reason && <p className="strategy-before">Vì sao: {row.reason}</p>}
+  </span>;
+}
+
 function Body({ card }: { card: ActionCard }) {
   const parsed = cardBodySchemas[card.kind].safeParse(card.body);
   if (!parsed.success) return null;
@@ -34,6 +46,7 @@ function Body({ card }: { card: ActionCard }) {
     case 'link_input': return data.reading ? <p className="ai-muted" role="status">Đội đang đọc link…</p> : null;
     // A waiting card lists them with ticks instead.
     case 'link_review': return <ul className="ai-found">{(data.found as Found[]).map((row) => <li key={row.id}><span><small>{row.label}</small>{row.text}</span></li>)}</ul>;
+    case 'strategy_review': return <ul className="ai-found">{strategyRows(card).map((row) => <li key={row.id}><StrategyText row={row} /></li>)}</ul>;
     case 'week_review': return <ul className="ai-found">{(data.posts as WeekPost[]).map((post) => <li key={post.postId}><WeekPostText post={post} /></li>)}</ul>;
     case 'brand_review': return <dl className="ai-facts">
       <dt>Thương hiệu</dt><dd>{data.name}<span>{data.description}</span></dd>
@@ -132,7 +145,7 @@ const metricFields = [['views', 'Lượt xem'], ['likes', 'Thích'], ['comments'
 function resultSummary(card: ActionCard): string | null {
   const data = card.result?.data as Record<string, unknown> | null | undefined;
   // Names the part of the profile, so an answer still makes sense once the question is folded away.
-  if (card.kind === 'question' && card.body.field) return data ? `${card.title}: ${String(data.answer)}` : card.title;
+  if (card.kind === 'question' && (card.body.field || card.body.section || card.body.reactionTo)) return data ? `${card.title}: ${String(data.answer)}` : card.title;
   if (card.kind === 'fact_review' || card.kind === 'post_change') return String(card.body.text);
   if (!data) return card.result?.note ?? null;
   switch (card.kind) {
@@ -144,6 +157,10 @@ function resultSummary(card: ActionCard): string | null {
     case 'link_review': {
       const kept = ((card.body.found ?? []) as Found[]).filter((row) => (data.keep as string[]).includes(row.id));
       return `Đã chọn: ${kept.map((row) => row.text).join('; ')}`;
+    }
+    case 'strategy_review': {
+      const kept = strategyRows(card).filter((row) => (data.keep as string[]).includes(row.id));
+      return kept.length ? `Đã duyệt: ${kept.map((row) => strategySectionLabels[row.section]).join(', ')}` : null;
     }
     case 'question': return String(data.answer);
     case 'metrics_request': return `${metricFields.map(([key, label]) => `${number.format(Number(data[key] ?? 0))} ${label.toLowerCase()}`).join(' · ')} · Khách nhập`;
@@ -160,6 +177,11 @@ function primaryData(card: ActionCard, fields: Fields) {
   switch (card.kind) {
     case 'link_input': return { links: (fields.links ?? '').split(/\s+/).map((link) => link.trim()).filter(Boolean) };
     case 'link_review': return { keep: ((card.body.found ?? []) as Found[]).filter((row) => !fields[`drop:${row.id}`]).map((row) => row.id) };
+    case 'strategy_review': {
+      const rows = strategyRows(card).filter((row) => !fields[`drop:${row.id}`]);
+      const pillars = rows.find((row) => row.pillars)?.pillars;
+      return { keep: rows.map((row) => row.id), ...(pillars ? { percents: pillars.map((pillar, index) => fields[`share:${index}`] ?? pillar.percent) } : {}) };
+    }
     case 'week_review': return { drop: ((card.body.posts ?? []) as WeekPost[]).filter((post) => fields[`drop:${post.postId}`]).map((post) => post.postId) };
     case 'question': return { answer: fields.answer ?? '' };
     case 'metrics_request': return Object.fromEntries(metricFields.map(([key]) => [key, fields[key] === undefined || fields[key] === '' ? (key === 'views' ? '' : 0) : fields[key]]));
@@ -183,6 +205,26 @@ function Inputs({ card, fields, set, revealed }: { card: ActionCard; fields: Fie
         </label>)}
       </fieldset>;
     }
+    case 'strategy_review': return <fieldset className="ai-found"><legend className="ai-muted">Bỏ tích mục bạn thấy chưa đúng.</legend>
+      {strategyRows(card).map((row) => {
+        const kept = !fields[`drop:${row.id}`];
+        const shares = row.pillars?.map((pillar, index) => Number(fields[`share:${index}`] ?? pillar.percent)) ?? [];
+        return <div key={row.id} className="strategy-card-row">
+          <label>
+            <input type="checkbox" checked={kept} onChange={(e) => set(`drop:${row.id}`, e.currentTarget.checked ? '' : '1')} />
+            <StrategyText row={row} />
+          </label>
+          {row.pillars && kept && <ul className="strategy-shares">
+            {row.pillars.map((pillar, index) => <li key={pillar.name}>
+              <span aria-hidden>{pillar.name} (%)</span>
+              <input aria-label={`Tỉ lệ ${pillar.name}, phần trăm`} className="control" inputMode="numeric" value={fields[`share:${index}`] ?? String(pillar.percent)}
+                onChange={(e) => set(`share:${index}`, e.currentTarget.value.replace(/\D/g, '').slice(0, 3))} />
+            </li>)}
+            <li className="strategy-shares-sum" data-off={percentsAddUp(shares) ? undefined : ''} aria-live="polite">Tổng {shares.reduce((sum, value) => sum + value, 0)}%{percentsAddUp(shares) ? '' : ', cần đúng 100%'}</li>
+          </ul>}
+        </div>;
+      })}
+    </fieldset>;
     case 'week_review': {
       const body = cardBodySchemas.week_review.safeParse(card.body).data;
       if (!body) return null;
@@ -199,7 +241,7 @@ function Inputs({ card, fields, set, revealed }: { card: ActionCard; fields: Fie
     case 'question': {
       const body = cardBodySchemas.question.safeParse(card.body).data;
       const options = body?.options ?? [];
-      if (body?.field) return <div className="ai-inputs">
+      if (body?.field || body?.section || body?.assumptionId || body?.reactionTo) return <div className="ai-inputs">
         <textarea className="control ai-note-input" rows={3} maxLength={brandAnswerLimit} value={fields.answer ?? ''} onChange={(e) => set('answer', e.currentTarget.value)}
           aria-label="Câu trả lời" placeholder="Trả lời ngắn gọn theo cách bạn hay nói" />
         {body.hint && <p className="ai-muted">{body.hint}</p>}
@@ -274,6 +316,7 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
     onSettled: () => Promise.all([
       client.invalidateQueries({ queryKey: [`/brands/${brandId}/chat`] }),
       client.invalidateQueries({ queryKey: [`/brands/${brandId}/todos`] }),
+      client.invalidateQueries({ queryKey: [`/brands/${brandId}/strategy`] }),
     ]),
   });
   const set = (name: string, value: string) => { setInvalid(null); setFields((current) => ({ ...current, [name]: value })); };
@@ -297,7 +340,7 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
       <header><h3>{card.title}</h3></header>
       <div className="ai-card-body"><Body card={card} /></div>
       <p className="ai-muted">{card.kind === 'question' && card.body.field ? 'Câu này đã đóng. Bạn xem hoặc trả lời ở Hồ sơ.'
-        : card.kind === 'link_review' ? 'Thẻ đã đóng. Những điều chờ xác nhận vẫn còn ở Hồ sơ.' : 'Hết hạn, hỏi lại trong chat.'}</p>
+        : card.kind === 'link_review' ? 'Thẻ đã đóng. Những điều chờ xác nhận vẫn còn ở Hồ sơ.' : card.kind === 'strategy_review' ? 'Thẻ đã đóng. Bạn xem ở mục Chiến lược.' : 'Hết hạn, hỏi lại trong chat.'}</p>
     </div>;
   }
   if (readOnly) {
@@ -330,7 +373,7 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
   return <div className="ai-card" data-state="pending">
     <header><h3>{card.title}</h3>{card.dueAt && <DueChip at={card.dueAt} />}</header>
     {card.context && <p className="ai-muted">{card.context}</p>}
-    <div className="ai-card-body">{card.kind !== 'link_review' && card.kind !== 'week_review' && <Body card={card} />}
+    <div className="ai-card-body">{card.kind !== 'link_review' && card.kind !== 'week_review' && card.kind !== 'strategy_review' && <Body card={card} />}
       <Inputs card={card} fields={fields} set={set} revealed={revealed} />
       {asking && <textarea className="control ai-note-input" rows={2} value={note} onChange={(e) => { setInvalid(null); setNote(e.currentTarget.value); }}
         aria-label="Bạn muốn sửa gì" placeholder="Bạn muốn sửa gì?" autoFocus={!draftNote} />}
