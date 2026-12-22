@@ -48,6 +48,22 @@ export const defaultKnowledgeSources = [{
   ],
 }];
 
+/** Suffixes many sites share: blocking one would block a whole country's shops. */
+const sharedSuffix = /^(com|net|org|edu|gov|info|name|co|ac)\.[a-z]{2}$/;
+/** A site as an admin types or pastes it, link or name, kept as its bare name: `https://www.Vidu.vn/bai` is `vidu.vn`. */
+export const blockedDomainSchema = z.string().trim().min(1).max(500).transform((text, context) => {
+  let host = '';
+  try { host = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`).hostname.replace(/\.$/, '').replace(/^www\./, ''); } catch { /* Reported below. */ }
+  if (z.hostname().safeParse(host).success && /\.[a-z][a-z0-9-]*$/.test(host) && !sharedSuffix.test(host)) return host;
+  context.addIssue({ code: 'custom', message: `«${text.slice(0, 80)}» chưa phải tên trang. Ghi như vidu.vn.` });
+  return z.NEVER;
+});
+export const maxBlockedDomains = 500;
+export const blockedDomainsInputSchema = z.object({
+  domains: z.array(blockedDomainSchema).max(maxBlockedDomains, `Tối đa ${maxBlockedDomains} trang.`).transform((rows) => [...new Set(rows)].sort()),
+}).strict();
+export type BlockedDomainsInput = z.infer<typeof blockedDomainsInputSchema>;
+
 export const metaResponseSchema = z.object({
   industries: z.array(catalogItem).min(1),
   channels: z.array(catalogItem.extend({ domains: z.array(z.hostname()).min(1) })).min(1),
@@ -60,7 +76,7 @@ export const metaResponseSchema = z.object({
   /** Documents loaded into the knowledge store, with their modules, so staff review one module at a time. */
   knowledgeSources: z.array(catalogItem.extend({ sections: z.array(catalogItem).max(40) })).max(50).default(defaultKnowledgeSources),
   /** Sites research never takes a claim from, subdomains included: fake reviews, sellers of personal data. */
-  researchBlockedDomains: z.array(z.hostname()).max(500).default([]),
+  researchBlockedDomains: z.array(z.hostname()).max(maxBlockedDomains).default([]),
 });
 export type Meta = z.infer<typeof metaResponseSchema>;
 

@@ -95,6 +95,7 @@ const acknowledgements: Partial<Record<ActionCard['kind'], Partial<Record<'prima
   post_change: { secondary: 'Được, đội giữ bài như cũ.' },
   strategy_review: { secondary: 'Được, đội bỏ những mục đó.' },
   research_review: { secondary: 'Được, đội bỏ hết những điều đó.' },
+  research_offer: { secondary: 'Được, để sau nhé. Khi cần, bạn nhờ đội ở cuối màn Chiến lược.' },
 };
 
 /** Placeholder until the model loop exists (spec 9.1 step 2): fixed text so the interface can be exercised. */
@@ -570,7 +571,7 @@ export class AssistantService {
       const answered = asked && about && input.action === 'primary' ? { ...asked, text: String(data?.answer ?? '') } : null;
       if (answered && answered.text.length > brandAnswerLimit) throw new ApiError(400, 'INVALID_INPUT', `Bạn viết gọn trong ${brandAnswerLimit} ký tự giúp mình nhé.`);
       const settledNow = await this.database.$transaction(async (tx) => {
-        if (payload.workflowRunId || kind === 'budget_raise' || kind === 'fact_review' || kind === 'link_input' || kind === 'link_review' || kind === 'post_change' || kind === 'week_review' || kind === 'weekly_report' || kind === 'strategy_review' || kind === 'research_review' || kind === 'asset_review' || (kind === 'metrics_request' && input.action === 'primary') || about) await lockBrand(tx, card.brandId);
+        if (payload.workflowRunId || kind === 'budget_raise' || kind === 'fact_review' || kind === 'link_input' || kind === 'link_review' || kind === 'post_change' || kind === 'week_review' || kind === 'weekly_report' || kind === 'strategy_review' || kind === 'research_review' || kind === 'research_offer' || kind === 'asset_review' || (kind === 'metrics_request' && input.action === 'primary') || about) await lockBrand(tx, card.brandId);
         const now = new Date();
         const won = await tx.actionCard.updateMany({
           where: { id: cardId, state: 'pending', expiresAt: { gt: now } },
@@ -582,7 +583,7 @@ export class AssistantService {
         if (!won.count) return false;
         if (input.action === 'secondary') {
           const declined = kind === 'fact_review' || kind === 'post_change' || kind === 'admin_proposal';
-          const skipped = ['link_input', 'question', 'link_review', 'metrics_request', 'budget_raise', 'weekly_report', 'publish_pack', 'strategy_review', 'research_review'].includes(kind);
+          const skipped = ['link_input', 'question', 'link_review', 'metrics_request', 'budget_raise', 'weekly_report', 'publish_pack', 'strategy_review', 'research_review', 'research_offer'].includes(kind);
           if (declined || skipped) await tx.cardEngagementEvent.create({
             data: { cardId, brandId: card.brandId, kind, actorId: user.id, outcome: declined ? 'declined' : 'skipped', createdAt: now },
           });
@@ -636,6 +637,7 @@ export class AssistantService {
         if (kind === 'link_review') text = await this.links.settle(tx, card, (data?.keep as string[] | undefined) ?? [], user.id) ?? text;
         if (kind === 'strategy_review') text = await this.strategy.settle(tx, card, (data?.keep as string[] | undefined) ?? [], data?.percents as number[] | undefined, user.id);
         if (kind === 'research_review') text = await this.research.settle(tx, card, (data?.keep as string[] | undefined) ?? [], user.id);
+        if (kind === 'research_offer' && input.action === 'primary') text = await this.research.accept(tx, card, user.id);
         if (answered) await this.keepAnswer(tx, card.brandId, answered, user.id);
         // After a profile question or the first card, the owner may go on at their own pace.
         // While the links are being read their answers may be among the questions, so those wait for the result.
@@ -647,7 +649,7 @@ export class AssistantService {
         else if (answered && !drafting) text = left ? `${kept} Còn ${left} câu nữa, bạn trả lời tiếp lúc nào cũng được.` : `${kept} Vậy là đủ điều đội cần biết, cảm ơn bạn.`;
         if (drafting) text = `${answered ? `${kept} Hồ sơ đã đủ.` : text} Đội bắt đầu soạn chiến lược cho kênh, xong sẽ gửi thẻ ở đây.`;
         await tx.chatMessage.create({ data: {
-          brandId: card.brandId, role: 'assistant', text, ...await subjectColumns(tx, card.brandId, payload), ...(left && !drafting ? { action: { type: 'ask_next' } } : {}),
+          brandId: card.brandId, role: 'assistant', text, ...await subjectColumns(tx, card.brandId, payload), ...(left && !drafting ? { action: { type: 'ask_next' } } : kind === 'strategy_review' || (kind === 'research_offer' && input.action === 'secondary') ? { action: { type: 'open_strategy' } } : {}),
         } });
         if (kind === 'metrics_request' && input.action === 'primary' && link.contentId) await this.questions.askAfterFigures(tx, card.brandId, link.contentId);
         // A request to change a post or new numbers may be what a lesson was waiting for.

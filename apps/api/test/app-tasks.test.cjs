@@ -221,6 +221,34 @@ test('one post asked for with the button never waits for an outside app', async 
   expect(complete).not.toHaveBeenCalled();
 });
 
+test('single posts follow the confirmed shares with an outside app set too, and use the ideas it left in the bank', async () => {
+  const sample = await shop(['idea_suggest']);
+  const brandId = sample.brand.id;
+  const pillars = [
+    { name: 'Mẻ bánh mới', percent: 40, purpose: 'Cho thấy bánh nóng', angles: ['tay tráng bánh', 'khói bếp'] },
+    { name: 'Chuyện của Lan', percent: 40, purpose: 'Biết ai đứng bếp', angles: ['dậy sớm'] },
+    { name: 'Ghé trước giờ làm', percent: 20, purpose: 'Rủ ghé thử', angles: [] },
+  ];
+  await database.brandStrategySection.create({ data: { brandId, section: 'pillars', status: 'confirmed', body: 'Ba trụ cột', data: { pillars }, sources: [] } });
+  const dish = await database.menuItem.findFirstOrThrow({ where: { brandId } });
+  await database.ideaBankItem.create({ data: { brandId, menuItemId: dish.id, topic: 'Bốn giờ sáng trong bếp của Lan', keyMessage: 'Bánh nóng vì có người dậy sớm.', pillar: 'Chuyện của Lan' } });
+  const auto = (body = {}) => sample.agent.post(`${base(sample)}/ideas/auto`).set('Origin', config.WEB_ORIGIN).set('Idempotency-Key', randomUUID()).send(body)
+    .expect((res) => { if (res.status >= 300) throw new Error(`${res.status} ${JSON.stringify(res.body)}`); });
+  for (let index = 0; index < 4; index += 1) await auto();
+  const posts = await database.contentIdea.findMany({ where: { brandId }, orderBy: { scheduledAt: 'asc' } });
+  const used = await database.ideaBankItem.findMany({ where: { brandId, status: 'used' } });
+  const pillarOf = (post) => used.find((row) => row.ideaId === post.id)?.pillar;
+  expect(posts.map(pillarOf)).toEqual(['Mẻ bánh mới', 'Chuyện của Lan', 'Ghé trước giờ làm', 'Mẻ bánh mới']);
+  expect(posts[1].topic).toBe('Bốn giờ sáng trong bếp của Lan');
+  expect(new Set(posts.map((post) => post.topic)).size).toBe(4);
+  // A dish typed in the form follows them as well.
+  await auto({ newDish: { name: 'Chả quế', kind: 'dish', priceVnd: 20000 } });
+  const last = await database.contentIdea.findFirstOrThrow({ where: { brandId }, orderBy: { scheduledAt: 'desc' }, include: { menuItem: true } });
+  expect(last.menuItem.name).toBe('Chả quế');
+  expect(await database.ideaBankItem.findFirstOrThrow({ where: { ideaId: last.id } })).toMatchObject({ pillar: 'Chuyện của Lan', status: 'used', menuItemId: last.menuItemId });
+  expect(complete).not.toHaveBeenCalled();
+});
+
 test('lessons and strategy looks come from an outside app too; a hold that runs out or a token taken back frees the work', async () => {
   const sample = await shop(['lesson_extract', 'strategy_refresh']);
   const brandId = sample.brand.id;

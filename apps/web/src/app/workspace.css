@@ -1927,3 +1927,10 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .research-list h3 { font-size: 14px; font-weight: var(--fw-strong); }
 .research-list summary { cursor: pointer; font-size: var(--fs-small); }
 .research-list ul { gap: 10px; padding-block-start: 8px; }
+
+/* ── Thẻ mời tìm hiểu, link chiến lược trong chat, trang bị chặn ─────────────── */
+.research-offer { display: grid; gap: 8px; min-width: 0; }
+.research-offer ul { display: grid; gap: 2px; margin: 0; padding-inline-start: 18px; list-style: disc; }
+.ai-msg-link { font-size: 14px; padding-block: 4px; }
+.blocked-sites { display: grid; justify-items: start; gap: 10px; max-width: 560px; }
+.blocked-sites > :first-child { width: 100%; }

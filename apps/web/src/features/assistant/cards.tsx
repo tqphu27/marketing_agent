@@ -1,6 +1,6 @@
 'use client';
 
-import { brandAnswerLimit, cardActionDataSchemas, cardBodySchemas, brandFieldLabels, ideaAngleLabels, noteRequiredOnSecondary, percentsAddUp, strategySectionLabels, strategySourceLabels, type ActionCard } from '@campaign/shared';
+import { brandAnswerLimit, cardActionDataSchemas, cardBodySchemas, brandFieldLabels, ideaAngleLabels, researchKindLabels, noteRequiredOnSecondary, percentsAddUp, strategySectionLabels, strategySourceLabels, type ActionCard } from '@campaign/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Clapperboard, Download, Image as ImageIcon, Layers, Video } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -59,6 +59,9 @@ function Body({ card }: { card: ActionCard }) {
     case 'link_review': return <ul className="ai-found">{(data.found as Found[]).map((row) => <li key={row.id}><span><small>{row.label}</small>{row.text}</span></li>)}</ul>;
     case 'strategy_review': return <ul className="ai-found">{strategyRows(card).map((row) => <li key={row.id}><StrategyText row={row} /></li>)}</ul>;
     case 'research_review': return <ul className="ai-found">{researchRows(card).map((row) => <li key={row.id}>{row.text}</li>)}</ul>;
+    case 'research_offer': return <div className="research-offer"><p>{data.reason}</p>
+      <ul>{(data.kinds as (keyof typeof researchKindLabels)[]).map((kind) => <li key={kind}>{researchKindLabels[kind]}</li>)}</ul>
+      <p className="ai-muted">{data.cost} Điều bạn xác nhận được dùng từ lần soạn sau; muốn dùng ngay cho tuần này thì bấm &quot;Soạn lại&quot; trên thẻ kế hoạch.</p></div>;
     case 'week_review': return <ul className="ai-found">{(data.posts as WeekPost[]).map((post) => <li key={post.postId}><WeekPostText post={post} /></li>)}</ul>;
     case 'brand_review': return <dl className="ai-facts">
       <dt>Thương hiệu</dt><dd>{data.name}<span>{data.description}</span></dd>
@@ -341,6 +344,7 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
       client.invalidateQueries({ queryKey: [`/brands/${brandId}/chat`] }),
       client.invalidateQueries({ queryKey: [`/brands/${brandId}/todos`] }),
       client.invalidateQueries({ queryKey: [`/brands/${brandId}/strategy`] }),
+      client.invalidateQueries({ queryKey: [`/brands/${brandId}/research`] }),
     ]),
   });
   const set = (name: string, value: string) => { setInvalid(null); setFields((current) => ({ ...current, [name]: value })); };
@@ -364,7 +368,7 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
       <header><h3>{card.title}</h3></header>
       <div className="ai-card-body"><Body card={card} /></div>
       <p className="ai-muted">{card.kind === 'question' && card.body.field ? 'Câu này đã đóng. Bạn xem hoặc trả lời ở Hồ sơ.'
-        : card.kind === 'link_review' ? 'Thẻ đã đóng. Những điều chờ xác nhận vẫn còn ở Hồ sơ.' : card.kind === 'strategy_review' ? 'Thẻ đã đóng. Bạn xem ở mục Chiến lược.' : card.kind === 'research_review' ? 'Thẻ đã đóng, đội không dùng những điều này. Bạn nhờ tìm lại ở mục Chiến lược.' : 'Hết hạn, hỏi lại trong chat.'}</p>
+        : card.kind === 'link_review' ? 'Thẻ đã đóng. Những điều chờ xác nhận vẫn còn ở Hồ sơ.' : card.kind === 'strategy_review' ? 'Thẻ đã đóng. Bạn xem ở mục Chiến lược.' : card.kind === 'research_review' ? 'Thẻ đã đóng, đội không dùng những điều này. Bạn nhờ tìm lại ở mục Chiến lược.' : card.kind === 'research_offer' ? 'Thẻ đã đóng. Khi cần, bạn nhờ đội tìm hiểu ở cuối màn Chiến lược.' : 'Hết hạn, hỏi lại trong chat.'}</p>
     </div>;
   }
   if (readOnly) {
@@ -405,7 +409,7 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
     {invalid && <p className="ai-failed" role="alert">{invalid}</p>}
     <ErrorText error={act.error} />
     <footer>
-      <Button variant="primary" pending={act.isPending && act.variables?.action === 'primary'} disabled={act.isPending || uploadPending} onClick={() => send('primary')}>
+      <Button variant={card.kind === 'research_offer' ? 'secondary' : 'primary'} pending={act.isPending && act.variables?.action === 'primary'} disabled={act.isPending || uploadPending} onClick={() => send('primary')}>
         {primaryText}
       </Button>
       {card.secondaryLabel && <Button variant="ghost" disabled={act.isPending} onClick={() => send('secondary')}>{asking ? 'Gửi yêu cầu' : card.secondaryLabel}</Button>}

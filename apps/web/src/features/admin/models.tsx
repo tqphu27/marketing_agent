@@ -2,12 +2,13 @@
 
 import {
   aiExecutorLabels, aiRouteTrialLatestSchema, aiRoutesSchema, judgeEvidence, mcpHoldMinutes, mcpOverviewSchema, mcpTasks, weekAppWaitHours, appTaskWaitDays,
+  blockedDomainsInputSchema, maxBlockedDomains,
   type AiEffort, type AiExecutor, type AiProvider, type AiRoute, type AiRoutes, type AiRouteTrial, type AiRouteValue, type AiTaskStats,
 } from '@campaign/shared';
 import { useEffect, useState } from 'react';
 import { Button, ErrorText, Field, Load, Modal } from '@/components/ui';
 import { dateTime } from '@/lib/format';
-import { useApi, useApiAction, useSession } from '@/lib/use-api';
+import { useApi, useApiAction, useMeta, useSession } from '@/lib/use-api';
 import { Cells, changedFrom, Sameness, Side } from './knowledge';
 
 const providerLabels: Record<AiProvider, string> = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google Gemini' };
@@ -236,6 +237,36 @@ function McpPanel() {
 }
 
 /** Which model does each task, what it costs and whether its writing passes; change a route only after a trial. */
+/** Sites research never reads, one on each line. */
+function BlockedSites() {
+  const meta = useMeta();
+  return <section className="brain-section" aria-labelledby="blocked-sites">
+    <h2 id="blocked-sites">Trang bị chặn khi tìm hiểu</h2>
+    <Load loading={meta.isLoading} error={meta.error} retry={() => void meta.refetch()}>
+      {meta.data && <BlockedSitesForm key={meta.data.researchBlockedDomains.join()} saved={meta.data.researchBlockedDomains} />}
+    </Load>
+  </section>;
+}
+
+function BlockedSitesForm({ saved }: { saved: string[] }) {
+  const [text, setText] = useState(saved.join('\n'));
+  const [invalid, setInvalid] = useState<string | null>(null);
+  const save = useApiAction();
+  return <form className="blocked-sites" onSubmit={(event) => {
+    event.preventDefault();
+    const checked = blockedDomainsInputSchema.safeParse({ domains: text.split(/[\s,]+/).filter(Boolean) });
+    if (!checked.success) { setInvalid(checked.error.issues[0].message); return; }
+    setInvalid(null);
+    save.mutate({ path: '/admin/settings/research-blocked-domains', method: 'PUT', body: checked.data });
+  }}>
+    <Field label="Tên trang, mỗi dòng một trang" hint={`Chặn cả trang con: vidu.vn chặn luôn blog.vidu.vn. Tối đa ${maxBlockedDomains} trang.`}>{(props) =>
+      <textarea {...props} className="control mono" rows={5} spellCheck={false} value={text} placeholder="vidu.vn" onChange={(event) => { setInvalid(null); setText(event.currentTarget.value); }} />}</Field>
+    {invalid && <p className="ai-failed" role="alert">{invalid}</p>}
+    <ErrorText error={save.error} />
+    <Button type="submit" variant="secondary" pending={save.isPending} disabled={text.trim() === saved.join('\n')}>Lưu danh sách</Button>
+  </form>;
+}
+
 export function Models({ brands }: { brands: Brands }) {
   const routes = useApi('/admin/ai-routes', aiRoutesSchema);
   const session = useSession();
@@ -257,6 +288,7 @@ export function Models({ brands }: { brands: Brands }) {
             stats={routes.data.stats.find((stats) => stats.task === row.key)} open={() => setOpen(row.key)} />)}
         </ol>
       </section>
+      {session.data?.user.role === 'admin' && <BlockedSites />}
       <McpPanel />
       <Modal side open={task !== undefined} setOpen={(value) => { if (!value) setOpen(null); }} title={task ? task.label : ''}>
         {task && <RouteEditor key={task.key} data={routes.data} task={task} brands={brands} isAdmin={session.data?.user.role === 'admin'} />}

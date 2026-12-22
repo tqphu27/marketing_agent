@@ -17,7 +17,7 @@ import { bannedPhraseIn, hasContactOrPrice } from '../knowledge/text-rules';
 import { openOccasions } from '../occasions/open-occasions';
 import { SettingsService } from '../settings/settings.service';
 import { lockBrand } from './credit-balance';
-import { IdeaBank, restOf } from './idea-bank';
+import { IdeaBank, restOf, type ReadyIdea } from './idea-bank';
 import { unnamedItem } from './idea-templates';
 import { VideoWorkflow } from './video-workflow';
 import { addDays, vnDate } from './week';
@@ -84,9 +84,11 @@ export class IdeasService {
     let day = options.day ?? addDays(vnDate(new Date()), 1);
     while (!options.day && busy.has(day)) day = addDays(day, 1);
     const picked = await this.bank.suggest(known, { occasions: await openOccasions(this.database, known.brand.industry, day) }) ?? [];
+    const byPillar = await this.bank.nextByPillar(known, picked, day);
     const { fresh, repeated } = this.bank.allowed(known, [...picked, ...this.bank.byRule(known)]);
-    const chosen = fresh[0] ?? repeated[0];
-    const dish = dishes[chosen.dish];
+    const other = fresh[0] ?? repeated[0];
+    const chosen = byPillar ?? { ...other, materialKey: other.story === null ? null : stories[other.story].key };
+    const dish = byPillar ? dishes.find((row) => row.id === (byPillar.menuItemId || null)) ?? dishes[0] : dishes[other.dish];
 
     const uses = (id: string) => ideas.filter((row) => row.branchId === id).length;
     const branchId = [...branches].sort((a, b) => uses(a.id) - uses(b.id))[0]?.id;
@@ -95,8 +97,8 @@ export class IdeasService {
       ...(dish.id ? { menuItemId: dish.id } : { newDish: input.newDish }), ...(branchId ? { branchId } : input.newBranch ? { newBranch: input.newBranch } : {}),
       topic: chosen.topic, keyMessage: chosen.keyMessage, story: undefined,
     }, user, {
-      day, fromChat: options.fromChat, materialKey: chosen.story === null ? undefined : stories[chosen.story].key,
-      note: `Mình chọn ${itemKindLabels[dish.kind].toLowerCase()} ${dish.name}${why}. Chủ đề: «${chosen.topic}». Mình lập kế hoạch rồi gửi bạn duyệt nhé.`,
+      day, fromChat: options.fromChat, materialKey: chosen.materialKey ?? undefined, fromBank: byPillar ?? undefined,
+      note: `Mình chọn ${itemKindLabels[dish.kind].toLowerCase()} ${dish.name}${why}. Chủ đề: «${chosen.topic}»${byPillar?.pillar ? `, thuộc trụ cột ${byPillar.pillar}` : ''}. Mình lập kế hoạch rồi gửi bạn duyệt nhé.`,
     });
     return autoIdeaResponseSchema.parse({ ...made, dish: dish.name, topic: chosen.topic });
   }
@@ -118,8 +120,9 @@ export class IdeasService {
   /**
    * `day` (YYYY-MM-DD) and `fromChat` come from the owner's chat, where their own message already asks for the post.
    * `note` is what the team says when it picked the post itself; `materialKey` is a story told before that it reuses.
+   * `fromBank`: the idea it was made from, marked used so the next picks count its pillar.
    */
-  async create(brandId: string, input: NewIdeaInput, user: SessionUser, options: { day?: string; fromChat?: boolean; materialKey?: string; note?: string } = {}) {
+  async create(brandId: string, input: NewIdeaInput, user: SessionUser, options: { day?: string; fromChat?: boolean; materialKey?: string; note?: string; fromBank?: ReadyIdea } = {}) {
     const { role } = await this.brands.requireMember(user, brandId);
     return this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);
@@ -161,6 +164,11 @@ export class IdeasService {
           personaName: personaOf(brand, role, user.name), credits: business.VIDEO_IDEA_CREDITS,
         },
       });
+      if (options.fromBank) {
+        const { id, pillar, angle } = options.fromBank;
+        const used = await tx.ideaBankItem.updateMany({ where: { id: id || randomUUID(), brandId, status: { not: 'used' } }, data: { status: 'used', ideaId } });
+        if (!used.count) await tx.ideaBankItem.create({ data: { brandId, menuItemId, topic: input.topic, keyMessage: input.keyMessage, angle, pillar, status: 'used', ideaId } });
+      }
       if (!options.fromChat) {
         const now = Date.now();
         await tx.chatMessage.create({ data: { brandId, role: 'user', authorId: user.id, createdAt: new Date(now), text: options.note ? 'Lên bài giúp mình' : `Làm bài mới: ${input.topic}` } });

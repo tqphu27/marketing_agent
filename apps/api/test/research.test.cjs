@@ -286,3 +286,57 @@ test('a number of posts other than the approved rhythm is pointed out, never ref
   expect((await askWeek(sample, { count: 2 })).body).toMatchObject({ count: 2, usual: 4 });
   expect(await lines(sample)).toContain('Nhịp đăng bạn đã duyệt là 4 bài mỗi tuần, lần này là 2 bài.');
 });
+
+test('a week asked for in the chat brings one offer to look; nothing starts before the yes, and nothing is offered again while it is fresh', async () => {
+  const quiet = await shop([]);
+  const inChat = (sample, body) => app.get(WeekPlans).ask(sample.brand.id, body, sample.owner, { fromChat: true });
+  await inChat(quiet, { weekStart: nextMonday(), count: 2 });
+  expect(await cardsOf(quiet, 'research_offer')).toEqual([]);
+
+  const sample = await shop(['research']);
+  await askWeek(sample, { count: 2 });
+  expect(await cardsOf(sample, 'research_offer')).toEqual([]);
+  await database.weekDraft.deleteMany({ where: { brandId: sample.brand.id } });
+  await inChat(sample, { weekStart: nextMonday(), count: 2 });
+  await inChat(sample, { weekStart: nextMonday(), count: 2 });
+  const [card, ...more] = await cardsOf(sample, 'research_offer');
+  expect(more).toEqual([]);
+  expect(card.payload.body.kinds).toEqual(['local_area', 'audience', 'content_trends']);
+  expect(JSON.stringify(card.payload)).not.toMatch(/mô hình|agent|AI|MCP/);
+  expect(await looks(sample)).toEqual([]);
+  // The week itself never waits for the answer.
+  expect(await database.weekDraft.findFirstOrThrow({ where: { brandId: sample.brand.id } })).toMatchObject({ status: 'drafting', researchUntil: null });
+
+  await act(sample, card, { action: 'primary' }).expect(200);
+  await act(sample, card, { action: 'primary' }).expect(200);
+  expect((await looks(sample)).map((row) => row.status)).toEqual(['running', 'running', 'running']);
+  await database.weekDraft.deleteMany({ where: { brandId: sample.brand.id } });
+  await inChat(sample, { weekStart: nextMonday(), count: 2 });
+  expect(await cardsOf(sample, 'research_offer')).toHaveLength(1);
+
+  // Past its days it is offered again, and says why; "Để sau" starts nothing.
+  await database.brandResearch.updateMany({ where: { brandId: sample.brand.id }, data: { status: 'confirmed', expiresAt: new Date(Date.now() - 1000) } });
+  await database.weekDraft.deleteMany({ where: { brandId: sample.brand.id } });
+  await inChat(sample, { weekStart: nextMonday(), count: 2 });
+  const again = (await cardsOf(sample, 'research_offer'))[1];
+  expect(again.payload.body.reason).toMatch(/đã cũ/);
+  await act(sample, again, { action: 'secondary' }).expect(200);
+  expect(await looks(sample)).toHaveLength(3);
+  expect((await database.chatMessage.findFirstOrThrow({ where: { brandId: sample.brand.id }, orderBy: { createdAt: 'desc' } })).action).toEqual({ type: 'open_strategy' });
+});
+
+test('an admin keeps the blocked sites as bare names, without touching the other settings', async () => {
+  const url = '/api/v1/admin/settings';
+  const save = (agent, domains) => agent.put(`${url}/research-blocked-domains`).set('Origin', config.WEB_ORIGIN).send({ domains });
+  const before = (await admin.get(url).expect(200)).body;
+  try {
+    expect((await save(admin, ['https://www.Vidu.vn/bai?x=1', 'vidu.vn', 'blog.test-site.com']).expect(200)).body).toEqual({ domains: ['blog.test-site.com', 'vidu.vn'] });
+    const { meta, business } = (await admin.get(url).expect(200)).body;
+    expect(meta).toEqual({ ...before.meta, researchBlockedDomains: ['blog.test-site.com', 'vidu.vn'] });
+    expect(business).toEqual(before.business);
+    for (const bad of ['vn', 'com.vn', '10.0.0.1', 'hai chữ', 'javascript:alert(1)']) await save(admin, [bad]).expect(400);
+    await save((await shop([])).agent, []).expect(403);
+  } finally {
+    await save(admin, before.meta.researchBlockedDomains).expect(200);
+  }
+});

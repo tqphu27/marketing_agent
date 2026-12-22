@@ -934,6 +934,16 @@ test('a week asked for in the chat is queued once, with what the owner said', as
   expect(replyProblem('Đội đã soạn xong kế hoạch tuần rồi.', new Set(['lap_ke_hoach_tuan']))).toMatch(/chưa xảy ra/);
 });
 
+test('a reply that speaks of the strategy carries a link to it; others do not', async () => {
+  const sample = await shop();
+  const actionOf = async () => (await database.chatMessage.findFirstOrThrow({ where: { brandId: sample.brand.id, role: 'assistant' }, orderBy: { createdAt: 'desc' } }));
+  jest.spyOn(fakeChat, 'converse').mockResolvedValueOnce(answer('Mình chưa có chiến lược cho kênh, bạn trả lời giúp mấy câu thì kế hoạch sẽ sát hơn.')).mockResolvedValueOnce(answer('Dạ, tuần này có ba bài.'));
+  await say(sample, 'kênh mình đang đi hướng nào');
+  expect(await actionOf()).toMatchObject({ text: expect.stringMatching(/chưa có chiến lược/), action: { type: 'open_strategy' } });
+  await say(sample, 'tuần này có mấy bài');
+  expect((await actionOf()).action).toBeNull();
+});
+
 const until = async (check) => { for (let tries = 0; tries < 100 && !await check(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50)); };
 
 test('two messages sent at once are answered one after the other, and a message sent again waits for its own answer', async () => {

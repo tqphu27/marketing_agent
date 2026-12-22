@@ -26,7 +26,7 @@ import { BrandLinks } from './brand-links';
 import { ChatArchive } from './chat-archive';
 import { ChatFacts } from './chat-facts';
 import { ChatFiles } from './chat-files';
-import { copiesSecret, secretGrams, type Secret } from './reply-guard';
+import { copiesSecret, noStrategyLine, secretGrams, type Secret } from './reply-guard';
 import { ChatBudget } from './chat-budget';
 import { ChatMemory } from './chat-memory';
 import { stateText, statusText, weekdayOf, weeksInProgress } from './chat-context';
@@ -122,6 +122,8 @@ export function replyProblem(text: string, succeeded: ReadonlySet<string>, secre
   if (claim) return 'khẳng định một việc chưa xảy ra';
   return null;
 }
+
+const speaksOfStrategy = /chiến lược/i;
 
 /** The chat shows plain text, so bold marks would reach the owner as asterisks. */
 const plain = (text: string) => text.replace(/\*\*/g, '');
@@ -329,7 +331,9 @@ export class ChatAgent {
     if (memory.due) await this.memory.request(turn.brandId, turn.messageId, turn.subject);
     gate.finish(text ?? failReply);
     if (text && !linkedOnly) await this.extractedFacts.request(turn.brandId, turn.messageId);
-    return { text: text ?? failReply, by: text ? 'model' : 'fallback', subject: outcome.subject, action: outcome.action };
+    // Wherever the reply speaks of the strategy, the owner can open it from there; a card to open comes first.
+    const action = outcome.action ?? (text && speaksOfStrategy.test(text.normalize('NFC')) ? { type: 'open_strategy' as const } : null);
+    return { text: text ?? failReply, by: text ? 'model' : 'fallback', subject: outcome.subject, action };
   }
 
   /** Kept for admins to read (plan 10.7); `final` when the rewrite failed too and the owner got the safe sentence. */
@@ -540,7 +544,7 @@ export class ChatAgent {
   /** Planning is never held back for want of a strategy; the owner is told, and offered the questions (design 4). */
   private async noStrategy(brandId: string) {
     if (await this.database.brandStrategySection.count({ where: { brandId, status: 'confirmed', section: { not: 'assumptions' } } })) return {};
-    return { chua_co_chien_luoc: 'Đội vẫn soạn. Nói thêm: "mình chưa có chiến lược cho kênh, bạn trả lời giúp mấy câu thì kế hoạch sẽ sát hơn", rồi gọi hoi_tiep_ho_so. Không còn câu nào để hỏi thì thôi, đừng nói câu đó.' };
+    return { chua_co_chien_luoc: `Đội vẫn soạn. Nói thêm: "${noStrategyLine}", rồi gọi hoi_tiep_ho_so. Không còn câu nào để hỏi thì thôi, đừng nói câu đó.` };
   }
 
   /** A change to the strategy in the owner's own words: on a card with before and after, for their yes. */

@@ -131,6 +131,35 @@ export class IdeaBank {
     return this.allowed(known, ideas.filter((idea) => ideaSuggestionSchema.safeParse(idea).success)).fresh;
   }
 
+  /**
+   * One post for a brand with confirmed pillars, picked as a week's are: from `picked`, the bank and the rules, the
+   * pillar furthest behind its share first. `picked`: what a model just gave; an outside app's ideas wait in the bank.
+   */
+  async nextByPillar(known: Known, picked: PickedIdea[], from: string): Promise<ReadyIdea | null> {
+    const { mix, brand, dishes, knowledge, stories } = known;
+    const due = mix.pillars.find((row) => row.name === pillarTurns(mix, 1)[0]);
+    if (!due) return null;
+    // A dish typed just now is not on file, so nothing in the bank is about it.
+    if (!dishes[0]?.id) {
+      const idea = [...this.allowed(known, picked).fresh.filter((row) => row.pillar === due.name), ...this.byRuleForPillar(known, due)][0];
+      return idea ? {
+        id: '', menuItemId: '', topic: idea.topic, keyMessage: idea.keyMessage, angle: idea.angle, kept: false, pillar: due.name,
+        materialKey: idea.story === null ? null : stories[idea.story].key,
+      } : null;
+    }
+    return this.database.$transaction(async (tx) => {
+      await lockBrand(tx, brand.id);
+      await this.keep(tx, brand.id, known, this.allowed(known, picked).fresh);
+      const ready = async () => (await this.ready(tx, brand.id, knowledge, from)).filter((idea) => dishes.some((dish) => dish.id === idea.menuItemId));
+      let ideas = await ready();
+      if (!ideas.some((idea) => idea.pillar === due.name)) {
+        await this.keep(tx, brand.id, known, this.byRuleForPillar(known, due), 1);
+        ideas = await ready();
+      }
+      return pickWeek(ideas, 1, mix)[0] ?? null;
+    });
+  }
+
   /** Those whose words may be published, with topics already used for a post put last. */
   allowed(known: Known, ideas: PickedIdea[]) {
     const taken = new Set(known.posts.map((row) => folded(row.topic)));

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { settingsResponseSchema, type BusinessSettings, type Meta } from '@campaign/shared';
+import { settingsResponseSchema, type BlockedDomainsInput, type BusinessSettings, type Meta } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
 import { ApiError } from '../../core/http';
 import { defaultBusinessSettings, defaultMeta, settingKeys } from './defaults';
@@ -26,5 +26,11 @@ export class SettingsService {
     }
     await this.repository.update({ ...input.business, [settingKeys.meta]: input.meta }, actorId);
     return input;
+  }
+
+  async blockDomains(domains: string[], actorId: string): Promise<BlockedDomainsInput> {
+    const { meta } = await this.get();
+    await this.repository.update({ [settingKeys.meta]: { ...meta, researchBlockedDomains: domains } }, actorId);
+    return { domains };
   }
 }

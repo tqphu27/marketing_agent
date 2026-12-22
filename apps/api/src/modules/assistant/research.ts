@@ -25,6 +25,8 @@ type Context = { kind: ResearchKind; facts: ResearchFacts; known: string[]; know
 const day = 86_400_000;
 /** How long the owner has to say which finds are right. */
 const reviewDays = 7;
+/** An offer to look is about the plan being made now. */
+const offerDays = 2;
 
 /**
  * "Tìm hiểu thêm" (design section 5, tier B): a member asks, an outside app or the server searches, code checks every quote against
@@ -73,6 +75,35 @@ export class BrandResearchService implements AppWork {
       if (byApp) await this.wait(tx, brandId, row.id);
       else await this.queue(tx, row.id);
     }
+  }
+
+  /**
+   * With a week asked for in the chat (design 5.5): one card asking whether to look into the market. Only while somebody
+   * can do it and nothing found is still fresh, on its way or waiting. The week is not held back. Callers hold the lock.
+   */
+  async offer(tx: Tx, brandId: string) {
+    const kinds = await this.kinds(tx, brandId);
+    if (!kinds.length) return;
+    const byApp = await this.researcher.by(brandId) === 'app';
+    if (!byApp && await remainingModelAllowance(this.database, brandId) <= 0) return;
+    const now = new Date();
+    if (await tx.brandResearch.count({ where: { brandId, OR: [{ status: 'running' }, { status: 'confirmed', expiresAt: { gt: now } }] } })) return;
+    if (await tx.actionCard.count({ where: { brandId, kind: { in: ['research_offer', 'research_review'] }, state: 'pending', expiresAt: { gt: now } } })) return;
+    const old = await tx.brandResearch.count({ where: { brandId, status: 'confirmed' } }) > 0;
+    const body = cardBodySchemas.research_offer.parse({
+      kinds, reason: old ? 'Lần tìm hiểu trước đã cũ, đội không dùng nữa.' : 'Biết thêm những điều này, đội chọn bài sát với bạn hơn.',
+      cost: byApp ? `Không trừ credit. Đội báo lại chậm nhất sau ${appTaskWaitDays} ngày.` : 'Không trừ credit, có dùng một phần hạn mức của gói.',
+    });
+    await createAssistantCard(tx, brandId, 'research_offer', { title: 'Tìm hiểu thêm trên mạng?', body }, 'Bạn có muốn đội tìm hiểu thêm không? Kế hoạch vẫn được soạn, không phải chờ.', new Date(now.getTime() + offerDays * day));
+  }
+
+  /** "Tìm hiểu" on that card. What can be looked into may have changed since it was sent. Callers hold the lock. */
+  async accept(tx: Tx, card: { brandId: string; payload: unknown }, userId: string) {
+    const open = await this.kinds(tx, card.brandId);
+    const kinds = cardBodySchemas.research_offer.parse((card.payload as CardPayload).body).kinds.filter((kind) => open.includes(kind));
+    if (!kinds.length) throw ruleViolation('RESEARCH_OFF', 'Đội chưa nhận tìm hiểu thêm lúc này. Bạn cứ soạn kế hoạch như bình thường nhé.');
+    await this.request(tx, card.brandId, kinds, userId);
+    return 'Đội bắt đầu tìm hiểu. Xong đội gửi thẻ kèm nguồn ở đây để bạn xác nhận.';
   }
 
   private wait(tx: Tx, brandId: string, id: string) {

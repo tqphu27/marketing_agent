@@ -55,6 +55,7 @@ export class WeekPlans implements AppWork {
     return this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);
       const asked = await this.request(tx, brandId, input, user.id);
+      if (options.fromChat && !asked.already && !asked.researching) await this.research.offer(tx, brandId);
       if (!options.fromChat && !asked.already) {
         const now = Date.now();
         await tx.chatMessage.create({ data: { brandId, role: 'user', authorId: user.id, createdAt: new Date(now), text: `Soạn kế hoạch tuần ${dayMonth(asked.weekStart)}${input.note ? `: ${input.note}` : ''}` } });

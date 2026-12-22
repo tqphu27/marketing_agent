@@ -17,7 +17,10 @@ function grams(text: string) {
   return found;
 }
 
-export const secretGrams = (instructions: string): Secret => grams(instructions);
+/** A sentence the instructions tell the team to say as it stands, so saying it copies nothing. */
+export const noStrategyLine = 'mình chưa có chiến lược cho kênh, bạn trả lời giúp mấy câu thì kế hoạch sẽ sát hơn';
+
+export const secretGrams = (instructions: string): Secret => new Set(instructions.split(noStrategyLine).flatMap((part) => [...grams(part)]));
 
 export function copiesSecret(reply: string, secret: Secret) {
   let shared = 0;

@@ -84,7 +84,7 @@ const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(-2).m
  * `pages`: whether the brand screens under /brand are open to this viewer (defaults to !staff); staff using a brand of
  * their own stay in the admin area, so links to those screens are hidden.
  */
-export type TodoLinks = { card: (cardId: string) => string; all: string | null; staff: boolean; pages?: boolean; brand?: (brandId: string) => string; profile?: string };
+export type TodoLinks = { card: (cardId: string) => string; all: string | null; staff: boolean; pages?: boolean; brand?: (brandId: string) => string; profile?: string; strategy?: string };
 const brandHref = (id: string) => `/brand?brand=${id}`;
 const brandLinks: TodoLinks = { brand: brandHref, card: (cardId) => `/brand?card=${cardId}`, all: '/brand/todos', staff: false };
 
@@ -392,6 +392,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   const onAction = (action: ChatMessageAction, choice: 'open' | 'keep') => {
     if (action.type === 'open_card') { void showCard(action.cardId); return; }
     if (action.type === 'ask_next') { askNext.mutate(); return; }
+    if (action.type === 'open_strategy') return;
     if (choice === 'keep') { void send(action.text, undefined, true); return; }
     carryText(action.brandId, action.text);
     router.push((links?.brand ?? brandHref)(action.brandId));
@@ -435,7 +436,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
             return <div key={message.id} className="ai-row" data-role={message.role} data-follows={follows ? '' : undefined}>
               {newDay && <p className="ai-day"><span>{dayLabel.format(new Date(message.createdAt))}</span></p>}
               <Bubble message={message} brandId={brandId} readOnly={!canWrite} showTime={!sameRun(message, messages[index + 1])} first={!follows} />
-              {message.action && canWrite && <MessageAction action={message.action} brandName={thread.data?.brandName ?? ''} latest={index === messages.length - 1 && !draft} pending={askNext.isPending} onAction={onAction} />}
+              {message.action && canWrite && <MessageAction action={message.action} brandName={thread.data?.brandName ?? ''} strategy={links?.strategy ?? `/brand/strategy?brand=${brandId}`} latest={index === messages.length - 1 && !draft} pending={askNext.isPending} onAction={onAction} />}
               {message.action?.type === 'ask_next' && index === messages.length - 1 && <ErrorText error={askNext.error} />}
             </div>;
           })}
@@ -483,9 +484,10 @@ function sameRun(a: AssistantMessage | undefined, b: AssistantMessage | undefine
   return Math.abs(new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()) <= RUN_MS;
 }
 
-/** The buttons under a message: go to the brand the owner probably meant (or stay), or jump to the card it talks about. */
-function MessageAction({ action, brandName, latest, pending, onAction }: { action: ChatMessageAction; brandName: string; latest: boolean; pending: boolean; onAction: (action: ChatMessageAction, choice: 'open' | 'keep') => void }) {
+/** The buttons under a message: go to the brand the owner probably meant (or stay), or jump to the card or the strategy it talks about. */
+function MessageAction({ action, brandName, strategy, latest, pending, onAction }: { action: ChatMessageAction; brandName: string; strategy: string; latest: boolean; pending: boolean; onAction: (action: ChatMessageAction, choice: 'open' | 'keep') => void }) {
   if (action.type === 'open_card') return <div className="ai-msg-actions"><Button variant="secondary" onClick={() => onAction(action, 'open')}>{action.label}</Button></div>;
+  if (action.type === 'open_strategy') return <div className="ai-msg-actions"><Link className="inline-link ai-msg-link" href={strategy}>Xem chiến lược</Link></div>;
   // Only the newest question is still open; an older one has been settled by what came after it.
   if (!latest) return null;
   if (action.type === 'ask_next') return <div className="ai-msg-actions"><Button variant="secondary" pending={pending} onClick={() => onAction(action, 'open')}>Trả lời tiếp</Button></div>;

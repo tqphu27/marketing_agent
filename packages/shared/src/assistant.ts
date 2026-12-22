@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { adminProposalToolSchema } from './chat-agent';
 import { brandFieldSchema } from './brand-fields';
-import { maxResearchFindings, researchFields, researchReviewBodySchema } from './research';
+import { maxResearchFindings, researchFields, researchOfferBodySchema, researchReviewBodySchema } from './research';
 import { ideaAngleSchema } from './week-plan';
 import { askedSectionSchema, percentsAddUp, pillarsSchema, strategyBodyLimit, strategySections, strategySectionSchema, strategySourceTypeSchema } from './strategy';
 import { itemKindSchema, videoEditSpecSchema, videoScriptSchema } from './video';
@@ -9,7 +9,7 @@ import { itemKindSchema, videoEditSpecSchema, videoScriptSchema } from './video'
 /** Action cards of the AI marketing team (spec 2.3). Labels live here so API and web always agree. */
 export const cardKinds = [
   'link_input', 'question', 'brand_review', 'plan_review', 'asset_request',
-  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report', 'fact_review', 'link_review', 'post_change', 'week_review', 'admin_proposal', 'strategy_review', 'research_review',
+  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report', 'fact_review', 'link_review', 'post_change', 'week_review', 'admin_proposal', 'strategy_review', 'research_review', 'research_offer',
 ] as const;
 export const cardKindSchema = z.enum(cardKinds);
 export type CardKind = z.infer<typeof cardKindSchema>;
@@ -33,6 +33,7 @@ export const cardLabels: Record<CardKind, Labels> = {
   week_review: { primary: 'Duyệt kế hoạch tuần', secondary: 'Soạn lại', todo: 'Duyệt tuần', done: { primary: 'Đã duyệt kế hoạch tuần', secondary: 'Đã nhờ soạn lại' } },
   strategy_review: { primary: 'Duyệt mục đã chọn', secondary: 'Bỏ hết', todo: 'Duyệt chiến lược', done: { primary: 'Đã duyệt chiến lược', secondary: 'Đã bỏ' } },
   research_review: { primary: 'Xác nhận điều đã chọn', secondary: 'Bỏ hết', todo: 'Xem điều đội tìm được', done: { primary: 'Đã xác nhận', secondary: 'Đã bỏ' } },
+  research_offer: { primary: 'Tìm hiểu', secondary: 'Để sau', todo: 'Chọn', done: { primary: 'Đã nhờ đội tìm hiểu', secondary: 'Để sau' } },
   admin_proposal: { primary: 'Đồng ý', secondary: 'Từ chối', todo: 'Xem đề xuất', done: { primary: 'Đã đồng ý đề xuất', secondary: 'Đã từ chối đề xuất' } },
 };
 
@@ -115,6 +116,8 @@ export const cardBodySchemas = {
   }),
   /** What the web says, each with its page and the words on it, and what it would fill in the profile. */
   research_review: researchReviewBodySchema,
+  /** Sent with a week asked for in the chat; nothing is looked into until the owner says so. */
+  research_offer: researchOfferBodySchema,
   admin_proposal: z.object({
     tool: adminProposalToolSchema, input: z.record(z.string(), z.json()), details: z.array(z.string().max(2200)).max(10),
   }),
@@ -173,6 +176,8 @@ export const chatMessageActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('open_brand'), brandId: z.uuid(), brandName: z.string(), text: z.string() }),
   z.object({ type: z.literal('open_card'), cardId: z.uuid(), label: z.string() }),
   z.object({ type: z.literal('ask_next') }),
+  /** A link to the strategy screen, under a message that talks about it. */
+  z.object({ type: z.literal('open_strategy') }),
 ]);
 /** The question card "Trả lời tiếp" opened; null when the profile has nothing left to ask. */
 export const nextQuestionSchema = z.object({ cardId: z.uuid().nullable() });

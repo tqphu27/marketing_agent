@@ -30,6 +30,9 @@ export const researchReviewBodySchema = z.object({
   answers: z.array(z.object({ id: z.uuid(), field: brandFieldSchema, text: z.string().max(600) })).max(researchFields.length),
 });
 
+/** Asks whether to look into these before the next plan. `reason` and `cost`: one sentence each, as the owner reads them. */
+export const researchOfferBodySchema = z.object({ kinds: z.array(researchKindSchema).min(1).max(researchKinds.length), reason: z.string().max(300), cost: z.string().max(300) });
+
 /** running, proposed (waits for the owner), confirmed, rejected, expired (never answered, or a newer one took over) or failed (found nothing). */
 export const researchStatusSchema = z.enum(['running', 'proposed', 'confirmed', 'rejected', 'expired', 'failed', 'partial']);
 export const brandResearchSchema = z.object({

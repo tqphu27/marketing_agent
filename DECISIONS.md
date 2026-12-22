@@ -623,3 +623,13 @@
 - Actor được phép và đầu vào nằm trong code, tắt hết phần thu thêm phí. Chỉ giữ địa chỉ, chữ, ngày và số liệu của bài; bỏ tên người, ảnh, số điện thoại.
 - Khoá riêng mã hoá AES-256-GCM, gắn với thương hiệu và nhà cung cấp, chép sang dòng khác thì không mở được. `KEY_ENCRYPTION_SECRET` chứa được nhiều khoá để đổi dần.
 - Lượt gọi bằng khoá riêng ghi `paid_by = brand_key`, không trừ hạn mức. Khoá riêng hỏng thì báo lỗi, không tự chuyển sang khoá hệ thống. Lỗi được xoá mọi chuỗi giống khoá trước khi ghi.
+
+## 22/12/2026 · Thẻ mời tìm hiểu, link chiến lược trong chat, trang bị chặn, bài lẻ theo trụ cột
+
+- Nhờ lập kế hoạch tuần trong chat thì đội gửi một thẻ `research_offer` với hai nút "Tìm hiểu" và "Để sau". Chỉ gửi khi có người nhận việc tìm, chưa có kết quả nào còn hạn hay đang chờ, và chưa có thẻ mời nào đang mở. Thẻ đóng sau 2 ngày.
+- Kế hoạch không chờ thẻ mời. Điều tìm được dùng từ lần soạn sau, hoặc khi chủ quán bấm "Soạn lại"; thẻ nói rõ điều này. Muốn chờ tìm xong mới soạn thì vẫn chọn trong hộp Soạn kế hoạch.
+- Bấm "Tìm hiểu" là tìm mọi góc ghi trên thẻ, không có ô chọn. Nút không dùng màu nút chính. Thẻ chỉ nói không trừ credit, chưa ghi phần trăm hạn mức vì chưa đo.
+- Câu trả lời nào của đội nhắc tới "chiến lược" thì code gắn link "Xem chiến lược", trừ khi tin đó đã có nút mở thẻ. Thông báo sau khi duyệt thẻ chiến lược cũng có link.
+- Bộ lọc chép chỉ dẫn từng chặn câu "mình chưa có chiến lược cho kênh…" mà chính chỉ dẫn bảo nói. Câu đó giờ được miễn (`noStrategyLine`).
+- Trang bị chặn lưu bằng đường API riêng để không ghi đè phần khác của cấu hình. Nhập link hay tên đều được, hệ thống giữ tên trang; không nhận đuôi chung như `com.vn`.
+- "Lên bài giúp mình" ở thương hiệu đã duyệt trụ cột chọn như kế hoạch tuần: trụ cột đang thiếu nhất trước, lấy ý trong kho (kể cả ý app ngoài để lại, ý chủ quán giữ lên đầu), hết thì theo khung của trụ cột. Bài làm ra được ghi vào `idea_bank` để lần sau tính đúng tỉ lệ. Vẫn không chờ app ngoài. Chưa có trụ cột thì chọn như cũ.
