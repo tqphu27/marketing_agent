@@ -4,6 +4,7 @@ import {
   billingSchema, cardActionDataSchemas, cardActionInputSchema, noteRequiredOnSecondary, cardKindSchema, cardLabels, creditEntrySchema, idempotencyKeySchema,
   postCancelInputSchema, postMoveInputSchema, type PostMoveInput,
   type ActionCard, type AssistantChatInput, type AssistantMessage, type ChatSubjectView, type SessionUser,
+  brandFieldLabels, brandFieldSchema, factTopicLabels, factTopicSchema, itemKindLabels, itemKindSchema,
   brandAnswerLimit, cardBodySchemas, chatToolInputSchemas, sessionUserSchema, type AdminProposalTool, nextQuestionSchema, type MediaView,
 } from '@campaign/shared';
 import type { ActionCard as CardRow, ChatMessage as MessageRow, Prisma } from '@prisma/client';
@@ -101,6 +102,22 @@ const revisionPrice = (body: unknown) => {
   const card = cardBodySchemas.asset_review.safeParse(body).data;
   return card && card.revisionsLeft === 0 ? card.revisionCredits : 0;
 };
+
+const proposalWords: Record<string, string> = { tuan_nay: 'Tuần này', tuan_sau: 'Tuần sau', them: 'Thêm', sua: 'Sửa', ngung: 'Ngừng' };
+/** A value of a proposal in the owner's words: the card never shows a code, a raw date or a bare number for a price. */
+function proposalValue(tool: AdminProposalTool, key: string, value: unknown): string {
+  if (value === true) return 'Có';
+  if (key === 'gia' && typeof value === 'number') return `${value.toLocaleString('vi-VN')}đ`;
+  const text = String(value);
+  if (key === 'tuan' || key === 'viec') return proposalWords[text] ?? text;
+  if (key === 'ngay') return text.split('-').reverse().join('/');
+  if (key === 'loai' && tool === 'de_xuat_sua_ho_so') return itemKindLabels[itemKindSchema.parse(text)];
+  if (key === 'loai') {
+    const field = brandFieldSchema.safeParse(text).data;
+    return field ? brandFieldLabels[field] : factTopicLabels[factTopicSchema.parse(text)];
+  }
+  return text;
+}
 
 type CardWithMessages = CardRow;
 @Injectable()
@@ -435,7 +452,7 @@ export class AssistantService {
     const fields: Record<string, string> = {
       mon: 'Món, sản phẩm hoặc chủ đề', chu_de: 'Chủ đề', y_chinh: 'Ý chính', ngay: 'Ngày đăng', chi_nhanh: 'Chi nhánh',
       chuyen: 'Chuyện kể', yeu_cau: 'Yêu cầu sửa', loai: 'Mục', noi_dung: 'Nội dung', viec: 'Thao tác', muc: 'Đối tượng',
-      ten_moi: 'Tên mới', gia: 'Giá mới (đồng)', ghi_chu: 'Ghi chú', bo_gia: 'Bỏ giá',
+      ten_moi: 'Tên mới', gia: 'Giá mới', ghi_chu: 'Ghi chú', bo_gia: 'Bỏ giá',
       tuan: 'Tuần', so_bai: 'Số bài', dan_do: 'Dặn dò', gio: 'Giờ đăng',
     };
     return this.database.$transaction(async (tx) => {
@@ -447,7 +464,7 @@ export class AssistantService {
       if (input.ma && !post) throw notFound('Không tìm thấy bài này.');
       const details = [
         ...(post ? [`Bài · ${post.topic}`] : []),
-        ...Object.entries(input).flatMap(([key, value]) => fields[key] && value !== null && value !== false ? [`${fields[key]} · ${value === true ? 'Có' : value}`] : []),
+        ...Object.entries(input).flatMap(([key, value]) => fields[key] && value !== null && value !== false ? [`${fields[key]} · ${proposalValue(tool, key, value)}`] : []),
       ];
       const body = cardBodySchemas.admin_proposal.parse({ tool, input, details });
       const existing = await tx.actionCard.findFirst({

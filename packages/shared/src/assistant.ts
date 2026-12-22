@@ -118,7 +118,7 @@ export const cardBodySchemas = {
   week_review: z.object({
     draftId: z.uuid(), planId: z.uuid(), balance: z.number().int().nonnegative(), note: line.optional(),
     posts: z.array(z.object({
-      postId: z.uuid(), at: z.iso.datetime(), topic: line, about: line, angle: ideaAngleSchema.nullable(), hasStory: z.boolean(), credits: z.number().int().nonnegative(),
+      postId: z.uuid(), at: z.iso.datetime(), topic: line, about: line, angle: ideaAngleSchema.nullable(), pillar: line.nullish(), hasStory: z.boolean(), credits: z.number().int().nonnegative(),
     })).min(1).max(14),
   }),
 } as const;

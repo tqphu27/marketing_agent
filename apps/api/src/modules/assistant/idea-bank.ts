@@ -1,22 +1,27 @@
 import { Injectable } from '@nestjs/common';
-import { ideaAngleSchema, ideaBankItemSchema, itemKindLabels, itemKindSchema, type IdeaAngle, type IdeaBankChange, type IdeaSuggestion, type ItemKind } from '@campaign/shared';
+import { ideaAngles, ideaAngleSchema, ideaBankItemSchema, ideaSuggestionSchema, itemKindLabels, itemKindSchema, type IdeaAngle, type IdeaBankChange, type IdeaSuggestion, type ItemKind, type Pillar } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
 import { Database } from '../../core/database';
 import { notFound } from '../../core/domain-error';
 import { IdeaSuggester, type PickedIdea } from '../knowledge/idea-suggester';
 import { KnowledgeService, videoStream, type ResolvedKnowledge } from '../knowledge/knowledge.service';
+import { pillarsOf } from '../knowledge/strategy';
 import { bannedPhraseIn, hasContactOrPrice } from '../knowledge/text-rules';
 import { lockBrand } from './credit-balance';
-import { dishInSentence, templateIdeas, unnamedItem } from './idea-templates';
+import { dishInSentence, pillarIdea, templateIdeas, underPillar, unnamedItem } from './idea-templates';
 import { vnDate } from './week';
 
 type Tx = Prisma.TransactionClient;
 /** `id` is null for a dish typed in the form and not saved yet. */
 type Dish = { id: string | null; name: string; kind: ItemKind; note: string | null };
+/** Posts of the pillars before this many are history, and no longer weigh on the shares. */
+const pillarPostsBack = 20;
 const folded = (text: string) => text.trim().toLocaleLowerCase('vi-VN');
 
 /** Ready to become a post: everything it names is still in the profile. */
-export type ReadyIdea = IdeaSuggestion & { id: string; menuItemId: string; angle: IdeaAngle | null; materialKey: string | null; kept: boolean };
+export type ReadyIdea = IdeaSuggestion & { id: string; menuItemId: string; angle: IdeaAngle | null; materialKey: string | null; kept: boolean; pillar?: string | null };
+/** The confirmed pillars, and which of them the latest posts belonged to. */
+export type PillarMix = { pillars: Pillar[]; past: string[] };
 
 /**
  * Ideas for a brand (plan 10.14): what the team reads before picking, the picks themselves (by the model, else by rule),
@@ -28,7 +33,7 @@ export class IdeaBank {
 
   /** What a pick reads: the brand, what it can post about, its past posts newest first, and the stories it told. */
   async read(brandId: string, options: { menuItemId?: string; newDish?: Omit<Dish, 'id'> } = {}) {
-    const [brand, menu, posts, materials, knowledge] = await Promise.all([
+    const [brand, menu, posts, materials, knowledge, used] = await Promise.all([
       this.database.brand.findUniqueOrThrow({ where: { id: brandId }, select: { id: true, name: true, channelType: true, industry: true } }),
       this.database.menuItem.findMany({ where: { brandId, archivedAt: null, id: options.menuItemId }, orderBy: { name: 'asc' }, take: 200, select: { id: true, name: true, kind: true, note: true } }),
       this.database.contentIdea.findMany({
@@ -40,11 +45,15 @@ export class IdeaBank {
       }),
       this.database.brandMaterial.findMany({ where: { brandId }, orderBy: { key: 'asc' }, take: 50, select: { key: true, text: true } }),
       this.knowledge.resolveFor(this.database, brandId, videoStream),
+      this.database.ideaBankItem.findMany({ where: { brandId, status: 'used', pillar: { not: null } }, select: { ideaId: true, pillar: true } }),
     ]);
     const dishes = (options.newDish ? [{ id: null, ...options.newDish }] : menu).map((row): Dish => ({ ...row, kind: itemKindSchema.parse(row.kind) }));
     const toldFor = new Map(posts.map((row) => [row.materialKey, row.menuItem.name]));
     const stories = materials.filter((row) => usable(row.text, knowledge)).slice(0, 20).map((row) => ({ ...row, dish: toldFor.get(row.key) ?? null, used: toldFor.has(row.key) }));
-    return { brand, dishes, posts, stories, knowledge };
+    const pillarOf = new Map(used.map((row) => [row.ideaId, row.pillar]));
+    const pillars = pillarsOf(knowledge.strategy);
+    const past = posts.filter((row) => row.planItem?.status !== 'cancelled').flatMap((row) => pillars.find(({ name }) => name === pillarOf.get(row.id))?.name ?? []).slice(0, pillarPostsBack);
+    return { brand, dishes, posts, stories, knowledge, mix: { pillars, past } satisfies PillarMix };
   }
 
   /** The model's picks, best first; null when no model is set for this or it failed. `waiting`: ideas already in the bank. */
@@ -61,15 +70,13 @@ export class IdeaBank {
   /** Picks by rule: a dish never posted, else the one posted longest ago; for each, the angle the brand used least first. */
   byRule(known: Known): PickedIdea[] {
     const { brand, dishes, posts } = known;
-    const rest = (dish: Dish) => restOf(known, dish.id);
-    const restedFirst = dishes.map((_, index) => index).sort((a, b) => { const [x, y] = [rest(dishes[a]), rest(dishes[b])]; return x === y ? a - b : y > x ? 1 : -1; });
     const uses = new Map<string, number>();
     for (const row of posts) {
       const kind = itemKindSchema.parse(row.menuItem.kind);
       const angle = namesOf(row.menuItem.name, kind).flatMap((name) => templateIdeas(name, kind, brand.channelType)).find((idea) => folded(idea.topic) === folded(row.topic))?.angle;
       if (angle) uses.set(angle, (uses.get(angle) ?? 0) + 1);
     }
-    return restedFirst.flatMap((dish) => {
+    return restedFirst(known).flatMap((dish) => {
       return namesOf(dishes[dish].name, dishes[dish].kind).flatMap((name) => templateIdeas(name, dishes[dish].kind, brand.channelType)
         .map((idea) => ({ ...idea, dish, story: null })).sort((a, b) => (uses.get(a.angle) ?? 0) - (uses.get(b.angle) ?? 0)));
     });
@@ -91,6 +98,24 @@ export class IdeaBank {
     return picked;
   }
 
+  /** Rule picks for one pillar: its own angles first, then the general ideas under its name. Each pillar starts at another dish. */
+  byRuleForPillar(known: Known, pillar: Pillar): PickedIdea[] {
+    const { brand, dishes, mix } = known;
+    const order = restedFirst(known);
+    const from = mix.pillars.indexOf(pillar);
+    const turns = <T>(rows: T[], make: (row: T, name: string, kind: ItemKind) => IdeaSuggestion & { angle?: IdeaAngle }): PickedIdea[] => order.flatMap((_, turn) => rows.map((row, index) => {
+      const dish = order[(from + index + turn) % order.length];
+      const { name, kind } = dishes[dish];
+      const said = namesOf(name, kind).find((text) => usable(text, known.knowledge)) ?? unnamedItem[kind];
+      return { angle: null, ...make(row, said, kind), dish, story: null, pillar: pillar.name };
+    }));
+    const ideas = [
+      ...turns(pillar.angles, (angle, name, kind) => pillarIdea(angle, name, kind, brand.channelType)),
+      ...turns(ideaAngles.map((_, index) => index), (index, name, kind) => underPillar(pillar, templateIdeas(name, kind, brand.channelType)[index])),
+    ];
+    return this.allowed(known, ideas.filter((idea) => ideaSuggestionSchema.safeParse(idea).success)).fresh;
+  }
+
   /** Those whose words may be published, with topics already used for a post put last. */
   allowed(known: Known, ideas: PickedIdea[]) {
     const taken = new Set(known.posts.map((row) => folded(row.topic)));
@@ -107,7 +132,7 @@ export class IdeaBank {
       if (!menuItemId || have.has(folded(idea.topic))) return [];
       have.add(folded(idea.topic));
       // Their order is their rank, so the times differ.
-      return [{ brandId, menuItemId, topic: idea.topic, keyMessage: idea.keyMessage, angle: idea.angle, materialKey: idea.story === null ? null : known.stories[idea.story].key, createdAt: new Date(start + index) }];
+      return [{ brandId, menuItemId, topic: idea.topic, keyMessage: idea.keyMessage, angle: idea.angle, pillar: idea.pillar ?? null, materialKey: idea.story === null ? null : known.stories[idea.story].key, createdAt: new Date(start + index) }];
     });
     // A dish deleted from the profile meanwhile takes its ideas with it.
     const alive = new Set((await tx.menuItem.findMany({ where: { brandId, archivedAt: null }, select: { id: true } })).map((row) => row.id));
@@ -128,7 +153,7 @@ export class IdeaBank {
     return rows.filter((row) => !taken.has(folded(row.topic)) && usable(row.topic, knowledge) && usable(row.keyMessage, knowledge))
       .map((row) => ({
         id: row.id, menuItemId: row.menuItemId, topic: row.topic, keyMessage: row.keyMessage, angle: ideaAngleSchema.safeParse(row.angle).data ?? null,
-        materialKey: row.materialKey && told.has(row.materialKey) ? row.materialKey : null, kept: row.status === 'kept',
+        materialKey: row.materialKey && told.has(row.materialKey) ? row.materialKey : null, kept: row.status === 'kept', pillar: row.pillar,
       }))
       .sort((a, b) => Number(b.kept) - Number(a.kept));
   }
@@ -159,18 +184,41 @@ const namesOf = (name: string, kind: ItemKind) => [dishInSentence(name), unnamed
 /** Posts come newest first, so a later position means longer ago; Infinity is a dish never posted. */
 export const restOf = (known: Known, menuItemId: string | null) => { const at = known.posts.findIndex((row) => row.menuItemId === menuItemId); return at < 0 ? Infinity : at; };
 
+/** Positions of the dishes, the one posted longest ago (or never) first. */
+function restedFirst(known: Known) {
+  const rest = known.dishes.map((dish) => restOf(known, dish.id));
+  return known.dishes.map((_, index) => index).sort((a, b) => (rest[a] === rest[b] ? a - b : rest[b] > rest[a] ? 1 : -1));
+}
+
+/** Pillar names, the one furthest behind its share first. Past posts count, so one post a week still goes round them all. */
+function behindFirst({ pillars, past }: PillarMix): string[] {
+  const behind = pillars.map((row) => ({ name: row.name, by: row.percent * (past.length + 1) - 100 * past.filter((name) => name === row.name).length }));
+  return behind.sort((a, b) => b.by - a.by).map((row) => row.name);
+}
+
+/** The pillars of the next `count` posts, by the confirmed shares. */
+export function pillarTurns(mix: PillarMix, count: number): string[] {
+  const turns: string[] = [];
+  while (mix.pillars.length && turns.length < count) turns.push(behindFirst({ ...mix, past: [...mix.past, ...turns] })[0]);
+  return turns;
+}
+
 /**
- * A week's posts from what is ready: each next one is the idea that repeats least of what the week already has (subject,
- * angle, story). The owner's kept ideas go before all others.
+ * A week's posts from what is ready: each next one is of the pillar furthest behind its share, and in it the idea that
+ * repeats least of what the week already has (subject, angle, story). The owner's kept ideas go before all others.
  */
-export function pickWeek(ready: ReadyIdea[], count: number): ReadyIdea[] {
+export function pickWeek(ready: ReadyIdea[], count: number, mix: PillarMix = { pillars: [], past: [] }): ReadyIdea[] {
   const left = [...ready];
   const week: ReadyIdea[] = [];
-  const repeats = (idea: ReadyIdea) => (idea.kept ? -100 : 0)
+  const known = new Set(mix.pillars.map((row) => row.name));
+  let order: string[] = [];
+  const turn = (idea: ReadyIdea) => { const at = order.indexOf(idea.pillar ?? ''); return at < 0 ? order.length : at; };
+  const repeats = (idea: ReadyIdea) => (idea.kept ? -10_000 : 0) + 100 * turn(idea)
     + 3 * week.filter((row) => row.menuItemId === idea.menuItemId).length
     + 2 * week.filter((row) => idea.angle !== null && row.angle === idea.angle).length
     + 4 * week.filter((row) => idea.materialKey !== null && row.materialKey === idea.materialKey).length;
   while (week.length < count && left.length) {
+    order = behindFirst({ ...mix, past: [...mix.past, ...week.flatMap((row) => (row.pillar && known.has(row.pillar) ? row.pillar : []))] });
     const best = left.reduce((found, idea) => (repeats(idea) < repeats(found) ? idea : found));
     left.splice(left.indexOf(best), 1);
     week.push(best);

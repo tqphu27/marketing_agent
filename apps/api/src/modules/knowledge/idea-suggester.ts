@@ -7,7 +7,7 @@ import { answersBlock } from './brand-answers';
 import { buildPrompt } from './context-builder';
 import type { ResolvedKnowledge } from './knowledge.service';
 import { MODEL_CLIENT, type ModelClient } from './model-client';
-import { strategyBlock } from './strategy';
+import { pillarsOf, strategyBlock } from './strategy';
 
 const ideasJsonSchema = {
   type: 'object',
@@ -31,8 +31,16 @@ const ideasJsonSchema = {
   required: ['ideas'],
   additionalProperties: false,
 } as const;
+/** With confirmed pillars, each idea also names the one it belongs to. */
+function schemaFor(pillars: readonly string[]) {
+  if (!pillars.length) return ideasJsonSchema;
+  const { items } = ideasJsonSchema.properties.ideas;
+  return { ...ideasJsonSchema, properties: { ideas: { type: 'array', items: {
+    ...items, properties: { ...items.properties, pillar: { type: 'string', enum: [...pillars, ''], description: 'Trụ cột nội dung mà bài này thuộc về; để trống nếu không thuộc trụ cột nào.' } }, required: [...items.required, 'pillar'],
+  } } } };
+}
 const answerSchema = z.object({ ideas: z.array(z.unknown()) });
-const pickSchema = ideaSuggestionSchema.extend({ dish: z.int(), story: z.int(), angle: ideaAngleSchema.nullish().catch(null) });
+const pickSchema = ideaSuggestionSchema.extend({ dish: z.int(), story: z.int(), angle: ideaAngleSchema.nullish().catch(null), pillar: z.string().nullish().catch(null) });
 
 /** What the team knows about a brand when it picks the next post by itself. Dishes and stories are answered by position. */
 export type BrandHistory = {
@@ -44,7 +52,7 @@ export type BrandHistory = {
   stories: { text: string; dish: string | null; used: boolean }[];
 };
 /** `story` is null when no story told before fits: the owner is then asked for one, as for any post. */
-export type PickedIdea = IdeaSuggestion & { dish: number; story: number | null; angle: IdeaAngle | null };
+export type PickedIdea = IdeaSuggestion & { dish: number; story: number | null; angle: IdeaAngle | null; pillar?: string | null };
 
 /** Asking for a post costs the shop nothing yet, so the calls are capped: past this many in 24 hours it gets the templates. */
 export const suggestCallsPerDay = 20;
@@ -69,6 +77,7 @@ export class IdeaSuggester {
     const calls = await this.database.aiCall.count({ where: { task: 'idea_suggest', brandId: brand.id, createdAt: { gt: new Date(Date.now() - 24 * 3_600_000) } } });
     if (calls >= suggestCallsPerDay) return null;
     const list = (title: string, rows: string[]) => (rows.length ? [title, ...rows.map((row) => `- ${row}`)].join('\n') : null);
+    const pillars = pillarsOf(knowledge.strategy).map((row) => row.name);
     let timer: NodeJS.Timeout | undefined;
     try {
       const built = buildPrompt('idea_suggest', knowledge.prompts[promptKeyOf('idea_suggest')], {
@@ -85,18 +94,18 @@ export class IdeaSuggester {
       }, [
         options.waiting?.length ? list('Ý đã có sẵn, đừng đưa lại:', options.waiting) : null,
         options.note ? `Chủ thương hiệu dặn cho lần này (làm theo khi không trái luật bắt buộc): "${options.note}"` : null,
-        `Chọn bài tiếp theo: đúng ${count} phương án, tốt nhất đứng đầu.${count > 3 ? ' Các phương án sẽ đăng gần nhau nên trải ra nhiều mục và nhiều góc kể, không có hai chủ đề na ná.' : ''}`,
+        `Chọn bài tiếp theo: đúng ${count} phương án, tốt nhất đứng đầu.${count > 3 ? ' Các phương án sẽ đăng gần nhau nên trải ra nhiều mục và nhiều góc kể, không có hai chủ đề na ná.' : ''}${pillars.length ? ' Chia các phương án theo tỉ lệ trụ cột đã duyệt.' : ''}`,
       ].filter(Boolean).join('\n\n'));
       const call = this.client.complete({
         task: 'idea_suggest', brandId: brand.id, provider: route.provider, model: route.model, system: built.system, prompt: built.prompt,
-        schema: ideasJsonSchema, maxTokens: 4_000, effort: route.effort, promptVersion: built.promptVersion, contextReads: built.reads,
+        schema: schemaFor(pillars), maxTokens: 4_000, effort: route.effort, promptVersion: built.promptVersion, contextReads: built.reads,
       });
       const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('Quá thời gian chờ.')), options.waitMs ?? waitMs); });
       const parsed = answerSchema.parse((await Promise.race([call, late])).data);
       return parsed.ideas.flatMap((raw) => {
         const row = pickSchema.safeParse(raw).data;
         if (!row || !dishes[row.dish - 1]) return [];
-        return [{ topic: row.topic, keyMessage: row.keyMessage, dish: row.dish - 1, story: stories[row.story - 1] ? row.story - 1 : null, angle: row.angle ?? null }];
+        return [{ topic: row.topic, keyMessage: row.keyMessage, dish: row.dish - 1, story: stories[row.story - 1] ? row.story - 1 : null, angle: row.angle ?? null, pillar: pillars.find((name) => name === row.pillar) ?? null }];
       });
     } catch (error) {
       this.logger.warn(`Không tự chọn được bài mới: ${error instanceof Error ? error.message : String(error)}`);

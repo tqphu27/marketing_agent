@@ -208,6 +208,18 @@ test('admin MCP reads scoped summaries, records the brand and context, and requi
   const args = { ma_quan: sample.brand.id };
   const names = (await rpc(token, 'tools/list')).body.result.tools.map((tool) => tool.name);
   expect(names).toEqual(expect.arrayContaining(['xem_quan', 'xem_brief_truoc', 'tao_bai_moi', 'de_xuat_ghi_nho']));
+  const strategy = (section, status, body, data) => database.brandStrategySection.create({ data: { brandId: sample.brand.id, section, status, body, data, sources: [] } });
+  await strategy('pillars', 'confirmed', 'Ba trụ cột', { pillars: [
+    { name: 'Mẻ mới', percent: 50, purpose: 'Bánh nóng', angles: ['khói bếp'] }, { name: 'Người quán', percent: 30, purpose: 'Gọi 0901 234 567', angles: [] }, { name: 'Ghé sáng', percent: 20, purpose: 'Rủ ghé', angles: [] },
+  ] });
+  await strategy('goal', 'confirmed', 'Thêm khách sáng, hỏi owner.private@example.test');
+  await strategy('position', 'proposed', 'CHUA DUYET');
+  for (const tool of ['xem_quan', 'xem_ke_hoach']) {
+    const { text } = await call(token, tool, args);
+    expect(text).toMatch(/chien_luoc[\s\S]*Thêm khách sáng/);
+    expect(text).toMatch(/Mẻ mới[^}]*50/);
+    expect(text).not.toContain('CHUA DUYET');
+  }
   const reads = [
     ['danh_sach_quan', { tu_khoa: sample.name }], ['xem_quan', args], ['xem_ke_hoach', { ...args, ngay_dau_tuan: '2027-01-04' }],
     ['xem_bai', { ...args, ma_bai: delivered.id }], ['xem_so_lieu', args], ['xem_chi_phi', args], ['xem_hang_doi', args],
@@ -238,6 +250,13 @@ test('admin MCP reads scoped summaries, records the brand and context, and requi
   await app.get(AssistantService, { strict: false }).runMcpProposal(proposed.data.cardId);
   await app.get(AssistantService, { strict: false }).runMcpProposal(proposed.data.cardId);
   expect(await database.brandFact.findMany({ where: { brandId: sample.brand.id } })).toMatchObject([{ text: 'Quán kể chuyện bằng câu ngắn.', status: 'proposed' }]);
+  // Cards say it in words, never the code of a value.
+  const detailsOf = async (tool, de_xuat) => (await database.actionCard.findUniqueOrThrow({ where: { id: (await call(token, tool, { ...args, de_xuat })).data.cardId } })).payload.body.details;
+  expect(await detailsOf('lap_ke_hoach_tuan', { tuan: 'tuan_sau', so_bai: 3, dan_do: null })).toEqual(['Tuần · Tuần sau', 'Số bài · 3']);
+  expect(await detailsOf('de_xuat_sua_ho_so', { viec: 'them', muc: 'Trà đá', ten_moi: null, loai: 'dish', gia: 35000, ghi_chu: null, bo_gia: false }))
+    .toEqual(['Thao tác · Thêm', 'Đối tượng · Trà đá', 'Mục · Món', 'Giá mới · 35.000đ']);
+  expect(await detailsOf('de_xuat_ghi_nho', { loai: 'goals.goal', noi_dung: 'Thêm khách sáng' })).toEqual(['Mục · Mục đích làm kênh', 'Nội dung · Thêm khách sáng']);
+  expect(await detailsOf('de_xuat_ghi_nho', { loai: 'promotion', noi_dung: 'Tặng trà đá' })).toEqual(['Mục · Khuyến mãi', 'Nội dung · Tặng trà đá']);
   await database.user.update({ where: { id: admin.id }, data: { role: 'ops' } });
   expect((await rpc(token, 'tools/list')).status).toBe(401);
   expect((await rpc(writer, 'tools/list')).status).toBe(401);

@@ -8,6 +8,7 @@ const { AppModule } = require('../dist/app.module');
 const { CONFIG, loadConfig } = require('../dist/core/config');
 const { Database } = require('../dist/core/database');
 const { StrategyPlans } = require('../dist/modules/assistant/strategy');
+const { pickWeek, pillarTurns } = require('../dist/modules/assistant/idea-bank');
 const { WeekPlans } = require('../dist/modules/assistant/week-plans');
 const { IdeaSuggester } = require('../dist/modules/knowledge/idea-suggester');
 const { KnowledgeService, videoStream } = require('../dist/modules/knowledge/knowledge.service');
@@ -241,6 +242,34 @@ test('planning, scripts, captions and the chat read the confirmed sections meant
   }
   expect(drafts[1]).toBeLessThanOrEqual(2);
   expect(drafts[0]).toBeGreaterThanOrEqual(drafts[1]);
+});
+
+const mix = [
+  { name: 'Mẻ bánh mới', percent: 50, purpose: 'Cho thấy bánh nóng', angles: ['tay tráng bánh', 'khói bếp'] },
+  { name: 'Chuyện của Mai', percent: 30, purpose: 'Biết ai đứng bếp', angles: ['dậy sớm'] },
+  { name: 'Ghé trước giờ làm', percent: 20, purpose: 'Rủ ghé thử', angles: [] },
+];
+
+test('shares hold over weeks of one post, and a kept idea still goes first', () => {
+  const past = [];
+  for (let at = 0; at < 10; at += 1) past.push(...pillarTurns({ pillars: mix, past }, 1));
+  expect(mix.map((row) => past.filter((name) => name === row.name).length)).toEqual([5, 3, 2]);
+  const row = (id, pillar, kept = false) => ({ id, menuItemId: 'a', topic: id, keyMessage: id, angle: null, materialKey: null, kept, pillar });
+  const picked = pickWeek([row('1', null, true), row('2', mix[0].name), row('3', mix[0].name), row('4', mix[1].name), row('5', 'Trụ cột cũ')], 4, { pillars: mix, past: [] });
+  expect(picked.map((item) => item.id)).toEqual(['1', '2', '4', '3']);
+  expect(pillarTurns({ pillars: [], past: [] }, 3)).toEqual([]);
+});
+
+test('a model names the pillar of each idea only when there are pillars, and an unknown name is dropped', async () => {
+  const [plain, planned] = [await shop({ routes: ['idea_suggest'] }), await shop({ routes: ['idea_suggest'] })];
+  await confirmed(planned, 'pillars', 'Ba trụ cột', { pillars: mix });
+  const idea = (pillar) => ({ dish: 1, topic: `Bánh nóng ${pillar}`, keyMessage: 'Bánh nóng vì làm mẻ nhỏ.', story: 0, angle: 'craft', pillar });
+  const complete = fakeModel(() => ({ ideas: [idea('Mẻ bánh mới'), idea('Không có')] }));
+  const pick = async (sample) => app.get(IdeaSuggester).pick({ brand: sample.brand, dishes: ['Bánh cuốn trứng'], posts: [], stories: [] }, await app.get(KnowledgeService).resolveFor(database, sample.brand.id, videoStream));
+  expect((await pick(planned)).map((row) => row.pillar)).toEqual(['Mẻ bánh mới', null]);
+  expect(complete.mock.calls.at(-1)[0].schema.properties.ideas.items.required).toContain('pillar');
+  await pick(plain);
+  expect(complete.mock.calls.at(-1)[0].schema.properties.ideas.items.required).not.toContain('pillar');
 });
 
 test('goal and what was tried are asked only on a complete profile, one a day, then the open guesses', async () => {

@@ -1744,6 +1744,8 @@ model IdeaBankItem {
   keyMessage  String   @map("key_message")
   /// `ideaAngles` in packages/shared; empty when the writer named none.
   angle       String?
+  /// Name of the confirmed pillar it belongs to, as it was then; empty for a brand without pillars.
+  pillar      String?
   /// A true story already on file that fits it.
   materialKey String?  @map("material_key")
   /// new, kept, dropped or used.

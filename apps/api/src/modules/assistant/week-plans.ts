@@ -17,7 +17,7 @@ import { confirmedStrategy } from '../knowledge/strategy';
 import { SettingsService } from '../settings/settings.service';
 import type { CardPayload } from './assistant-cards';
 import { lockBrand } from './credit-balance';
-import { IdeaBank, pickWeek, spread } from './idea-bank';
+import { IdeaBank, pickWeek, pillarTurns, spread } from './idea-bank';
 import { dishNeeded, personaOf } from './ideas';
 import type { Actor } from './pipeline-events';
 import { PostChanges } from './post-changes';
@@ -142,6 +142,15 @@ export class WeekPlans {
       if (current.status !== 'drafting') return;
       const added = new Set(await this.bank.keep(tx, brandId, known, this.bank.allowed(known, suggested ?? []).fresh));
       let ready = await this.bank.ready(tx, brandId, known.knowledge);
+      const { mix } = known;
+      const turns = pillarTurns(mix, count);
+      let filled = false;
+      for (const pillar of mix.pillars) {
+        const short = turns.filter((name) => name === pillar.name).length - ready.filter((idea) => idea.pillar === pillar.name).length;
+        // Two more than needed, so the week can still mix its subjects.
+        if (short > 0) filled = (await this.bank.keep(tx, brandId, known, this.bank.byRuleForPillar(known, pillar), short + 2)).length > 0 || filled;
+      }
+      if (filled) ready = await this.bank.ready(tx, brandId, known.knowledge);
       if (ready.length < count) {
         await this.bank.keep(tx, brandId, known, this.bank.byRuleForWeek(known), count + 3 - ready.length);
         ready = await this.bank.ready(tx, brandId, known.knowledge);
@@ -149,8 +158,9 @@ export class WeekPlans {
       const free = await this.freeDays(tx, brandId, weekStartOfDraft(draft));
       const size = Math.min(count, free.length);
       // Only ideas written after the owner's request follow it, so those go first.
-      const asked = note ? pickWeek(ready.filter((idea) => idea.kept || added.has(idea.topic.trim().toLocaleLowerCase('vi-VN'))), size) : [];
-      const week = [...asked, ...pickWeek(ready.filter((idea) => !asked.includes(idea)), size - asked.length)];
+      const asked = note ? pickWeek(ready.filter((idea) => idea.kept || added.has(idea.topic.trim().toLocaleLowerCase('vi-VN'))), size, mix) : [];
+      const past = [...mix.past, ...asked.flatMap((idea) => mix.pillars.find((row) => row.name === idea.pillar)?.name ?? [])];
+      const week = [...asked, ...pickWeek(ready.filter((idea) => !asked.includes(idea)), size - asked.length, { ...mix, past })];
       if (!week.length) {
         await tx.weekDraft.update({ where: { id: draftId }, data: { status: 'failed' } });
         await tx.chatMessage.create({ data: { brandId, role: 'assistant', text: free.length

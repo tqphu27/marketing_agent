@@ -14,13 +14,13 @@ const number = new Intl.NumberFormat('vi-VN');
 
 
 type Found = { id: string; label: string; text: string };
-type WeekPost = { postId: string; at: string; topic: string; about: string; angle: keyof typeof ideaAngleLabels | null; hasStory: boolean; credits: number };
+type WeekPost = { postId: string; at: string; topic: string; about: string; angle: keyof typeof ideaAngleLabels | null; pillar?: string | null; hasStory: boolean; credits: number };
 const dayOf = new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
 
 /** One post of a drafted week: its day, what it is about, and whether a true story is on file for it. */
 function WeekPostText({ post }: { post: WeekPost }) {
   return <span><small>{dayOf.format(new Date(post.at))} · {number.format(post.credits)} credit</small>{post.topic}
-    <small>{[post.about, post.angle && ideaAngleLabels[post.angle], post.hasStory ? 'có chuyện thật' : 'đội sẽ hỏi thêm chuyện'].filter(Boolean).join(' · ')}</small></span>;
+    <small>{[post.pillar && `Trụ cột: ${post.pillar}`, post.about, post.angle && ideaAngleLabels[post.angle], post.hasStory ? 'có chuyện thật' : 'đội sẽ hỏi thêm chuyện'].filter(Boolean).join(' · ')}</small></span>;
 }
 
 type StrategyRow = NonNullable<ReturnType<typeof cardBodySchemas.strategy_review.safeParse>['data']>['sections'][number];

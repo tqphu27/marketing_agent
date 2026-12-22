@@ -255,11 +255,11 @@ function serverFor(
       return { result, brands: result.map((row) => row.id), detail: 'danh sách thương hiệu' };
     }));
     server.registerTool('xem_quan', {
-      description: 'Xem hồ sơ, món, địa chỉ, ghi nhớ, giọng, bài học và chuyện thật của một thương hiệu.',
+      description: 'Xem hồ sơ, món, địa chỉ, ghi nhớ, giọng, bài học, chuyện thật và chiến lược đã duyệt (trụ cột, tỉ lệ, nhịp đăng) của một thương hiệu.',
       inputSchema: { ma_quan: brand }, annotations: readOnly,
     }, ({ ma_quan }) => guard('xem_quan', async () => ({ result: await reader.brand(ma_quan), detail: '' }), `quán ${ma_quan}`));
     server.registerTool('xem_ke_hoach', {
-      description: 'Xem kế hoạch tuần của thương hiệu. Mặc định tuần hiện tại.',
+      description: 'Xem kế hoạch tuần của thương hiệu, trụ cột của từng bài và chiến lược đã duyệt. Mặc định tuần hiện tại.',
       inputSchema: { ma_quan: brand, ngay_dau_tuan: z.iso.date().optional() }, annotations: readOnly,
     }, ({ ma_quan, ngay_dau_tuan }) => guard('xem_ke_hoach', async () => ({ result: await reader.plan(ma_quan, ngay_dau_tuan), detail: ngay_dau_tuan ?? 'tuần hiện tại' }), `quán ${ma_quan}`));
     server.registerTool('xem_bai', {

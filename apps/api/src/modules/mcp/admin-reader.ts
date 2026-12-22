@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { Database } from '../../core/database';
 import { notFound } from '../../core/domain-error';
+import { strategySectionLabels } from '@campaign/shared';
 import { readableFacts } from '../knowledge/knowledge.service';
+import { confirmedStrategy } from '../knowledge/strategy';
 import { weekStartOf } from '../assistant/week';
 
 export const adminMcpLimit = 60;
@@ -55,6 +57,16 @@ export class McpAdminReader {
     if (!await this.database.brand.findUnique({ where: { id }, select: { id: true } })) throw notFound('Không tìm thấy thương hiệu.');
   }
 
+  /** What the brand's members confirmed of its strategy; nothing that still waits for them. Null while there is none. */
+  private async strategy(brandId: string) {
+    const rows = await confirmedStrategy(this.database, brandId);
+    return rows.length ? asMcpData(sanitizeMcp(rows.map((row) => ({
+      muc: strategySectionLabels[row.section], noi_dung: row.text,
+      ...(row.perWeek ? { so_bai_moi_tuan: row.perWeek } : {}),
+      ...(row.pillars ? { tru_cot: row.pillars.map((pillar) => ({ ten: pillar.name, ti_le: pillar.percent, muc_dich: pillar.purpose, goc_ke: pillar.angles })) } : {}),
+    })))) : null;
+  }
+
   list(search?: string) {
     return this.database.brand.findMany({
       where: search ? { name: { contains: search, mode: 'insensitive' } } : undefined,
@@ -64,7 +76,7 @@ export class McpAdminReader {
   }
 
   async brand(id: string) {
-    const [profile, facts, lessons, voice] = await Promise.all([
+    const [profile, facts, lessons, voice, strategy] = await Promise.all([
       this.database.brand.findUnique({
         where: { id },
         select: {
@@ -78,21 +90,29 @@ export class McpAdminReader {
       this.database.brandFact.findMany({ where: readableFacts(id), orderBy: { lastConfirmedAt: 'desc' }, take: adminMcpLimit, select: { topic: true, text: true } }),
       this.database.brandLesson.findMany({ where: { brandId: id, status: 'confirmed', expiresAt: { gt: new Date() } }, orderBy: { confirmedAt: 'desc' }, take: adminMcpLimit, select: { text: true, basedOnPosts: true } }),
       this.database.knowledgeItem.findFirst({ where: { brandId: id, key: 'brand.voice', status: 'published' }, select: { payload: true } }),
+      this.strategy(id),
     ]);
     if (!profile) throw notFound('Không tìm thấy thương hiệu.');
     const { answers, brandMaterials, menuItems, branches, ...summary } = profile;
-    return { ...summary, ho_so: asMcpData(sanitizeMcp({ answers, menuItems, branches })), kien_thuc: asMcpData(sanitizeMcp({ facts, lessons, voice: voice?.payload, stories: brandMaterials })) };
+    return { ...summary, chien_luoc: strategy, ho_so: asMcpData(sanitizeMcp({ answers, menuItems, branches })), kien_thuc: asMcpData(sanitizeMcp({ facts, lessons, voice: voice?.payload, stories: brandMaterials })) };
   }
 
   async plan(brandId: string, week?: string) {
     await this.requireBrand(brandId);
     const start = new Date(`${week ?? weekStartOf(new Date())}T00:00:00Z`);
-    return this.database.plan.findUnique({
+    const [plan, strategy] = await Promise.all([this.database.plan.findUnique({
       where: { brandId_weekStart: { brandId, weekStart: start } },
       select: { id: true, status: true, weekStart: true, items: {
         orderBy: { scheduledAt: 'asc' }, take: adminMcpLimit, select: { id: true, ideaId: true, topic: true, status: true, scheduledAt: true, channel: true, type: true },
       } },
-    });
+    }), this.strategy(brandId)]);
+    const pillars = new Map((await this.database.ideaBankItem.findMany({
+      where: { brandId, ideaId: { in: plan?.items.flatMap((item) => item.ideaId ?? []) ?? [] } }, select: { ideaId: true, pillar: true },
+    })).map((row) => [row.ideaId, row.pillar]));
+    return {
+      ...(plan ? { ...plan, items: plan.items.map((item) => ({ ...item, tru_cot: pillars.get(item.ideaId) ?? null })) } : { id: null, weekStart: start, items: [] }),
+      chien_luoc: strategy,
+    };
   }
 
   async post(brandId: string, id: string) {

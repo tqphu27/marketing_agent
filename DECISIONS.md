@@ -563,3 +563,11 @@
 - Mọi loại câu hỏi dùng chung suất một câu mỗi ngày. Câu về bài vừa có số liệu được hỏi trước vì chỉ còn mới trong 3 ngày.
 - Chủ không nói số bài thì kế hoạch tuần lấy theo nhịp đăng đã duyệt.
 - Câu hỏi cho `goal`, `tried` nằm trong kho dưới dạng bản nháp; chưa phát hành thì chat dùng câu mặc định trong code.
+
+## 22/12/2026 · Sửa ba lỗi khi thử chiến lược qua MCP
+
+- Kế hoạch tuần chia bài theo trụ cột đã duyệt cả khi không có mô hình. Mỗi bài lấy trụ cột đang thiếu nhiều nhất so với tỉ lệ, tính cả tối đa 20 bài gần nhất có trụ cột. Vì sao: quán đăng một bài mỗi tuần vẫn xoay đủ các trụ cột. Bài chủ gắn sao vẫn đi trước.
+- Ý theo mẫu lấy từ góc kể của trụ cột; hết góc thì dùng ý chung đặt dưới tên trụ cột. Ý chỉ nêu chủ đề, chuyện thật vẫn hỏi chủ sau.
+- `idea_bank` có thêm cột `pillar`, ghi tên trụ cột lúc tạo ý. Thẻ kế hoạch tuần hiện trụ cột từng bài. Có mô hình thì mô hình tự ghi trụ cột; tên lạ bị bỏ. Chưa có trụ cột thì chạy như cũ.
+- `xem_quan`, `xem_ke_hoach` trả các mục chiến lược đã duyệt trong khối `<du_lieu>`, qua cùng bộ lọc liên hệ và khoá; mục đang chờ duyệt không trả.
+- Thẻ đề xuất từ MCP hiện chữ thay cho mã: tuần, thao tác, loại mục, mục hồ sơ, ngày và giá.

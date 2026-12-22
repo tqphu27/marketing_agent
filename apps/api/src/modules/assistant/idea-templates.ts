@@ -1,4 +1,4 @@
-import { ideaAngles, type IdeaAngle, type IdeaSuggestion, type ItemKind } from '@campaign/shared';
+import { ideaAngles, type IdeaAngle, type IdeaSuggestion, type ItemKind, type Pillar } from '@campaign/shared';
 
 /**
  * Ready ideas for a post about one dish, one per angle in the order of `ideaAngles`, used when no model picks one. They claim nothing about the shop (no "handmade", no "since 1990"): each opens a
@@ -29,5 +29,18 @@ export const dishInSentence = (name: string) => (/^\p{Lu}(?!\p{Lu})/u.test(name)
 /** "chè bưởi", or "món này" and the like for a name that may not be said as it is. */
 export const unnamedItem: Record<ItemKind, string> = { dish: 'món này', product: 'sản phẩm này', service: 'dịch vụ này', topic: 'chủ đề này' };
 
+const weOf = (kind: ItemKind, channelType: string) => (channelType === 'personal' ? 'mình' : kind === 'dish' ? 'quán' : 'đội mình');
+
 export const templateIdeas = (item: string, kind: ItemKind, channelType: string): (IdeaSuggestion & { angle: IdeaAngle })[] =>
-  (kind === 'dish' ? templates : openTemplates).map((make, index) => ({ ...make(item, channelType === 'personal' ? 'mình' : kind === 'dish' ? 'quán' : 'đội mình'), angle: ideaAngles[index] }));
+  (kind === 'dish' ? templates : openTemplates).map((make, index) => ({ ...make(item, weOf(kind, channelType)), angle: ideaAngles[index] }));
+
+/** An idea from one of a pillar's own angles. The angle is the owner's approved words; the true story is asked for later, as with any template. */
+export function pillarIdea(angle: string, item: string, kind: ItemKind, channelType: string): IdeaSuggestion {
+  const we = weOf(kind, channelType);
+  const about = dishInSentence(angle.replace(/[.!?…]+$/, ''));
+  const subject = about.replace(/^chuyện\s+(của\s+|về\s+)?/i, '');
+  return { topic: `${subject === about ? `Chuyện ${about} của ${we}` : `Chuyện${about.slice(6)}`}, qua ${item}`, keyMessage: `Có một chuyện thật về ${subject} mà ${we} muốn kể qua ${item}.` };
+}
+
+/** Once a pillar's angles are used up: the general ideas, told under the pillar's name. */
+export const underPillar = <T extends IdeaSuggestion>(pillar: Pillar, idea: T): T => ({ ...idea, topic: `${pillar.name}: ${dishInSentence(idea.topic)}` });

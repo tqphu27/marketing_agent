@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   assumptionsText, pillarsText, percentsAddUp, strategyDataSchema, strategyReadBy, strategySectionLabels, strategySections, strategySourceSchema, strategyWaitDays,
-  type Assumption, type AskedSection, type KnowledgeRef, type StrategyData, type StrategySection, type StrategySource, type StrategyUse,
+  type Assumption, type AskedSection, type KnowledgeRef, type Pillar, type StrategyData, type StrategySection, type StrategySource, type StrategyUse,
 } from '@campaign/shared';
 import type { BrandStrategySection, Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -13,7 +13,7 @@ type Tx = Prisma.TransactionClient;
 type Reader = Pick<Tx, 'brandStrategySection'>;
 
 /** A confirmed section as jobs read it, copied into each run's snapshot. */
-export type StrategyItem = { section: StrategySection; text: string; perWeek?: number; ref: KnowledgeRef };
+export type StrategyItem = { section: StrategySection; text: string; perWeek?: number; pillars?: Pillar[]; ref: KnowledgeRef };
 export type StrategyProposal = { section: StrategySection; body: string; data?: StrategyData; sources: StrategySource[]; reason?: string | null };
 
 export const strategyDataOf = (row: { data: unknown } | null | undefined): StrategyData => strategyDataSchema.safeParse(row?.data ?? {}).data ?? {};
@@ -30,9 +30,12 @@ export async function confirmedStrategy(db: Reader, brandId: string): Promise<St
     const data = strategyDataOf(row);
     const text = section === 'assumptions' ? assumptionsText((data.assumptions ?? []).filter((item) => item.status === 'open')) : row.body;
     if (!text) return [];
-    return [{ section, text, ...(data.perWeek ? { perWeek: data.perWeek } : {}), ref: { id: row.id, key: 'brand.strategy', version: 1, level: 'brand' as const, title: strategySectionLabels[section] } }];
+    return [{ section, text, ...(data.perWeek ? { perWeek: data.perWeek } : {}), ...(data.pillars ? { pillars: data.pillars } : {}), ref: { id: row.id, key: 'brand.strategy', version: 1, level: 'brand' as const, title: strategySectionLabels[section] } }];
   });
 }
+
+/** The confirmed pillars; empty while the brand has none. */
+export const pillarsOf = (items: StrategyItem[] | undefined): Pillar[] => (items ?? []).find((row) => row.section === 'pillars')?.pillars ?? [];
 
 export const strategyFor = (items: StrategyItem[] | undefined, use: StrategyUse) => (items ?? []).filter((row) => strategyReadBy(row.section, use));
 

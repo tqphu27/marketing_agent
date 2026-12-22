@@ -203,3 +203,36 @@ test('an expired week card comes back with the same posts; a plan held by staff 
   expect(sent.payload.body.posts.map((row) => row.postId)).toEqual([fine.id]);
   expect(await database.$transaction((tx) => sendWeekCard(tx, draft.id, 24))).toBeNull();
 });
+
+test('without a model a week follows the confirmed pillars and shares, even with one dish, and the card names them', async () => {
+  const { agent, brand, url } = await ownerBrand();
+  await database.menuItem.deleteMany({ where: { brandId: brand.id, name: 'Cơm thịt kho' } });
+  const pillars = [
+    { name: 'Mẻ bánh mới', percent: 50, purpose: 'Cho thấy bánh nóng', angles: ['tay tráng bánh', 'khói bếp'] },
+    { name: 'Chuyện của Mai', percent: 30, purpose: 'Biết ai đứng bếp', angles: ['dậy sớm'] },
+    { name: 'Ghé trước giờ làm', percent: 20, purpose: 'Rủ ghé thử', angles: [] },
+  ];
+  const names = pillars.map((row) => row.name).sort();
+  await database.brandStrategySection.create({ data: { brandId: brand.id, section: 'pillars', status: 'confirmed', body: 'Ba trụ cột', data: { pillars }, sources: [] } });
+  await post(agent, url, { weekStart: nextMonday(), count: 3, note: 'bám các trụ cột' }).expect(200);
+  const card = await pending(brand.id, 'week_review');
+  const { posts, note } = card.payload.body;
+  expect(posts.map((row) => row.pillar).sort()).toEqual(names);
+  const topicOf = (name) => posts.find((row) => row.pillar === name).topic;
+  expect(topicOf('Mẻ bánh mới')).toBe('Chuyện tay tráng bánh của quán, qua bánh cuốn nóng');
+  expect(topicOf('Chuyện của Mai')).toBe('Chuyện dậy sớm của quán, qua bánh cuốn nóng');
+  expect(topicOf('Ghé trước giờ làm')).toMatch(/^Ghé trước giờ làm: .*bánh cuốn nóng/);
+  expect(note).toMatch(/chia bài theo các trụ cột/);
+  // Drafted again: other topics, still one of each.
+  await act(agent, card, 'secondary', { note: 'đổi ý khác giúp mình' }).expect(200);
+  const again = await pending(brand.id, 'week_review');
+  expect(again.payload.body.posts.map((row) => row.pillar).sort()).toEqual(names);
+  expect(again.payload.body.posts.filter((row) => posts.some((old) => old.topic === row.topic))).toEqual([]);
+});
+
+test('without confirmed pillars a week is picked by angle as before', async () => {
+  const { agent, brand, url } = await ownerBrand();
+  await post(agent, url, { weekStart: nextMonday(), count: 2 }).expect(200);
+  const { posts } = (await pending(brand.id, 'week_review')).payload.body;
+  expect(posts.map((row) => [row.pillar, Boolean(row.angle)])).toEqual([[null, true], [null, true]]);
+});
