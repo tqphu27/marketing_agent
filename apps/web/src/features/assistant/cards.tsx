@@ -41,8 +41,8 @@ function Body({ card }: { card: ActionCard }) {
   const data = parsed.data as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- validated per kind above
   switch (card.kind) {
     case 'question': return <p>{data.question}</p>;
-    case 'post_change':
-    case 'fact_review': return <p className="whitespace-pre-line">{data.text}</p>;
+    case 'post_change': return <p className="whitespace-pre-line">{data.text}</p>;
+    case 'fact_review': return <><p className="whitespace-pre-line">{data.text}</p>{data.basis && <p className="ai-muted">{data.basis}</p>}</>;
     case 'link_input': return data.reading ? <p className="ai-muted" role="status">Đội đang đọc link…</p> : null;
     // A waiting card lists them with ticks instead.
     case 'link_review': return <ul className="ai-found">{(data.found as Found[]).map((row) => <li key={row.id}><span><small>{row.label}</small>{row.text}</span></li>)}</ul>;

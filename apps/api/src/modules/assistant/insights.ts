@@ -230,7 +230,7 @@ export class InsightsService {
     const lesson = await this.database.brandLesson.findUnique({ where: { id }, select: { brandId: true } });
     if (!lesson) throw notFound();
     await this.brands.requireMember(user, lesson.brandId);
-    await this.database.brandLesson.delete({ where: { id } });
+    await this.lessons.reject(id, user.id);
   }
 }
 

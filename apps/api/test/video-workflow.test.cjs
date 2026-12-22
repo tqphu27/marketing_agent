@@ -1077,6 +1077,7 @@ test('cancelling a delivered post during a rewrite keeps the version paid for an
   await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
   const review = await cardFor(sample, 'asset_review');
   await sample.agent.post(`/api/v1/cards/${review.id}/act`).set('Origin', config.WEB_ORIGIN).set('Idempotency-Key', randomUUID()).send({ action: 'secondary', note: 'Viết ngắn lại giúp mình' }).expect(200);
+  expect(await database.contentVersion.findFirst({ where: { brandId: sample.brand.id, request: { not: null } } })).toMatchObject({ requestKinds: ['length'] });
   const before = await postOf(sample);
   await change(sample, before, 'cancel', { delivered: true }).expect(204);
   const after = await postOf(sample);

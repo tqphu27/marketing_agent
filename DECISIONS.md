@@ -571,3 +571,13 @@
 - `idea_bank` có thêm cột `pillar`, ghi tên trụ cột lúc tạo ý. Thẻ kế hoạch tuần hiện trụ cột từng bài. Có mô hình thì mô hình tự ghi trụ cột; tên lạ bị bỏ. Chưa có trụ cột thì chạy như cũ.
 - `xem_quan`, `xem_ke_hoach` trả các mục chiến lược đã duyệt trong khối `<du_lieu>`, qua cùng bộ lọc liên hệ và khoá; mục đang chờ duyệt không trả.
 - Thẻ đề xuất từ MCP hiện chữ thay cho mã: tuần, thao tác, loại mục, mục hồ sơ, ngày và giá.
+
+## 22/12/2026 · Vòng học (bước 4)
+
+- Loại lời sửa do code nhận theo từ khoá lúc chủ gửi, lưu ở `content_versions.request_kinds`; một lời sửa có thể thuộc nhiều loại, không rõ thì là `other` và không được nhóm. Vì sao: không tốn token và cho cùng kết quả mỗi lần. Lời quá lạ có thể bị xếp sai hoặc vào `other`.
+- Code đếm và kiểm ngưỡng, mô hình chỉ viết thành câu. Số liệu so với mức giữa của chính quán, ở cùng một mốc giờ sau khi đăng (mốc nhiều bài có nhất). Chỉ nêu nhóm từ 3 bài mà ít nhất 75% nằm về một phía.
+- Câu có ý nhân quả ("vì", "nhờ", "khiến"…), số không có trong dữ liệu hoặc nguồn không đủ thì bị bỏ. Danh sách từ này chặt, có thể bỏ nhầm câu đúng; bỏ nhầm tốt hơn nói quá.
+- Bảng `brand_lesson_runs` nhớ lời sửa và bài đã dùng, để không rút lại cùng một điều. Bài học bị từ chối thì xoá, không đề xuất lại từ cùng dữ liệu.
+- Bài học dùng thẻ `fact_review` có sẵn (thêm `lessonId`, `basis`), chờ 14 ngày. Trả lời ở màn Kết quả thì thẻ tự khép.
+- `strategy_refresh` chỉ chạy khi đã có mục được duyệt. Mốc một tháng cần có dữ liệu mới (số liệu, bài học, ghi nhớ hoặc câu trả lời hồ sơ), không thì không chạy. Mỗi đề xuất phải có căn cứ ngoài bản đang dùng; chỉ dựa vào số liệu thì từ 3 bài. Bản đã bị từ chối không đưa lại.
+- Cả hai việc chạy khi có lời sửa, số liệu mới hoặc thành viên mở chat, không quét định kỳ. Vì sao: quán không hoạt động thì không tốn token. Chưa có tuyến mô hình thì không chạy gì.

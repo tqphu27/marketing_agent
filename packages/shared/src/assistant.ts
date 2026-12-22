@@ -93,8 +93,8 @@ export const cardBodySchemas = {
   metrics_request: z.object({ draft: postFiguresSchema.partial().optional() }),
   budget_raise: z.object({ need: z.number().int().nonnegative(), have: z.number().int().nonnegative() }),
   weekly_report: z.object({ headline: line, views: z.number(), engagement: z.number(), credits: z.number(), suggestion: line, series: z.array(z.object({ label: z.string(), views: z.number() })).optional() }),
-  /** A loose note (`factId`) or an answer for the profile (`answerId`). */
-  fact_review: z.object({ factId: z.uuid().optional(), answerId: z.uuid().optional(), change: profileChangeSchema.optional(), text: z.string().max(2000) }),
+  /** A loose note (`factId`), an answer for the profile (`answerId`) or a lesson (`lessonId`); `basis`: what a lesson rests on. */
+  fact_review: z.object({ factId: z.uuid().optional(), answerId: z.uuid().optional(), lessonId: z.uuid().optional(), basis: z.string().max(500).optional(), change: profileChangeSchema.optional(), text: z.string().max(2000) }),
   /** What the pasted links say. `id` is the waiting answer's id, or the row's own for an `item` to put on the list. */
   link_review: z.object({
     hosts: z.array(line).max(5),

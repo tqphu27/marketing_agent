@@ -117,6 +117,7 @@ model Brand {
   answers            BrandAnswer[]
   strategySections   BrandStrategySection[]
   strategyRuns       BrandStrategyRun[]
+  lessonRuns         BrandLessonRun[]
   libraryItems       LibraryItem[]
   contentAssets      ContentAsset[]
   contentVersions    ContentVersion[]
@@ -907,6 +908,8 @@ model ContentVersion {
   state         String
   /// What the owner asked to change; null on the first version.
   request       String?
+  /// `revisionKinds` in packages/shared, told from the request's words; empty for requests kept before kinds were.
+  requestKinds  String[]  @default([]) @map("request_kinds")
   requestedById String?   @map("requested_by_id") @db.Uuid
   /// What this rewrite costs, as shown on the card when it was asked for; charged when it is delivered.
   credits       Int       @default(0)
@@ -1276,10 +1279,29 @@ model BrandStrategySection {
   @@map("brand_strategy_sections")
 }
 
-/// One time the team drafted a brand's strategy in the background.
+/// One look for lessons (design 7). `groups` and `postIds` are the evidence it read, which is not read for a lesson again.
+model BrandLessonRun {
+  id            String    @id @default(uuid()) @db.Uuid
+  brandId       String    @map("brand_id") @db.Uuid
+  /// drafting | done | empty | failed
+  status        String    @default("drafting")
+  groups        Json
+  postIds       String[]  @default([]) @map("post_ids") @db.Uuid
+  requestedById String    @map("requested_by_id") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  finishedAt    DateTime? @map("finished_at") @db.Timestamptz(3)
+  brand         Brand     @relation(fields: [brandId], references: [id])
+
+  @@index([brandId, createdAt])
+  @@map("brand_lesson_runs")
+}
+
+/// One time the team drafted a brand's strategy, or looked at it again, in the background.
 model BrandStrategyRun {
   id            String    @id @default(uuid()) @db.Uuid
   brandId       String    @map("brand_id") @db.Uuid
+  /// draft: fills empty sections; refresh: proposes changes to what is in use
+  kind          String    @default("draft")
   /// drafting | done | empty | failed
   status        String    @default("drafting")
   requestedById String    @map("requested_by_id") @db.Uuid

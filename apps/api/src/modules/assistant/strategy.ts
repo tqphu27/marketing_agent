@@ -1,9 +1,9 @@
 import { Body, Controller, Get, HttpCode, Injectable, Logger, Param, Post, Req } from '@nestjs/common';
 import {
-  brandStrategySchema, cardBodySchemas, strategyConfirmInputSchema, strategySections, strategyWaitDays,
+  brandStrategySchema, cardBodySchemas, postsForLesson, strategyConfirmInputSchema, strategySections, strategyWaitDays,
   type SessionUser, type StrategyConfirmInput, type StrategySection, type StrategyVersion,
 } from '@campaign/shared';
-import type { BrandStrategySection, Prisma } from '@prisma/client';
+import type { BrandStrategyRun, BrandStrategySection, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { Database } from '../../core/database';
 import { ruleViolation } from '../../core/domain-error';
@@ -12,11 +12,13 @@ import { Roles } from '../auth/access.guard';
 import { BrandsService } from '../brands/brands.service';
 import { JobsService, queues } from '../jobs/jobs.service';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
+import { postFigures } from '../knowledge/learning-signals';
 import { StrategyDrafter, type StrategyFacts } from '../knowledge/strategy-drafter';
 import { StrategyStore, strategyDataOf, strategySourcesOf, type StrategyProposal } from '../knowledge/strategy';
 import { ProfileQuestions } from '../owner-chat/profile-questions';
 import { createAssistantCard, type CardPayload } from './assistant-cards';
 import { lockBrand } from './credit-balance';
+import { learningOf, refreshDueSince } from './learning-state';
 import { draftLostAfterMs, vnDate } from './week';
 
 type Tx = Prisma.TransactionClient;
@@ -49,13 +51,14 @@ export class StrategyPlans {
   }
 
   private async read(db: Tx, brandId: string, canEdit: boolean) {
-    const [brand, confirmed, waiting, voice, avoid, missing, drafting, empty, ready, card] = await Promise.all([
+    const [brand, confirmed, waiting, voice, avoid, missing, drafting, empty, ready, card, learning] = await Promise.all([
       db.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true } }),
       db.brandStrategySection.findMany({ where: { brandId, status: 'confirmed' } }),
       this.store.waiting(db, brandId), this.knowledge.brandVoice(db, brandId),
       db.brandAnswer.findFirst({ where: { brandId, field: 'facts.avoid', status: 'confirmed' }, select: { text: true } }),
       this.questions.missing(db, brandId), working(db, brandId), this.empty(db, brandId), this.drafter.ready(brandId),
       db.actionCard.findFirst({ where: { brandId, kind: 'strategy_review', state: 'pending', expiresAt: { gt: new Date() } }, orderBy: { createdAt: 'desc' }, select: { id: true } }),
+      learningOf(db, brandId),
     ]);
     const people = await db.user.findMany({ where: { id: { in: confirmed.flatMap((row) => row.confirmedById ?? []) } }, select: { id: true, name: true } });
     const view = (row?: BrandStrategySection): StrategyVersion | null => row ? {
@@ -66,7 +69,7 @@ export class StrategyPlans {
       brandName: brand.name, canEdit,
       sections: strategySections.map((section) => ({ section, confirmed: view(confirmed.find((row) => row.section === section)), proposed: view(waiting.find((row) => row.section === section)) })),
       voice: { text: voice ? `Xưng "${voice.payload.selfPronoun}", gọi "${voice.payload.audiencePronoun}". ${voice.payload.language ?? ''}`.trim() : null, avoid: avoid?.text ?? null },
-      missing: missing.length, drafting: Boolean(drafting), canDraft: canEdit && ready && !missing.length && !drafting && empty.length > 0, cardId: card?.id ?? null,
+      missing: missing.length, drafting: Boolean(drafting), canDraft: canEdit && ready && !missing.length && !drafting && empty.length > 0, cardId: card?.id ?? null, learning,
     });
   }
 
@@ -86,7 +89,7 @@ export class StrategyPlans {
 
   /** The first draft starts by itself when the profile is complete, once per brand. */
   private async due(db: Tx, brandId: string) {
-    return !await db.brandStrategyRun.count({ where: { brandId } }) && !(await this.questions.missing(db, brandId)).length && (await this.empty(db, brandId)).length > 0;
+    return !await db.brandStrategyRun.count({ where: { brandId, kind: 'draft' } }) && !(await this.questions.missing(db, brandId)).length && (await this.empty(db, brandId)).length > 0;
   }
 
   /** Inside a member's action that may have completed the profile. Callers hold the lock. */
@@ -109,8 +112,31 @@ export class StrategyPlans {
     }
   }
 
-  private async start(tx: Tx, brandId: string, userId: string) {
-    const run = await tx.brandStrategyRun.create({ data: { brandId, requestedById: userId } });
+  /** What another look may propose to change: what is in use, and "đã thử gì" even while empty. Not what still waits for an answer. */
+  private async refreshable(db: Tx, brandId: string): Promise<StrategySection[]> {
+    const [confirmed, waiting] = await Promise.all([db.brandStrategySection.findMany({ where: { brandId, status: 'confirmed' }, select: { section: true } }), this.store.waiting(db, brandId)]);
+    return strategySections.filter((section) => section !== 'assumptions' && (section === 'tried' || confirmed.some((row) => row.section === section)) && !waiting.some((row) => row.section === section));
+  }
+
+  /** A month after the last look, or 8 more posts with numbers, whichever comes first (design 3.4); only once a strategy is in use. */
+  async refreshDue(db: Tx, brandId: string) {
+    if (!await this.drafter.ready(brandId, 'strategy_refresh') || await working(db, brandId)) return false;
+    const first = await db.brandStrategySection.findFirst({ where: { brandId, status: 'confirmed', section: { not: 'assumptions' } }, orderBy: { confirmedAt: 'asc' }, select: { confirmedAt: true } });
+    if (!first?.confirmedAt || !(await this.refreshable(db, brandId)).length) return false;
+    const runs = await db.brandStrategyRun.findMany({ where: { brandId }, orderBy: { createdAt: 'desc' }, take: 20, select: { kind: true, status: true, createdAt: true } });
+    const failed = runs[0]?.kind === 'refresh' && !['done', 'empty'].includes(runs[0].status);
+    if (failed && runs[0].createdAt.getTime() > Date.now() - 86_400_000) return false;
+    const looked = runs.find((run) => run.kind === 'refresh' && ['done', 'empty'].includes(run.status))?.createdAt;
+    return refreshDueSince(db, brandId, looked ?? first.confirmedAt);
+  }
+
+  /** Callers hold the lock. */
+  async refreshIfDue(tx: Tx, brandId: string, userId: string) {
+    if (await this.refreshDue(tx, brandId)) await this.start(tx, brandId, userId, 'refresh');
+  }
+
+  private async start(tx: Tx, brandId: string, userId: string, kind: 'draft' | 'refresh' = 'draft') {
+    const run = await tx.brandStrategyRun.create({ data: { brandId, kind, requestedById: userId } });
     if (!await this.jobs.send(tx, queues.strategyDraft, { runId: run.id })) throw new Error('Không thể xếp lịch soạn chiến lược.');
   }
 
@@ -118,6 +144,7 @@ export class StrategyPlans {
   async run(runId: string) {
     const run = await this.database.brandStrategyRun.findUnique({ where: { id: runId } });
     if (run?.status !== 'drafting') return;
+    if (run.kind === 'refresh') return this.runRefresh(run);
     const { brandId, requestedById: userId } = run;
     const [facts, wanted, held, knowledge] = await Promise.all([
       this.facts(brandId), this.empty(this.database, brandId), this.store.assumptions(this.database, brandId), this.knowledge.resolveFor(this.database, brandId, videoStream),
@@ -145,6 +172,33 @@ export class StrategyPlans {
         await tx.chatMessage.create({ data: { brandId, role: 'assistant', text: drafted === null
           ? 'Đội chưa soạn xong được chiến lược. Bạn mở mục Chiến lược rồi bấm soạn lại giúp mình nhé.' : 'Đội xem lại rồi, chiến lược chưa có gì cần thêm.' } });
       }
+    });
+  }
+
+  private async runRefresh({ id, brandId, requestedById: userId }: BrandStrategyRun) {
+    const [facts, figures, sections, declined, knowledge] = await Promise.all([
+      this.facts(brandId), postFigures(this.database, brandId), this.refreshable(this.database, brandId),
+      this.database.brandStrategySection.findMany({ where: { brandId, status: 'rejected' }, orderBy: { proposedAt: 'desc' }, take: 10, select: { section: true, body: true } }),
+      this.knowledge.resolveFor(this.database, brandId, videoStream),
+    ]);
+    // Too few posts to compare: their numbers are left out rather than read into.
+    const posts = figures.posts.length < postsForLesson ? [] : figures.posts.slice(0, 30).map((post) => ({
+      id: post.id, text: `«${post.topic}» (${post.traits.map((trait) => `${trait.label} ${trait.value}`).join(', ')}): ${post.views} lượt xem sau ${figures.hours} giờ, ${post.above ? 'cao hơn' : 'không cao hơn'} mức giữa ${figures.median}`,
+    }));
+    const proposed = sections.length ? await this.drafter.refresh({ ...facts, posts }, sections, declined.map((row) => row.body), knowledge) : [];
+    await this.database.$transaction(async (tx) => {
+      await lockBrand(tx, brandId);
+      if (!await tx.brandStrategyRun.count({ where: { id, status: 'drafting' } })) return;
+      const still = new Set(await this.refreshable(tx, brandId));
+      const made: Made[] = [];
+      for (const proposal of proposed ?? []) {
+        if (!still.has(proposal.section) || declined.some((row) => row.section === proposal.section && row.body === proposal.body)) continue;
+        const saved = await this.store.propose(tx, brandId, proposal, userId);
+        if (saved.row) made.push(saved);
+      }
+      // Nobody asked for this look, so nothing is said when it changes nothing.
+      await tx.brandStrategyRun.update({ where: { id }, data: { status: proposed === null ? 'failed' : made.length ? 'done' : 'empty', finishedAt: new Date() } });
+      if (made.length) await this.card(tx, brandId, made, `Đội xem lại chiến lược theo những bài gần đây và đề xuất đổi ${made.length} mục. Bạn xem trước và sau, bỏ tích mục nào chưa đúng rồi duyệt nhé. Bản đang dùng giữ nguyên tới khi bạn duyệt.`);
     });
   }
 

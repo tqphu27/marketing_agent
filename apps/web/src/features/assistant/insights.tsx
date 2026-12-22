@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  channelLabels, checkpointHours, planWeekSchema, postStatusLabels, postTypeLabels, resultsSchema, weekOverviewSchema,
+  channelLabels, checkpointHours, planWeekSchema, postStatusLabels, postTypeLabels, postsForLesson, resultsSchema, revisionsForLesson, weekOverviewSchema,
   type PlanItemView, type Results,
 } from '@campaign/shared';
 import { ChevronLeft, ChevronRight, ExternalLink, TrendingDown, TrendingUp } from 'lucide-react';
@@ -214,7 +214,7 @@ function Lessons({ lessons }: { lessons: Results['lessons'] }) {
           <Button variant="ghost" onClick={() => setAsking(null)}>Huỷ</Button>
         </span> : <button type="button" className="inline-link" onClick={() => setAsking(lesson.id)}>Xoá</button>}
       </span>
-    </li>)}</ul> : <p className="ai-muted">Cần ít nhất 5 bài có số liệu để rút ra bài học đầu tiên.</p>}
+    </li>)}</ul> : <p className="ai-muted">Đội rút bài học khi có ít nhất {postsForLesson} bài có số liệu, hoặc khi bạn sửa cùng một điều từ {revisionsForLesson} lần.</p>}
     <ErrorText error={remove.error ?? confirm.error} />
     <p className="ai-muted ai-kpi-note">Đây là điều thường đi cùng nhau trong số liệu của thương hiệu, không phải nguyên nhân chắc chắn. Bài học đội đề xuất chỉ được dùng khi bạn bấm Đúng; xoá nếu bạn thấy không đúng.</p>
   </section>;

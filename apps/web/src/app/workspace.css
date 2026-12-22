@@ -1899,3 +1899,9 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .strategy-shares li:has(input) { display: grid; grid-template-columns: minmax(0, 1fr) 84px; align-items: center; gap: 10px; font-size: 14px; overflow-wrap: anywhere; }
 .strategy-shares .control { width: 100%; text-align: right; }
 .strategy-shares-sum[data-off] { color: var(--danger, #b42318); }
+
+/* Bài học trong mục Đã thử gì của màn Chiến lược */
+.strategy-learned { display: grid; gap: 8px; min-width: 0; padding-block-start: 8px; }
+.strategy-learned h3 { font-size: var(--fs-small); font-weight: var(--fw-strong); }
+.strategy-learned ul { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.strategy-learned li { display: grid; gap: 4px; min-width: 0; }

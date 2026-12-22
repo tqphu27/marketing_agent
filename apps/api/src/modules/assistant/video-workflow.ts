@@ -16,6 +16,7 @@ import { createAssistantCard, planCardDays } from './assistant-cards';
 import { lockBrand, nextCreditEntry } from './credit-balance';
 import { activePause, recordAttempt, recordCreated, recordEvent, transition, type Actor } from './pipeline-events';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
+import { revisionKindsOf } from '../knowledge/learning-signals';
 import { bannedPhraseIn } from '../knowledge/text-rules';
 import { ModelWriteError } from '../knowledge/model-client';
 import { ScriptJudgeService } from '../knowledge/script-judge';
@@ -303,7 +304,7 @@ export class VideoWorkflow {
     if (!last) await this.keepVersion(tx, content, 1);
     const version = (last?.version ?? 1) + 1;
     await tx.contentVersion.create({
-      data: { brandId: run.brandId, contentId: content.id, version, state: 'making', request, requestedById: by.actorId, credits },
+      data: { brandId: run.brandId, contentId: content.id, version, state: 'making', request, requestKinds: revisionKindsOf(request), requestedById: by.actorId, credits },
     });
     await tx.content.update({ where: { id: content.id }, data: { status: 'drafting' } });
     await recordEvent(tx, { brandId: run.brandId, ideaId: run.ideaId, step: 'bundle_approval', event: 'revision_requested', run, by, detail: { version, credits } });

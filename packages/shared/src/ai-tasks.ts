@@ -12,7 +12,7 @@ export type AiEffort = z.infer<typeof aiEffortSchema>;
 /** Every task that will call a model (plan section 9.2). Only the ones marked `wired` call one so far. */
 export const aiTaskKeySchema = z.enum([
   'plan_draft', 'script_write', 'caption_write', 'edit_spec_write', 'script_judge',
-  'idea_suggest', 'strategy_draft', 'chat_reply', 'chat_attachment', 'profile_extract', 'brand_extract', 'chat_compact', 'fact_extract', 'campaign_recap',
+  'idea_suggest', 'strategy_draft', 'strategy_refresh', 'lesson_extract', 'chat_reply', 'chat_attachment', 'profile_extract', 'brand_extract', 'chat_compact', 'fact_extract', 'campaign_recap',
 ]);
 export type AiTaskKey = z.infer<typeof aiTaskKeySchema>;
 
@@ -59,6 +59,10 @@ export const aiTasks: readonly AiTask[] = [
   { key: 'idea_suggest', label: 'Tự chọn bài mới', reads: ['rules', 'brand_profile', 'brand_answers', 'brand_strategy', 'brand_lessons', 'brand_facts', 'post'], fallback: 'template', wired: true, trial: false, suggested: { ...sonnet, effort: 'low' } },
   // Runs rarely and steers every later post, so it has its own, stronger route (Q24). The owner confirms each section.
   { key: 'strategy_draft', label: 'Soạn chiến lược', reads: ['rules', 'brand_profile', 'brand_answers', 'brand_strategy', 'brand_story', 'brand_facts', 'brand_lessons', 'post'], fallback: 'skip', wired: true, trial: false, suggested: opus },
+  // Once a month or after enough new posts: proposes changes beside what is in use, never over it.
+  { key: 'strategy_refresh', label: 'Xem lại chiến lược', reads: ['rules', 'brand_profile', 'brand_answers', 'brand_strategy', 'brand_story', 'brand_facts', 'brand_lessons', 'post'], fallback: 'skip', wired: true, trial: false, suggested: opus },
+  // Code finds what repeats and counts it; this only words it, and a member says whether it is right.
+  { key: 'lesson_extract', label: 'Rút bài học', reads: ['rules', 'brand_lessons', 'evidence'], fallback: 'skip', wired: true, trial: false, suggested: cheap },
   // No sample conversations yet (plan 10.8, step 6d): turning the chat on needs a reason until they exist.
   { key: 'chat_reply', label: 'Trả lời chủ thương hiệu', reads: ['rules', 'tools', 'knowledge:personal_channel', 'brand_profile', 'brand_answers', 'brand_strategy', 'brand_facts', 'linked_brand', 'current_state', 'chat_summary', 'subject'], fallback: 'fixed_reply', wired: true, trial: false, suggested: sonnet },
   // Reads a photo or PDF the owner sent in the chat into text; the chat then works from that text, never from the file.
@@ -75,7 +79,7 @@ export const aiTasks: readonly AiTask[] = [
 
 export const aiTaskOf = (key: AiTaskKey) => aiTasks.find((task) => task.key === key)!;
 /** The tasks a route can be saved for. Grows as tasks are wired. */
-export const routableAiTaskSchema = z.enum(['script_write', 'caption_write', 'edit_spec_write', 'script_judge', 'idea_suggest', 'strategy_draft', 'chat_reply', 'chat_attachment', 'chat_compact', 'profile_extract', 'brand_extract', 'fact_extract']);
+export const routableAiTaskSchema = z.enum(['script_write', 'caption_write', 'edit_spec_write', 'script_judge', 'idea_suggest', 'strategy_draft', 'strategy_refresh', 'lesson_extract', 'chat_reply', 'chat_attachment', 'chat_compact', 'profile_extract', 'brand_extract', 'fact_extract']);
 /** Tasks a route can be tried for on the sample posts; the chat has no sample posts. */
 export const trialAiTaskSchema = z.enum(['script_write', 'caption_write', 'edit_spec_write', 'script_judge']);
 export type RoutableAiTask = z.infer<typeof routableAiTaskSchema>;
@@ -119,7 +123,7 @@ export const aiRouteInputSchema = z.object({
   blockBelow: z.int().min(1).max(100).nullable().default(null),
 }).strict().refine((value) => value.blockBelow === null || (value.task === 'script_judge' && value.route?.enabled), {
   path: ['blockBelow'], message: 'Chỉ đặt ngưỡng chặn cho việc Chấm kịch bản đang dùng mô hình.',
-}).refine((value) => !['chat_reply', 'chat_attachment', 'chat_compact', 'idea_suggest', 'strategy_draft', 'profile_extract', 'brand_extract', 'fact_extract'].includes(value.task) || value.route?.executor !== 'mcp', {
+}).refine((value) => !['chat_reply', 'chat_attachment', 'chat_compact', 'idea_suggest', 'strategy_draft', 'strategy_refresh', 'lesson_extract', 'profile_extract', 'brand_extract', 'fact_extract'].includes(value.task) || value.route?.executor !== 'mcp', {
   path: ['route', 'executor'], message: 'Việc này không chạy qua app ngoài.',
 });
 export type AiRouteInput = z.infer<typeof aiRouteInputSchema>;

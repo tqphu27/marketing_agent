@@ -1,7 +1,7 @@
 import type { Database } from '../../core/database';
 
 /** Calls paid from the same brand plan. Model trials with no brand are covered by the operator. */
-const writingTasks = ['plan_draft', 'script_write', 'caption_write', 'edit_spec_write', 'script_judge', 'idea_suggest', 'strategy_draft'];
+const writingTasks = ['plan_draft', 'script_write', 'caption_write', 'edit_spec_write', 'script_judge', 'idea_suggest', 'strategy_draft', 'strategy_refresh', 'lesson_extract'];
 const coveredTasks = [...writingTasks, 'chat_reply', 'chat_attachment', 'chat_compact', 'fact_extract'];
 
 export const writesFromAllowance = (task: string) => writingTasks.includes(task);

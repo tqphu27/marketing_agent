@@ -7,7 +7,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Pencil } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { Button, ErrorText, LinkButton, Load, PageHeader } from '@/components/ui';
 import { carryText } from '@/features/assistant/chat';
 import { api } from '@/lib/api';
@@ -67,7 +67,9 @@ function Strategy({ brandId, home }: { brandId: string; home: string }) {
       <ol className="strategy-list">{order.map((section) => {
         if (section === 'voice') return <Voice key={section} voice={data.voice} href={`${home}/profile?brand=${brandId}`} />;
         const row = data.sections.find((item) => item.section === section);
-        return <Row key={section} section={section} confirmed={row?.confirmed ?? null} proposed={row?.proposed ?? null} edit={data.canEdit && section !== 'assumptions' ? () => edit(section) : undefined} />;
+        return <Row key={section} section={section} confirmed={row?.confirmed ?? null} proposed={row?.proposed ?? null} edit={data.canEdit && section !== 'assumptions' ? () => edit(section) : undefined}>
+          {section === 'tried' && <Learned learning={data.learning} cardHref={data.canEdit ? (cardId) => `${chat}&card=${cardId}` : undefined} />}
+        </Row>;
       })}</ol>
     </div>}
   </Load>;
@@ -95,7 +97,7 @@ function Head({ data, chat, profile, pending, draft, confirm }: {
   return <div className="strategy-head"><p>{done ? 'Đội đang làm theo những mục đã duyệt dưới đây. Muốn đổi mục nào, bạn bấm Sửa.' : 'Chưa có chiến lược. Bạn bấm Sửa ở một mục rồi nói với đội trong trò chuyện.'}</p></div>;
 }
 
-function Row({ section, confirmed, proposed, edit }: { section: StrategySection; confirmed: StrategyVersion | null; proposed: StrategyVersion | null; edit?: () => void }) {
+function Row({ section, confirmed, proposed, edit, children }: { section: StrategySection; confirmed: StrategyVersion | null; proposed: StrategyVersion | null; edit?: () => void; children?: ReactNode }) {
   const tone = proposed ? 'waiting' : confirmed ? 'ok' : 'empty';
   return <li className="strategy-row">
     <header>
@@ -106,7 +108,25 @@ function Row({ section, confirmed, proposed, edit }: { section: StrategySection;
     {!confirmed && !proposed && <p className="text-muted">{strategySectionHints[section]}</p>}
     {proposed && <Version version={proposed} title={confirmed ? 'Đề xuất mới' : undefined} />}
     {confirmed && <Version version={confirmed} title={proposed ? 'Đang dùng' : undefined} old={Boolean(proposed)} />}
+    {children}
   </li>;
+}
+
+/** What the posts so far have taught the team, each with the posts it rests on. */
+function Learned({ learning: { posts, needed, lessons }, cardHref }: { learning: BrandStrategy['learning']; cardHref?: (cardId: string) => string }) {
+  return <section className="strategy-learned" aria-label="Bài học">
+    <h3>Bài học</h3>
+    {lessons.length > 0 && <ul>{lessons.map((lesson) => <li key={lesson.id}>
+      <p>{lesson.text}</p>
+      <p className="strategy-meta">
+        <span className="strategy-state" data-tone={lesson.status === 'confirmed' ? 'ok' : 'waiting'}>{lesson.status === 'confirmed' ? 'Đang dùng' : 'Chờ bạn xác nhận'}</span>
+        {lesson.cardId && cardHref && <Link className="inline-link" href={cardHref(lesson.cardId)}>Trả lời trong trò chuyện</Link>}
+      </p>
+      {lesson.topics.length > 0 && <p className="text-sm text-muted">Từ {lesson.topics.length} bài: {lesson.topics.slice(0, 3).join('; ')}{lesson.topics.length > 3 ? `; và ${lesson.topics.length - 3} bài khác` : ''}</p>}
+    </li>)}</ul>}
+    {posts < needed ? <p className="text-sm text-muted">Mới có {posts}/{needed} bài có số liệu để so với nhau. Đủ {needed} bài đội mới rút bài học từ số liệu.</p>
+      : <p className="text-sm text-muted">Bài học từ số liệu chỉ là gợi ý từ những gì hay đi cùng nhau, chưa phải nguyên nhân.</p>}
+  </section>;
 }
 
 function Version({ version, title, old = false }: { version: StrategyVersion; title?: string; old?: boolean }) {

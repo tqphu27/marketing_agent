@@ -236,6 +236,8 @@ export function knowledgeUsedBy(kind: KnowledgeKind, key: string): string[] {
   if ((kind === 'prompt' && key === promptKeyOf('script_judge')) || (kind === 'rubric' && key === knowledgeSlots.scriptQc)) return ['Chấm kịch bản'];
   if (kind === 'prompt' && key === promptKeyOf('idea_suggest')) return ['Tự chọn bài mới (khi dùng mô hình)'];
   if (kind === 'prompt' && key === promptKeyOf('strategy_draft')) return ['Soạn chiến lược'];
+  if (kind === 'prompt' && key === promptKeyOf('strategy_refresh')) return ['Xem lại chiến lược'];
+  if (kind === 'prompt' && key === promptKeyOf('lesson_extract')) return ['Rút bài học'];
   if (kind === 'voice' && key === knowledgeSlots.brandVoice) return ['Kịch bản (lời chào, cách xưng)', 'Caption (khi dùng mô hình)', 'Chấm kịch bản'];
   return [];
 }

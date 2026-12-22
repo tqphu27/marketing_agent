@@ -27,8 +27,9 @@ export const queues = {
   factDeduplicate: 'assistant.fact_deduplicate',
   weekDraft: 'assistant.week_draft',
   strategyDraft: 'assistant.strategy_draft',
+  lessonExtract: 'assistant.lesson_extract',
 } as const;
-const coreQueues = new Set<string>([queues.notification, queues.cleanup, queues.cardExpire, queues.videoWorkflow, queues.brandExtract, queues.pipelineSweep, queues.chatCompact, queues.chatArchive, queues.adminProposal, queues.factExtract, queues.factDeduplicate, queues.weekDraft, queues.strategyDraft]);
+const coreQueues = new Set<string>([queues.notification, queues.cleanup, queues.cardExpire, queues.videoWorkflow, queues.brandExtract, queues.pipelineSweep, queues.chatCompact, queues.chatArchive, queues.adminProposal, queues.factExtract, queues.factDeduplicate, queues.weekDraft, queues.strategyDraft, queues.lessonExtract]);
 type Queue = (typeof queues)[keyof typeof queues];
 
 @Injectable()

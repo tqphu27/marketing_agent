@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { learningSchema } from './learning';
 
 /**
  * A brand's strategy (design section 3): one page of decisions on top of the profile. Seven sections are stored, each
@@ -113,6 +114,7 @@ export const brandStrategySchema = z.object({
   canDraft: z.boolean(),
   /** The card with the waiting sections, where the percents can be changed. */
   cardId: z.uuid().nullable(),
+  learning: learningSchema,
 });
 export type BrandStrategy = z.infer<typeof brandStrategySchema>;
 export const strategyConfirmInputSchema = z.object({ ids: z.array(z.uuid()).min(1).max(strategySections.length) }).strict();

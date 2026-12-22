@@ -29,6 +29,7 @@ import { attachmentKindOf, heicMime, storedAttachments } from '../owner-chat/cha
 import { findSubject, openSubjects, subjectColumns, subjectOfRow, subjectViews } from '../owner-chat/chat-subject';
 import { BrandAnswerService } from '../knowledge/brand-answers';
 import { FactService } from '../knowledge/facts';
+import { LessonService } from '../knowledge/lessons';
 import { KnowledgeModule } from '../knowledge/knowledge.module';
 import { SettingsModule } from '../settings/settings.module';
 import { SettingsService } from '../settings/settings.service';
@@ -59,6 +60,7 @@ import { IdeasController, IdeasService } from './ideas';
 import { PostChanges } from './post-changes';
 import { PostReports } from './post-reports';
 import { IdeaBank } from './idea-bank';
+import { LearningLoop } from './learning';
 import { addDays, weekStartOf } from './week';
 import { WeekPlans, WeekPlansController } from './week-plans';
 
@@ -132,6 +134,7 @@ export class AssistantService {
     private readonly profile: BrandProfileService, private readonly insights: InsightsService, private readonly posts: PostChanges, private readonly weeks: WeekPlans, private readonly settings: SettingsService,
     private readonly jobs: JobsService, private readonly reports: PostReports, private readonly turns: ChatTurns, private readonly files: FilesService,
     private readonly strategy: StrategyPlans, private readonly strategyStore: StrategyStore,
+    private readonly learning: LearningLoop, private readonly lessons: LessonService,
   ) {}
 
   /** Members act on their brand whatever their system role; ops and admin read any other brand (BrandsService.access). */
@@ -257,6 +260,7 @@ export class AssistantService {
     if (!cursor.after && !cursor.before && member) {
       await this.start(brandId);
       await this.strategy.startOnVisit(brandId, user.id);
+      await this.learning.startOnVisit(brandId, user.id);
       await this.questions.askToday(brandId);
     }
     const syncedAt = new Date();
@@ -563,7 +567,7 @@ export class AssistantService {
       const answered = asked && about && input.action === 'primary' ? { ...asked, text: String(data?.answer ?? '') } : null;
       if (answered && answered.text.length > brandAnswerLimit) throw new ApiError(400, 'INVALID_INPUT', `Bạn viết gọn trong ${brandAnswerLimit} ký tự giúp mình nhé.`);
       const settledNow = await this.database.$transaction(async (tx) => {
-        if (payload.workflowRunId || kind === 'budget_raise' || kind === 'fact_review' || kind === 'link_input' || kind === 'link_review' || kind === 'post_change' || kind === 'week_review' || kind === 'weekly_report' || kind === 'strategy_review' || (kind === 'metrics_request' && input.action === 'primary') || about) await lockBrand(tx, card.brandId);
+        if (payload.workflowRunId || kind === 'budget_raise' || kind === 'fact_review' || kind === 'link_input' || kind === 'link_review' || kind === 'post_change' || kind === 'week_review' || kind === 'weekly_report' || kind === 'strategy_review' || kind === 'asset_review' || (kind === 'metrics_request' && input.action === 'primary') || about) await lockBrand(tx, card.brandId);
         const now = new Date();
         const won = await tx.actionCard.updateMany({
           where: { id: cardId, state: 'pending', expiresAt: { gt: now } },
@@ -590,8 +594,12 @@ export class AssistantService {
           text = `Đã nạp ${number.format(Number(data.credits))} credit (giả lập, không thu tiền). Số dư mới: ${number.format(balance)} credit.`;
         }
         // Cards made for a planned post carry its contentId: settling them updates the post and its numbers (spec 8.1, 8.2).
-        const link = (payload.body ?? {}) as { contentId?: string; postedAt?: string; checkpointHours?: number; factId?: string; answerId?: string };
+        const link = (payload.body ?? {}) as { contentId?: string; postedAt?: string; checkpointHours?: number; factId?: string; answerId?: string; lessonId?: string };
         if (kind === 'fact_review' && link.factId) await this.facts.answer(tx, card.brandId, link.factId, input.action === 'primary', user.id);
+        if (kind === 'fact_review' && link.lessonId) {
+          await (input.action === 'primary' ? this.lessons.confirm(link.lessonId, user, tx) : this.lessons.reject(link.lessonId, user.id, tx));
+          text = input.action === 'primary' ? 'Cảm ơn bạn, từ bài sau đội làm theo điều này.' : 'Được, đội bỏ bài học này.';
+        }
         if (kind === 'fact_review' && link.answerId) await this.answers.settle(tx, card.brandId, link.answerId, input.action === 'primary', user.id);
         const change = kind === 'fact_review' && input.action === 'primary' ? cardBodySchemas.fact_review.parse(payload.body).change : undefined;
         if (change) text = await this.profile.applyChange(tx, card.brandId, change, user.id);
@@ -638,6 +646,8 @@ export class AssistantService {
           brandId: card.brandId, role: 'assistant', text, ...await subjectColumns(tx, card.brandId, payload), ...(left && !drafting ? { action: { type: 'ask_next' } } : {}),
         } });
         if (kind === 'metrics_request' && input.action === 'primary' && link.contentId) await this.questions.askAfterFigures(tx, card.brandId, link.contentId);
+        // A request to change a post or new numbers may be what a lesson was waiting for.
+        if ((kind === 'metrics_request' && input.action === 'primary') || (kind === 'asset_review' && input.action === 'secondary')) await this.learning.startIfDue(tx, card.brandId, user.id);
         return true;
       });
       // Not waited for: the answer is saved, and anything more found in it arrives as its own card.
@@ -745,7 +755,7 @@ class AssistantWorker implements OnApplicationBootstrap {
   constructor(
     private readonly assistant: AssistantService, private readonly jobs: JobsService, private readonly videoWorkflow: VideoWorkflow,
     private readonly monitor: PipelineMonitorService, private readonly links: LinkProfileService, private readonly weeks: WeekPlans,
-    private readonly strategy: StrategyPlans,
+    private readonly strategy: StrategyPlans, private readonly learning: LearningLoop,
   ) {}
 
   async onApplicationBootstrap() {
@@ -759,10 +769,11 @@ class AssistantWorker implements OnApplicationBootstrap {
     await this.jobs.listen<{ cardId: string }>(queues.brandExtract, ({ cardId }) => this.links.run(cardId));
     await this.jobs.listen<{ draftId: string }>(queues.weekDraft, ({ draftId }) => this.weeks.run(draftId));
     await this.jobs.listen<{ runId: string }>(queues.strategyDraft, ({ runId }) => this.strategy.run(runId));
+    await this.jobs.listen<{ runId: string }>(queues.lessonExtract, ({ runId }) => this.learning.run(runId));
     await this.jobs.listen(queues.pipelineSweep, () => this.monitor.sweep());
     await this.jobs.schedule(queues.pipelineSweep, '* * * * *');
   }
 }
 
-@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, StrategyController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, PostReports, IdeaBank, WeekPlans, StrategyPlans, AppExecutor], exports: [AppExecutor, AssistantService] })
+@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, StrategyController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, PostReports, IdeaBank, WeekPlans, StrategyPlans, LearningLoop, AppExecutor], exports: [AppExecutor, AssistantService] })
 export class AssistantModule {}

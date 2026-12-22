@@ -20,6 +20,10 @@ const alike = (left: Set<string>, right: Set<string>) => {
   const shared = [...left].filter((pair) => right.has(pair)).length;
   return shared / Math.max(1, new Set([...left, ...right]).size);
 };
+/** How long a lesson the team found stays in use. */
+const lessonDays = 60;
+/** The card still asking about a lesson. */
+const cardOf = (lessonId: string): Prisma.ActionCardWhereInput => ({ kind: 'fact_review', state: 'pending', payload: { path: ['body', 'lessonId'], equals: lessonId } });
 /** Lessons are counted as the same when at least half their syllable pairs are shared. */
 export const lessonSimilarity = 0.5;
 
@@ -68,13 +72,42 @@ export class LessonService {
     });
   }
 
+  /** One the team found by itself; null when the brand already has one much like it. Callers hold the brand's lock. */
+  async propose(tx: Prisma.TransactionClient, brandId: string, { text, sourceContentIds }: { text: string; sourceContentIds: string[] }, actorId: string) {
+    const known = await tx.brandLesson.findMany({ where: { brandId, expiresAt: { gt: new Date() } }, select: { text: true } });
+    const pairs = pairsOf(text);
+    if (known.some((row) => alike(pairsOf(row.text), pairs) >= lessonSimilarity)) return null;
+    // A post deleted meanwhile is no longer a source.
+    const sources = (await tx.content.findMany({ where: { brandId, id: { in: sourceContentIds } }, select: { id: true } })).map((row) => row.id);
+    if (!sources.length) return null;
+    const lesson = await tx.brandLesson.create({ data: { brandId, text, basedOnPosts: sources.length, sourceContentIds: sources, expiresAt: new Date(Date.now() + lessonDays * day) } });
+    await this.audit.record(tx, { entity: 'brand_lesson', entityId: lesson.id, to: 'proposed', actorId, reason: 'Đội rút ra từ lời sửa hoặc số liệu' });
+    return lesson;
+  }
+
+  /** "Không đúng", or deleted from the results page: gone for good, and its card with it. */
+  async reject(id: string, userId: string, tx?: Prisma.TransactionClient) {
+    const run = async (db: Prisma.TransactionClient) => {
+      const lesson = await db.brandLesson.findUnique({ where: { id }, select: { status: true } });
+      if (!lesson) return;
+      await db.brandLesson.delete({ where: { id } });
+      await this.audit.record(db, { entity: 'brand_lesson', entityId: id, from: lesson.status, to: 'deleted', actorId: userId, reason: 'Bài học không đúng' });
+      await db.actionCard.updateMany({ where: cardOf(id), data: { state: 'expired' } });
+    };
+    await (tx ? run(tx) : this.database.$transaction(run));
+  }
+
   /** Confirming is the owner's call, or an admin's on the shop's behalf; done once, the second call changes nothing. */
   async confirm(id: string, user: Pick<SessionUser, 'id'>, tx?: Prisma.TransactionClient) {
     const run = async (db: Prisma.TransactionClient) => {
       const lesson = await db.brandLesson.findUnique({ where: { id } });
       if (!lesson) throw notFound();
       const changed = await db.brandLesson.updateMany({ where: { id, status: 'proposed' }, data: { status: 'confirmed', confirmedById: user.id, confirmedAt: new Date() } });
-      if (changed.count) await this.audit.record(db, { entity: 'brand_lesson', entityId: id, from: 'proposed', to: 'confirmed', actorId: user.id, reason: 'Xác nhận bài học' });
+      if (changed.count) {
+        await this.audit.record(db, { entity: 'brand_lesson', entityId: id, from: 'proposed', to: 'confirmed', actorId: user.id, reason: 'Xác nhận bài học' });
+        // Said yes on the results page: its card has nothing left to ask.
+        await db.actionCard.updateMany({ where: cardOf(id), data: { state: 'confirmed', confirmedAt: new Date(), actedById: user.id, result: { action: 'primary', note: null, data: null } } });
+      }
       return { id, status: 'confirmed' as const };
     };
     return tx ? run(tx) : this.database.$transaction(run);
