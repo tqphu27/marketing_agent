@@ -3,6 +3,7 @@
 import { Load, PageHeader } from '@/components/ui';
 import { ProfilePage } from '@/features/assistant/profile';
 import { useSession } from '@/lib/use-api';
+import { AutoApprove } from './auto-approve';
 import { BrandFilterMenu, useBrandScope } from './brand-switch';
 import { NewBrandButton } from './survey';
 
@@ -19,7 +20,11 @@ export function ProfileScreen({ brand }: { brand?: string }) {
         {role && role !== 'brand_member' && <NewBrandButton variant="secondary" onCreated={scope.setBrand} />}
       </div>} />
     <Load loading={scope.list.isLoading} error={scope.list.error} retry={() => void scope.list.refetch()}>
-      {current ? <ProfilePage key={current.id} brandId={current.id} /> : <p className="text-muted">Bạn chưa có thương hiệu nào.</p>}
+      {current ? <>
+        <ProfilePage key={current.id} brandId={current.id} />
+        {/* Staff with their own brands have no "Cài đặt" screen, so the switch sits here for them. */}
+        {(role === 'ops' || role === 'admin') && <AutoApprove key={`approve-${current.id}`} brandId={current.id} />}
+      </> : <p className="text-muted">Bạn chưa có thương hiệu nào.</p>}
     </Load>
   </>;
 }

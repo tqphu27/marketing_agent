@@ -200,6 +200,10 @@ export const assistantMessageSchema = z.object({
   attachments: z.array(chatAttachmentViewSchema).default([]),
 });
 export const journeyStages = ['profile', 'plan', 'content', 'publish', 'results'] as const;
+export const teamWork = ['strategy', 'plan', 'write'] as const;
+export const teamWorkLabels: Record<(typeof teamWork)[number], string> = {
+  strategy: 'Đội đang soạn chiến lược', plan: 'Đội đang soạn kế hoạch', write: 'Đội đang viết bài',
+};
 export const assistantThreadSchema = z.object({
   brandId: z.uuid(),
   brandName: z.string(),
@@ -207,6 +211,8 @@ export const assistantThreadSchema = z.object({
   stage: z.enum(journeyStages),
   canWrite: z.boolean(),
   planExhausted: z.boolean().default(false),
+  /** What the team is doing for this brand right now; null when nothing is running. */
+  working: z.enum(teamWork).nullable().default(null),
   messages: z.array(assistantMessageSchema),
   /** Cards changed since the `after` cursor (their messages may be older than the page). Empty on full loads. */
   cards: z.array(actionCardSchema),

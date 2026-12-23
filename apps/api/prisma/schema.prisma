@@ -136,6 +136,11 @@ model Brand {
 
   modelGrants BrandModelGrant[]
 
+  /// "Tự duyệt kế hoạch": null is off. Only plans asked for from this moment on are approved without the owner.
+  autoApprovePlansAt   DateTime? @map("auto_approve_plans_at") @db.Timestamptz(3)
+  /// Who turned it on; automatic approvals are made in their name.
+  autoApprovePlansById String?   @map("auto_approve_plans_by_id") @db.Uuid
+
   @@map("brands")
 }
 

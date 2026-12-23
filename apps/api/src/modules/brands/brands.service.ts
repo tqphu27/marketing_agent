@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Prisma, type Brand } from '@prisma/client';
 import {
-  brandMemberSchema, brandResponseSchema, myBrandSchema, type SessionUser, branchResponseSchema, verificationItemSchema, type BrandInput, type BranchInput, type MyBrandCreate,
+  autoApproveSchema, type AutoApproveInput, brandMemberSchema, brandResponseSchema, myBrandSchema, type SessionUser, branchResponseSchema, verificationItemSchema, type BrandInput, type BranchInput, type MyBrandCreate,
 } from '@campaign/shared';
 import { conflict, notFound, ruleViolation } from '../../core/domain-error';
 import { ApiError } from '../../core/http';
@@ -83,6 +83,24 @@ export class BrandsService {
     const { meta } = await this.settings.get(tx);
     if (kind.industry && !meta.industries.some((row) => row.id === kind.industry)) throw ruleViolation('UNKNOWN_INDUSTRY', 'Chọn lại ngành.');
     return this.repository.createForOwner(tx, userId, { name, industry: kind.industry ?? meta.industries[0].id, channelType: kind.channelType ?? 'business' });
+  }
+
+  async autoApprove(user: Pick<SessionUser, 'id' | 'role'>, brandId: string, tx?: Prisma.TransactionClient) {
+    const { role } = await this.access(user, brandId, tx);
+    const since = await this.repository.autoApproveSince(brandId, tx);
+    return autoApproveSchema.parse({ enabled: Boolean(since), since: since?.toISOString() ?? null, canChange: role === 'brand_owner' });
+  }
+
+  /** Turning it on again while it is on keeps the first moment, so nothing drafted before then gets approved. */
+  async setAutoApprove(user: Pick<SessionUser, 'id' | 'role'>, brandId: string, { enabled }: AutoApproveInput) {
+    return this.repository.transaction(async (tx) => {
+      const { role } = await this.requireMember(user, brandId, tx);
+      if (role !== 'brand_owner') throw new ApiError(403, 'FORBIDDEN', 'Chỉ chủ thương hiệu bật hoặc tắt tự duyệt kế hoạch.');
+      if (await this.repository.setAutoApprove(tx, brandId, enabled ? user.id : null)) {
+        await this.audit.record(tx, { entity: 'brand', entityId: brandId, brandIds: [brandId], from: enabled ? 'auto_approve_off' : 'auto_approve_on', to: enabled ? 'auto_approve_on' : 'auto_approve_off', actorId: user.id });
+      }
+      return this.autoApprove(user, brandId, tx);
+    });
   }
 
   async get(userId: string) {

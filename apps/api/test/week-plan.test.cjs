@@ -35,7 +35,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   // Posts these tests start without waiting for them would hold up the next file: the worker takes one job every two seconds.
-  if (database) await database.$executeRaw`DELETE FROM pgboss.job WHERE name IN ('assistant.video_workflow', 'assistant.week_draft') AND state = 'created'`;
+  if (database) await database.$executeRaw`DELETE FROM pgboss.job WHERE name IN ('assistant.video_workflow', 'assistant.week_draft', 'assistant.plan_auto_approve') AND state = 'created'`;
   await app?.close();
 });
 
@@ -235,4 +235,101 @@ test('without confirmed pillars a week is picked by angle as before', async () =
   await post(agent, url, { weekStart: nextMonday(), count: 2 }).expect(200);
   const { posts } = (await pending(brand.id, 'week_review')).payload.body;
   expect(posts.map((row) => [row.pillar, Boolean(row.angle)])).toEqual([[null, true], [null, true]]);
+});
+
+const turn = (agent, brandId, enabled) => agent.put(`/api/v1/brands/${brandId}/auto-approve`).set('Origin', config.WEB_ORIGIN).send({ enabled });
+const settled = (id) => until(() => database.actionCard.findFirst({ where: { id, state: 'confirmed' } }), 'thẻ tự duyệt');
+const says = (brandId, text) => until(() => database.chatMessage.findFirst({ where: { brandId, role: 'assistant', text: { contains: text } } }), `tin «${text}»`);
+const waitsHandled = (cardId) => until(async () => (await database.$queryRaw`SELECT 1 FROM pgboss.job WHERE name = 'assistant.plan_auto_approve' AND state = 'completed' AND data->>'cardId' = ${cardId}`).length > 0, 'việc tự duyệt chạy xong');
+const cardOf = (brandId, kind) => until(() => database.actionCard.findFirst({ where: { brandId, kind } }), `thẻ ${kind}`);
+
+test('"Tự duyệt kế hoạch" is off at first and only the brand owner changes it', async () => {
+  const { agent, brand } = await ownerBrand();
+  const read = async (who) => (await who.get(`/api/v1/brands/${brand.id}/auto-approve`).expect(200)).body;
+  expect(await read(agent)).toEqual({ enabled: false, since: null, canChange: true });
+  const member = await signIn('brand_member');
+  await turn(member.agent, brand.id, true).expect(404);
+  await database.brandMember.create({ data: { brandId: brand.id, userId: member.user.id, role: 'brand_member' } });
+  await turn(member.agent, brand.id, true).expect(403);
+  await turn((await signIn('admin')).agent, brand.id, true).expect(403);
+  const on = (await turn(agent, brand.id, true).expect(200)).body;
+  expect(on.enabled).toBe(true);
+  expect((await turn(agent, brand.id, true).expect(200)).body.since).toBe(on.since);
+  expect(await read(member.agent)).toEqual({ ...on, canChange: false });
+  expect((await turn(agent, brand.id, false).expect(200)).body).toMatchObject({ enabled: false, since: null });
+  expect(await database.auditEvent.count({ where: { entity: 'brand', entityId: brand.id } })).toBe(2);
+});
+
+test('with the switch on a week is approved on its own once, and the chat says what it costs', async () => {
+  const { agent, brand, url, user } = await ownerBrand();
+  await turn(agent, brand.id, true).expect(200);
+  await post(agent, url, { weekStart: nextMonday(), count: 2 }).expect(200);
+  expect((await agent.get(`/api/v1/brands/${brand.id}/chat`).expect(200)).body.working).toBe('plan');
+  const card = await settled((await cardOf(brand.id, 'week_review')).id);
+  expect(card).toMatchObject({ actedById: user.id, result: { action: 'primary', auto: true } });
+  const total = card.payload.body.posts.reduce((sum, row) => sum + row.credits, 0);
+  await says(brand.id, `Đội đã tự duyệt kế hoạch 2 bài vì bạn đang bật Tự duyệt kế hoạch, và bắt đầu viết. Tổng cộng ${total} credit`);
+  expect((await items(brand.id)).map((row) => row.status)).toEqual(['approved', 'approved']);
+  const { working, messages } = (await agent.get(`/api/v1/brands/${brand.id}/chat`).expect(200)).body;
+  expect(working).toBe('write');
+  expect(messages.find((row) => row.card?.id === card.id).card.result).toMatchObject({ label: 'Đã tự duyệt kế hoạch', actedBy: null });
+
+  const { AssistantService } = require('../dist/modules/assistant/assistant.module');
+  await Promise.all([app.get(AssistantService).autoApprove(card.id), app.get(AssistantService).autoApprove(card.id), act(agent, card, 'primary', { data: { drop: [] } })]);
+  expect(await database.jobRun.count({ where: { brandId: brand.id, kind: 'script_write' } })).toBe(2);
+  expect(await database.auditEvent.count({ where: { entity: 'action_card', entityId: card.id, to: 'auto_approved' } })).toBe(1);
+  expect(await database.chatMessage.count({ where: { brandId: brand.id, text: { startsWith: 'Đội đã tự duyệt' } } })).toBe(1);
+});
+
+test('a single post is approved on its own and charged once; its content still waits for the owner', async () => {
+  const { agent, brand } = await ownerBrand();
+  await turn(agent, brand.id, true).expect(200);
+  const dish = await database.menuItem.findFirstOrThrow({ where: { brandId: brand.id } });
+  const branch = await database.branch.findFirstOrThrow({ where: { brandId: brand.id } });
+  await post(agent, `/brands/${brand.id}/ideas`, { topic: 'Tráng bánh theo mẻ nhỏ', keyMessage: 'Tráng bánh theo mẻ nhỏ để bánh tới bàn vẫn nóng.', menuItemId: dish.id, branchId: branch.id, story }).expect(201);
+  const plan = await settled((await cardOf(brand.id, 'plan_review')).id);
+  const cost = plan.payload.body.estimateCredits;
+  await says(brand.id, `Bài này ${cost} credit, trừ khi giao bài.`);
+  const review = await pending(brand.id, 'asset_review');
+  expect(await database.creditLedger.findMany({ where: { accountId: brand.id, type: 'charge' } })).toMatchObject([{ credits: -cost, balanceAfter: 100 - cost }]);
+  await delay(2500);
+  expect(await database.actionCard.findUniqueOrThrow({ where: { id: review.id } })).toMatchObject({ state: 'pending' });
+  expect((await agent.get(`/api/v1/brands/${brand.id}/chat`).expect(200)).body.working).toBeNull();
+});
+
+test('credit already promised to approved posts counts: too little left leaves the card waiting, and the owner can still approve', async () => {
+  const { agent, brand, url } = await ownerBrand();
+  await turn(agent, brand.id, true).expect(200);
+  await post(agent, url, { weekStart: nextMonday(), count: 2 }).expect(200);
+  await settled((await cardOf(brand.id, 'week_review')).id);
+  const spent = (await items(brand.id)).reduce((sum, row) => sum + row.estimateCredits, 0);
+  // Enough for the next two on paper, but one credit short once the first two are paid.
+  await database.creditLedger.create({ data: { accountId: brand.id, type: 'charge', credits: 0, balanceAfter: spent * 2 - 1, note: 'Số dư cho test', createdAt: new Date() } });
+  await post(agent, url, { weekStart: addDays(nextMonday(), 7), count: 2 }).expect(200);
+  const card = await pending(brand.id, 'week_review');
+  await says(brand.id, `Đội chưa tự duyệt kế hoạch này: cần ${spent} credit, bạn còn dùng được ${spent - 1} credit`);
+  expect(await database.actionCard.findUniqueOrThrow({ where: { id: card.id } })).toMatchObject({ state: 'pending' });
+  expect(await database.planItem.count({ where: { brandId: brand.id, status: 'review' } })).toBe(2);
+  await act(agent, card, 'primary', { data: { drop: [] } }).expect(200);
+  expect(await database.planItem.count({ where: { brandId: brand.id, status: 'review' } })).toBe(0);
+});
+
+test('a plan asked for before the switch was turned on, or an approval that fails, waits for the owner', async () => {
+  const { agent, brand, url } = await ownerBrand();
+  await post(agent, url, { weekStart: nextMonday(), count: 1 }).expect(200);
+  await turn(agent, brand.id, true).expect(200);
+  const early = await pending(brand.id, 'week_review');
+  await waitsHandled(early.id);
+  expect(await database.actionCard.findUniqueOrThrow({ where: { id: early.id } })).toMatchObject({ state: 'pending' });
+
+  const { VideoWorkflow } = require('../dist/modules/assistant/video-workflow');
+  const broken = jest.spyOn(app.get(VideoWorkflow), 'approvePlan').mockRejectedValue(new Error('hỏng'));
+  try {
+    await post(agent, url, { weekStart: addDays(nextMonday(), 7), count: 1 }).expect(200);
+    const late = await until(() => database.actionCard.findFirst({ where: { brandId: brand.id, kind: 'week_review', id: { not: early.id } } }), 'thẻ thứ hai');
+    await waitsHandled(late.id);
+    expect(broken).toHaveBeenCalled();
+    expect(await database.actionCard.findUniqueOrThrow({ where: { id: late.id } })).toMatchObject({ state: 'pending', actedById: null });
+    expect(await database.jobRun.count({ where: { brandId: brand.id, kind: 'script_write' } })).toBe(0);
+  } finally { broken.mockRestore(); }
 });

@@ -1934,3 +1934,11 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .ai-msg-link { font-size: 14px; padding-block: 4px; }
 .blocked-sites { display: grid; justify-items: start; gap: 10px; max-width: 560px; }
 .blocked-sites > :first-child { width: 100%; }
+
+/* ── Tự duyệt kế hoạch, dòng báo đội đang làm ────────────────────────────────── */
+.auto-approve { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: start; gap: 12px; max-width: 640px; cursor: pointer; }
+.auto-approve input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--accent); }
+.auto-approve > span { display: grid; gap: 4px; font-size: 14px; }
+.auto-approve > span > span { color: var(--text-secondary); }
+.auto-approve b { color: var(--text); font-weight: var(--fw-strong); }
+.ai-working { padding-block: 8px; }

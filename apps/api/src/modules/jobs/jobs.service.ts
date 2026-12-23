@@ -29,8 +29,9 @@ export const queues = {
   strategyDraft: 'assistant.strategy_draft',
   lessonExtract: 'assistant.lesson_extract',
   research: 'assistant.research',
+  planAutoApprove: 'assistant.plan_auto_approve',
 } as const;
-const coreQueues = new Set<string>([queues.notification, queues.cleanup, queues.cardExpire, queues.videoWorkflow, queues.brandExtract, queues.pipelineSweep, queues.chatCompact, queues.chatArchive, queues.adminProposal, queues.factExtract, queues.factDeduplicate, queues.weekDraft, queues.strategyDraft, queues.lessonExtract, queues.research]);
+const coreQueues = new Set<string>([queues.notification, queues.cleanup, queues.cardExpire, queues.videoWorkflow, queues.brandExtract, queues.pipelineSweep, queues.chatCompact, queues.chatArchive, queues.adminProposal, queues.factExtract, queues.factDeduplicate, queues.weekDraft, queues.strategyDraft, queues.lessonExtract, queues.research, queues.planAutoApprove]);
 type Queue = (typeof queues)[keyof typeof queues];
 
 @Injectable()

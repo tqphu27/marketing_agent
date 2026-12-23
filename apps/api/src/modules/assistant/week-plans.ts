@@ -269,7 +269,7 @@ export class WeekPlans implements AppWork {
   }
 
   /** The owner's answer on the week's card. Returns what to say back. Callers hold the brand lock. */
-  async settle(tx: Tx, card: ActionCard, action: 'primary' | 'secondary', input: { drop: string[]; note?: string }, userId: string): Promise<string> {
+  async settle(tx: Tx, card: ActionCard, action: 'primary' | 'secondary', input: { drop: string[]; note?: string; auto?: boolean }, userId: string): Promise<string> {
     const { draftId } = cardBodySchemas.week_review.parse((card.payload as CardPayload).body);
     const draft = await tx.weekDraft.findUniqueOrThrow({ where: { id: draftId } });
     const posts = await weekPosts(tx, draftId);
@@ -282,7 +282,7 @@ export class WeekPlans implements AppWork {
       return `Đội bỏ bản này và đang soạn lại ${again.count} bài cho tuần ${dayMonth(again.weekStart)}. Xong đội gửi thẻ mới ở đây.`;
     }
     const by: Actor = { actor: 'owner', actorId: userId };
-    for (const post of kept) for (const run of post.idea!.jobs) await this.workflow.approvePlan(tx, run, by);
+    for (const post of kept) for (const run of post.idea!.jobs) await this.workflow.approvePlan(tx, run, by, input.auto);
     const asking = kept.length - (await tx.brandMaterial.count({ where: { brandId: card.brandId, key: { in: kept.map((post) => post.idea!.materialKey) } } }));
     return `Đội bắt đầu viết ${kept.length} bài${posts.length > kept.length ? `, bỏ ${posts.length - kept.length} bài bạn không chọn` : ''}. ${asking > 0 ? 'Bài nào chưa có chuyện thật, đội sẽ hỏi bạn ở thẻ riêng. ' : ''}Credit chỉ trừ khi giao từng bài.`;
   }

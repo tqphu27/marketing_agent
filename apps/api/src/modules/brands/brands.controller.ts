@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Req } from '@nestjs/common';
-import { addBrandMemberSchema, brandInputSchema, myBrandCreateSchema, brandVerificationRequestSchema, branchInputSchema, type BrandInput, type MyBrandCreate, type BranchInput } from '@campaign/shared';
+import { autoApproveInputSchema, type AutoApproveInput, addBrandMemberSchema, brandInputSchema, myBrandCreateSchema, brandVerificationRequestSchema, branchInputSchema, type BrandInput, type MyBrandCreate, type BranchInput } from '@campaign/shared';
 import { z } from 'zod';
 import { ZodBody, type AuthenticatedRequest } from '../../core/http';
 import { Roles } from '../auth/access.guard';
@@ -86,5 +86,22 @@ export class MyBrandsController {
   @Post()
   create(@Body(new ZodBody(myBrandCreateSchema)) input: MyBrandCreate, @Req() request: AuthenticatedRequest) {
     return this.brands.createOwn(request.session.user.id, input);
+  }
+}
+
+/** "Tự duyệt kế hoạch". Every member and staff see it; the service lets only the brand's owner change it. */
+@Roles('brand_owner', 'brand_member', 'ops', 'admin')
+@Controller('brands/:id/auto-approve')
+export class AutoApproveController {
+  constructor(private readonly brands: BrandsService) {}
+
+  @Get()
+  get(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.brands.autoApprove(request.session.user, id);
+  }
+
+  @Put()
+  set(@Param('id', uuid) id: string, @Body(new ZodBody(autoApproveInputSchema)) input: AutoApproveInput, @Req() request: AuthenticatedRequest) {
+    return this.brands.setAutoApprove(request.session.user, id, input);
   }
 }

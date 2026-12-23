@@ -2,7 +2,7 @@
 
 import { SidebarThreads } from '@/components/page-actions';
 import {
-  chatAttachmentLimit, journeyStages, nextQuestionSchema, type AssistantMessage, type ChatMessageAction, type ChatSubjectView, type MyBrand, type AssistantThread, type JourneyStage,
+  chatAttachmentLimit, journeyStages, nextQuestionSchema, teamWorkLabels, type AssistantMessage, type ChatMessageAction, type ChatSubjectView, type MyBrand, type AssistantThread, type JourneyStage,
 } from '@campaign/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, FileText, Image as ImageIcon, ListChecks, Megaphone, PanelRightClose, Paperclip, Square, Store, X } from 'lucide-react';
@@ -216,8 +216,8 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   const disclosureId = useId();
   const client = useQueryClient();
   const path = `/brands/${brandId}/chat`;
-  const thread = useQuery({
-    queryKey: [path], refetchInterval: 15000,
+  const thread = useQuery<AssistantThread>({
+    queryKey: [path], refetchInterval: ({ state }) => (state.data?.working ? 3000 : 15000),
     queryFn: ({ signal }) => syncThread(path, client.getQueryData<AssistantThread>([path]), signal),
   });
   const [older, setOlder] = useState<{ loading: boolean; error: unknown }>({ loading: false, error: null });
@@ -280,6 +280,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   const controller = useRef<AbortController | null>(null);
   const messages = messagesWithCards(thread.data?.messages ?? [], draft?.waiting ? draft.user?.id : undefined);
   const stage = thread.data?.stage ?? 'profile';
+  const working = draft ? null : thread.data?.working ?? null;
   const streaming = Boolean(draft?.waiting);
   const planExhausted = thread.data?.planExhausted ?? false;
   const subject = picked === undefined ? currentSubject(messages) : picked;
@@ -296,7 +297,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
       return;
     }
     if (!away) toBottom();
-  }, [messages.length, draft?.text, draft?.user, away, toBottom]);
+  }, [messages.length, draft?.text, draft?.user, working, away, toBottom]);
   const showCard = async (cardId: string, cancelled: () => boolean = () => false) => {
     // The card may sit further back than the newest page: load older pages until it shows (bounded).
     for (let page = 0; page < 10 && !cancelled() && !document.getElementById(`card-${cardId}`); page += 1) {
@@ -440,6 +441,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
               {message.action?.type === 'ask_next' && index === messages.length - 1 && <ErrorText error={askNext.error} />}
             </div>;
           })}
+          {working && <p className="ai-progress ai-working">{teamWorkLabels[working]}<span className="ai-bar" aria-hidden /></p>}
           {draft && <>
             {!draft.user && <div className="ai-msg" data-role="user">{draft.sent && <p>{draft.sent}</p>}<AttachmentList files={draft.attachments} /></div>}
             {draft.user && <Bubble message={draft.user} brandId={brandId} readOnly={!canWrite} showTime />}

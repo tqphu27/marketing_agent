@@ -201,7 +201,7 @@ export class VideoWorkflow {
         await this.message(tx, run.brandId, context.revision ? 'Đội cần thêm thời gian để sửa bài theo ý bạn. Xong sẽ gửi ngay ở đây.' : 'Bản nháp cần được kiểm tra thêm trước khi gửi cho bạn. Chưa trừ credit.');
         if (run.kind === 'plan_draft') {
           const { weekDraftId } = await tx.contentIdea.findUniqueOrThrow({ where: { id: run.ideaId }, select: { weekDraftId: true } });
-          if (weekDraftId) await sendWeekCard(tx, weekDraftId, this.config.CARD_TTL_HOURS);
+          if (weekDraftId) await this.offerAutoApproval(tx, await sendWeekCard(tx, weekDraftId, this.config.CARD_TTL_HOURS));
         }
         return 'saved';
       }
@@ -402,20 +402,27 @@ export class VideoWorkflow {
     });
     // A post of a drafted week waits for the week's one card; once that is out, a plan that came late has its own.
     if (idea.weekDraftId && (await tx.weekDraft.findUniqueOrThrow({ where: { id: idea.weekDraftId } })).status === 'planned') {
-      await sendWeekCard(tx, idea.weekDraftId, this.config.CARD_TTL_HOURS);
+      await this.offerAutoApproval(tx, await sendWeekCard(tx, idea.weekDraftId, this.config.CARD_TTL_HOURS));
       return;
     }
     const { balance } = await nextCreditEntry(tx, run.brandId);
     // The first video of a brand is introduced as such; later ones, made from "Làm bài mới", by their topic.
     const first = await tx.planItem.count({ where: { brandId: run.brandId, ideaId: { not: null } } }) === 1;
-    await createAssistantCard(tx, run.brandId, 'plan_review', {
+    await this.offerAutoApproval(tx, await createAssistantCard(tx, run.brandId, 'plan_review', {
       title: 'Duyệt kế hoạch video', workflowRunId: run.id,
       body: {
         days: planCardDays({ ...draft, scheduledAt }),
         estimateCredits: idea.credits, balance,
       },
     }, first ? 'Kế hoạch cho video đầu tiên đã sẵn sàng. Bạn duyệt để mình bắt đầu viết nhé.'
-      : `Kế hoạch cho video «${draft.topic}» đã sẵn sàng. Bạn duyệt để mình bắt đầu viết nhé.`, new Date(Date.now() + this.config.CARD_TTL_HOURS * hour));
+      : `Kế hoạch cho video «${draft.topic}» đã sẵn sàng. Bạn duyệt để mình bắt đầu viết nhé.`, new Date(Date.now() + this.config.CARD_TTL_HOURS * hour)));
+  }
+
+  /** Brands with "Tự duyệt kế hoạch" on: the card just sent is looked at once more, after this transaction, by `AssistantService.autoApprove`. */
+  private async offerAutoApproval(tx: Prisma.TransactionClient, card: { id: string; brandId: string } | null) {
+    if (!card) return;
+    const { autoApprovePlansAt } = await tx.brand.findUniqueOrThrow({ where: { id: card.brandId }, select: { autoApprovePlansAt: true } });
+    if (autoApprovePlansAt) await this.jobs.send(tx, queues.planAutoApprove, { cardId: card.id });
   }
 
   private async askForStory(tx: Prisma.TransactionClient, run: JobRun, checkResults: Prisma.InputJsonArray, context: VideoContext) {
@@ -508,7 +515,7 @@ export class VideoWorkflow {
   }
 
   /** The owner approved this post's plan: writing starts. Doing it twice changes nothing. */
-  async approvePlan(tx: Prisma.TransactionClient, run: JobRun, by: Actor) {
+  async approvePlan(tx: Prisma.TransactionClient, run: JobRun, by: Actor, auto = false) {
     const item = await tx.planItem.findFirstOrThrow({ where: { ideaId: run.ideaId, brandId: run.brandId } });
     // Approval belongs to this idea's item; the week counts as approved once no item is left to review.
     const approved = await tx.planItem.updateMany({ where: { id: item.id, status: 'review' }, data: { status: 'approved' } });
@@ -516,7 +523,7 @@ export class VideoWorkflow {
     if (!await tx.planItem.count({ where: { planId: item.planId, status: 'review' } })) {
       await tx.plan.updateMany({ where: { id: item.planId, status: 'review' }, data: { status: 'approved' } });
     }
-    await recordEvent(tx, { brandId: run.brandId, ideaId: run.ideaId, run, by, step: 'plan_approval', event: 'plan_approved' });
+    await recordEvent(tx, { brandId: run.brandId, ideaId: run.ideaId, run, by, step: 'plan_approval', event: 'plan_approved', ...(auto ? { detail: { auto } } : {}) });
     await this.enqueue(tx, run.brandId, run.ideaId, 'script_write', run.id, by);
   }
 
@@ -524,6 +531,8 @@ export class VideoWorkflow {
     runId: string; brandId: string; kind: CardKind; action: 'primary' | 'secondary'; userId: string; answer?: string;
     /** The change asked for on a review card, and the price that card showed for it. */
     note?: string; revisionCredits?: number;
+    /** The plan was approved by "Tự duyệt kế hoạch", not by a press. */
+    auto?: boolean;
   }): Promise<string | undefined> {
     const run = await tx.jobRun.findFirst({ where: { id: input.runId, brandId: input.brandId } });
     if (!run) throw notFound();
@@ -532,7 +541,7 @@ export class VideoWorkflow {
     const event = { brandId: run.brandId, ideaId: run.ideaId, run, by };
 
     if (input.kind === 'plan_review' && run.kind === 'plan_draft' && input.action === 'primary') {
-      await this.approvePlan(tx, run, by);
+      await this.approvePlan(tx, run, by, input.auto);
     } else if (input.kind === 'question' && run.kind === 'script_write') {
       const resume = input.action === 'primary';
       if (!resume && run.state === 'waiting_user' && await this.pendingVersion(tx, run)) {

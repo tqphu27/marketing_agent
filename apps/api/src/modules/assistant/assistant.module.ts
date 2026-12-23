@@ -5,7 +5,7 @@ import {
   postCancelInputSchema, postMoveInputSchema, type PostMoveInput,
   type ActionCard, type AssistantChatInput, type AssistantMessage, type ChatSubjectView, type SessionUser,
   brandFieldLabels, brandFieldSchema, factTopicLabels, factTopicSchema, itemKindLabels, itemKindSchema,
-  brandAnswerLimit, cardBodySchemas, chatToolInputSchemas, sessionUserSchema, type AdminProposalTool, nextQuestionSchema, type MediaView,
+  brandAnswerLimit, cardBodySchemas, chatToolInputSchemas, sessionUserSchema, type AdminProposalTool, nextQuestionSchema, type MediaView, type teamWork,
 } from '@campaign/shared';
 import type { ActionCard as CardRow, ChatMessage as MessageRow, Prisma } from '@prisma/client';
 import type { Response } from 'express';
@@ -19,6 +19,7 @@ import { JobsService, queues } from '../jobs/jobs.service';
 import { BrandsModule } from '../brands/brands.module';
 import { BrandsService } from '../brands/brands.service';
 import { AuditModule } from '../audit/audit.module';
+import { AuditService } from '../audit/audit.service';
 import { FilesModule } from '../files/files.module';
 import { FilesService } from '../files/files.service';
 import { OwnerChatModule } from '../owner-chat/owner-chat.module';
@@ -42,7 +43,8 @@ import { lockBrand, nextCreditEntry } from './credit-balance';
 import { VideoGenerator } from './video-generation';
 import { VideoWorkflow } from './video-workflow';
 import { AppExecutor } from './app-executor';
-import { AppTasks } from './app-tasks';
+import { AppTasks, strategyDrafting, weekDrafting } from './app-tasks';
+import { autoApprovalOf } from './auto-approve';
 import { PipelineMonitorController, PipelineMonitorService } from './pipeline-monitor';
 
 /** Cards about one planned post carry its contentId in the body. */
@@ -139,6 +141,7 @@ export class AssistantService {
     private readonly jobs: JobsService, private readonly reports: PostReports, private readonly turns: ChatTurns, private readonly files: FilesService,
     private readonly strategy: StrategyPlans, private readonly strategyStore: StrategyStore,
     private readonly learning: LearningLoop, private readonly lessons: LessonService,
+    private readonly audit: AuditService,
   ) {}
 
   /** Members act on their brand whatever their system role; ops and admin read any other brand (BrandsService.access). */
@@ -150,13 +153,13 @@ export class AssistantService {
     const kind = cardKindSchema.parse(row.kind);
     const payload = row.payload as CardPayload;
     const contentId = contentOf(row);
-    const result = row.result as { action: 'primary' | 'secondary'; note: string | null; data?: Record<string, unknown> | null } | null;
+    const result = row.result as { action: 'primary' | 'secondary'; note: string | null; data?: Record<string, unknown> | null; auto?: boolean } | null;
     const labels = cardLabels[kind];
     return actionCardSchema.parse({
       id: row.id, kind, state: row.state === 'pending' && row.expiresAt <= new Date() ? 'expired' : row.state, title: payload.title, context: payload.context ?? null, dueAt: payload.dueAt ?? null,
       body: payload.body ?? {}, primaryLabel: labels.primary, secondaryLabel: labels.secondary ?? null,
       expiresAt: row.expiresAt.toISOString(), confirmedAt: row.confirmedAt?.toISOString() ?? null,
-      result: result ? { action: result.action, label: labels.done[result.action], note: result.note, data: result.data ?? null, actedBy: row.actedById ? names.get(row.actedById) ?? null : null } : null,
+      result: result ? { action: result.action, label: result.auto ? 'Đã tự duyệt kế hoạch' : labels.done[result.action], note: result.note, data: result.data ?? null, actedBy: row.actedById && !result.auto ? names.get(row.actedById) ?? null : null } : null,
       createdAt: row.createdAt.toISOString(),
       ...(contentId && media.has(contentId) ? { media: media.get(contentId) } : {}),
     });
@@ -277,7 +280,7 @@ export class AssistantService {
     const hasOlder = !since && rows.length > PAGE_SIZE;
     const page = await this.chatArchive.hydrate(brandId, hasOlder ? rows.slice(1) : rows);
     const cards = since ? await this.database.actionCard.findMany({ where: { brandId, updatedAt: { gt: since } } }) : [];
-    const [names, progressCards, brand, balance, media, subjects, planExhausted] = await Promise.all([
+    const [names, progressCards, brand, balance, media, subjects, planExhausted, working] = await Promise.all([
       this.names([...page.flatMap((row) => [row.authorId, row.card?.actedById]), ...cards.map((card) => card.actedById)]),
       this.database.actionCard.findMany({
         where: { brandId, OR: [{ state: 'confirmed' }, { kind: { in: ['plan_review', 'week_review'] }, state: 'pending', expiresAt: { gt: new Date() } }] },
@@ -288,17 +291,36 @@ export class AssistantService {
       this.media.forContents([...page.map((row) => (row.card ? contentOf(row.card) : null)), ...cards.map(contentOf)]),
       subjectViews(this.database, brandId, page.map(subjectOfRow)),
       member ? this.chatAgent.isPlanExhausted(brandId) : false,
+      this.working(brandId),
     ]);
     const done = new Set(progressCards.filter((card) => card.state === 'confirmed' && (card.result as { action?: string } | null)?.action === 'primary').map((card) => card.kind));
     // A generated plan already has a prepared brand brief, even when the sample skips onboarding.
     if (progressCards.some((card) => card.kind === 'week_review' || (card.kind === 'plan_review' && (card.payload as CardPayload).workflowRunId))) done.add('brand_review');
     if (done.has('link_review')) done.add('brand_review');
     return assistantThreadSchema.parse({
-      brandId, brandName: brand.name, balance, stage: stageOf(done), canWrite: member, planExhausted,
+      brandId, brandName: brand.name, balance, stage: stageOf(done), canWrite: member, planExhausted, working,
       messages: page.map((row) => this.toMessage(row, user.id, names, media, subjects)),
       cards: cards.map((card) => this.toCard(card, names, media)),
       syncedAt: syncedAt.toISOString(), hasOlder,
     });
+  }
+
+  /** What the team is doing for this brand now, so its chat refreshes faster meanwhile. */
+  private async working(brandId: string): Promise<(typeof teamWork)[number] | null> {
+    const [runs, drafts, strategy, brand] = await Promise.all([
+      this.database.jobRun.findMany({ where: { brandId, state: 'queued' }, select: { kind: true } }),
+      this.database.weekDraft.findMany({ where: { brandId, status: 'drafting' }, orderBy: { createdAt: 'desc' }, take: 5 }),
+      strategyDrafting(this.database, brandId),
+      this.database.brand.findUniqueOrThrow({ where: { id: brandId }, select: { autoApprovePlansAt: true } }),
+    ]);
+    if (runs.some((run) => run.kind === 'plan_draft')) return 'plan';
+    for (const draft of drafts) if (await weekDrafting(this.database, draft)) return 'plan';
+    if (runs.length) return 'write';
+    // A plan card just sent may be approved on its own within seconds.
+    if (brand.autoApprovePlansAt && await this.database.actionCard.count({
+      where: { brandId, kind: { in: ['plan_review', 'week_review'] }, state: 'pending', createdAt: { gt: new Date(Date.now() - 30_000) } },
+    })) return 'plan';
+    return strategy ? 'strategy' : null;
   }
 
   async todos(brandId: string, limit: number, user: SessionUser) {
@@ -549,7 +571,24 @@ export class AssistantService {
   }
 
   /** A pending card settles exactly once; repeating the click (same key or not) returns the settled card. */
-  async act(cardId: string, input: z.infer<typeof cardActionInputSchema>, key: string, user: SessionUser) {
+  /**
+   * "Tự duyệt kế hoạch": presses "Duyệt" on a plan card in the name of whoever turned the switch on. Anything that stops
+   * it (switched off, too little credit, an error) leaves the card waiting for the owner, as if the switch were off.
+   */
+  async autoApprove(cardId: string) {
+    try {
+      const card = await this.database.actionCard.findUnique({ where: { id: cardId } });
+      if (!card || card.state !== 'pending') return;
+      const brand = await this.database.brand.findUniqueOrThrow({ where: { id: card.brandId }, select: { autoApprovePlansById: true } });
+      const user = brand.autoApprovePlansById && await this.database.user.findUnique({ where: { id: brand.autoApprovePlansById } });
+      if (!user) return;
+      await this.act(cardId, { action: 'primary', ...(card.kind === 'week_review' ? { data: { drop: [] } } : {}) }, `auto:${cardId}`, sessionUserSchema.parse(user), true);
+    } catch (error) {
+      this.logger.warn(`Không tự duyệt được thẻ kế hoạch ${cardId}: ${error instanceof Error ? error.message : 'lỗi không rõ'}`);
+    }
+  }
+
+  async act(cardId: string, input: z.infer<typeof cardActionInputSchema>, key: string, user: SessionUser, auto = false) {
     const card = await this.database.actionCard.findUnique({ where: { id: cardId } });
     if (!card) throw notFound();
     await this.brands.requireMember(user, card.brandId);
@@ -572,12 +611,17 @@ export class AssistantService {
       if (answered && answered.text.length > brandAnswerLimit) throw new ApiError(400, 'INVALID_INPUT', `Bạn viết gọn trong ${brandAnswerLimit} ký tự giúp mình nhé.`);
       const settledNow = await this.database.$transaction(async (tx) => {
         if (payload.workflowRunId || kind === 'budget_raise' || kind === 'fact_review' || kind === 'link_input' || kind === 'link_review' || kind === 'post_change' || kind === 'week_review' || kind === 'weekly_report' || kind === 'strategy_review' || kind === 'research_review' || kind === 'research_offer' || kind === 'asset_review' || (kind === 'metrics_request' && input.action === 'primary') || about) await lockBrand(tx, card.brandId);
+        const approval = auto ? await autoApprovalOf(tx, card) : null;
+        if (auto && !approval?.ok) {
+          if (approval) await tx.chatMessage.create({ data: { brandId: card.brandId, role: 'assistant', text: approval.text, ...await subjectColumns(tx, card.brandId, payload) } });
+          return false;
+        }
         const now = new Date();
         const won = await tx.actionCard.updateMany({
           where: { id: cardId, state: 'pending', expiresAt: { gt: now } },
           data: {
             state: 'confirmed', confirmedAt: now, idempotencyKey: key, actedById: user.id,
-            result: { action: input.action, note: input.note ?? null, data: data as Prisma.InputJsonObject | null },
+            result: { action: input.action, note: input.note ?? null, data: data as Prisma.InputJsonObject | null, ...(auto ? { auto } : {}) },
           },
         });
         if (!won.count) return false;
@@ -611,7 +655,7 @@ export class AssistantService {
           const { postId, change: asked } = cardBodySchemas.post_change.parse(payload.body);
           text = await this.posts.apply(tx, card.brandId, postId, asked, user.id);
         }
-        if (kind === 'week_review') text = await this.weeks.settle(tx, card, input.action, { drop: (data?.drop as string[] | undefined) ?? [], note: input.note }, user.id);
+        if (kind === 'week_review') text = await this.weeks.settle(tx, card, input.action, { drop: (data?.drop as string[] | undefined) ?? [], note: input.note, auto }, user.id);
         if (kind === 'weekly_report' && input.action === 'primary') await this.weeks.request(tx, card.brandId, { weekStart: addDays(weekStartOf(new Date()), 7) }, user.id);
         if (input.action === 'primary' && link.contentId && data) {
           if (kind === 'publish_pack') await this.reports.recordPosted(tx, card.brandId, link.contentId, (data.postUrl as string | null) ?? null, link.postedAt);
@@ -630,7 +674,7 @@ export class AssistantService {
           text = await this.videoWorkflow.act(tx, {
             runId: payload.workflowRunId, brandId: card.brandId, kind, action: input.action, userId: user.id,
             answer: typeof data?.answer === 'string' ? data.answer : undefined,
-            note: input.note, revisionCredits: revisionPrice(payload.body),
+            note: input.note, revisionCredits: revisionPrice(payload.body), auto,
           }) ?? text;
         }
         if (kind === 'link_input' && data) await this.links.start(tx, card, data.links as string[], user.id);
@@ -648,6 +692,10 @@ export class AssistantService {
         if (answered?.reactionTo) text = 'Cảm ơn bạn, đội ghi lại để chọn bài sau cho sát hơn.';
         else if (answered && !drafting) text = left ? `${kept} Còn ${left} câu nữa, bạn trả lời tiếp lúc nào cũng được.` : `${kept} Vậy là đủ điều đội cần biết, cảm ơn bạn.`;
         if (drafting) text = `${answered ? `${kept} Hồ sơ đã đủ.` : text} Đội bắt đầu soạn chiến lược cho kênh, xong sẽ gửi thẻ ở đây.`;
+        if (approval) {
+          text = approval.text;
+          await this.audit.record(tx, { entity: 'action_card', entityId: cardId, brandIds: [card.brandId], from: 'pending', to: 'auto_approved', actorId: user.id, reason: `Tự duyệt kế hoạch, ${approval.credits} credit` });
+        }
         await tx.chatMessage.create({ data: {
           brandId: card.brandId, role: 'assistant', text, ...await subjectColumns(tx, card.brandId, payload), ...(left && !drafting ? { action: { type: 'ask_next' } } : kind === 'strategy_review' || (kind === 'research_offer' && input.action === 'secondary') ? { action: { type: 'open_strategy' } } : {}),
         } });
@@ -779,6 +827,7 @@ class AssistantWorker implements OnApplicationBootstrap {
     await this.jobs.listen<{ runId: string }>(queues.strategyDraft, ({ runId }) => this.strategy.run(runId));
     await this.jobs.listen<{ runId: string }>(queues.lessonExtract, ({ runId }) => this.learning.run(runId));
     await this.jobs.listen<{ researchId: string }>(queues.research, ({ researchId }) => this.research.search(researchId));
+    await this.jobs.listen<{ cardId: string }>(queues.planAutoApprove, ({ cardId }) => this.assistant.autoApprove(cardId));
     await this.jobs.listen(queues.pipelineSweep, () => this.monitor.sweep());
     await this.jobs.schedule(queues.pipelineSweep, '* * * * *');
   }

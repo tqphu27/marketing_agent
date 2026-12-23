@@ -10,6 +10,7 @@ import { Button, Empty, ErrorText, Field, Load, Modal, PageHeader, Section, Stat
 import { money } from '@/lib/format';
 import { chooseBrand } from '@/lib/brand-choice';
 import { AppConnections } from './app-connections';
+import { AutoApprove } from './auto-approve';
 import { BrandLinks } from './brand-links';
 import { BrandFilterMenu, useBrandChoice } from './brand-switch';
 import { useApi, useApiAction, useMeta, useSession } from '@/lib/use-api';
@@ -24,7 +25,7 @@ export function BrandSettings({ onboarding = false }: { onboarding?: boolean }) 
   const profile = useApi('/brand/profile', brandResponseSchema);
   // Settings act on one brand at a time: the one chosen here, sent with every /brand/* call.
   const choice = useBrandChoice(!onboarding);
-  const groups = [{ id: 'profile', label: 'Pháp lý' }, { id: 'branches', label: 'Chi nhánh' },
+  const groups = [{ id: 'profile', label: 'Pháp lý' }, { id: 'branches', label: 'Chi nhánh' }, { id: 'approval', label: 'Duyệt kế hoạch' },
     ...(isOwner ? [{ id: 'members', label: 'Thành viên' }, { id: 'links', label: 'Liên kết thương hiệu' }, { id: 'apps', label: 'Kết nối ứng dụng' }] : []), { id: 'payments', label: 'Thanh toán' }];
   return <div className="max-w-3xl">
     <PageHeader title={onboarding ? 'Thiết lập thương hiệu' : 'Cài đặt'} description={onboarding ? 'Thêm hồ sơ doanh nghiệp để vận hành xác minh.' : undefined}
@@ -34,6 +35,7 @@ export function BrandSettings({ onboarding = false }: { onboarding?: boolean }) 
       {profile.data && <ProfileForm key={profile.data.version} brand={profile.data} />}
     </Load>}
     {(tab === 'branches' || onboarding) && <Branches />}
+    {tab === 'approval' && choice.chosen && <AutoApprove key={choice.chosen} brandId={choice.chosen} />}
     {tab === 'members' && isOwner && <Members />}
     {tab === 'links' && isOwner && choice.chosen && <BrandLinks key={choice.chosen} brandId={choice.chosen} />}
     {tab === 'apps' && isOwner && <AppConnections />}

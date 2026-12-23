@@ -80,6 +80,19 @@ export class BrandsRepository {
     return tx.brandMember.findUnique({ where: { brandId_userId: { brandId, userId } }, select: { role: true } });
   }
 
+  async autoApproveSince(id: string, tx: Prisma.TransactionClient = this.database) {
+    return (await tx.brand.findUniqueOrThrow({ where: { id }, select: { autoApprovePlansAt: true } })).autoApprovePlansAt;
+  }
+
+  /** On for `userId`, off for null. False when the switch already stood that way. */
+  async setAutoApprove(tx: Prisma.TransactionClient, id: string, userId: string | null) {
+    const { count } = await tx.brand.updateMany({
+      where: { id, autoApprovePlansAt: userId ? null : { not: null } },
+      data: { autoApprovePlansAt: userId ? new Date() : null, autoApprovePlansById: userId },
+    });
+    return count > 0;
+  }
+
   /** Pending, unexpired cards per brand, for the brand switcher. */
   async pendingCounts(brandIds: string[]) {
     if (!brandIds.length) return new Map<string, number>();

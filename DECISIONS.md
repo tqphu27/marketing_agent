@@ -633,3 +633,13 @@
 - Bộ lọc chép chỉ dẫn từng chặn câu "mình chưa có chiến lược cho kênh…" mà chính chỉ dẫn bảo nói. Câu đó giờ được miễn (`noStrategyLine`).
 - Trang bị chặn lưu bằng đường API riêng để không ghi đè phần khác của cấu hình. Nhập link hay tên đều được, hệ thống giữ tên trang; không nhận đuôi chung như `com.vn`.
 - "Lên bài giúp mình" ở thương hiệu đã duyệt trụ cột chọn như kế hoạch tuần: trụ cột đang thiếu nhất trước, lấy ý trong kho (kể cả ý app ngoài để lại, ý chủ quán giữ lên đầu), hết thì theo khung của trụ cột. Bài làm ra được ghi vào `idea_bank` để lần sau tính đúng tỉ lệ. Vẫn không chờ app ngoài. Chưa có trụ cột thì chọn như cũ.
+
+## 23/12/2026 · Tự duyệt kế hoạch theo thương hiệu, chat tải nhanh khi đội đang làm
+
+- Thêm ngoại lệ theo yêu cầu của người dùng: spec ghi khách tự duyệt kế hoạch, nay chủ thương hiệu bật được "Tự duyệt kế hoạch" để kế hoạch bài lẻ và kế hoạch tuần được duyệt ngay. Mặc định tắt. Nội dung bài vẫn luôn chờ khách duyệt.
+- Chỉ chủ thương hiệu bật hoặc tắt; thành viên khác xem được. Mỗi lần đổi ghi vào nhật ký. Cạnh công tắc ghi rõ "Bật là trừ credit mà không hỏi lại".
+- Thẻ vẫn tạo như cũ, rồi một job bấm "Duyệt" qua đúng hàm `act()` với tên người đã bật. Vì sao: dùng lại khoá thương hiệu và việc chỉ duyệt một lần; lỗi thì thẻ còn nguyên. Thẻ ghi "Đã tự duyệt kế hoạch", nhật ký và dòng thời gian của bài cũng ghi là tự duyệt.
+- Credit vẫn chỉ trừ khi giao bài, không trừ lúc duyệt. Tin tự duyệt vì vậy nói bài hết bao nhiêu credit và trừ lúc nào.
+- "Đủ credit" là số dư sau khi bớt phần các bài đã duyệt mà chưa giao và các lần sửa đang làm. Không đủ thì đội nhắn lý do, thẻ chờ khách. Nạp thêm sau đó không tự duyệt lại thẻ cũ.
+- Tính theo lúc yêu cầu soạn: kế hoạch yêu cầu trước khi bật vẫn chờ duyệt. Thẻ hết hạn được gửi lại cũng chờ duyệt.
+- API chat trả thêm `working` (soạn chiến lược, soạn kế hoạch, viết bài). Có việc thì web tải lại mỗi 3 giây và hiện một dòng "Đội đang…", hết việc về 15 giây. Bài đang chờ app ngoài hoặc đang bị tạm dừng cũng tính là có việc.
