@@ -386,6 +386,7 @@ export function AppShell({ area, children }: { area: Area; children: ReactNode }
 
 
 const noticeLabels: Record<string, string> = {
+  'post.due': 'Có bài đã tới giờ đăng. Bạn mở Cần bạn làm để lấy gói đăng.', 'post.review_due': 'Có bài sắp tới giờ đăng mà chưa duyệt. Bạn mở Cần bạn làm để duyệt.',
   'task.invited': 'Bạn có lời mời nhận việc mới.', 'task.accepted': 'Bạn đã nhận công việc.',
   'task.waitlisted': 'Bạn đang trong danh sách dự bị.', 'task.remind': 'Công việc sắp đến hạn.',
   'submission.created': 'Có bài nộp mới cần duyệt.', 'submission.ready_to_post': 'Bản nháp đã được duyệt.',

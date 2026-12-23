@@ -35,7 +35,8 @@
     "active": "Hoạt động", "locked": "Đã khoá", "restricted": "Đang hạn chế", "warned": "Đã cảnh báo",
     "new": "Mới", "contacted": "Đã liên hệ",
     "created": "Đã thêm", "updated": "Đã sửa", "deleted": "Đã xoá",
-    "auto_approve_on": "Bật tự duyệt kế hoạch", "auto_approve_off": "Tắt tự duyệt kế hoạch", "auto_approved": "Đã tự duyệt"
+    "auto_approve_on": "Bật tự duyệt kế hoạch", "auto_approve_off": "Tắt tự duyệt kế hoạch", "auto_approved": "Đã tự duyệt",
+    "auto_plan_on": "Bật tự soạn kế hoạch tuần", "auto_plan_off": "Tắt tự soạn kế hoạch tuần"
   },
   "landing": {
     "tag": "Dành cho ngành ẩm thực và đồ uống",

@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Req } from '@nestjs/common';
-import { autoApproveInputSchema, type AutoApproveInput, addBrandMemberSchema, brandInputSchema, myBrandCreateSchema, brandVerificationRequestSchema, branchInputSchema, type BrandInput, type MyBrandCreate, type BranchInput } from '@campaign/shared';
+import { brandSwitchInputSchema, type BrandSwitchInput, addBrandMemberSchema, brandInputSchema, myBrandCreateSchema, brandVerificationRequestSchema, branchInputSchema, type BrandInput, type MyBrandCreate, type BranchInput } from '@campaign/shared';
 import { z } from 'zod';
 import { ZodBody, type AuthenticatedRequest } from '../../core/http';
 import { Roles } from '../auth/access.guard';
@@ -89,19 +89,29 @@ export class MyBrandsController {
   }
 }
 
-/** "Tự duyệt kế hoạch". Every member and staff see it; the service lets only the brand's owner change it. */
+/** "Tự duyệt kế hoạch" and "Tự soạn kế hoạch tuần". Every member and staff see them; the service lets only the brand's owner change them. */
 @Roles('brand_owner', 'brand_member', 'ops', 'admin')
-@Controller('brands/:id/auto-approve')
-export class AutoApproveController {
+@Controller('brands/:id')
+export class BrandSwitchesController {
   constructor(private readonly brands: BrandsService) {}
 
-  @Get()
-  get(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
-    return this.brands.autoApprove(request.session.user, id);
+  @Get('auto-approve')
+  approve(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.brands.switchState(request.session.user, id, 'approve');
   }
 
-  @Put()
-  set(@Param('id', uuid) id: string, @Body(new ZodBody(autoApproveInputSchema)) input: AutoApproveInput, @Req() request: AuthenticatedRequest) {
-    return this.brands.setAutoApprove(request.session.user, id, input);
+  @Put('auto-approve')
+  setApprove(@Param('id', uuid) id: string, @Body(new ZodBody(brandSwitchInputSchema)) input: BrandSwitchInput, @Req() request: AuthenticatedRequest) {
+    return this.brands.setSwitch(request.session.user, id, 'approve', input);
+  }
+
+  @Get('auto-plan')
+  plan(@Param('id', uuid) id: string, @Req() request: AuthenticatedRequest) {
+    return this.brands.switchState(request.session.user, id, 'plan');
+  }
+
+  @Put('auto-plan')
+  setPlan(@Param('id', uuid) id: string, @Body(new ZodBody(brandSwitchInputSchema)) input: BrandSwitchInput, @Req() request: AuthenticatedRequest) {
+    return this.brands.setSwitch(request.session.user, id, 'plan', input);
   }
 }

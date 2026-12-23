@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { type Prisma } from '@prisma/client';
 import { Database } from '../../core/database';
 
+export type BrandSwitchName = 'approve' | 'plan';
+
 @Injectable()
 export class BrandsRepository {
   constructor(private readonly database: Database) {}
@@ -80,16 +82,18 @@ export class BrandsRepository {
     return tx.brandMember.findUnique({ where: { brandId_userId: { brandId, userId } }, select: { role: true } });
   }
 
-  async autoApproveSince(id: string, tx: Prisma.TransactionClient = this.database) {
-    return (await tx.brand.findUniqueOrThrow({ where: { id }, select: { autoApprovePlansAt: true } })).autoApprovePlansAt;
+  async switchSince(id: string, name: BrandSwitchName, tx: Prisma.TransactionClient = this.database) {
+    const brand = await tx.brand.findUniqueOrThrow({ where: { id }, select: { autoApprovePlansAt: true, autoPlanWeeksAt: true } });
+    return name === 'approve' ? brand.autoApprovePlansAt : brand.autoPlanWeeksAt;
   }
 
   /** On for `userId`, off for null. False when the switch already stood that way. */
-  async setAutoApprove(tx: Prisma.TransactionClient, id: string, userId: string | null) {
-    const { count } = await tx.brand.updateMany({
-      where: { id, autoApprovePlansAt: userId ? null : { not: null } },
-      data: { autoApprovePlansAt: userId ? new Date() : null, autoApprovePlansById: userId },
-    });
+  async setSwitch(tx: Prisma.TransactionClient, id: string, name: BrandSwitchName, userId: string | null) {
+    const was = userId ? null : { not: null };
+    const at = userId ? new Date() : null;
+    const { count } = name === 'approve'
+      ? await tx.brand.updateMany({ where: { id, autoApprovePlansAt: was }, data: { autoApprovePlansAt: at, autoApprovePlansById: userId } })
+      : await tx.brand.updateMany({ where: { id, autoPlanWeeksAt: was }, data: { autoPlanWeeksAt: at, autoPlanWeeksById: userId } });
     return count > 0;
   }
 

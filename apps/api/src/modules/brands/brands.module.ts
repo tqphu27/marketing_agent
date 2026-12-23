@@ -4,13 +4,13 @@ import { AuditModule } from '../audit/audit.module';
 import { FilesModule } from '../files/files.module';
 import { SettingsModule } from '../settings/settings.module';
 import { UsersModule } from '../users/users.module';
-import { AutoApproveController, BrandsController, MyBrandsController } from './brands.controller';
+import { BrandSwitchesController, BrandsController, MyBrandsController } from './brands.controller';
 import { BrandsRepository } from './brands.repository';
 import { BrandsService } from './brands.service';
 
 @Module({
   imports: [AuditModule, FilesModule, SettingsModule, UsersModule],
-  controllers: [BrandsController, MyBrandsController, AutoApproveController],
+  controllers: [BrandsController, MyBrandsController, BrandSwitchesController],
   providers: [BrandsRepository, BrandsService, { provide: IDENTITY_PROVIDER, useClass: ManualIdentityProvider }],
   exports: [BrandsService],
 })

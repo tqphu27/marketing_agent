@@ -141,6 +141,11 @@ model Brand {
   /// Who turned it on; automatic approvals are made in their name.
   autoApprovePlansById String?   @map("auto_approve_plans_by_id") @db.Uuid
 
+  /// "Tự soạn kế hoạch tuần": null is off. `autoPlannedWeek` is the last week (its Monday) the team drafted on its own.
+  autoPlanWeeksAt   DateTime? @map("auto_plan_weeks_at") @db.Timestamptz(3)
+  autoPlanWeeksById String?   @map("auto_plan_weeks_by_id") @db.Uuid
+  autoPlannedWeek   DateTime? @map("auto_planned_week") @db.Date
+
   @@map("brands")
 }
 
@@ -860,6 +865,11 @@ model PlanItem {
   channel         String
   scheduledAt     DateTime @map("scheduled_at") @db.Timestamptz(3)
   topic           String
+  /// The planned time the owner was last reminded for; a post moved to another time is reminded again.
+  postRemindedFor   DateTime? @map("post_reminded_for") @db.Timestamptz(3)
+  reviewRemindedFor DateTime? @map("review_reminded_for") @db.Timestamptz(3)
+  /// "Nhắc lại sau" on the publishing card: remind once more then.
+  postRemindAt      DateTime? @map("post_remind_at") @db.Timestamptz(3)
   needsClips      Json     @default("[]") @map("needs_clips")
   estimateCredits Int      @default(0) @map("estimate_credits")
   status          String   @default("draft")

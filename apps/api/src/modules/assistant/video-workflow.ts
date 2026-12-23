@@ -374,6 +374,13 @@ export class VideoWorkflow {
     }, text, new Date(Date.now() + this.config.CARD_TTL_HOURS * hour));
   }
 
+  /** The review card of a post still waiting for the owner, sent again because the last one ran out. */
+  async resendReview(tx: Prisma.TransactionClient, brandId: string, ideaId: string, content: Content, text: string) {
+    const run = await tx.jobRun.findFirst({ where: { brandId, ideaId, kind: 'script_write' } });
+    if (run) await this.reviewCard(tx, run, content, text);
+    return Boolean(run);
+  }
+
   /** Drops what a script job and the caption and brief written from it produced. Their attempts and events stay. */
   private async discardDrafts(tx: Prisma.TransactionClient, script: JobRun, by: Actor | undefined, reason: string) {
     const children = await tx.jobRun.findMany({ where: { parentRunId: script.id } });

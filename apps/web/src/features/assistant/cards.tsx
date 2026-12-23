@@ -1,6 +1,6 @@
 'use client';
 
-import { brandAnswerLimit, cardActionDataSchemas, cardBodySchemas, brandFieldLabels, ideaAngleLabels, researchKindLabels, noteRequiredOnSecondary, percentsAddUp, strategySectionLabels, strategySourceLabels, type ActionCard } from '@campaign/shared';
+import { brandAnswerLimit, cardActionDataSchemas, cardBodySchemas, brandFieldLabels, ideaAngleLabels, researchKindLabels, noteRequiredOnSecondary, percentsAddUp, publishPackSchema, strategySectionLabels, strategySourceLabels, type ActionCard } from '@campaign/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Clapperboard, Download, Image as ImageIcon, Layers, Video } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -368,7 +368,8 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
       <header><h3>{card.title}</h3></header>
       <div className="ai-card-body"><Body card={card} /></div>
       <p className="ai-muted">{card.kind === 'question' && card.body.field ? 'Câu này đã đóng. Bạn xem hoặc trả lời ở Hồ sơ.'
-        : card.kind === 'link_review' ? 'Thẻ đã đóng. Những điều chờ xác nhận vẫn còn ở Hồ sơ.' : card.kind === 'strategy_review' ? 'Thẻ đã đóng. Bạn xem ở mục Chiến lược.' : card.kind === 'research_review' ? 'Thẻ đã đóng, đội không dùng những điều này. Bạn nhờ tìm lại ở mục Chiến lược.' : card.kind === 'research_offer' ? 'Thẻ đã đóng. Khi cần, bạn nhờ đội tìm hiểu ở cuối màn Chiến lược.' : 'Hết hạn, hỏi lại trong chat.'}</p>
+        : card.kind === 'link_review' ? 'Thẻ đã đóng. Những điều chờ xác nhận vẫn còn ở Hồ sơ.' : card.kind === 'strategy_review' ? 'Thẻ đã đóng. Bạn xem ở mục Chiến lược.' : card.kind === 'research_review' ? 'Thẻ đã đóng, đội không dùng những điều này. Bạn nhờ tìm lại ở mục Chiến lược.' : card.kind === 'research_offer' ? 'Thẻ đã đóng. Khi cần, bạn nhờ đội tìm hiểu ở cuối màn Chiến lược.' : card.kind === 'publish_pack' && card.body.contentId ? 'Thẻ đã hết hạn.' : 'Hết hạn, hỏi lại trong chat.'}</p>
+      {!readOnly && card.kind === 'publish_pack' && typeof card.body.contentId === 'string' && <ReopenPack brandId={brandId} contentId={card.body.contentId} />}
     </div>;
   }
   if (readOnly) {
@@ -416,4 +417,18 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
     </footer>
     {uploadPending && <p className="ai-muted">Tải clip sẽ mở khi có Thư viện. Trong lúc này bạn có thể chọn dùng ảnh có sẵn.</p>}
   </div>;
+}
+
+/** A publishing card that ran out: the same pack comes back on a new card at the end of the chat. */
+function ReopenPack({ brandId, contentId }: { brandId: string; contentId: string }) {
+  const client = useQueryClient();
+  const reopen = useMutation({
+    mutationFn: () => api(`/brands/${brandId}/contents/${contentId}/publish-pack`, { method: 'POST', schema: publishPackSchema }),
+    onSuccess: () => Promise.all(['chat', 'todos'].map((name) => client.invalidateQueries({ queryKey: [`/brands/${brandId}/${name}`] }))),
+  });
+  return <footer>
+    <Button variant="secondary" pending={reopen.isPending} onClick={() => reopen.mutate()}>Mở lại gói đăng</Button>
+    {reopen.isSuccess && <span className="ai-muted" role="status">Gói đăng nằm ở thẻ mới nhất của bài này trong chat và ở Cần bạn làm.</span>}
+    <ErrorText error={reopen.error} />
+  </footer>;
 }

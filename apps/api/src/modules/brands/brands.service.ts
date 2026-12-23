@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Prisma, type Brand } from '@prisma/client';
 import {
-  autoApproveSchema, type AutoApproveInput, brandMemberSchema, brandResponseSchema, myBrandSchema, type SessionUser, branchResponseSchema, verificationItemSchema, type BrandInput, type BranchInput, type MyBrandCreate,
+  brandSwitchSchema, type BrandSwitchInput, brandMemberSchema, brandResponseSchema, myBrandSchema, type SessionUser, branchResponseSchema, verificationItemSchema, type BrandInput, type BranchInput, type MyBrandCreate,
 } from '@campaign/shared';
 import { conflict, notFound, ruleViolation } from '../../core/domain-error';
 import { ApiError } from '../../core/http';
@@ -10,7 +10,7 @@ import { AuditService } from '../audit/audit.service';
 import { FilesService } from '../files/files.service';
 import { SettingsService } from '../settings/settings.service';
 import { UsersService } from '../users/users.module';
-import { BrandsRepository } from './brands.repository';
+import { BrandsRepository, type BrandSwitchName } from './brands.repository';
 import { selectedBrandId } from './selected-brand';
 
 @Injectable()
@@ -85,21 +85,21 @@ export class BrandsService {
     return this.repository.createForOwner(tx, userId, { name, industry: kind.industry ?? meta.industries[0].id, channelType: kind.channelType ?? 'business' });
   }
 
-  async autoApprove(user: Pick<SessionUser, 'id' | 'role'>, brandId: string, tx?: Prisma.TransactionClient) {
+  async switchState(user: Pick<SessionUser, 'id' | 'role'>, brandId: string, name: BrandSwitchName, tx?: Prisma.TransactionClient) {
     const { role } = await this.access(user, brandId, tx);
-    const since = await this.repository.autoApproveSince(brandId, tx);
-    return autoApproveSchema.parse({ enabled: Boolean(since), since: since?.toISOString() ?? null, canChange: role === 'brand_owner' });
+    const since = await this.repository.switchSince(brandId, name, tx);
+    return brandSwitchSchema.parse({ enabled: Boolean(since), since: since?.toISOString() ?? null, canChange: role === 'brand_owner' });
   }
 
   /** Turning it on again while it is on keeps the first moment, so nothing drafted before then gets approved. */
-  async setAutoApprove(user: Pick<SessionUser, 'id' | 'role'>, brandId: string, { enabled }: AutoApproveInput) {
+  async setSwitch(user: Pick<SessionUser, 'id' | 'role'>, brandId: string, name: BrandSwitchName, { enabled }: BrandSwitchInput) {
     return this.repository.transaction(async (tx) => {
       const { role } = await this.requireMember(user, brandId, tx);
-      if (role !== 'brand_owner') throw new ApiError(403, 'FORBIDDEN', 'Chỉ chủ thương hiệu bật hoặc tắt tự duyệt kế hoạch.');
-      if (await this.repository.setAutoApprove(tx, brandId, enabled ? user.id : null)) {
-        await this.audit.record(tx, { entity: 'brand', entityId: brandId, brandIds: [brandId], from: enabled ? 'auto_approve_off' : 'auto_approve_on', to: enabled ? 'auto_approve_on' : 'auto_approve_off', actorId: user.id });
+      if (role !== 'brand_owner') throw new ApiError(403, 'FORBIDDEN', 'Chỉ chủ thương hiệu bật hoặc tắt được.');
+      if (await this.repository.setSwitch(tx, brandId, name, enabled ? user.id : null)) {
+        await this.audit.record(tx, { entity: 'brand', entityId: brandId, brandIds: [brandId], from: `auto_${name}_${enabled ? 'off' : 'on'}`, to: `auto_${name}_${enabled ? 'on' : 'off'}`, actorId: user.id });
       }
-      return this.autoApprove(user, brandId, tx);
+      return this.switchState(user, brandId, name, tx);
     });
   }
 

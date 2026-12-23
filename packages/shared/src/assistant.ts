@@ -181,6 +181,8 @@ export const chatMessageActionSchema = z.discriminatedUnion('type', [
 ]);
 /** The question card "Trả lời tiếp" opened; null when the profile has nothing left to ask. */
 export const nextQuestionSchema = z.object({ cardId: z.uuid().nullable() });
+/** The publishing card of an approved post, sent again after the old one ran out. */
+export const publishPackSchema = z.object({ cardId: z.uuid() });
 export type ChatMessageAction = z.infer<typeof chatMessageActionSchema>;
 /** What the owner attached to a message: a photo or a PDF they uploaded for the chat. The team reads it; the file itself is not shown back. */
 export const chatAttachmentKindSchema = z.enum(['image', 'pdf', 'word']);

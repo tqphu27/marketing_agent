@@ -1942,3 +1942,4 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .auto-approve > span > span { color: var(--text-secondary); }
 .auto-approve b { color: var(--text); font-weight: var(--fw-strong); }
 .ai-working { padding-block: 8px; }
+.auto-switches { display: grid; gap: 20px; }

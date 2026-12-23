@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Inject, Injectable, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Injectable, Logger, Param, Post, Req } from '@nestjs/common';
 import {
   cardBodySchemas, defaultWeekPosts, rhythmNote, weekAppWaitHours, weekOptionsSchema, ideaBankChangeSchema, ideaBankSchema, maxPostDaysAhead, weekDraftInputSchema, weekDraftResponseSchema,
   type IdeaBankChange, type SessionUser, type WeekDraftInput, type WeekDraftResponse,
@@ -22,7 +22,7 @@ import type { CardPayload } from './assistant-cards';
 import { lockBrand } from './credit-balance';
 import { IdeaBank, type Known, pickWeek, pillarTurns, placeWeek } from './idea-bank';
 import { dishNeeded, personaOf } from './ideas';
-import type { Actor } from './pipeline-events';
+import { activePause, type Actor } from './pipeline-events';
 import { PostChanges } from './post-changes';
 import { BrandResearchService } from './research';
 import { VideoWorkflow } from './video-workflow';
@@ -43,6 +43,8 @@ const dayMonth = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
  */
 @Injectable()
 export class WeekPlans implements AppWork {
+  private readonly logger = new Logger(WeekPlans.name);
+
   constructor(
     private readonly database: Database, private readonly brands: BrandsService, private readonly settings: SettingsService,
     private readonly jobs: JobsService, private readonly workflow: VideoWorkflow, private readonly bank: IdeaBank,
@@ -67,6 +69,52 @@ export class WeekPlans implements AppWork {
       }
       return asked;
     });
+  }
+
+  /**
+   * "Tự soạn kế hoạch tuần": from Saturday 8:00 to the end of Sunday, Vietnam time, brands with the switch on get next
+   * week drafted the usual way, once. Run every hour, so a pause lifted or a restart in between does not lose the week.
+   * Saturday, because an outside app may take a day to pick the ideas and the week still has to start on Monday.
+   */
+  async autoPlan(now = new Date()) {
+    const clock = new Date(now.getTime() + 7 * 3_600_000);
+    if (!(clock.getUTCDay() === 0 || (clock.getUTCDay() === 6 && clock.getUTCHours() >= 8))) return;
+    const weekStart = addDays(weekStartOf(now), 7);
+    const week = new Date(`${weekStart}T00:00:00Z`);
+    const brands = await this.database.brand.findMany({
+      where: { autoPlanWeeksAt: { not: null }, OR: [{ autoPlannedWeek: null }, { autoPlannedWeek: { lt: week } }] }, select: { id: true },
+    });
+    for (const { id } of brands) {
+      try {
+        await this.database.$transaction((tx) => this.autoPlanBrand(tx, id, weekStart, week));
+      } catch (error) {
+        this.logger.warn(`Không tự soạn được kế hoạch tuần cho ${id}: ${error instanceof Error ? error.message : 'lỗi không rõ'}`);
+      }
+    }
+  }
+
+  private async autoPlanBrand(tx: Tx, brandId: string, weekStart: string, week: Date) {
+    await lockBrand(tx, brandId);
+    const brand = await tx.brand.findUniqueOrThrow({ where: { id: brandId }, select: { autoPlanWeeksAt: true, autoPlanWeeksById: true, autoPlannedWeek: true } });
+    const userId = brand.autoPlanWeeksById;
+    if (!brand.autoPlanWeeksAt || !userId || (brand.autoPlannedWeek && brand.autoPlannedWeek >= week)) return;
+    if (!await tx.brandMember.count({ where: { brandId, userId } }) || await activePause(tx, brandId, 'plan_draft')) return;
+    // Any post already in that week is the owner's own plan for it, and a draft on its way or on a card is theirs to settle.
+    if ((await this.freeDays(tx, brandId, weekStart)).length < 7) return;
+    for (const draft of await tx.weekDraft.findMany({ where: { brandId, weekStart: week, status: { not: 'failed' } } })) {
+      if (draft.status !== 'drafting' || await weekDrafting(tx, draft)) return;
+    }
+    await tx.brand.update({ where: { id: brandId }, data: { autoPlannedWeek: week } });
+    let text: string;
+    try {
+      const asked = await this.request(tx, brandId, { weekStart }, userId);
+      text = `Đội đang tự soạn ${asked.count} bài cho tuần ${dayMonth(weekStart)} vì bạn đang bật Tự soạn kế hoạch tuần. Xong đội gửi thẻ ở đây.`;
+    } catch (error) {
+      // A rule said no before anything was written, such as a profile with no dish yet.
+      if (!(error instanceof ApiError)) throw error;
+      text = `Đội chưa tự soạn được kế hoạch tuần ${dayMonth(weekStart)}. ${error.message}`;
+    }
+    await tx.chatMessage.create({ data: { brandId, role: 'assistant', text } });
   }
 
   /** Queues a draft, or says what that week already has. Callers hold the brand lock. */

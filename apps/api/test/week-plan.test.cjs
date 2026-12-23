@@ -31,6 +31,8 @@ beforeAll(async () => {
   setup(app);
   await app.init();
   database = app.get(Database);
+  // Brands left switched on by earlier runs would all be drafted here, ahead of this run's own.
+  await database.brand.updateMany({ where: { autoPlanWeeksAt: { not: null } }, data: { autoPlanWeeksAt: null, autoPlanWeeksById: null } });
 });
 
 afterAll(async () => {
@@ -332,4 +334,81 @@ test('a plan asked for before the switch was turned on, or an approval that fail
     expect(await database.actionCard.findUniqueOrThrow({ where: { id: late.id } })).toMatchObject({ state: 'pending', actedById: null });
     expect(await database.jobRun.count({ where: { brandId: brand.id, kind: 'script_write' } })).toBe(0);
   } finally { broken.mockRestore(); }
+});
+
+/** Saturday 9:00 in Vietnam, a week from the coming one, so the real hourly run never meets the same week. */
+const saturday = () => new Date(`${addDays(weekStartOf(new Date()), 12)}T09:00:00+07:00`);
+const autoWeek = () => addDays(weekStartOf(new Date()), 14);
+const turnPlan = (agent, brandId, enabled) => agent.put(`/api/v1/brands/${brandId}/auto-plan`).set('Origin', config.WEB_ORIGIN).send({ enabled });
+const weekPlans = () => app.get(require('../dist/modules/assistant/week-plans').WeekPlans);
+const drafts = (brandId) => database.weekDraft.count({ where: { brandId } });
+
+test('"Tự soạn kế hoạch tuần" is off at first; on, next week is drafted once at the weekend and its card waits for the owner', async () => {
+  const { agent, brand } = await ownerBrand();
+  expect((await agent.get(`/api/v1/brands/${brand.id}/auto-plan`).expect(200)).body).toEqual({ enabled: false, since: null, canChange: true });
+  const member = await signIn('brand_member');
+  await database.brandMember.create({ data: { brandId: brand.id, userId: member.user.id, role: 'brand_member' } });
+  await turnPlan(member.agent, brand.id, true).expect(403);
+  await weekPlans().autoPlan(saturday());
+  expect(await drafts(brand.id)).toBe(0);
+
+  expect((await turnPlan(agent, brand.id, true).expect(200)).body.enabled).toBe(true);
+  // Friday, and Saturday before 8:00, are too early.
+  await weekPlans().autoPlan(new Date(saturday().getTime() - 24 * 3_600_000));
+  await weekPlans().autoPlan(new Date(saturday().getTime() - 2 * 3_600_000));
+  expect(await drafts(brand.id)).toBe(0);
+
+  await Promise.all([weekPlans().autoPlan(saturday()), weekPlans().autoPlan(saturday())]);
+  await weekPlans().autoPlan(new Date(saturday().getTime() + 24 * 3_600_000));
+  expect(await drafts(brand.id)).toBe(1);
+  const card = await pending(brand.id, 'week_review');
+  expect(card.payload.body.posts.every((row) => weekStartOf(new Date(row.at)) === autoWeek())).toBe(true);
+  expect(await database.chatMessage.count({ where: { brandId: brand.id, text: { startsWith: 'Đội đang tự soạn' } } })).toBe(1);
+  // Dropped by the owner, and the switch turned off and on: still not drafted again for that week.
+  for (const row of card.payload.body.posts) await post(agent, `/brands/${brand.id}/posts/${row.postId}/cancel`, { delivered: false });
+  await turnPlan(agent, brand.id, false).expect(200);
+  await turnPlan(agent, brand.id, true).expect(200);
+  await weekPlans().autoPlan(saturday());
+  expect(await drafts(brand.id)).toBe(1);
+});
+
+test('with both switches on the week drafted at the weekend is approved on its own', async () => {
+  const { agent, brand } = await ownerBrand();
+  await turn(agent, brand.id, true).expect(200);
+  await turnPlan(agent, brand.id, true).expect(200);
+  await weekPlans().autoPlan(saturday());
+  expect(await settled((await cardOf(brand.id, 'week_review')).id)).toMatchObject({ result: { auto: true } });
+  expect((await items(brand.id)).every((row) => row.status === 'approved')).toBe(true);
+});
+
+test('a week that has a plan, is being drafted, or belongs to a paused brand is left alone; a profile with no dish is told once', async () => {
+  const asked = await ownerBrand();
+  await turnPlan(asked.agent, asked.brand.id, true).expect(200);
+  await post(asked.agent, asked.url, { weekStart: autoWeek(), count: 1 }).expect(200);
+  await weekPlans().autoPlan(saturday());
+  expect(await drafts(asked.brand.id)).toBe(1);
+
+  const planned = await ownerBrand();
+  await turnPlan(planned.agent, planned.brand.id, true).expect(200);
+  const plan = await database.plan.create({ data: { brandId: planned.brand.id, weekStart: new Date(`${autoWeek()}T00:00:00Z`), status: 'approved' } });
+  await database.planItem.create({ data: { brandId: planned.brand.id, planId: plan.id, type: 'video', channel: 'tiktok', topic: 'Bài đã hẹn', scheduledAt: new Date(`${autoWeek()}T07:30:00+07:00`), status: 'approved' } });
+  await weekPlans().autoPlan(saturday());
+  expect(await drafts(planned.brand.id)).toBe(0);
+
+  const paused = await ownerBrand();
+  await turnPlan(paused.agent, paused.brand.id, true).expect(200);
+  const pause = await database.pipelinePause.create({ data: { scope: 'brand', value: paused.brand.id, reason: 'test', pausedById: paused.user.id } });
+  await weekPlans().autoPlan(saturday());
+  expect(await drafts(paused.brand.id)).toBe(0);
+  await database.pipelinePause.update({ where: { id: pause.id }, data: { resumedAt: new Date() } });
+  await weekPlans().autoPlan(new Date(saturday().getTime() + 3_600_000));
+  expect(await drafts(paused.brand.id)).toBe(1);
+
+  const empty = await ownerBrand();
+  await database.menuItem.deleteMany({ where: { brandId: empty.brand.id } });
+  await turnPlan(empty.agent, empty.brand.id, true).expect(200);
+  await weekPlans().autoPlan(saturday());
+  await weekPlans().autoPlan(saturday());
+  expect(await drafts(empty.brand.id)).toBe(0);
+  expect(await database.chatMessage.count({ where: { brandId: empty.brand.id, text: { startsWith: 'Đội chưa tự soạn được' } } })).toBe(1);
 });

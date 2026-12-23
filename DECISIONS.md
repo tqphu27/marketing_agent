@@ -643,3 +643,15 @@
 - "Đủ credit" là số dư sau khi bớt phần các bài đã duyệt mà chưa giao và các lần sửa đang làm. Không đủ thì đội nhắn lý do, thẻ chờ khách. Nạp thêm sau đó không tự duyệt lại thẻ cũ.
 - Tính theo lúc yêu cầu soạn: kế hoạch yêu cầu trước khi bật vẫn chờ duyệt. Thẻ hết hạn được gửi lại cũng chờ duyệt.
 - API chat trả thêm `working` (soạn chiến lược, soạn kế hoạch, viết bài). Có việc thì web tải lại mỗi 3 giây và hiện một dòng "Đội đang…", hết việc về 15 giây. Bài đang chờ app ngoài hoặc đang bị tạm dừng cũng tính là có việc.
+
+## 23/12/2026 · Nhắc đăng đúng giờ, tự soạn kế hoạch tuần
+
+- Tới giờ đăng mà bài đã duyệt và chưa báo "Đã đăng" thì đội nhắc một lần. Lời nhắc chính là thẻ gói đăng (`publish_pack`), nên có sẵn ở Cần bạn làm. Thẻ đó đang chờ rồi thì chỉ nhắn kèm nút mở thẻ, không làm thẻ thứ hai.
+- "Một lần" tính theo giờ hẹn: dời bài sang giờ khác thì nhắc lại ở giờ mới. Bấm "Nhắc lại sau" thì 24 giờ sau nhắc thêm một lần, vì nút đó trước đây hứa nhắc mà không có gì chạy.
+- Bài chưa duyệt nội dung thì nhắc một lần trong 12 giờ trước giờ đăng, để bài đăng 7:30 sáng được nhắc từ tối hôm trước. Thẻ duyệt hết hạn thì gửi thẻ mới. Bài vừa giao chưa tới 1 giờ thì không nhắc.
+- Thẻ gói đăng hết hạn có nút "Mở lại gói đăng" (`POST /brands/:id/contents/:contentId/publish-pack`).
+- Dùng bảng thông báo sẵn có trong app, gửi mọi thành viên thương hiệu. Không nhắc bài demo và bài đã qua giờ trước khi có tính năng này.
+- "Tự soạn kế hoạch tuần" mặc định tắt, chỉ chủ thương hiệu bật. Chạy từ 8:00 thứ Bảy tới hết Chủ nhật giờ Việt Nam. Chọn thứ Bảy vì app ngoài có thể mất tới 24 giờ để chọn ý, mà tuần vẫn phải bắt đầu từ thứ Hai.
+- Đi qua `WeekPlans.request()` với tên người đã bật và số bài theo nhịp đăng đã duyệt. `brands.auto_planned_week` giữ tuần đã soạn, nên mỗi tuần một lần kể cả khi tắt rồi bật lại.
+- Tuần sau đã có bất kỳ bài nào, kể cả một bài lẻ, thì coi là đã có kế hoạch và bỏ qua. Đang tạm dừng thì chờ; mở lại trong cuối tuần đó thì vẫn soạn. Hồ sơ chưa có món thì đội nhắn lý do một lần.
+- Bật cả hai công tắc thì cạnh công tắc ghi rõ credit bị trừ hằng tuần mà không hỏi lại.

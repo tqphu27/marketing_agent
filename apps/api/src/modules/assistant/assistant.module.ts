@@ -5,7 +5,7 @@ import {
   postCancelInputSchema, postMoveInputSchema, type PostMoveInput,
   type ActionCard, type AssistantChatInput, type AssistantMessage, type ChatSubjectView, type SessionUser,
   brandFieldLabels, brandFieldSchema, factTopicLabels, factTopicSchema, itemKindLabels, itemKindSchema,
-  brandAnswerLimit, cardBodySchemas, chatToolInputSchemas, sessionUserSchema, type AdminProposalTool, nextQuestionSchema, type MediaView, type teamWork,
+  brandAnswerLimit, cardBodySchemas, chatToolInputSchemas, sessionUserSchema, type AdminProposalTool, nextQuestionSchema, publishPackSchema, type MediaView, type teamWork,
 } from '@campaign/shared';
 import type { ActionCard as CardRow, ChatMessage as MessageRow, Prisma } from '@prisma/client';
 import type { Response } from 'express';
@@ -62,6 +62,7 @@ import { LinkProfileService } from './link-profile';
 import { IdeasController, IdeasService } from './ideas';
 import { PostChanges } from './post-changes';
 import { PostReports } from './post-reports';
+import { PostReminders, remindAgainHours } from './post-reminders';
 import { IdeaBank } from './idea-bank';
 import { BrandResearchController, BrandResearchService } from './research';
 import { LearningLoop } from './learning';
@@ -588,6 +589,11 @@ export class AssistantService {
     }
   }
 
+  async reopenPack(brandId: string, contentId: string, user: SessionUser) {
+    await this.brands.requireMember(user, brandId);
+    return publishPackSchema.parse(await this.reports.reopenPack(brandId, contentId));
+  }
+
   async act(cardId: string, input: z.infer<typeof cardActionInputSchema>, key: string, user: SessionUser, auto = false) {
     const card = await this.database.actionCard.findUnique({ where: { id: cardId } });
     if (!card) throw notFound();
@@ -660,6 +666,10 @@ export class AssistantService {
         if (input.action === 'primary' && link.contentId && data) {
           if (kind === 'publish_pack') await this.reports.recordPosted(tx, card.brandId, link.contentId, (data.postUrl as string | null) ?? null, link.postedAt);
           if (kind === 'metrics_request') await this.recordMetrics(tx, card.brandId, link.contentId, link.checkpointHours ?? 24, data);
+        }
+        if (kind === 'publish_pack' && input.action === 'secondary' && link.contentId) {
+          await tx.planItem.updateMany({ where: { brandId: card.brandId, content: { id: link.contentId, status: 'approved' } }, data: { postRemindAt: new Date(now.getTime() + remindAgainHours * 3_600_000) } });
+          text = `Được, ${remindAgainHours} giờ nữa đội nhắc lại.`;
         }
         if (kind === 'asset_review' && link.contentId) {
           const reviewed = await tx.content.findFirst({
@@ -776,6 +786,13 @@ class AssistantController {
   }
 
   @Roles('brand_owner', 'brand_member', 'ops', 'admin')
+  @Post('brands/:id/contents/:contentId/publish-pack')
+  @HttpCode(200)
+  reopenPack(@Param('id', uuid) id: string, @Param('contentId', uuid) contentId: string, @Req() request: AuthenticatedRequest) {
+    return this.assistant.reopenPack(id, contentId, request.session.user);
+  }
+
+  @Roles('brand_owner', 'brand_member', 'ops', 'admin')
   @Post('brands/:id/posts/:postId/move')
   @HttpCode(204)
   movePost(@Param('id', uuid) id: string, @Param('postId', uuid) postId: string, @Body(moveInput) body: PostMoveInput, @Req() request: AuthenticatedRequest) {
@@ -809,7 +826,7 @@ class AssistantWorker implements OnApplicationBootstrap {
   constructor(
     private readonly assistant: AssistantService, private readonly jobs: JobsService, private readonly videoWorkflow: VideoWorkflow,
     private readonly monitor: PipelineMonitorService, private readonly links: LinkProfileService, private readonly weeks: WeekPlans,
-    private readonly strategy: StrategyPlans, private readonly learning: LearningLoop, private readonly executor: AppExecutor, private readonly research: BrandResearchService,
+    private readonly strategy: StrategyPlans, private readonly learning: LearningLoop, private readonly executor: AppExecutor, private readonly research: BrandResearchService, private readonly reminders: PostReminders,
   ) {}
 
   async onApplicationBootstrap() {
@@ -828,10 +845,14 @@ class AssistantWorker implements OnApplicationBootstrap {
     await this.jobs.listen<{ runId: string }>(queues.lessonExtract, ({ runId }) => this.learning.run(runId));
     await this.jobs.listen<{ researchId: string }>(queues.research, ({ researchId }) => this.research.search(researchId));
     await this.jobs.listen<{ cardId: string }>(queues.planAutoApprove, ({ cardId }) => this.assistant.autoApprove(cardId));
+    await this.jobs.listen(queues.postReminders, () => this.reminders.run());
+    await this.jobs.schedule(queues.postReminders, '* * * * *');
+    await this.jobs.listen(queues.weekAuto, () => this.weeks.autoPlan());
+    await this.jobs.schedule(queues.weekAuto, '0 * * * *');
     await this.jobs.listen(queues.pipelineSweep, () => this.monitor.sweep());
     await this.jobs.schedule(queues.pipelineSweep, '* * * * *');
   }
 }
 
-@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, StrategyController, BrandResearchController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, PostReports, IdeaBank, WeekPlans, StrategyPlans, LearningLoop, AppTasks, BrandResearchService, AppExecutor], exports: [AppExecutor, AssistantService] })
+@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, StrategyController, BrandResearchController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, PostReports, PostReminders, IdeaBank, WeekPlans, StrategyPlans, LearningLoop, AppTasks, BrandResearchService, AppExecutor], exports: [AppExecutor, AssistantService] })
 export class AssistantModule {}

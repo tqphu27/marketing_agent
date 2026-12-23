@@ -36,6 +36,27 @@ export class PostReports {
     });
   }
 
+  /** The publishing card of an approved post, at its time or when the owner opens it again; the one still waiting is reused. */
+  pack(tx: Tx, post: PlanItem & { content: Content }, text: string): Promise<ReportCard> {
+    const { content } = post;
+    return this.put(tx, post.brandId, 'publish_pack', content.id, {
+      title: 'Đăng bài', context: post.topic, body: { contentId: content.id, caption: content.caption, hashtags: content.hashtags },
+    }, { suggestedAt: postTime(post.scheduledAt) }, text);
+  }
+
+  /** "Mở lại gói đăng" on a card that ran out. */
+  reopenPack(brandId: string, contentId: string) {
+    return this.database.$transaction(async (tx) => {
+      await lockBrand(tx, brandId);
+      const found = await tx.content.findFirst({ where: { id: contentId, brandId }, select: { planItemId: true } });
+      if (!found) throw notFound('Không tìm thấy bài này.');
+      const post = await this.delivered(tx, brandId, found.planItemId);
+      if (post.content.status === 'posted') throw ruleViolation('ALREADY_POSTED', 'Bài này đã ghi nhận là đã đăng rồi.');
+      if (post.content.status !== 'approved') throw ruleViolation('POST_NOT_APPROVED', 'Bài này chưa được duyệt nên chưa có gói đăng.');
+      return this.pack(tx, post, `Gói đăng của bài «${post.topic}» đây. Đăng xong bạn bấm "Đã đăng" nhé.`);
+    });
+  }
+
   /** Numbers the owner typed in the chat, put on a card for them to check and send. */
   proposeFigures(brandId: string, postId: string, told: Partial<PostFigures> & { views: number }): Promise<ReportCard> {
     return this.database.$transaction(async (tx) => {

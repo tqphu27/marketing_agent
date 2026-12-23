@@ -25,11 +25,11 @@ export const myBrandCreateSchema = z.object({
 });
 export type MyBrandCreate = z.infer<typeof myBrandCreateSchema>;
 
-/** "Tự duyệt kế hoạch" of one brand; only its owner changes it. */
-export const autoApproveInputSchema = z.object({ enabled: z.boolean() }).strict();
-export type AutoApproveInput = z.infer<typeof autoApproveInputSchema>;
-export const autoApproveSchema = z.object({ enabled: z.boolean(), since: z.iso.datetime().nullable(), canChange: z.boolean() });
-export type AutoApprove = z.infer<typeof autoApproveSchema>;
+/** "Tự duyệt kế hoạch" and "Tự soạn kế hoạch tuần" of one brand; only its owner changes them. */
+export const brandSwitchInputSchema = z.object({ enabled: z.boolean() }).strict();
+export type BrandSwitchInput = z.infer<typeof brandSwitchInputSchema>;
+export const brandSwitchSchema = z.object({ enabled: z.boolean(), since: z.iso.datetime().nullable(), canChange: z.boolean() });
+export type BrandSwitch = z.infer<typeof brandSwitchSchema>;
 
 /** What a brand most likely adds next, so a form starts on the right kind; every kind stays open to every brand. */
 export const usualItemKind = (channelType: string, industry: string): ItemKind =>
