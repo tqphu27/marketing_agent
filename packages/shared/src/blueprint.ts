@@ -10,7 +10,7 @@ import { pipelineStepSchema, type PipelineStep, type PipelineWait } from './pipe
  * named by exactly the branches here, every check rule the generator returns is listed). Change the workflow, change
  * this, or the tests fail.
  */
-export type BlueprintRead = { label: string; source: 'knowledge' | 'facts' | 'owner' | 'previous'; knowledgeKey?: string; knowledgeKind?: 'rule' };
+export type BlueprintRead = { label: string; source: 'knowledge' | 'facts' | 'owner' | 'previous'; knowledgeKey?: string; knowledgeKind?: 'rule' | 'principle' };
 export type BlueprintCheck = { rule: string; label: string; what: string; built: boolean };
 export type BlueprintBranch = {
   when: string; then: string; by: PipelineWait; outcome: 'next' | 'wait' | 'review' | 'stop' | 'retry';
@@ -22,7 +22,7 @@ export type BlueprintStep = {
 };
 
 const structure = (what: string): BlueprintCheck => ({ rule: 'schema', label: 'Cấu trúc', what, built: true });
-const knowledgeReady: BlueprintCheck = { rule: 'knowledge', label: 'Kiến thức', what: 'Thương hiệu phải có khung kịch bản video đang dùng; thiếu thì dừng chờ nhân viên.', built: true };
+const knowledgeReady: BlueprintCheck = { rule: 'knowledge', label: 'Kiến thức', what: 'Lấy khung, luật và vài nguyên tắc hợp với việc. Ngành chưa có khung riêng thì dùng khung chung, không dừng bài.', built: true };
 const banned: BlueprintCheck = { rule: 'hard_rule', label: 'Cụm từ bị cấm', what: 'Không chứa cụm từ trong các luật đang dùng (ví dụ "ngon nhất", "rẻ nhất").', built: true };
 const judge: BlueprintCheck = {
   rule: 'judge', label: 'Điểm chấm',
@@ -39,7 +39,8 @@ const revisionFailed: BlueprintBranch = {
 };
 const tone: BlueprintCheck = { rule: 'tone', label: 'Giọng văn', what: 'Một mô hình thứ hai chấm giọng văn và độ tự nhiên theo tiêu chí trong kho.', built: false };
 const rules: BlueprintRead = { label: 'Luật quảng cáo (cụm từ bị cấm)', source: 'knowledge', knowledgeKind: 'rule' };
-const template: BlueprintRead = { label: 'Khung kịch bản video', source: 'knowledge', knowledgeKey: 'story_video.script' };
+const principles: BlueprintRead = { label: 'Vài nguyên tắc, công thức hợp với việc (gợi ý, khi dùng mô hình hay app ngoài)', source: 'knowledge', knowledgeKind: 'principle' };
+const template: BlueprintRead = { label: 'Khung kịch bản video dự phòng', source: 'knowledge', knowledgeKey: 'story_video.script' };
 const retry: BlueprintBranch = {
   when: 'Nhân viên xem lý do và cho chạy lại', then: 'Bước chạy lại từ dữ liệu hiện tại', by: 'staff', outcome: 'retry',
   moves: [['needs_review', 'queued']], event: 'staff_retried',
@@ -87,26 +88,26 @@ const designed: BlueprintStep[] = [
   },
   {
     step: 'script_write', type: 'job',
-    purpose: 'Viết kịch bản video 3 cảnh từ câu chuyện thật của thương hiệu và dữ kiện trong hồ sơ.',
+    purpose: 'Chọn kiểu bài hợp với ngành, mục tiêu và chất liệu rồi viết kịch bản từ dữ kiện trong hồ sơ. Chỉ hỏi chủ thương hiệu khi kiểu bài đã chọn cần điều thật chưa có.',
     reads: [
       { label: 'Kế hoạch đã duyệt', source: 'previous' },
       { label: 'Tên món, giá, địa chỉ từ hồ sơ', source: 'facts' },
       { label: 'Câu chuyện thật chủ thương hiệu đã xác nhận', source: 'owner' },
       { label: 'Chiến lược đã xác nhận: khách mục tiêu, định vị, đã thử gì (chỉ khi dùng mô hình)', source: 'owner' },
-      template, { label: 'Câu hỏi xin câu chuyện', source: 'knowledge', knowledgeKey: 'story_video.question' }, rules,
+      template, { label: 'Câu hỏi xin câu chuyện', source: 'knowledge', knowledgeKey: 'story_video.question' }, rules, principles,
     ],
-    makes: 'Kịch bản: hook, câu chuyện, lời mời ghé thăm, với thời lượng từng cảnh theo khung.',
+    makes: 'Kịch bản có kiểu bài, số đoạn và độ dài do người viết chọn. Không có mô hình hay app ngoài thì theo khung ba nhịp.',
     checks: [
       knowledgeReady,
-      { rule: 'story', label: 'Câu chuyện thật', what: 'Phải có câu chuyện chủ thương hiệu đã xác nhận; chưa có thì hỏi, không tự bịa.', built: true },
-      structure('Đủ 3 cảnh, thời lượng và tham chiếu chất liệu.'),
-      { rule: 'hard_rule', label: 'Luật cứng', what: 'Đúng khung (hook, tổng thời lượng); đúng thông điệp, người kể và câu chuyện đã xác nhận. Bài theo khung khớp từng chữ; bài do mô hình viết thì nhịp câu chuyện phải giữ ít nhất một chi tiết của câu chuyện thật, và không nêu giá khác giá thương hiệu hay số điện thoại.', built: true },
+      { rule: 'story', label: 'Điều thật', what: 'Bài kể chuyện, và bài theo khung, phải có câu chuyện chủ thương hiệu đã xác nhận; chưa có thì hỏi, không tự bịa. Kiểu khác chỉ hỏi khi người viết cần.', built: true },
+      structure('Từ 2 đến 10 đoạn, mỗi đoạn có tên, độ dài và lời.'),
+      { rule: 'hard_rule', label: 'Luật cứng', what: 'Đúng thông điệp, người kể và câu chuyện đã xác nhận. Bài theo khung khớp từng chữ. Bài do mô hình hay app ngoài viết: 10–90 giây, mở đầu không quá 5 giây, lời nói vừa thời lượng, giữ ít nhất một chi tiết của câu chuyện nếu có, không nêu giá khác giá thương hiệu hay số điện thoại.', built: true },
       { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Tên món, giá, địa chỉ khớp hồ sơ; câu chuyện không chứa giá hay số điện thoại. Bài do mô hình viết: không có con số nào ngoài hồ sơ, kế hoạch và câu chuyện.', built: true },
       banned, judge, revision,
     ],
     branches: [
       { when: 'Chủ thương hiệu duyệt kế hoạch', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
-      { when: 'Chưa có câu chuyện thật', then: 'Gửi thẻ hỏi câu chuyện, chờ chủ thương hiệu', by: 'owner', outcome: 'wait', moves: [['queued', 'waiting_user']], deadline: 'story' },
+      { when: 'Kiểu bài cần điều thật mà chưa có', then: 'Gửi thẻ hỏi đúng điều đó, chờ chủ thương hiệu', by: 'owner', outcome: 'wait', moves: [['queued', 'waiting_user']], deadline: 'story' },
       { when: 'Chủ thương hiệu kể câu chuyện (đã kiểm giá, liên hệ, cụm từ cấm)', then: 'Viết tiếp đúng bước này', by: 'owner', outcome: 'next', moves: [['waiting_user', 'queued']], event: 'story_answered' },
       { when: 'Chủ thương hiệu dừng bài, hoặc hết hạn chờ', then: 'Dừng bài, không trừ credit', by: 'owner', outcome: 'stop', moves: [['waiting_user', 'cancelled_no_charge']], event: 'story_declined', deadline: 'story' },
       { when: 'Đang sửa bài mà thiếu câu chuyện và chủ thương hiệu không kể', then: 'Bỏ lần sửa, giữ bản cũ', by: 'owner', outcome: 'stop', moves: [['waiting_user', 'committed']], deadline: 'story' },
@@ -118,10 +119,10 @@ const designed: BlueprintStep[] = [
   {
     step: 'caption_write', type: 'job',
     purpose: 'Viết caption và hashtag từ kịch bản vừa duyệt qua kiểm tra.',
-    reads: [{ label: 'Kịch bản và đúng phiên bản kiến thức kịch bản đã dùng', source: 'previous' }, template, rules],
-    makes: 'Caption có thông điệp và lời mời ghé thăm, tối đa 5 hashtag.',
+    reads: [{ label: 'Kịch bản và đúng phiên bản kiến thức kịch bản đã dùng', source: 'previous' }, template, rules, principles],
+    makes: 'Caption có thông điệp và lời mời hợp kiểu bài, tối đa 5 hashtag do người viết chọn.',
     checks: [knowledgeReady, structure('Caption và hashtag trong giới hạn.'),
-      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Theo khung: giữ đúng thông điệp, món, giá, địa chỉ như kịch bản. Do mô hình viết: nêu đúng tên món, giữ hashtag của đội, không giá khác giá thương hiệu, không số điện thoại hay con số ngoài hồ sơ, câu chuyện và kịch bản.', built: true }, banned, revision, tone],
+      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Theo khung: giữ đúng thông điệp, món, giá, địa chỉ như kịch bản. Do mô hình hay app ngoài viết: không bắt buộc nhắc tên món, sản phẩm hay dịch vụ; không giá khác giá thương hiệu, không số điện thoại hay con số ngoài hồ sơ, câu chuyện và kịch bản.', built: true }, banned, revision, tone],
     branches: [
       { when: 'Kịch bản qua kiểm tra', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
       { when: 'Qua mọi kiểm tra', then: 'Sang gom bộ khi brief cũng xong', by: 'system', outcome: 'next', moves: [['queued', 'committed']] },
@@ -131,12 +132,12 @@ const designed: BlueprintStep[] = [
   },
   {
     step: 'edit_spec_write', type: 'job',
-    purpose: 'Viết brief quay và dựng: từng cảnh quay gì, bao lâu, chữ gì trên màn hình.',
-    reads: [{ label: 'Kịch bản và đúng phiên bản kiến thức kịch bản đã dùng', source: 'previous' }, template, rules],
-    makes: 'Danh sách cảnh quay khớp thời lượng từng cảnh của kịch bản.',
+    purpose: 'Viết brief quay và dựng: mỗi đoạn mấy cảnh, từng cảnh quay gì, bao lâu, chữ gì trên màn hình.',
+    reads: [{ label: 'Kịch bản và đúng phiên bản kiến thức kịch bản đã dùng', source: 'previous' }, template, rules, principles],
+    makes: 'Danh sách cảnh quay phủ đủ các đoạn và khớp thời lượng từng đoạn của kịch bản.',
     checks: [knowledgeReady, structure('Đủ cảnh quay.'),
-      { rule: 'hard_rule', label: 'Luật cứng', what: 'Thời lượng từng cảnh quay khớp kịch bản.', built: true },
-      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Chữ trên màn hình khớp kịch bản; mô tả cảnh không chứa giá hay liên hệ. Do mô hình viết: không con số ngoài hồ sơ, câu chuyện và kịch bản.', built: true }, banned, revision],
+      { rule: 'hard_rule', label: 'Luật cứng', what: 'Đoạn nào cũng có cảnh, đúng thứ tự; các cảnh của một đoạn cộng lại bằng độ dài đoạn đó.', built: true },
+      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Mô tả cảnh không chứa giá hay liên hệ. Chữ trên màn hình theo khung, hoặc do người viết chọn nhưng không giá khác, không số điện thoại, không con số ngoài hồ sơ, câu chuyện và kịch bản.', built: true }, banned, revision],
     branches: [
       { when: 'Kịch bản qua kiểm tra', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
       { when: 'Qua mọi kiểm tra', then: 'Sang gom bộ khi caption cũng xong', by: 'system', outcome: 'next', moves: [['queued', 'committed']] },

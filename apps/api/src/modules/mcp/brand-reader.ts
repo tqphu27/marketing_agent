@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { videoEditSpecSchema, videoScriptSchema } from '@campaign/shared';
+import { beatLabel, postFormatName, videoEditSpecSchema, videoScriptSchema } from '@campaign/shared';
 import { Database } from '../../core/database';
 import { notFound } from '../../core/domain-error';
 
@@ -50,7 +50,8 @@ export class BrandReader {
       // A post being rewritten is not final: the app is told so rather than shown a version that is about to change.
       dang_sua: row.versions.length > 0,
       thong_diep: script?.keyMessage ?? null,
-      kich_ban: script ? script.beats.map((beat) => ({ phan: beat.section, so_giay: beat.seconds, loi_noi: beat.line })) : [],
+      kieu_bai: script?.format ? postFormatName(script.format) : null,
+      kich_ban: script ? script.beats.map((beat) => ({ phan: beatLabel(beat.section), so_giay: beat.seconds, loi_noi: beat.line })) : [],
       caption: row.caption, hashtag: strings(row.hashtags),
       brief_quay_dung: brief ?? null,
     };

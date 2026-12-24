@@ -314,8 +314,11 @@ function Inputs({ card, fields, set, revealed }: { card: ActionCard; fields: Fie
 }
 
 /** One action card. The primary button sends a fresh Idempotency-Key per card and disables itself at once. */
-/** `readOnly`: staff watching a brand see what is asked of the brand, without the controls. */
-export function ActionCardView({ card, brandId, readOnly = false }: { card: ActionCard; brandId: string; readOnly?: boolean }) {
+/**
+ * `readOnly`: staff watching a brand see what is asked of the brand, without the controls. `asked`: the change typed after
+ * /sửa in the chat box, a new object each time; it is written into the card and the member sends it from there.
+ */
+export function ActionCardView({ card, brandId, readOnly = false, asked }: { card: ActionCard; brandId: string; readOnly?: boolean; asked?: { note: string } }) {
   const client = useQueryClient();
   const key = useRef(crypto.randomUUID());
   const [note, setNote] = useState('');
@@ -327,6 +330,7 @@ export function ActionCardView({ card, brandId, readOnly = false }: { card: Acti
   // What the owner asked to change in the chat is already written in; they read it over and send it from here.
   const draftNote = typeof card.body.draftNote === 'string' ? card.body.draftNote : null;
   useEffect(() => { if (draftNote) { setNote(draftNote); setAsking(true); } }, [draftNote]);
+  useEffect(() => { if (asked) { if (asked.note) setNote(asked.note); setAsking(true); } }, [asked]);
   // A link or numbers told in the chat are filled in the same way. Read as text, so a refresh with the same words keeps what they typed since.
   const told = JSON.stringify(card.kind === 'metrics_request' ? cardBodySchemas.metrics_request.safeParse(card.body).data?.draft ?? null
     : card.kind === 'publish_pack' && card.body.reported ? { postUrl: String(card.body.draftUrl ?? '') } : null);

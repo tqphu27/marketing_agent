@@ -91,7 +91,7 @@ test('a connection reads the posts delivered to its own brand, as the owner sees
   const read = await call(token, 'xem_bai', { ma_bai: review.id });
   expect(read.data).toMatchObject({
     ma_bai: review.id, caption: 'Caption Tráng bánh', hashtag: ['#banhcuon'], dang_sua: false, thong_diep: 'Tráng từng mẻ nhỏ nên bánh luôn nóng.',
-    kich_ban: [{ phan: 'hook', so_giay: 8, loi_noi: 'Mở đầu Tráng bánh' }, { phan: 'story' }, { phan: 'visit' }],
+    kich_ban: [{ phan: 'Mở đầu', so_giay: 8, loi_noi: 'Mở đầu Tráng bánh' }, { phan: 'Câu chuyện' }, { phan: 'Lời kết' }],
     brief_quay_dung: { shots: [{ description: 'Cảnh 1' }, {}, {}] },
   });
   // What the team keeps to itself is not in the answer: ids of the facts, the checks, the card, the instructions.

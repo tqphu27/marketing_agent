@@ -119,7 +119,7 @@ export const defaultOpenQuestion: QuestionSetPayload = {
   }],
 };
 
-/** A script formula from the craft documents: its parts in order and the rule that holds it together. Only personal-channel chat reads its own formulas. */
+/** A script formula from the craft documents: its parts in order and the rule that holds it together. Every script writer reads the ones for its channel as formats to choose from; personal-channel chat reads its own. */
 export const personalFormulaKeys = ['cos.04.case-study', 'cos.04.tier-list', 'cos.04.opinion'] as const;
 
 export const formulaTemplatePayloadSchema = z.object({
@@ -223,13 +223,16 @@ export const profileQuestionPrefix = 'cos.02.';
 
 /** Where each piece is read today. Kinds not listed are kept for later steps and read by no job yet. */
 export function knowledgeUsedBy(kind: KnowledgeKind, key: string): string[] {
-  if (kind === 'script_template' && personalFormulaKeys.some((formula) => formula === key)) return ['Trò chuyện với kênh cá nhân'];
-  if (kind === 'script_template' && key === knowledgeSlots.storyScript) return ['Kế hoạch', 'Kịch bản', 'Caption', 'Brief quay/dựng'];
+  if (kind === 'script_template' && personalFormulaKeys.some((formula) => formula === key)) return ['Gợi ý kiểu bài khi viết kịch bản', 'Trò chuyện với kênh cá nhân'];
+  if (kind === 'script_template' && key === knowledgeSlots.storyScript) return ['Khung dự phòng khi bài không do mô hình hay app ngoài viết'];
   if (kind === 'question_set' && key === knowledgeSlots.storyQuestion) return ['Câu hỏi xin câu chuyện'];
-  if (kind === 'script_template' && key === knowledgeSlots.openScript) return ['Kịch bản, caption, brief cho sản phẩm, dịch vụ, chủ đề, hoặc món thiếu giá, địa chỉ'];
+  if (kind === 'script_template' && key === knowledgeSlots.openScript) return ['Khung dự phòng cho sản phẩm, dịch vụ, chủ đề, hoặc món thiếu giá, địa chỉ'];
+  if (kind === 'script_template') return ['Gợi ý kiểu bài khi viết kịch bản'];
+  if (kind === 'principle') return ['Gợi ý khi viết, chọn ý và soạn chiến lược: mỗi việc lấy vài mục hợp nhất'];
+  if (kind === 'concept_pattern' || kind === 'exemplar') return ['Gợi ý khi viết kịch bản'];
   if (kind === 'question_set' && key === knowledgeSlots.openQuestion) return ['Câu hỏi xin câu chuyện cho sản phẩm, dịch vụ, chủ đề'];
   if (kind === 'question_set' && key.startsWith(profileQuestionPrefix)) return ['Hồ sơ thương hiệu'];
-  if (kind === 'rule') return ['Kiểm tra kịch bản, caption, brief', 'Kiểm tra câu chuyện chủ thương hiệu gửi'];
+  if (kind === 'rule') return ['Lời dặn của mọi việc viết, chọn ý và chiến lược', 'Kiểm tra kịch bản, caption, brief', 'Kiểm tra câu chuyện chủ thương hiệu gửi'];
   if (kind === 'prompt' && key === promptKeyOf('script_write')) return ['Viết kịch bản (khi dùng mô hình)'];
   if (kind === 'prompt' && key === promptKeyOf('caption_write')) return ['Viết caption (khi dùng mô hình)'];
   if (kind === 'prompt' && key === promptKeyOf('edit_spec_write')) return ['Brief quay/dựng (khi dùng mô hình)'];

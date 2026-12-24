@@ -9,6 +9,7 @@ import { Database } from '../../core/database';
 import { AiRouteService } from './ai-routes';
 import { answersFor } from './brand-answers';
 import { buildPrompt } from './context-builder';
+import { guidanceBlock, recordingRefs } from './guidance';
 import type { ResolvedKnowledge } from './knowledge.service';
 import { claimsCause } from './learning-signals';
 import { remainingModelAllowance } from './model-allowance';
@@ -16,6 +17,7 @@ import { MODEL_CLIENT, type ModelClient } from './model-client';
 import type { StrategyProposal } from './strategy';
 import { askModel, type TaskRequest } from './task-request';
 import { bannedPhraseIn, hasContactOrPrice, numbersIn } from './text-rules';
+import { rulesBlock } from './video-writer';
 
 /** Sections the team writes as text; pillars and guesses have a shape of their own. */
 const written = ['goal', 'audience', 'position', 'rhythm', 'tried'] as const;
@@ -101,7 +103,9 @@ export class StrategyDrafter {
     });
     const list = (title: string, rows: string[]) => (rows.length ? [title, ...rows].join('\n') : null);
     const fields = answersFor(knowledge.answers, 'idea').map((row) => ({ id: row.ref.id, text: `${brandFieldLabels[row.field]}: ${row.text}` }));
-    const built = buildPrompt(task, knowledge.prompts[promptKeyOf(task)], {
+    const built = recordingRefs(buildPrompt(task, knowledge.prompts[promptKeyOf(task)], {
+      rules: rulesBlock(knowledge),
+      'knowledge:principles': guidanceBlock(knowledge.guidance?.strategy),
       brand_profile: [`${brand.channelType === 'personal' ? 'Kênh cá nhân' : 'Thương hiệu'}: ${brand.name} (ngành ${brand.industry})`, facts.dishes.length ? `Món, sản phẩm, dịch vụ, chủ đề: ${facts.dishes.join('; ')}` : null].filter(Boolean).join('\n'),
       brand_answers: list('Hồ sơ, chính họ xác nhận:', evidence('A', 'owner', fields)),
       brand_strategy: list(task === 'strategy_draft' ? 'Các mục chiến lược đã duyệt, giữ nguyên và viết phần còn lại cho khớp:' : 'Chiến lược đang dùng, họ đã duyệt:', evidence('C', 'owner', (knowledge.strategy ?? []).filter((row) => row.section !== 'assumptions').map((row) => ({ id: row.ref.id, text: `${strategySectionLabels[row.section]}: ${row.text}` })))),
@@ -110,7 +114,7 @@ export class StrategyDrafter {
       brand_facts: list('Điều đội đã ghi nhớ, họ đã xác nhận:', evidence('F', 'owner', knowledge.memory.map((row) => ({ id: row.ref.id, text: row.text })))),
       brand_lessons: list('Bài học từ các bài trước:', evidence('L', 'lesson', knowledge.lessons.map((row) => ({ id: row.ref.id, text: row.text })))),
       post: list('Bài đã đăng có số liệu, mới nhất trước:', evidence('M', 'metric', facts.posts)),
-    }, request);
+    }, request), knowledge.guidance?.strategy);
     const allowed = new Set([...texts, ...facts.dishes].flatMap(numbersIn));
     const fine: Fine = (text) => !hasContactOrPrice(text) && !bannedPhraseIn(text, knowledge.bannedPhrases)
       && numbersIn(text).every((value) => value.length < 2 || value === '90' || allowed.has(value));

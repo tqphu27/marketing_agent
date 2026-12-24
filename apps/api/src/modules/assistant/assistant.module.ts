@@ -27,7 +27,7 @@ import { ChatArchive } from '../owner-chat/chat-archive';
 import { ChatAgent, ToolRefusal, type ChatActions } from '../owner-chat/chat-agent';
 import { heicToJpeg } from '../owner-chat/chat-document';
 import { attachmentKindOf, heicMime, storedAttachments } from '../owner-chat/chat-files';
-import { findSubject, openSubjects, subjectColumns, subjectOfRow, subjectViews } from '../owner-chat/chat-subject';
+import { findSubject, pickableSubjects, subjectColumns, subjectOfRow, subjectViews } from '../owner-chat/chat-subject';
 import { BrandAnswerService } from '../knowledge/brand-answers';
 import { FactService } from '../knowledge/facts';
 import { LessonService } from '../knowledge/lessons';
@@ -339,10 +339,10 @@ export class AssistantService {
     return { data: items.slice(0, limit), total: items.length };
   }
 
-  /** What the owner can pick for the "Đang nói về" chip. */
+  /** What the owner can pick for the "Đang nói về" chip, or by typing @. */
   async subjects(brandId: string, user: SessionUser) {
     await this.access(user, brandId);
-    return chatSubjectListSchema.parse({ data: await openSubjects(this.database, brandId) });
+    return chatSubjectListSchema.parse({ data: await pickableSubjects(this.database, brandId) });
   }
 
   /** Stores the user's message first so a dropped connection never loses it, then streams the reply. */
@@ -354,7 +354,7 @@ export class AssistantService {
     const retry = clientId ? await this.database.chatMessage.count({ where: { brandId, clientId } }) : 0;
     const attached = retry ? [] : await this.attachFiles(brandId, input.attachments, user);
     const chip = input.subject ? await findSubject(this.database, brandId, input.subject) : null;
-    if (input.subject && !chip) throw new ApiError(400, 'INVALID_SUBJECT', 'Bài hoặc kế hoạch đang chọn không còn nữa. Bỏ chọn rồi gửi lại nhé.');
+    if (input.subject && !chip) throw new ApiError(400, 'INVALID_SUBJECT', 'Mục đang chọn không còn nữa. Bỏ chọn rồi gửi lại nhé.');
     const names = new Map([[user.id, user.name]]);
     const replyKey = clientId ? `${clientId}:reply` : undefined;
     const userRow = await this.database.$transaction(async (tx) => {

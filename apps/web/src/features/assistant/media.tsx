@@ -3,6 +3,7 @@
 import {
   channelLabels, contentListSchema, libraryListSchema, postTypeLabels,
   type ContentView, type LibraryItemView, type MediaView,
+  beatLabel, postFormatName,
 } from '@campaign/shared';
 import { ChevronLeft, ChevronRight, Clapperboard, ExternalLink, Image as ImageIcon, Layers, Play } from 'lucide-react';
 import Link from 'next/link';
@@ -129,11 +130,11 @@ function ContentDetail({ item }: { item: ContentView & { brandId: string } }) {
       </dl>}
       <p className="ai-muted">{item.postedAt ? `Đăng lúc ${dayTime.format(new Date(item.postedAt))}` : `Giờ đăng dự kiến ${dayTime.format(new Date(item.scheduledAt))}`}</p>
       {item.revising && <p role="status">Đội đang sửa theo yêu cầu: «{item.revising}». Bên dưới là bản hiện tại.</p>}
-      {item.script && <section><h3>Kịch bản</h3><ol>{item.script.beats.map((beat) => <li key={beat.section}><strong>{beat.seconds} giây.</strong> {beat.line}</li>)}</ol></section>}
+      {item.script && <section><h3>Kịch bản</h3>{item.script.format && <p className="ai-muted">Kiểu bài: {postFormatName(item.script.format)}</p>}<ol>{item.script.beats.map((beat, index) => <li key={index}><strong>{beatLabel(beat.section)}, {beat.seconds} giây.</strong> {beat.line}</li>)}</ol></section>}
       {item.caption && <section><h3>Caption</h3><p className="ai-caption">{item.caption}</p><p className="ai-muted">{item.hashtags.join(' ')}</p></section>}
       {item.editSpec && <section><h3>Brief quay và dựng</h3>
         {item.editSpec.format && <p className="ai-muted">Video dọc {item.editSpec.format.ratio}, {item.editSpec.format.width}×{item.editSpec.format.height}, {item.editSpec.format.seconds} giây.</p>}
-        <ol>{item.editSpec.shots.map((shot) => <li key={shot.description}>
+        <ol>{item.editSpec.shots.map((shot, index) => <li key={index}>
           <strong>{shot.seconds} giây.</strong> {shot.description}
           {shot.camera && <span className="ai-muted"> Góc máy: {shot.camera}.</span>}
           {shot.voice && <span className="ai-muted"> Lời nói: «{shot.voice}».</span>}

@@ -19,17 +19,44 @@ export const videoPlanSchema = z.object({
   channel: z.literal('tiktok'), type: z.literal('video'),
 }).strict();
 
-const beatSchema = z.object({
-  section: z.enum(['hook', 'story', 'visit']), seconds: z.int().positive(), line: z.string().trim().min(1).max(1200),
-}).strict();
+/** The kind of video a writer picked for a post. `other` carries its own name. */
+export const postFormats = ['story', 'howto', 'comparison', 'qa', 'ranking', 'other'] as const;
+export const postFormatSchema = z.enum(postFormats);
+export type PostFormat = z.infer<typeof postFormatSchema>;
+export const postFormatLabels: Record<PostFormat, string> = {
+  story: 'Kể chuyện', howto: 'Hướng dẫn', comparison: 'So sánh', qa: 'Hỏi đáp', ranking: 'Xếp hạng', other: 'Kiểu khác',
+};
+export const postFormatName = (format: { kind: PostFormat; name?: string }) => format.name ?? postFormatLabels[format.kind];
 
+/**
+ * What a script by a model or an outside app must stay within. How many parts and shots there are, how long each runs and
+ * what it is called is the writer's to choose; only the template keeps three fixed beats.
+ */
+export const scriptLimits = {
+  minBeats: 2, maxBeats: 10, minSeconds: 10, maxSeconds: 90,
+  /** The opening has to give the viewer a reason to stay this soon. */
+  openingSeconds: 5, maxShots: 15,
+  /** More than this many syllables a second cannot be said aloud. */
+  syllablesPerSecond: 7,
+} as const;
+
+const beatSchema = z.object({
+  /** What this part does, in the writer's words. The template's three are `hook`, `story` and `visit`; see `beatLabel`. */
+  section: z.string().trim().min(1).max(60), seconds: z.int().positive(), line: z.string().trim().min(1).max(1200),
+}).strict();
+const templateBeatLabels: Record<string, string> = { hook: 'Mở đầu', story: 'Câu chuyện', visit: 'Lời kết' };
+export const beatLabel = (section: string) => templateBeatLabels[section] ?? section;
+
+/** Scripts written before formats were free have three beats, one material and no `format`; they still read. */
 export const videoScriptSchema = z.object({
-  keyMessage: line, personaName: line, materialRefs: z.tuple([z.uuid()]), facts: videoFactsSchema,
-  beats: z.tuple([beatSchema, beatSchema, beatSchema]),
+  keyMessage: line, personaName: line, materialRefs: z.array(z.uuid()).max(1), facts: videoFactsSchema,
+  format: z.object({ kind: postFormatSchema, name: z.string().trim().min(1).max(60).optional() }).strict().optional(),
+  beats: z.array(beatSchema).min(scriptLimits.minBeats).max(scriptLimits.maxBeats),
 }).strict();
 
 export const missingVideoMaterialSchema = z.object({
-  insufficient_material: z.object({ missing: z.tuple([z.literal('story')]), reason: line }).strict(),
+  /** `question`: what a writer needs to hear from the owner for the format it picked; without one the published question is asked. */
+  insufficient_material: z.object({ missing: z.tuple([z.literal('story')]), reason: line, question: line.optional() }).strict(),
 }).strict();
 
 export const videoCaptionSchema = z.object({
@@ -45,17 +72,19 @@ const shotSchema = z.object({
   description: line, onScreen: line, seconds: z.int().positive(),
   /** Angle and framing: how close, from where, held or moving. */
   camera: line.optional(),
-  /** What is said aloud over this shot: the script's line, word for word. */
+  /** What is said aloud over this shot: the script's line, word for word; on the first shot of a part that has several. */
   voice: z.string().trim().min(1).max(1200).optional(),
   /** When the words on screen appear and go, in seconds from the start of the shot. */
   textFrom: z.number().min(0).max(120).optional(), textTo: z.number().positive().max(120).optional(),
   /** How this shot hands over to the next one. */
   transition: line.optional(),
+  /** The part of the script it films, from 1; a part may take several shots. Without it, shots and parts go one to one. */
+  beat: z.int().positive().optional(),
 }).strict();
 /** Vertical video for TikTok. */
 export const videoFormatSchema = z.object({ ratio: z.literal('9:16'), width: z.literal(1080), height: z.literal(1920), seconds: z.int().positive() }).strict();
 export const videoEditSpecSchema = z.object({
-  shots: z.tuple([shotSchema, shotSchema, shotSchema]),
+  shots: z.array(shotSchema).min(1).max(scriptLimits.maxShots),
   format: videoFormatSchema.optional(),
   /** What sound to put under it. */
   music: line.optional(),

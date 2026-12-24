@@ -1,7 +1,7 @@
 import { answersFor, type AnswerItem } from '../knowledge/brand-answers';
 import { Injectable } from '@nestjs/common';
 import {
-  defaultOpenQuestion, defaultOpenTemplate, defaultVoice, itemKindLabels, knowledgeSlots, missingVideoMaterialSchema, renderTemplate, requiredPlaceholdersIn, videoCaptionSchema, videoEditSpecSchema, videoFactsSchema, videoPlanSchema, videoScriptSchema,
+  defaultOpenQuestion, defaultOpenTemplate, defaultVoice, itemKindLabels, knowledgeSlots, missingVideoMaterialSchema, renderTemplate, requiredPlaceholdersIn, scriptLimits, videoCaptionSchema, videoEditSpecSchema, videoFactsSchema, videoPlanSchema, videoScriptSchema,
   type KnowledgeRef, type QuestionSetPayload, type ScriptTemplatePayload, type TemplatePlaceholder,
   type VideoCaption, type VideoEditSpec, type VideoFacts, type VideoPlan, type VideoScript, type VoicePayload,
 } from '@campaign/shared';
@@ -23,14 +23,17 @@ export type VideoKnowledge = {
    */
   open?: { template: ScriptTemplatePayload; templateRef: KnowledgeRef | null; question: QuestionSetPayload; questionRef: KnowledgeRef | null };
   bannedPhrases: string[];
+  /** What the rules in force say, for whoever writes. Missing in snapshots taken before 24/12/2026. */
+  ruleTexts?: string[];
   refs: KnowledgeRef[];
   /** Instructions for the model writer (plan 9c). Missing in snapshots taken before 9c; the writer then uses the default. */
   prompts?: Record<string, { text: string; ref: KnowledgeRef }>;
   /**
-   * What the model writer reads beyond the template (plan 8.2, 5b): script principles, concept patterns and up to two
-   * examples. The template filler ignores them. Missing in snapshots taken before 5b.
+   * What the model writer reads as suggestions (plan 8.2, 5b): a few principles, formulas and concept patterns, up to two
+   * examples, and the few that suit a caption or a brief. The template filler ignores them. Missing in snapshots taken before 5b;
+   * `formulas`, `caption` and `shoot` in those before 24/12/2026.
    */
-  writing?: { principles: WritingItem[]; concepts: WritingItem[]; exemplars: WritingItem[] };
+  writing?: { principles: WritingItem[]; concepts: WritingItem[]; exemplars: WritingItem[]; formulas?: WritingItem[]; caption?: WritingItem[]; shoot?: WritingItem[] };
   /** What the judge marks a passed script against (plan 8.4, 5c). Missing in snapshots taken before 5c. */
   scriptQc?: { criteria: { id: string; text: string }[]; ref: KnowledgeRef } | null;
   /** The shop's voice (plan 7.1, 4a); its ref is among `refs`. Missing in snapshots taken before 4a. */
@@ -57,6 +60,9 @@ export type VideoContext = {
 };
 export type Revision = {
   request: string; lines: string[]; caption: string; hashtags: string[]; shots: string[]; problem?: string;
+  /** How the version they have is built, so a rewrite keeps it. Missing in snapshots taken before 24/12/2026. */
+  format?: VideoScript['format']; beats?: { section: string; seconds: number }[];
+  frames?: { beat: number | null; seconds: number; onScreen: string }[];
 };
 
 const price = (value: number) => `${new Intl.NumberFormat('vi-VN').format(value)} đồng`;
@@ -75,62 +81,93 @@ const fillable = (template: ScriptTemplatePayload, { priceVnd, address }: VideoF
   return (priceVnd !== null || !needed.includes('price')) &&
     (address !== null || (!needed.includes('address') && template.shots.every((shot) => shot.onScreen !== 'address')));
 };
-/** The main template for a dish it can be filled for; the open one otherwise. Null when the main one is needed and none is published. */
-export function templateFor({ facts, knowledge }: VideoContext): ScriptTemplatePayload | null {
-  if (facts.kind === 'dish' && (!knowledge.template || fillable(knowledge.template, facts))) return knowledge.template;
+/** The main template for a dish it can be filled for; the open one otherwise, also in a trade nobody has written a template for. */
+export function templateFor({ facts, knowledge }: VideoContext): ScriptTemplatePayload {
+  if (facts.kind === 'dish' && knowledge.template && fillable(knowledge.template, facts)) return knowledge.template;
   return knowledge.open?.template ?? defaultOpenTemplate;
 }
-export const questionFor = ({ facts, knowledge }: VideoContext): QuestionSetPayload | null =>
-  facts.kind === 'dish' ? knowledge.question : knowledge.open?.question ?? defaultOpenQuestion;
-/** What this post really read: the open versions in place of the main ones when those were used. */
-export function knowledgeRefsFor(context: VideoContext): KnowledgeRef[] {
+export const questionFor = ({ facts, knowledge }: VideoContext): QuestionSetPayload =>
+  (facts.kind === 'dish' ? knowledge.question : null) ?? knowledge.open?.question ?? defaultOpenQuestion;
+/**
+ * What this post really read: the open versions in place of the main ones when those were used. A model or an outside app
+ * never reads the three-beat template or its question; what it did read comes with what it wrote.
+ */
+export function knowledgeRefsFor(context: VideoContext, writer: Writer = 'template'): KnowledgeRef[] {
   const { knowledge } = context;
+  if (writer !== 'template') {
+    const templates: string[] = [knowledgeSlots.storyScript, knowledgeSlots.openScript, knowledgeSlots.storyQuestion, knowledgeSlots.openQuestion];
+    return knowledge.refs.filter((ref) => !templates.includes(ref.key));
+  }
   const swaps = [
     { key: knowledgeSlots.storyScript as string, open: templateFor(context) !== knowledge.template, ref: knowledge.open?.templateRef },
     { key: knowledgeSlots.storyQuestion as string, open: questionFor(context) !== knowledge.question, ref: knowledge.open?.questionRef },
   ].filter((swap) => swap.open);
   return [...knowledge.refs.filter((ref) => !swaps.some((swap) => swap.key === ref.key)), ...swaps.flatMap((swap) => swap.ref ?? [])];
 }
-const templateOf = (context: VideoContext) => {
-  const template = templateFor(context);
-  if (!template) throw new Error('Chưa có khung kịch bản đã phát hành.');
-  return template;
+const beatsOf = (context: VideoContext): VideoScript['beats'] => templateFor(context).beats.map((beat) => ({ ...beat, line: renderTemplate(beat.line, values(context)) }));
+const caption = (context: VideoContext) => renderTemplate(templateFor(context).caption, values(context));
+/** The template's shot for a part of any script: its first for the opening, its last for the ending, its middle one between. */
+const frameOf = (context: VideoContext, index: number, count: number) => {
+  const { shots } = templateFor(context);
+  return shots[index === 0 ? 0 : index === count - 1 ? 2 : 1];
 };
-const beatsOf = (context: VideoContext): VideoScript['beats'] => {
-  const [hook, story, visit] = templateOf(context).beats.map((beat) => ({ ...beat, line: renderTemplate(beat.line, values(context)) }));
-  return [hook, story, visit];
-};
-const caption = (context: VideoContext) => renderTemplate(templateOf(context).caption, values(context));
 const onScreen = (context: VideoContext, slot: 'dish' | 'persona' | 'address') =>
   slot === 'dish' ? context.facts.dish : slot === 'persona' ? context.plan.personaName : context.facts.address ?? context.facts.dish;
 
-const defaultCameras = ['Cận cảnh, ngang tầm mắt, máy giữ yên', 'Trung cảnh, cầm tay nhẹ, người kể nhìn vào ống kính', 'Cận cảnh, máy giữ yên'] as const;
+const defaultCameras = { first: 'Cận cảnh, ngang tầm mắt, máy giữ yên', middle: 'Trung cảnh, cầm tay nhẹ, người kể nhìn vào ống kính', last: 'Cận cảnh, máy giữ yên' };
 const defaultMusic = 'Nhạc nền nhẹ, không lời, nhịp vừa; chọn trong thư viện nhạc của nền tảng, không dùng bài có bản quyền.';
 
+/** A shot as a writer gives it. `beat` is the part of the script it films, from 1; `seconds` how long it should run, before the parts are made to add up. */
+export type ShotDraft = { description: string; camera?: string; onScreen?: string; beat?: number; seconds?: number };
+
+/** Whole seconds of a part shared among its shots by what the writer asked for: at least one each, and they add up to the part. */
+function shareSeconds(total: number, wanted: number[]) {
+  const spare = total - wanted.length;
+  const sum = wanted.reduce((left, right) => left + right, 0);
+  if (sum === total) return wanted;
+  const exact = wanted.map((value) => (spare * value) / sum);
+  const shares = exact.map((value) => 1 + Math.floor(value));
+  const order = exact.map((value, index) => ({ index, rest: value - Math.floor(value) })).sort((left, right) => right.rest - left.rest || left.index - right.index);
+  const left = total - shares.reduce((a, b) => a + b, 0);
+  for (const { index } of order.slice(0, left)) shares[index] += 1;
+  return shares;
+}
+/** Which part each shot films, from 0; null when the shots leave a part out, or are not in the script's order. */
+export function beatsFilmed(shots: { beat?: number }[], count: number): number[] | null {
+  const given = shots.filter((shot) => shot.beat !== undefined).length;
+  if (!given) return shots.length === count ? shots.map((_, index) => index) : null;
+  if (given !== shots.length) return null;
+  const parts = shots.map((shot) => shot.beat! - 1);
+  const inOrder = parts.every((part, index) => part === (parts[index - 1] ?? 0) || part === (parts[index - 1] ?? -1) + 1);
+  return inOrder && parts[0] === 0 && parts.at(-1) === count - 1 ? parts : null;
+}
+
 /**
- * The whole brief from what to film in each shot. The code sets what the script already decides: the line said over each shot
- * (the script's own), when the words on screen show, how the shots join, and the frame. `written` is what a writer chose
- * for the shots: camera, music, extra shots, things to prepare; whatever it leaves out takes the default.
+ * The whole brief from what to film in each shot. The code sets what the script already decides: the line said over each
+ * part (the script's own), how long its shots run together, when the words on screen show, how the shots join, and the frame.
+ * What a writer chose is kept; whatever it leaves out takes the default. Null when the shots do not cover the script.
  */
 export function briefOf(
-  context: VideoContext, script: VideoScript, descriptions: string[],
-  cameras: (string | undefined)[], extra: { music?: string; extras?: string[]; needs?: string[] } = {},
-): VideoEditSpec {
-  const frame = templateOf(context).shots;
-  const shots = script.beats.map((beat, index) => ({
-    description: descriptions[index], onScreen: onScreen(context, frame[index].onScreen), seconds: beat.seconds,
-    camera: cameras[index] ?? defaultCameras[index], voice: beat.line,
-    textFrom: beat.seconds > 1 ? 0.5 : 0, textTo: beat.seconds,
-    transition: index < 2 ? 'Cắt thẳng sang cảnh sau' : 'Giữ khung hình đến hết video',
+  context: VideoContext, script: VideoScript, drafts: ShotDraft[], extra: { music?: string; extras?: string[]; needs?: string[] } = {},
+): VideoEditSpec | null {
+  const parts = beatsFilmed(drafts, script.beats.length);
+  if (!parts || script.beats.some((beat, index) => parts.filter((part) => part === index).length > beat.seconds)) return null;
+  const seconds = script.beats.flatMap((beat, index) => shareSeconds(beat.seconds, drafts.filter((_, at) => parts[at] === index).map((draft) => draft.seconds ?? 1)));
+  const last = drafts.length - 1;
+  const shots = drafts.map((draft, index) => ({
+    description: draft.description, onScreen: draft.onScreen ?? onScreen(context, frameOf(context, parts[index], script.beats.length).onScreen), seconds: seconds[index],
+    camera: draft.camera ?? (index === 0 ? defaultCameras.first : index === last ? defaultCameras.last : defaultCameras.middle),
+    ...(parts[index] === parts[index - 1] ? {} : { voice: script.beats[parts[index]].line }),
+    textFrom: seconds[index] > 1 ? 0.5 : 0, textTo: seconds[index],
+    transition: index < last ? 'Cắt thẳng sang cảnh sau' : 'Giữ khung hình đến hết video', beat: parts[index] + 1,
   }));
   const kind = itemKindLabels[context.facts.kind].toLowerCase();
-  const needs = [
+  const needs = context.facts.kind === 'topic' ? [`${context.plan.personaName} có mặt để kể`] : [
     `${kind} ${context.facts.dish} sẵn sàng để quay, sạch và đủ sáng`, `${context.plan.personaName} có mặt để kể`,
-    ...(context.facts.address ? ['Bảng hiệu hoặc cửa quán để quay chữ địa chỉ'] : []),
+    ...(context.facts.address ? ['Bảng hiệu hoặc cửa vào để quay chữ địa chỉ'] : []),
   ];
   return {
-    shots: [shots[0], shots[1], shots[2]],
-    format: { ratio: '9:16', width: 1080, height: 1920, seconds: script.beats.reduce((sum, beat) => sum + beat.seconds, 0) },
+    shots, format: { ratio: '9:16', width: 1080, height: 1920, seconds: script.beats.reduce((sum, beat) => sum + beat.seconds, 0) },
     music: extra.music ?? defaultMusic, extras: extra.extras ?? [], needs: extra.needs?.length ? extra.needs : needs,
   };
 }
@@ -148,14 +185,12 @@ export class VideoGenerator {
           materialRefs: [context.material.id], facts: context.facts, beats: beatsOf(context),
         } satisfies VideoScript;
       }
-      case 'caption_write': return { caption: caption(context), hashtags: templateOf(context).hashtags } satisfies VideoCaption;
+      case 'caption_write': return { caption: caption(context), hashtags: templateFor(context).hashtags } satisfies VideoCaption;
       case 'edit_spec_write': {
         const script = context.script;
         if (!script) throw new Error('Kịch bản phải được lưu trước khi lên shot list.');
-        const shots = templateOf(context).shots.map((shot, index) => ({
-          description: shot.description, onScreen: onScreen(context, shot.onScreen), seconds: script.beats[index].seconds,
-        }));
-        return briefOf(context, script, shots.map((shot) => shot.description), []) satisfies VideoEditSpec;
+        // One shot for each part, however many the script has: a script from a model may be filmed by the template.
+        return briefOf(context, script, script.beats.map((_, index) => ({ description: frameOf(context, index, script.beats.length).description }))) satisfies VideoEditSpec | null;
       }
     }
   }
@@ -163,8 +198,8 @@ export class VideoGenerator {
 
 type Result =
   | { status: 'passed'; output: VideoPlan | VideoScript | VideoCaption | VideoEditSpec }
-  | { status: 'needs_input'; rule: 'story'; detail: string }
-  | { status: 'failed'; rule: 'schema' | 'hard_rule' | 'fact_match' | 'knowledge' | 'story' | 'judge' | 'revision'; detail: string };
+  | { status: 'needs_input'; rule: 'story'; detail: string; /** The writer's own question; without one the published question is asked. */ question?: string }
+  | { status: 'failed'; rule: 'schema' | 'hard_rule' | 'fact_match' | 'story' | 'judge' | 'revision'; detail: string };
 
 const invalid = (rule: Extract<Result, { status: 'failed' }>['rule'], detail: string): Result => ({ status: 'failed', rule, detail });
 const pass = (output: Extract<Result, { status: 'passed' }>['output']): Result => ({ status: 'passed', output });
@@ -189,16 +224,12 @@ export type StepWriter = (kind: GenerationJobKind, context: VideoContext) => Pro
 export const templateWriter = (generator: VideoGenerator): StepWriter => async (kind, context) => ({ generated: generator.generate(kind, context), writer: 'template' });
 
 /**
- * One step as the pipeline runs it: the knowledge and story it needs first, then the writer, then the checks. The
- * workflow and the trials on sample posts both call this, so a trial tells what a real post would get. The workflow
- * calls it outside any transaction: a model call takes seconds.
+ * One step as the pipeline runs it: the writer, then the checks. The template needs a story and says so; a model or an
+ * outside app picks a format first and asks only when that format needs something nobody has told. The workflow and the
+ * trials on sample posts both call this, so a trial tells what a real post would get. The workflow calls it outside any
+ * transaction: a model call takes seconds.
  */
 export async function runVideoStep(write: StepWriter, kind: GenerationJobKind, context: VideoContext): Promise<{ result: Result; generated?: unknown; written?: Written }> {
-  if (!templateFor(context)) return { result: invalid('knowledge', 'Chưa có khung kịch bản video đang dùng cho thương hiệu này.') };
-  if (kind === 'script_write' && !context.material && !questionFor(context)) {
-    return { result: invalid('knowledge', 'Chưa có câu hỏi xin câu chuyện đang dùng cho thương hiệu này.') };
-  }
-  if (kind === 'script_write' && !context.material) return { result: { status: 'needs_input', rule: 'story', detail: 'Chưa có câu chuyện được xác nhận.' } };
   const written = await write(kind, context);
   // The template cannot read a request: its answer would be the old text again, sent back as if it were changed.
   if (context.revision && written.writer === 'template') {
@@ -234,6 +265,12 @@ export const keepsStoryDetail = (line: string, story: string) => {
   const told = pairs(line);
   return [...pairs(story)].some((pair) => told.has(pair));
 };
+/** True when a story has anything particular to keep; a short answer such as "có, từ lâu rồi" has not. */
+const hasDetail = (story: string) => pairs(story).size > 0;
+/** Counting the parts of a list ("3 bước", "cách 2", "top 5") claims nothing about the brand, up to ten. */
+const listWords = 'bước|cách|điều|mẹo|lý do|lí do|câu|câu hỏi|dấu hiệu|tiêu chí|lỗi|ý|phần|gợi ý|hạng';
+const listCount = new RegExp(`(?<![\\p{L}\\p{N}])(?:(?:${listWords})\\s+(?:10|[1-9])(?![\\p{L}\\p{N}]|[.,]\\d)|top\\s+(?:10|[3-9])(?![\\p{L}\\p{N}]|[.,]\\d)|(?:10|[1-9])\\s+(?:${listWords})(?![\\p{L}\\p{N}]))`, 'giu');
+const claimedNumbers = (text: string) => numbersIn(text.normalize('NFC').replace(listCount, ' '));
 /**
  * What the model may say with a number: the price as an amount, and any number in the story, the plan or the shop's
  * address. A number from nowhere (opening hours, a discount, a year) is a fact the shop never gave.
@@ -256,7 +293,7 @@ const knownNumbers = (context: VideoContext, use: 'words' | 'shoot') => new Set(
 /** The first number in the texts that the shop, the plan, the story or the script never gave. */
 const unknownNumber = (texts: string[], context: VideoContext, use: 'words' | 'shoot' = 'words') => {
   const known = knownNumbers(context, use);
-  return texts.flatMap(numbersIn).find((value) => !known.has(value));
+  return texts.flatMap(claimedNumbers).find((value) => !known.has(value));
 };
 /** Money, a phone number or an address other than the shop's: its price and address may be said, as the template's visit line does. */
 const priceOrContactIn = (line: string, context: VideoContext) => {
@@ -270,22 +307,26 @@ const priceOrContactIn = (line: string, context: VideoContext) => {
 };
 
 /**
- * The checks of a script from the model (plan 8.3). Everything the template writer is held to stays, except matching
- * the template word for word: the story beat must keep a detail of the story, the lines may not bring money, phone
- * numbers or numbers the shop never gave, and the story the owner told may not carry a price or a banned phrase.
+ * The checks of a script from a model or an outside app (plan 8.3). The format, the number of parts and their lengths are
+ * the writer's, within `scriptLimits`; what stays is what may be said. The lines may not bring money, phone numbers or
+ * numbers the brand never gave, and when the owner told something for this post, some part keeps a detail of it.
  */
 function checkModelScript(script: VideoScript, context: VideoContext): Result | null {
-  const story = context.material?.text ?? '';
   const lines = script.beats.map((beat) => beat.line);
-  if (lines.some((value) => priceOrContactIn(value, context))) return invalid('hard_rule', 'Kịch bản không được nêu giá khác giá của thương hiệu, hay số điện thoại.');
-  const unknown = unknownNumber(lines, context);
+  const seconds = script.beats.reduce((sum, beat) => sum + beat.seconds, 0);
+  if (seconds < scriptLimits.minSeconds || seconds > scriptLimits.maxSeconds) return invalid('hard_rule', `Video dài ${seconds} giây; cần từ ${scriptLimits.minSeconds} đến ${scriptLimits.maxSeconds} giây.`);
+  if (script.beats[0].seconds > scriptLimits.openingSeconds) return invalid('hard_rule', `Đoạn mở đầu phải gây chú ý trong ${scriptLimits.openingSeconds} giây đầu.`);
+  if (syllables(lines.join(' ')).length > seconds * scriptLimits.syllablesPerSecond) return invalid('hard_rule', `Lời nói quá dài so với ${seconds} giây.`);
+  const said = [...lines, ...script.beats.map((beat) => beat.section), script.format?.name ?? ''];
+  if (said.some((value) => priceOrContactIn(value, context))) return invalid('hard_rule', 'Kịch bản không được nêu giá khác giá của thương hiệu, hay số điện thoại.');
+  const unknown = unknownNumber(said, context);
   if (unknown) return invalid('fact_match', `Kịch bản có con số ${unknown} không có trong hồ sơ hay câu chuyện.`);
-  if (!keepsStoryDetail(script.beats[1].line, story)) return invalid('story', 'Nhịp câu chuyện phải giữ ít nhất một chi tiết của câu chuyện thật của thương hiệu.');
+  const story = context.material?.text;
+  if (story && hasDetail(story) && !lines.some((value) => keepsStoryDetail(value, story))) return invalid('story', 'Kịch bản phải giữ ít nhất một chi tiết của điều thật mà thương hiệu đã kể.');
   return null;
 }
 
 export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context: VideoContext, writer: Writer = 'template'): Result {
-  if (!templateFor(context)) return invalid('knowledge', 'Chưa có khung kịch bản video đang dùng cho thương hiệu này.');
   switch (kind) {
     case 'plan_draft': {
       const parsed = videoPlanSchema.safeParse(raw);
@@ -298,33 +339,40 @@ export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context:
     case 'script_write': {
       const missing = missingVideoMaterialSchema.safeParse(raw);
       if (missing.success) {
-        return context.material
-          ? invalid('hard_rule', 'Câu chuyện đã có xác nhận trong hồ sơ.')
-          : { status: 'needs_input', rule: 'story', detail: missing.data.insufficient_material.reason };
+        if (context.material) return invalid('hard_rule', 'Câu chuyện đã có xác nhận trong hồ sơ.');
+        const { reason, question } = missing.data.insufficient_material;
+        // A question with a price or a banned phrase in it is not one to show the owner; the published one is asked instead.
+        const usable = question && !hasContactOrPrice(question) && !bannedPhraseIn(question, context.knowledge.bannedPhrases);
+        return { status: 'needs_input', rule: 'story', detail: reason, ...(usable ? { question } : {}) };
       }
       const parsed = videoScriptSchema.safeParse(raw);
-      if (!parsed.success) return invalid('schema', 'Kịch bản thiếu cảnh hoặc tham chiếu chất liệu.');
+      if (!parsed.success) return invalid('schema', 'Kịch bản thiếu đoạn, thiếu lời hoặc sai tham chiếu chất liệu.');
       const script = parsed.data;
-      const expected = beatsOf(context);
-      const template = templateOf(context);
-      const duration = script.beats.reduce((sum, beat) => sum + beat.seconds, 0);
-      if (script.beats.some((beat, index) => beat.section !== expected[index].section || beat.seconds !== expected[index].seconds) ||
-          duration < template.duration.min || duration > template.duration.max) {
-        return invalid('hard_rule', `Kịch bản phải theo khung: hook ${expected[0].seconds} giây, tổng ${template.duration.min}–${template.duration.max} giây.`);
-      }
       const byModel = writer !== 'template';
-      if (script.keyMessage !== context.plan.keyMessage || script.personaName !== context.plan.personaName ||
-          script.materialRefs[0] !== context.material?.id || (!byModel && script.beats[1].line !== expected[1].line)) {
+      const material = context.material;
+      // A story told by nobody would be made up. Scripts with no format are the three-beat ones, which always tell one.
+      if (byModel && !material && (script.format?.kind ?? 'story') === 'story') return { status: 'needs_input', rule: 'story', detail: 'Bài kể chuyện cần một chuyện thật.' };
+      if (!byModel) {
+        const expected = beatsOf(context);
+        const template = templateFor(context);
+        const duration = script.beats.reduce((sum, beat) => sum + beat.seconds, 0);
+        if (script.beats.length !== expected.length || script.beats.some((beat, index) => beat.section !== expected[index].section || beat.seconds !== expected[index].seconds) ||
+            duration < template.duration.min || duration > template.duration.max) {
+          return invalid('hard_rule', `Kịch bản phải theo khung: hook ${expected[0].seconds} giây, tổng ${template.duration.min}–${template.duration.max} giây.`);
+        }
+        if (!material || script.materialRefs[0] !== material.id || script.beats[1].line !== expected[1].line) return invalid('hard_rule', 'Câu chuyện phải khớp với chất liệu đã xác nhận.');
+        if (script.beats[0].line !== expected[0].line || script.beats[2].line !== expected[2].line) return invalid('fact_match', 'Tên, giá và địa chỉ phải khớp hồ sơ.');
+      }
+      // What was told after the script was written, for another post with the same story, does not undo it.
+      if (script.keyMessage !== context.plan.keyMessage || script.personaName !== context.plan.personaName || (script.materialRefs[0] && script.materialRefs[0] !== material?.id)) {
         return invalid('hard_rule', 'Thông điệp, người kể và câu chuyện phải khớp với kế hoạch và chất liệu đã xác nhận.');
       }
-      if (JSON.stringify(script.facts) !== JSON.stringify(videoFactsSchema.parse(context.facts)) ||
-          (!byModel && (script.beats[0].line !== expected[0].line || script.beats[2].line !== expected[2].line)) ||
-          hasContactOrPrice(context.material.text)) {
-        return invalid('fact_match', 'Tên món, giá và địa chỉ phải khớp hồ sơ.');
+      if (JSON.stringify(script.facts) !== JSON.stringify(videoFactsSchema.parse(context.facts)) || (material && hasContactOrPrice(material.text))) {
+        return invalid('fact_match', 'Tên, giá và địa chỉ phải khớp hồ sơ.');
       }
       // The template quotes the story, so a banned phrase in it shows in the lines; the model may write around it, but
       // the story the owner told is the same either way and a sample expects the same answer from both writers.
-      const banned = bannedIn(context, [...script.beats.map((beat) => beat.line), ...(byModel ? [context.material.text] : [])]);
+      const banned = bannedIn(context, [...script.beats.flatMap((beat) => [beat.section, beat.line]), script.format?.name ?? '', ...(byModel && material ? [material.text] : [])]);
       if (banned) return banned;
       return (byModel && checkModelScript(script, context)) || pass(script);
     }
@@ -332,14 +380,11 @@ export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context:
       const parsed = videoCaptionSchema.safeParse(raw);
       if (!parsed.success) return invalid('schema', 'Caption hoặc hashtag vượt giới hạn.');
       if (writer !== 'template') {
-        // The model writes its own caption (plan 8.5): it keeps the team's hashtags and the dish, and brings no other
-        // price, phone number or number the shop never gave.
+        // The model writes its own caption and picks its own hashtags (plan 8.5). It need not name what the post
+        // is about; it brings no other price, phone number or number the brand never gave.
         const text = parsed.data.caption;
-        const tags = new Set(parsed.data.hashtags.map((tag) => tag.toLowerCase()));
-        if (templateOf(context).hashtags.some((tag) => !tags.has(tag.toLowerCase()))) return invalid('hard_rule', 'Caption phải giữ hashtag của đội.');
-        // A topic is what the post talks about, not a name to quote.
-        if (context.facts.kind !== 'topic' && !text.normalize('NFC').toLowerCase().includes(context.facts.dish.normalize('NFC').toLowerCase())) return invalid('fact_match', `Caption phải nêu đúng tên ${itemKindLabels[context.facts.kind].toLowerCase()}.`);
         if (priceOrContactIn(text, context)) return invalid('hard_rule', 'Caption không được nêu giá khác giá của thương hiệu, hay số điện thoại.');
+        if (parsed.data.hashtags.some((tag) => hasContactOrPrice(tag.replace(/[#_]/g, ' ')))) return invalid('hard_rule', 'Hashtag không được có giá hay số điện thoại.');
         const unknown = unknownNumber([text], context);
         if (unknown) return invalid('fact_match', `Caption có con số ${unknown} không có trong hồ sơ, câu chuyện hay kịch bản.`);
       } else if (parsed.data.caption !== caption(context)) return invalid('fact_match', 'Caption phải giữ thông điệp và dữ kiện trong kịch bản.');
@@ -348,16 +393,26 @@ export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context:
     case 'edit_spec_write': {
       const parsed = videoEditSpecSchema.safeParse(raw);
       if (!parsed.success) return invalid('schema', 'Brief quay và dựng thiếu cảnh.');
-      const shots = parsed.data.shots;
-      if (!context.script || shots.some((shot, index) => shot.seconds !== context.script?.beats[index].seconds)) {
-        return invalid('hard_rule', 'Thời lượng các cảnh quay phải khớp kịch bản.');
+      const { shots } = parsed.data;
+      const beats = context.script?.beats ?? [];
+      const parts = beatsFilmed(shots, beats.length);
+      if (!parts || beats.some((beat, index) => shots.reduce((sum, shot, at) => sum + (parts[at] === index ? shot.seconds : 0), 0) !== beat.seconds)) {
+        return invalid('hard_rule', 'Các cảnh quay phải đủ mọi đoạn, đúng thứ tự và khớp thời lượng của kịch bản.');
       }
-      const template = templateOf(context);
-      if (shots.some((shot, index) => shot.onScreen !== onScreen(context, template.shots[index].onScreen) || hasContactOrPrice(shot.description))) {
-        return invalid('fact_match', 'Thông tin trên brief quay và dựng phải khớp kịch bản.');
+      if (shots.some((shot) => hasContactOrPrice(shot.description))) return invalid('fact_match', 'Mô tả cảnh không được có giá, số điện thoại hay địa chỉ.');
+      if (writer === 'template') {
+        if (shots.some((shot, index) => shot.onScreen !== onScreen(context, frameOf(context, parts[index], beats.length).onScreen))) return invalid('fact_match', 'Thông tin trên brief quay và dựng phải khớp kịch bản.');
+      } else {
+        // The words on screen are the writer's, held to what the script may say.
+        const words = shots.map((shot) => shot.onScreen);
+        if (words.some((text) => priceOrContactIn(text, context))) return invalid('fact_match', 'Chữ trên màn hình không được nêu giá khác giá của thương hiệu, hay số điện thoại.');
+        const unknown = unknownNumber(words, context);
+        if (unknown) return invalid('fact_match', `Chữ trên màn hình có con số ${unknown} không có trong hồ sơ, câu chuyện hay kịch bản.`);
+        const banned = bannedIn(context, words);
+        if (banned) return banned;
       }
       // What the code sets must be what the script says and fit the shot, whoever wrote the brief.
-      if (shots.some((shot, index) => (shot.voice !== undefined && shot.voice !== context.script?.beats[index].line)
+      if (shots.some((shot, index) => (shot.voice !== undefined && shot.voice !== beats[parts[index]].line)
         || (shot.textTo !== undefined && shot.textTo > shot.seconds) || (shot.textFrom !== undefined && shot.textTo !== undefined && shot.textFrom >= shot.textTo))) {
         return invalid('hard_rule', 'Lời nói và thời điểm hiện chữ phải khớp kịch bản và độ dài cảnh.');
       }

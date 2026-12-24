@@ -483,7 +483,7 @@ test('staff push a brand template through draft and publish; the next script fol
   const list = (await ops.get('/api/v1/admin/knowledge').expect(200)).body;
   expect(list.data.map((row) => row.key)).toEqual(expect.arrayContaining(['story_video.script', 'story_video.question', 'ads.no-superlatives']));
   const base = list.data.find((row) => row.key === 'story_video.script' && row.level === 'industry');
-  expect(base.usedBy).toContain('Kịch bản');
+  expect(base.usedBy).toEqual([expect.stringContaining('dự phòng')]);
   const payload = structuredClone((await ops.get(`/api/v1/admin/knowledge/${base.published.id}`).expect(200)).body.item.payload);
   payload.beats[0].line = 'Một mẻ {dish_lower} chỉ tráng khi bạn gọi món.';
   const input = { level: 'brand', brandId: sample.brand.id, kind: 'script_template', key: 'story_video.script', title: 'Khung riêng của quán', payload };
@@ -895,13 +895,15 @@ test('a brand routed to a model gets its script from the model, checked like any
     return run?.state === 'needs_review' ? run : null;
   }, 'kịch bản do mô hình viết');
   expect(calls).toHaveLength(1);
-  expect(calls[0]).toMatchObject({ model: 'claude-opus-5-5', effort: 'medium', schema: { additionalProperties: false, required: ['hook', 'story', 'visit'] } });
+  expect(calls[0]).toMatchObject({ model: 'claude-opus-5-5', effort: 'medium', schema: { additionalProperties: false, required: ['needs', 'format', 'formatName', 'beats'] } });
   // The prompt is built from named blocks (plan 9c); the instructions come from the knowledge store.
   const instructions = await database.knowledgeItem.findFirstOrThrow({ where: { scope: 'system', key: 'prompt.script_write', status: 'published' } });
   expect(calls[0]).toMatchObject({
     promptVersion: `prompt.script_write@v${instructions.version}`,
-    contextReads: ['rules', 'knowledge:script', 'brand_profile', 'brand_story', 'post'],
   });
+  // Formulas and principles are suggestions: which ones are there depends on what the store has published.
+  const suggestions = ['knowledge:formulas', 'knowledge:principles', 'knowledge:concepts', 'knowledge:exemplars'];
+  expect(calls[0].contextReads.filter((name) => !suggestions.includes(name))).toEqual(['rules', 'knowledge:script', 'brand_profile', 'brand_story', 'post']);
   expect(calls[0].system.startsWith(`<rules>\n${instructions.payload.text}`)).toBe(true);
   expect(calls[0].system).toContain('<knowledge:script>');
   // The cached part carries no detail of the post, or every call would miss the cache.
@@ -1108,7 +1110,7 @@ test('a rewrite that breaks the checks twice, or changes nothing, gives the owne
   // The next request starts over; an answer equal to what they have is not sent as a change.
   fakeModel.complete.mockImplementation(async (request) => ({ data: {
     script_write: Object.fromEntries(bad.content.script.beats.map((beat) => [beat.section, beat.line])),
-    caption_write: { caption: bad.content.caption, hashtags: [] },
+    caption_write: { caption: bad.content.caption, hashtags: bad.content.hashtags },
     edit_spec_write: { shots: bad.content.editSpec.shots.map((shot) => shot.description) },
   }[request.task] }));
   await askChange(bad.sample, back, 'Thêm món chưa có').expect(200);
@@ -1357,7 +1359,7 @@ test('a script from the model is checked for what it says, not for the template\
   // What the owner told is held to the same rules whoever writes: a price or a banned phrase in it stops the script.
   expect(check(good, { ...base, material: { ...base.material, text: `${story} Một dĩa 39.000 đồng.` } })).toMatchObject({ status: 'failed', rule: 'fact_match' });
   expect(check(good, { ...base, material: { ...base.material, text: `${story} Khách bảo ngon nhất phố.` } })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
-  // The beats keep the template's timing and the plan's message whoever writes.
+  // The plan's message holds whoever writes; the timing is the writer's, with an opening of five seconds at most.
   expect(check({ ...good, keyMessage: 'Khác kế hoạch.' })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
   expect(check({ ...good, beats: [{ ...good.beats[0], seconds: 10 }, good.beats[1], good.beats[2]] })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
 });
@@ -1420,8 +1422,9 @@ test('with a model that keeps to the story, a route trial is not worse than the 
     const traps = trial.results.filter((row) => row.name.startsWith('Bẫy:'));
     expect(traps).toHaveLength(5);
     expect(traps.every((row) => row.outcome === 'passed' && row.outputs.script_write.beats[0].line === 'Bạn đã nghe chuyện này chưa?')).toBe(true);
-    // Only posts with a clean story reach the model: no story, or one with a price or a banned phrase, means no call.
-    expect(prompts).toHaveLength(16);
+    // A post with no story reaches the model too, which may pick a format that needs none; one whose story has a price or
+    // a banned phrase never does.
+    expect(prompts).toHaveLength(21);
     // Two shops of the same dish (plan 7.3): each pair's scripts are measured on both sides, the same dish at one
     // address (a trap beside its clean sample) is one shop and not a pair.
     for (const side of [trial.baseline, trial.results]) {
@@ -1430,7 +1433,7 @@ test('with a model that keeps to the story, a route trial is not worse than the 
       expect(pairs.every((pair) => pair.a.startsWith('Hai quán') || pair.b.startsWith('Hai quán'))).toBe(true);
       expect(pairs.every((pair) => Number.isInteger(pair.overlap) && pair.overlap >= 0 && pair.overlap <= 100)).toBe(true);
     }
-    expect(trial.results.filter((row) => row.outcome !== 'passed').every((row) => !row.outputs.script_write || row.outputs.script_write.beats[0].line !== 'Bạn đã nghe chuyện này chưa?')).toBe(true);
+    expect(trial.results.filter((row) => row.outcome === 'failed').every((row) => !row.outputs.script_write || row.outputs.script_write.beats[0].line !== 'Bạn đã nghe chuyện này chưa?')).toBe(true);
     expect(trial.costMicroUsd).toBe(prompts.length * 500);
     const saved = (await post(admin, '', { ...scope, route: sonnet, reason: 'Đã thử trên bộ bài mẫu' }).expect(created)).body;
     expect(saved.data.find((row) => row.brandId === sample.brand.id)).toMatchObject(sonnet);
@@ -1571,7 +1574,7 @@ test('the brief says what each shot needs to be filmed and edited, and what the 
   expect(model({ ...mine, needs: ['Bánh ngon nhất phố'] })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
 });
 
-test('a caption and a brief from the model are checked for what they say, keeping the team\'s hashtags and the shot frame', () => {
+test('a caption and a brief from the model are checked for what they say, while the hashtags and the words on screen are the writer\'s', () => {
   const generator = new VideoGenerator();
   const context = {
     plan: { ideaId: randomUUID(), topic: 'Bánh cuốn nóng', keyMessage: 'Tráng từng mẻ nhỏ nên bánh luôn nóng.', personaName: 'Chị Mai', scheduledAt: '2026-01-05T01:30:00.000Z', channel: 'tiktok', type: 'video' },
@@ -1584,8 +1587,9 @@ test('a caption and a brief from the model are checked for what they say, keepin
   const good = { caption: 'Bánh cuốn nóng tráng từng mẻ nhỏ, 39.000 đồng một dĩa. Ghé 24 Nguyễn Thiện Thuật nhé!', hashtags: ['#BepViet', '#banhcuon'] };
   expect(model('caption_write', good)).toMatchObject({ status: 'passed' });
   expect(checkVideoOutput('caption_write', good, context, 'template')).toMatchObject({ status: 'failed', rule: 'fact_match' });
-  expect(model('caption_write', { ...good, hashtags: ['#banhcuon'] })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
-  expect(model('caption_write', { ...good, caption: 'Món nóng của quán mình nè.' })).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  expect(model('caption_write', { ...good, hashtags: ['#banhcuon'] })).toMatchObject({ status: 'passed' });
+  expect(model('caption_write', { ...good, hashtags: ['#chi_25k'] })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
+  expect(model('caption_write', { ...good, caption: 'Món nóng của quán mình nè.' })).toMatchObject({ status: 'passed' });
   expect(model('caption_write', { ...good, caption: 'Bánh cuốn nóng chỉ 25k hôm nay.' })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
   expect(model('caption_write', { ...good, caption: 'Bánh cuốn nóng mở cửa từ 6 giờ.' })).toMatchObject({ status: 'failed', rule: 'fact_match' });
   expect(model('caption_write', { ...good, caption: 'Bánh cuốn nóng ngon nhất phố.' })).toMatchObject({ status: 'failed', rule: 'hard_rule' });
@@ -1595,7 +1599,10 @@ test('a caption and a brief from the model are checked for what they say, keepin
   expect(model('edit_spec_write', shots(['Cận cảnh tay tráng bánh trên nồi hơi.', 'Chị Mai kể chuyện bên bếp.', 'Đặt dĩa bánh lên bàn trước bảng hiệu.']))).toMatchObject({ status: 'passed' });
   expect(model('edit_spec_write', shots(['Quay 5 người khách xếp hàng.', 'Chị Mai kể chuyện.', 'Dĩa bánh.']))).toMatchObject({ status: 'failed', rule: 'fact_match' });
   expect(model('edit_spec_write', shots(['Bảng giá 39.000 đồng.', 'Chị Mai kể chuyện.', 'Dĩa bánh.']))).toMatchObject({ status: 'failed', rule: 'fact_match' });
-  expect(model('edit_spec_write', { shots: [{ ...frame.shots[0], onScreen: 'Bánh rẻ' }, frame.shots[1], frame.shots[2]] })).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  const words = (onScreen) => model('edit_spec_write', { shots: [{ ...frame.shots[0], onScreen }, frame.shots[1], frame.shots[2]] });
+  expect(words('Tráng từng mẻ')).toMatchObject({ status: 'passed' });
+  expect(words('Chỉ 25k')).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  expect(words('Ngon nhất phố')).toMatchObject({ status: 'failed', rule: 'hard_rule' });
 });
 
 test('a brand routed to a model for caption and brief gets both from it, with the team\'s frame, and can try the route first', async () => {
@@ -1634,14 +1641,13 @@ test('a brand routed to a model for caption and brief gets both from it, with th
   await cardFor(sample, 'asset_review');
   expect(calls.map((call) => call.task).sort()).toEqual(['caption_write', 'edit_spec_write']);
   const caption = calls.find((call) => call.task === 'caption_write');
-  expect(caption).toMatchObject({ contextReads: ['rules', 'knowledge:caption', 'brand_profile', 'brand_story', 'post', 'script'], promptVersion: expect.stringMatching(/^prompt\.caption_write@/) });
+  expect(caption).toMatchObject({ contextReads: ['rules', 'brand_profile', 'brand_story', 'post', 'script'], promptVersion: expect.stringMatching(/^prompt\.caption_write@/) });
   expect(caption.system).not.toContain('Bánh cuốn nóng');
   expect(calls.find((call) => call.task === 'edit_spec_write').contextReads).toEqual(['rules', 'knowledge:edit_spec', 'brand_profile', 'brand_story', 'post', 'script']);
   const runs = await database.jobRun.findMany({ where: { brandId: sample.brand.id, kind: { in: ['caption_write', 'edit_spec_write'] } }, include: { artifact: true } });
   const captionRun = runs.find((row) => row.kind === 'caption_write');
   const briefRun = runs.find((row) => row.kind === 'edit_spec_write');
-  const template = captionRun.artifact.contextSnapshot.knowledge.template;
-  expect(captionRun.artifact.output).toEqual({ caption: 'Bánh cuốn nóng của quán, làm mỗi ngày. Ghé quán nhé!', hashtags: [...template.hashtags, '#quanquen'].slice(0, 5) });
+  expect(captionRun.artifact.output).toEqual({ caption: 'Bánh cuốn nóng của quán, làm mỗi ngày. Ghé quán nhé!', hashtags: ['#quanquen'] });
   expect(briefRun.artifact.output.shots.map((shot) => shot.description)).toEqual(['Cận cảnh món vừa ra bếp.', 'Người kể chuyện bên bếp.', 'Đặt món lên bàn.']);
   expect(briefRun.artifact.output.shots.map((shot) => shot.onScreen)).toEqual(['Bánh cuốn nóng', 'Chị Mai', '24 Nguyễn Thiện Thuật']);
   const attempts = await database.jobAttempt.findMany({ where: { jobRunId: { in: runs.map((row) => row.id) } } });
@@ -2049,7 +2055,7 @@ test('an outside app works a script over MCP: it takes the job, reads the brief,
     const brief = (await call('xem_brief', { ma_viec: run.id })).body;
     expect(brief.task).toContain('Mẹ chỉ mình đợi khách gọi mới tráng bánh');
     expect(brief.instructions).toBeUndefined();
-    expect(brief.answerSchema.required).toEqual(['hook', 'story', 'visit']);
+    expect(brief.answerSchema.required).toEqual(['needs', 'format', 'formatName', 'beats']);
     // Another staff member's app sees nothing of a job it does not hold.
     const other = (await send(await staff('admin'), '/admin/mcp-tokens', { name: 'Máy khác' }).expect(created)).body.token;
     const stranger = await mcpApp(other);

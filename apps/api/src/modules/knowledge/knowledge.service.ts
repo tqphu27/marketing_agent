@@ -15,6 +15,8 @@ import { SettingsService } from '../settings/settings.service';
 import { confirmedAnswers, type AnswerItem } from './brand-answers';
 import { confirmedStrategy, type StrategyItem } from './strategy';
 import { bannedPhraseIn, hasContactOrPrice } from './text-rules';
+import { neutralWording } from './neutral-wording';
+import { closestFew, principlesFor, type GuidanceCandidate, type GuidanceItem } from './guidance';
 
 type Db = Prisma.TransactionClient | Database;
 /** Where knowledge is read from: a brand, or a sample post that stands in for one (no brand tier). */
@@ -36,7 +38,7 @@ export type { BrandScope };
 
 /** Instructions for a model task, by key (`prompt.script_write`), with the version that was read. */
 export type ResolvedPrompts = Record<string, { text: string; ref: KnowledgeRef }>;
-type WritingItem = { text: string; ref: KnowledgeRef };
+type WritingItem = GuidanceItem;
 
 export type ResolvedKnowledge = {
   template: ScriptTemplatePayload | null;
@@ -44,13 +46,17 @@ export type ResolvedKnowledge = {
   /** For posts about anything but a dish, or a dish without the price or address the main template needs. */
   open: { template: ScriptTemplatePayload; templateRef: KnowledgeRef | null; question: QuestionSetPayload; questionRef: KnowledgeRef | null };
   bannedPhrases: string[];
+  /** The text of the rules in force; every task that writes reads it. */
+  ruleTexts: string[];
   /** Every run reads these. */
   refs: KnowledgeRef[];
   /** Read only when a model writes; their refs join the run's refs then (plan 9c). */
   prompts: ResolvedPrompts;
   personalFormulas: WritingItem[];
-  /** Also read only by the model writer (plan 8.2, 5b). */
-  writing: { principles: WritingItem[]; concepts: WritingItem[]; exemplars: WritingItem[] };
+  /** Suggestions, also read only by the model writer (plan 8.2, 5b): a few that suit each step, never the whole store. */
+  writing: { principles: WritingItem[]; concepts: WritingItem[]; exemplars: WritingItem[]; formulas: WritingItem[]; caption: WritingItem[]; shoot: WritingItem[] };
+  /** The principles that suit picking ideas, and those that suit the strategy. */
+  guidance: { idea: WritingItem[]; strategy: WritingItem[] };
   /** The criteria the judge marks (plan 8.4, 5c): those of `script_qc` checked by `judge`. */
   scriptQc: { criteria: { id: string; text: string }[]; ref: KnowledgeRef } | null;
   /** The shop's voice (plan 7.1, 4a): the template fills `{greeting}` and `{pronoun}` from it, a model reads it all. */
@@ -67,6 +73,9 @@ export type ResolvedKnowledge = {
 
 /** Examples are long; the writer reads at most this many (plan 8.2), the first by key. */
 const exemplarLimit = 2;
+/** The formulas are the formats to choose between, each a line or two; the concept patterns are longer. */
+const formulaLimit = 7;
+const conceptLimit = 3;
 /** A writer reads at most this many of a shop's lessons (plan 7.2). */
 export const lessonLimit = 3;
 /** How a lesson appears among what a run read: it is not a knowledge item, so it has no version history of its own. */
@@ -171,6 +180,7 @@ export class KnowledgeService {
     const template = templateItem ? storyTemplatePayloadSchema.safeParse(templateItem.payload).data ?? null : null;
     const question = questionItem ? questionSetPayloadSchema.safeParse(questionItem.payload).data ?? null : null;
     const bannedPhrases = [...new Set(rules.flatMap((item) => rulePayloadSchema.safeParse(item.payload).data?.bannedPhrases ?? []))];
+    const ruleTexts = [...new Set(rules.flatMap((item) => rulePayloadSchema.safeParse(item.payload).data?.text ?? []))];
     const voiceItem = slot('voice', knowledgeSlots.brandVoice);
     const voicePayload = voiceItem ? voicePayloadSchema.safeParse(voiceItem.payload).data : undefined;
     const voice = voiceItem && voicePayload ? { payload: voicePayload, ref: refOf(voiceItem) } : null;
@@ -181,20 +191,27 @@ export class KnowledgeService {
       if (payload.success) prompts[item.key] = { text: payload.data.text, ref: refOf(item) };
     }
     const byKey = (kind: KnowledgeItem['kind']) => effective.filter((item) => item.kind === kind).sort((a, b) => a.key.localeCompare(b.key) || rank[a.level] - rank[b.level]);
+    const candidate = (item: KnowledgeItem, text: string): GuidanceCandidate => ({ text, ref: refOf(item), forChannel: item.channelTypes.length > 0, forStream: item.streams.length > 0 });
+    const principles = byKey('principle').flatMap((item) => {
+      const payload = knowledgePayloadSchemas.principle.safeParse(item.payload).data;
+      return payload ? [{ ...candidate(item, payload.text), ...(payload.group ? { group: payload.group } : {}) }] : [];
+    });
     const writing = {
-      principles: byKey('principle').flatMap((item) => {
-        const payload = knowledgePayloadSchemas.principle.safeParse(item.payload).data;
-        return payload?.group === 'script' ? [{ text: payload.text, ref: refOf(item) }] : [];
-      }),
-      concepts: byKey('concept_pattern').flatMap((item) => {
+      principles: principlesFor('script', principles), caption: principlesFor('caption', principles), shoot: principlesFor('shoot', principles),
+      formulas: closestFew(byKey('script_template').flatMap((item) => {
+        const payload = formulaTemplatePayloadSchema.safeParse(item.payload).data;
+        return payload ? [candidate(item, `${payload.name}: ${payload.structure.join(' → ')}. ${payload.principle}`)] : [];
+      }), formulaLimit),
+      concepts: closestFew(byKey('concept_pattern').flatMap((item) => {
         const payload = knowledgePayloadSchemas.concept_pattern.safeParse(item.payload).data;
-        return payload ? [{ text: [`${payload.name}: ${payload.description}`, ...(payload.example ? [`Ví dụ: ${payload.example}`] : [])].join('\n'), ref: refOf(item) }] : [];
-      }),
+        return payload ? [candidate(item, [`${payload.name}: ${payload.description}`, ...(payload.example ? [`Ví dụ: ${payload.example}`] : [])].join('\n'))] : [];
+      }), conceptLimit),
       exemplars: byKey('exemplar').flatMap((item) => {
         const payload = knowledgePayloadSchemas.exemplar.safeParse(item.payload).data;
         return payload ? [{ text: [payload.text, ...(payload.note ? [`Vì sao tốt: ${payload.note}`] : [])].join('\n'), ref: refOf(item) }] : [];
       }).slice(0, exemplarLimit),
     };
+    const guidance = { idea: principlesFor('idea', principles), strategy: principlesFor('strategy', principles) };
     const personalFormulas = brand.channelType === 'personal' ? personalFormulaKeys.flatMap((key) => {
       const item = slot('script_template', key);
       const payload = item && formulaTemplatePayloadSchema.safeParse(item.payload).data;
@@ -212,7 +229,7 @@ export class KnowledgeService {
     const memory = brand.id ? (await factsRead(db, brand.id)).map((fact) => ({ text: `${factTopicLabels[fact.topic as keyof typeof factTopicLabels] ?? fact.topic}: ${fact.text}`, ref: factRef(fact) })) : [];
     const answers = brand.id ? await confirmedAnswers(db, brand.id) : [];
     const strategy = brand.id ? await confirmedStrategy(db, brand.id) : [];
-    return { template, question, open, bannedPhrases, refs: used.map(refOf), prompts, personalFormulas, writing, scriptQc, voice, lessons, memory, answers, strategy };
+    return { template, question, open, bannedPhrases, ruleTexts, refs: used.map(refOf), prompts, personalFormulas, writing, guidance, scriptQc, voice, lessons, memory, answers, strategy };
   }
 
   /** The wording of the profile's questions, and of the two about the strategy, as published for this brand; the most specific tier wins. */
@@ -269,8 +286,8 @@ export class KnowledgeService {
     const placed = await this.applicable(this.database, brand);
     const resolved = await this.resolveFor(this.database, brandId, videoStream);
     const missing = [
-      ...(resolved.template ? [] : ['Khung kịch bản video kể chuyện (story_video.script): chưa có bản đang dùng, các bài mới sẽ dừng ở bước Kế hoạch.']),
-      ...(resolved.question ? [] : ['Câu hỏi xin câu chuyện (story_video.question): chưa có bản đang dùng, bước Kịch bản sẽ dừng.']),
+      ...(resolved.template ? [] : ['Khung kịch bản video kể chuyện (story_video.script): chưa có bản đang dùng. Bài viết theo khung sẽ dùng khung chung cho mọi ngành.']),
+      ...(resolved.question ? [] : ['Câu hỏi xin câu chuyện (story_video.question): chưa có bản đang dùng. Khi cần câu chuyện, đội hỏi bằng câu chung cho mọi ngành.']),
     ];
     return knowledgeResolvedSchema.parse({
       brand,
@@ -631,7 +648,7 @@ export class KnowledgeService {
    */
   async syncDrafts(input: KnowledgeInput[], actorId: string) {
     // Callers inside the API pass items that skipped schema defaults; a missing list means "every line".
-    const items = input.map((item) => ({ ...item, channelTypes: item.channelTypes ?? [], streams: item.streams ?? [] }));
+    const items = input.map((item) => ({ ...item, payload: neutralWording(item), channelTypes: item.channelTypes ?? [], streams: item.streams ?? [] }));
     const keys = items.map((item) => `${scopeOf(item)} ${item.key}`);
     const duplicate = keys.findIndex((key, index) => keys.indexOf(key) !== index);
     if (duplicate >= 0) throw invalid([{ path: `items.${duplicate}.key`, message: 'Mã bị lặp trong danh sách nhập.' }]);

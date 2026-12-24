@@ -16,11 +16,13 @@ import { ActionCardView } from './cards';
 import { DueChip, groupByDue, useMinute } from './due';
 import { WeekSummary } from './insights';
 import { streamChat } from './stream';
-import { NewPostButton } from './new-post';
+import { applyMention, commandIn, ComposerMenu, optionsFor, type ChatCommand, type ComposerOption } from './composer-menu';
+import { NewPostButton, NewPostModal, type NewPostStart } from './new-post';
 import { ProfileModal, type ProfileView } from './profile';
-import { currentSubject, SubjectChip } from './subject';
+import { currentSubject, SubjectChip, useSubjects } from './subject';
 import { loadOlder, syncThread } from './thread-sync';
 import { brandInitials, brandKind, useMyBrands } from '@/features/brand/brand-switch';
+import { ResearchModal } from '@/features/brand/research';
 import { NewBrandButton } from '@/features/brand/survey';
 import { useSession } from '@/lib/use-api';
 import { useTodoPreview } from './use-todos';
@@ -376,6 +378,69 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
     }
   }
 
+  // "@" points at a post, a plan or something in the profile; "/" hands over a job. Both only press what already has a
+  // button, so they work with the chat's model off and with no chat turns left.
+  const listId = useId();
+  const [caret, setCaret] = useState(0);
+  const [active, setActive] = useState(0);
+  const [menuClosed, setMenuClosed] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [newPost, setNewPost] = useState<NewPostStart | null>(null);
+  const [researching, setResearching] = useState(false);
+  // /sửa with several posts waiting: the note is kept while the owner picks which one.
+  const [revising, setRevising] = useState<{ note: string } | null>(null);
+  const [asked, setAsked] = useState<{ cardId: string; note: string } | null>(null);
+  const typing = /[@/]/.test(text) || revising !== null;
+  const subjects = useSubjects(brandId, typing && (thread.data?.canWrite ?? false));
+  const waiting = (subjects.data?.data ?? []).filter((item) => item.reviewCardId);
+  const options: ComposerOption[] = menuClosed ? [] : revising ? waiting.map((item) => ({ type: 'subject', item })) : optionsFor(text, caret, subjects.data?.data ?? []);
+  const at = Math.min(active, options.length - 1);
+  const clearBox = () => { setText(''); setCaret(0); setActive(0); };
+  const revise = (cardId: string, note: string) => {
+    setRevising(null);
+    clearBox();
+    setAsked({ cardId, note });
+    void showCard(cardId);
+  };
+  async function runCommand(command: ChatCommand, rest: string) {
+    setNotice(null);
+    if (command === 'post') {
+      clearBox();
+      setNewPost({ ...(subject?.type === 'item' ? { itemId: subject.id } : {}), ...(rest ? { about: rest } : {}) });
+      return;
+    }
+    if (command === 'research') { clearBox(); setResearching(true); return; }
+    // The list may be older than the last card: ask again before saying there is nothing to change.
+    const { data, error } = await subjects.refetch();
+    if (!data) { setNotice(error instanceof Error ? error.message : 'Không tải được danh sách bài. Thử lại.'); return; }
+    const open = data.data.filter((item) => item.reviewCardId);
+    const chosen = subject?.type === 'post' ? open.find((item) => item.id === subject.id) : open.length === 1 ? open[0] : undefined;
+    if (chosen?.reviewCardId) { revise(chosen.reviewCardId, rest); return; }
+    if (!open.length) { setNotice('Chưa có bài nào đang chờ bạn duyệt để sửa.'); return; }
+    setNotice(subject?.type === 'post' ? `Bài «${subject.label}» không ở bước chờ duyệt nên chưa sửa được. Chọn một bài khác:` : 'Bạn muốn sửa bài nào?');
+    setActive(0);
+    setMenuClosed(false);
+    setRevising({ note: rest });
+  }
+  const choose = (option: ComposerOption) => {
+    box.current?.focus();
+    if (option.type === 'command') { void runCommand(option.command.id, ''); return; }
+    if (revising) { setNotice(null); if (option.item.reviewCardId) revise(option.item.reviewCardId, revising.note); return; }
+    const { type, id, label, itemKind } = option.item;
+    setPicked({ type, id, label, ...(itemKind ? { itemKind } : {}) });
+    const next = applyMention(text, caret);
+    setText(next.text);
+    setCaret(next.caret);
+    requestAnimationFrame(() => box.current?.setSelectionRange(next.caret, next.caret));
+  };
+  const submit = () => {
+    const command = commandIn(text);
+    if (command) { void runCommand(command.id, command.rest); return; }
+    if (planExhausted) { if (text.trim()) setNotice('Bạn đã hết lượt nhắn tin. Gõ / để giao việc cho đội.'); return; }
+    if (!text.trim() && !ready.length) { box.current?.focus(); return; }
+    void send(text);
+  };
+
   const onScroll = () => {
     const node = scroller.current;
     if (!node) return;
@@ -436,7 +501,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
             const follows = !newDay && sameRun(previous, message);
             return <div key={message.id} className="ai-row" data-role={message.role} data-follows={follows ? '' : undefined}>
               {newDay && <p className="ai-day"><span>{dayLabel.format(new Date(message.createdAt))}</span></p>}
-              <Bubble message={message} brandId={brandId} readOnly={!canWrite} showTime={!sameRun(message, messages[index + 1])} first={!follows} />
+              <Bubble message={message} brandId={brandId} readOnly={!canWrite} showTime={!sameRun(message, messages[index + 1])} first={!follows} asked={asked && message.card?.id === asked.cardId ? asked : undefined} />
               {message.action && canWrite && <MessageAction action={message.action} brandName={thread.data?.brandName ?? ''} strategy={links?.strategy ?? `/brand/strategy?brand=${brandId}`} latest={index === messages.length - 1 && !draft} pending={askNext.isPending} onAction={onAction} />}
               {message.action?.type === 'ask_next' && index === messages.length - 1 && <ErrorText error={askNext.error} />}
             </div>;
@@ -459,18 +524,33 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
           <button type="button" className="ai-chip" disabled={streaming || (planExhausted && chip !== ADD_DISH)} onClick={() => chip === ADD_DISH ? setProfile('dishes') : void send(chip)}>{chip}</button>
         </li>)}</ul>
         <AttachmentList files={attached} onRemove={(index) => setAttached((current) => current.filter((_, at) => at !== index))} />
-        {planExhausted && <p className="text-sm text-muted" role="status">Thương hiệu đã hết hạn mức trò chuyện. Liên hệ để đăng ký thêm hoặc mở <Link className="inline-link" href={links?.all ?? '/brand/todos'}>Cần bạn làm</Link>.</p>}
-        <form className="ai-composer" onSubmit={(event) => { event.preventDefault(); if (!text.trim() && !ready.length) { box.current?.focus(); return; } void send(text); }}>
+        {planExhausted && <p className="text-sm text-muted" role="status">Thương hiệu đã hết hạn mức trò chuyện. Bạn vẫn giao việc được bằng cách gõ /, hoặc mở <Link className="inline-link" href={links?.all ?? '/brand/todos'}>Cần bạn làm</Link>.</p>}
+        {notice && <p className="text-sm text-muted" role="status">{notice}</p>}
+        <form className="ai-composer" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+          {options.length > 0 && <ComposerMenu id={listId} options={options} active={at} onPick={choose} label={revising ? 'Chọn bài cần sửa' : options[0].type === 'command' ? 'Giao việc nhanh' : 'Chọn mục để nói về'} />}
           <input ref={picker} type="file" hidden multiple accept={[...attachTypes, '.heic', '.heif', '.docx'].join(',')} onChange={(event) => void pick(event.currentTarget.files)} />
           <button type="button" className="ai-attach-button" aria-label="Đính kèm ảnh hoặc tài liệu" title="Đính kèm ảnh hoặc tài liệu" disabled={streaming || planExhausted || attached.length >= chatAttachmentLimit} onClick={() => picker.current?.click()}><Paperclip className="size-4" aria-hidden /></button>
-          <textarea ref={box} className="ai-composer-input" rows={1} value={text} disabled={planExhausted} aria-label="Nội dung tin nhắn" aria-describedby={disclosureId} placeholder={thread.data ? `Nhắn cho đội của ${thread.data.brandName}` : 'Nhắn cho đội'}
-            onChange={(e) => setText(e.currentTarget.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(text); } }} />
+          <textarea ref={box} className="ai-composer-input" rows={1} value={text} aria-label="Nội dung tin nhắn" aria-describedby={disclosureId} placeholder={planExhausted ? 'Gõ / để giao việc' : thread.data ? `Nhắn cho đội của ${thread.data.brandName}` : 'Nhắn cho đội'}
+            aria-autocomplete="list" aria-controls={options.length ? listId : undefined} aria-activedescendant={options.length ? `${listId}-${at}` : undefined}
+            title="Gõ @ để chọn bài, món, sản phẩm hay kế hoạch; gõ / để giao việc"
+            onChange={(e) => { setText(e.currentTarget.value); setCaret(e.currentTarget.selectionStart); setActive(0); setMenuClosed(false); setNotice(null); setRevising(null); }}
+            onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (options.length) {
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setActive((at + (e.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length); return; }
+                if (e.key === 'Escape') { e.preventDefault(); setMenuClosed(true); setRevising(null); setNotice(null); return; }
+                if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') { e.preventDefault(); choose(options[at]); return; }
+              }
+              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
+            }} />
           {streaming
             ? <Button type="button" className="ai-send" onClick={() => controller.current?.abort()}><Square className="size-3.5" aria-hidden />Dừng</Button>
-            : <Button type="submit" variant="primary" className="ai-send" data-empty={text.trim() || ready.length ? undefined : ''} disabled={uploading || planExhausted} aria-label="Gửi"><ArrowUp className="size-4" aria-hidden /></Button>}
+            : <Button type="submit" variant="primary" className="ai-send" data-empty={text.trim() || ready.length ? undefined : ''} disabled={!commandIn(text) && (uploading || planExhausted)} aria-label="Gửi"><ArrowUp className="size-4" aria-hidden /></Button>}
         </form>
         <ErrorText error={thread.error} />
+        <NewPostModal brandId={brandId} open={newPost !== null} setOpen={(open) => { if (!open) setNewPost(null); }} start={newPost ?? undefined} />
+        <ResearchModal brandId={brandId} open={researching} setOpen={setResearching} />
       </div></div> : thread.data && <p className="ai-muted ai-readonly">Chế độ chỉ đọc: bạn xem được cuộc trò chuyện nhưng không gửi tin hay xử lý thẻ thay họ.</p>}
     </section>
     {wide && docked && <TodoPanel brandId={brandId} links={links} />}
@@ -499,13 +579,13 @@ function MessageAction({ action, brandName, strategy, latest, pending, onAction 
   </div>;
 }
 
-function Bubble({ message, brandId, readOnly, showTime, first = true }: { message: AssistantMessage; brandId: string; readOnly: boolean; showTime: boolean; first?: boolean }) {
+function Bubble({ message, brandId, readOnly, showTime, first = true, asked }: { message: AssistantMessage; brandId: string; readOnly: boolean; showTime: boolean; first?: boolean; asked?: { note: string } }) {
   const who = message.role === 'user' ? (message.mine ? null : message.author) : null;
   return <div className="ai-msg" data-role={message.role} id={message.card ? `card-${message.card.id}` : undefined}>
     {message.role === 'assistant' && first && <div className="ai-msg-head"><span className="ai-avatar" data-team aria-hidden><Megaphone className="size-3.5" /></span><strong>Đội marketing</strong></div>}
     {message.text && <p>{message.text}</p>}
     <AttachmentList files={message.attachments} />
-    {message.card && <ActionCardView card={message.card} brandId={brandId} readOnly={readOnly} />}
+    {message.card && <ActionCardView card={message.card} brandId={brandId} readOnly={readOnly} asked={asked} />}
     {showTime && <time className="ai-time" dateTime={message.createdAt}>{who ? `${who} · ` : ''}{clock.format(new Date(message.createdAt))}</time>}
   </div>;
 }

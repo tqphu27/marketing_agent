@@ -165,10 +165,16 @@ export const actionCardSchema = z.object({
  * What a message is about (plan 10.2): one planned post (`plan_items.id`) or one week's plan (`plans.id`). Campaigns join
  * in GĐ7. The owner sees it as the "Đang nói về" chip.
  */
-export const chatSubjectTypeSchema = z.enum(['post', 'plan']);
+export const chatSubjectTypeSchema = z.enum(['post', 'plan', 'item']);
 export const chatSubjectSchema = z.object({ type: chatSubjectTypeSchema, id: z.uuid() });
 export type ChatSubject = z.infer<typeof chatSubjectSchema>;
-export const chatSubjectViewSchema = chatSubjectSchema.extend({ label: z.string() });
+export const chatSubjectViewSchema = chatSubjectSchema.extend({
+  label: z.string(),
+  /** For an item: a dish, product, service or topic. */
+  itemKind: itemKindSchema.optional(),
+  /** For a post in the list to pick from: its card waiting for approval, where a change can be asked for. */
+  reviewCardId: z.uuid().optional(),
+});
 export type ChatSubjectView = z.infer<typeof chatSubjectViewSchema>;
 export const chatSubjectListSchema = z.object({ data: z.array(chatSubjectViewSchema) });
 /** A button under a message: ask the next profile question, open the brand the owner probably meant, or the card the message talks about. */

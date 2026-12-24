@@ -1,10 +1,13 @@
 'use client';
 
-import { chatSubjectListSchema, type AssistantMessage, type ChatSubjectView } from '@campaign/shared';
+import { chatSubjectListSchema, itemKindLabels, type AssistantMessage, type ChatSubjectView } from '@campaign/shared';
 import { ChevronDown, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Load } from '@/components/ui';
 import { useApi } from '@/lib/use-api';
+
+export const useSubjects = (brandId: string, enabled = true) => useApi(`/brands/${brandId}/chat/subjects`, chatSubjectListSchema, enabled);
+export const subjectKind = (item: ChatSubjectView) => (item.type === 'post' ? 'Bài' : item.type === 'plan' ? 'Kế hoạch' : itemKindLabels[item.itemKind ?? 'dish']);
 
 const FRESH_MS = 6 * 60 * 60_000;
 
@@ -34,7 +37,7 @@ export function SubjectChip({ brandId, value, onChange, disabled }: { brandId: s
   return <div className="ai-subject" ref={box}>
     <button type="button" className="ai-chip ai-subject-chip" data-selected={value ? '' : undefined} data-clear={value ? '' : undefined} aria-expanded={open} disabled={disabled}
       title={value?.label} onClick={() => setOpen(!open)}>
-      {value ? <><span>Đang nói về:</span> <strong>{value.label}</strong></> : <>Chọn bài để nói về<ChevronDown className="size-3.5" aria-hidden /></>}
+      {value ? <><span>Đang nói về:</span> <strong>{value.label}</strong></> : <>Chọn mục để nói về<ChevronDown className="size-3.5" aria-hidden /></>}
     </button>
     {value && <button type="button" className="ai-subject-clear" aria-label={`Bỏ chủ đề ${value.label}`} title="Bỏ chủ đề" disabled={disabled} onClick={() => pick(null)}><X className="size-3.5" aria-hidden /></button>}
     {open && <div className="ai-subject-list"><SubjectList brandId={brandId} value={value} onPick={pick} /></div>}
@@ -42,10 +45,10 @@ export function SubjectChip({ brandId, value, onChange, disabled }: { brandId: s
 }
 
 function SubjectList({ brandId, value, onPick }: { brandId: string; value: ChatSubjectView | null; onPick: (next: ChatSubjectView) => void }) {
-  const list = useApi(`/brands/${brandId}/chat/subjects`, chatSubjectListSchema);
+  const list = useSubjects(brandId);
   return <Load loading={list.isLoading} error={list.error} retry={() => void list.refetch()}>
-    {list.data?.data.length ? <ul aria-label="Bài và kế hoạch đang mở">{list.data.data.map((item) => <li key={item.id}>
-      <button type="button" aria-pressed={item.id === value?.id} onClick={() => onPick(item)}><span>{item.label}</span><small>{item.type === 'post' ? 'Bài' : 'Kế hoạch'}</small></button>
-    </li>)}</ul> : <p className="ai-muted">Chưa có bài hay kế hoạch nào đang mở.</p>}
+    {list.data?.data.length ? <ul aria-label="Những gì có thể chọn để nói về">{list.data.data.map((item) => <li key={item.id}>
+      <button type="button" aria-pressed={item.id === value?.id} onClick={() => onPick(item)}><span>{item.label}</span><small>{subjectKind(item)}</small></button>
+    </li>)}</ul> : <p className="ai-muted">Chưa có bài, kế hoạch hay món, sản phẩm nào để chọn.</p>}
   </Load>;
 }

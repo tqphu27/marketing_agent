@@ -39,8 +39,12 @@ const trialConcurrency = 4;
 const factsShape = evalCaseInputSchema.shape.facts;
 const ideaShape = evalCaseInputSchema.shape.idea;
 
-const matches = (expected: EvalExpected, actual: Pick<EvalResult, 'outcome' | 'step' | 'rule'>) =>
-  expected.outcome === actual.outcome && (!expected.step || expected.step === actual.step) && (!expected.rule || expected.rule === actual.rule);
+/**
+ * A sample that should stop for a story stops only for the template: a model may pick a format that needs none, so coming
+ * through every check is right for it too.
+ */
+const matches = (expected: EvalExpected, actual: Pick<EvalResult, 'outcome' | 'step' | 'rule'>, freeFormat: boolean) =>
+  (freeFormat && expected.outcome === 'needs_input' && actual.outcome === 'passed') || expected.outcome === actual.outcome && (!expected.step || expected.step === actual.step) && (!expected.rule || expected.rule === actual.rule);
 
 /**
  * Trials (plan GĐ3, brakes): sample posts, and the run of a knowledge draft on all of them beside the knowledge in use.
@@ -123,6 +127,7 @@ export class TrialService {
       material: sample.story ? { id: sample.id, text: sample.story } : null, script: null, knowledge,
     };
     const outputs: Record<string, unknown> = {};
+    let freeFormat = false;
     let end: Pick<EvalResult, 'outcome' | 'step' | 'rule' | 'detail'> = { outcome: 'passed', step: null, rule: null, detail: null };
     for (const kind of steps) {
       let step: Awaited<ReturnType<typeof runVideoStep>>;
@@ -133,6 +138,7 @@ export class TrialService {
         break;
       }
       if (step.generated !== undefined) outputs[kind] = step.generated;
+      if (kind === 'script_write') freeFormat = step.written !== undefined && step.written.writer !== 'template';
       if (step.result.status !== 'passed') {
         end = { outcome: step.result.status, step: kind, rule: step.result.rule, detail: step.result.detail };
         break;
@@ -140,7 +146,7 @@ export class TrialService {
       if (kind === 'script_write') context.script = step.result.output as VideoScript;
     }
     const expected = evalExpectedSchema.parse(sample.expected);
-    return evalResultSchema.parse({ caseId: sample.id, name: sample.name, ...end, matched: matches(expected, end), outputs });
+    return evalResultSchema.parse({ caseId: sample.id, name: sample.name, ...end, matched: matches(expected, end, freeFormat), outputs });
   }
 
   private async runAll(cases: EvalCase[], swap?: KnowledgeItem, override?: { brandId: string | null; write: StepWriter }) {

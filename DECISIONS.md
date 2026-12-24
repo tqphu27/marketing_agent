@@ -655,3 +655,23 @@
 - Đi qua `WeekPlans.request()` với tên người đã bật và số bài theo nhịp đăng đã duyệt. `brands.auto_planned_week` giữ tuần đã soạn, nên mỗi tuần một lần kể cả khi tắt rồi bật lại.
 - Tuần sau đã có bất kỳ bài nào, kể cả một bài lẻ, thì coi là đã có kế hoạch và bỏ qua. Đang tạm dừng thì chờ; mở lại trong cuối tuần đó thì vẫn soạn. Hồ sơ chưa có món thì đội nhắn lý do một lần.
 - Bật cả hai công tắc thì cạnh công tắc ghi rõ credit bị trừ hằng tuần mà không hỏi lại.
+
+## 24/12/2026 · Bài tự do cho mọi ngành, kiến thức làm gợi ý, @ và / trong chat
+
+Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân; công thức, kiến thức chỉ để tham khảo; ngành chưa có kiến thức vẫn phải làm tốt.
+
+- **Khác spec và kế hoạch bộ não (mục 8.3, 8.5):** khung ba nhịp hook, câu chuyện, ghé thăm không còn bắt buộc khi mô hình hoặc app ngoài viết. Người viết tự chọn kiểu bài (kể chuyện, hướng dẫn, so sánh, hỏi đáp, xếp hạng, kiểu khác), số đoạn, số cảnh, độ dài và hashtag. Khung chỉ dùng khi không có mô hình hay app ngoài.
+- Khung cho phép nằm ở `scriptLimits`: 2–10 đoạn, tổng 10–90 giây, mở đầu không quá 5 giây, tối đa 15 cảnh, lời không quá 7 tiếng mỗi giây.
+- Vẫn chặn cứng: giá khác hồ sơ, số điện thoại, địa chỉ không có, con số không có trong dữ liệu, cụm từ bị cấm. Số đếm nhỏ như "3 bước", "cách 2" được phép tới 10 vì không nói gì về thương hiệu.
+- Có câu chuyện cho bài thì kịch bản phải giữ ít nhất một chi tiết của nó, ở đoạn nào cũng được. Code không phát hiện được việc bịa mà không có con số; chỗ đó dựa vào lời dặn và người duyệt.
+- **Khác báo cáo mục 8.4:** không hỏi chuyện thật trước khi viết nữa. Người viết hỏi khi kiểu bài đã chọn cần, bằng một câu của chính nó. Bài kể chuyện mà chưa có chuyện thì luôn hỏi. Câu hỏi có giá hoặc cụm từ cấm thì thay bằng câu hỏi chung.
+- Caption do mô hình hoặc app ngoài viết không bắt buộc nhắc tên món, sản phẩm, dịch vụ (người dùng duyệt 24/12). Vì sao: thử thật qua MCP, caption hợp bài của spa và shop áo đều trượt chỉ vì thiếu tên. Lời dặn yêu cầu có nhắc thì viết đúng tên; code không kiểm tên viết sai. Giá, địa chỉ, con số bịa và từ cấm vẫn chặn. Bản khung giữ nguyên.
+- Bỏ hashtag bắt buộc. Hashtag trong khung chỉ được gợi ý khi khung đó viết riêng cho thương hiệu.
+- Các cảnh của một đoạn cộng lại bằng độ dài đoạn; code chia lại nếu người viết cộng sai. Lời nói gắn vào cảnh đầu của đoạn.
+- Bài cũ (ba nhịp, không ghi kiểu bài) vẫn đọc, sửa và hiển thị được; câu trả lời kiểu cũ của app ngoài đang làm dở vẫn nhận. Không cần migration vì kịch bản và brief là JSON.
+- Ngành chưa có khung hay câu hỏi riêng thì dùng khung chung, không dừng bài.
+- Bài mẫu "chưa có câu chuyện" tính là đạt nếu mô hình viết được bài qua mọi kiểm tra.
+- **Kiến thức:** mỗi việc lấy vài mục hợp nhất theo nhóm, tầng và từ khoá (`knowledge/guidance.ts`): kịch bản 8 nguyên tắc, 7 công thức, 3 concept; caption 4; brief 4; chọn ý 6; chiến lược 8. Chọn bằng code, giống nhau cho mọi bài của cùng thương hiệu, để phần cache của prompt không đổi. Lời luật vào mọi việc viết, chọn ý và chiến lược.
+- Bản đã đọc ghi vào refs của bước; chọn ý và chiến lược không có bước nên ghi vào `context_reads`.
+- **Câu hỏi tầng hệ thống** viết lại cho mọi ngành bằng lời của đội (`knowledge/neutral-wording.ts`). Mỗi DB tự nhận một lần khi API khởi động: thêm phiên bản mới, lưu trữ bản cũ. Lệnh nạp tài liệu cũng đi qua bước này. Sau đó nhân viên sửa thế nào thì giữ thế ấy. Mục riêng của ngành F&B không đổi.
+- **Chat:** @ chọn bài, kế hoạch, hoặc món, sản phẩm và gắn vào chip "Đang nói về" (thêm loại `item`). /lên bài, /tìm hiểu, /sửa mở đúng hộp hoặc thẻ sẵn có, nên chạy được khi chat chưa có mô hình hoặc hết hạn mức. /sửa chỉ điền lời vào thẻ duyệt; người dùng đọc số lượt miễn phí hoặc credit rồi tự bấm gửi.

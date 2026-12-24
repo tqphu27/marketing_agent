@@ -1943,3 +1943,13 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .auto-approve b { color: var(--text); font-weight: var(--fw-strong); }
 .ai-working { padding-block: 8px; }
 .auto-switches { display: grid; gap: 20px; }
+
+/* ── Khung chat: gõ @ để chọn, gõ / để giao việc ─────────────────────────────── */
+.ai-composer { position: relative; }
+.ai-composer-menu { position: absolute; inset-block-end: calc(100% + 8px); inset-inline: 0; z-index: 20; max-height: 264px; overflow-y: auto; margin: 0; padding: 6px; list-style: none;
+  border: 1px solid var(--glass-border); border-radius: 16px; background: var(--bg); box-shadow: 0 12px 32px rgb(0 0 0 / .14); }
+.ai-composer-menu li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 9px 10px; border-radius: 10px; font-size: 14px; cursor: pointer; }
+.ai-composer-menu li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-composer-menu li small { flex: none; color: var(--text-secondary); font-size: var(--fs-small); }
+.ai-composer-menu li:hover { background: var(--hover); }
+.ai-composer-menu li[aria-selected=true] { background: var(--selected-bg); }

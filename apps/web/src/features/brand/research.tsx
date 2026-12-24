@@ -4,7 +4,7 @@ import { brandResearchListSchema, hostOfUrl, researchFreshDays, researchKindLabe
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useState } from 'react';
-import { Button, ErrorText } from '@/components/ui';
+import { Button, ErrorText, Load, Modal } from '@/components/ui';
 import { api } from '@/lib/api';
 import { dateTime } from '@/lib/format';
 import { useApi } from '@/lib/use-api';
@@ -37,21 +37,46 @@ const stateOf = (row: BrandResearch): [string, 'ok' | 'waiting' | 'empty'] => ro
   : row.status === 'running' ? ['Đang tìm hiểu', 'waiting'] : row.status === 'proposed' ? ['Chờ bạn xác nhận', 'waiting']
     : [row.status === 'failed' ? 'Không tìm được gì đủ chắc' : row.status === 'rejected' ? 'Bạn đã bỏ' : 'Đã đóng', 'empty'];
 
-/** At the end of the strategy: ask for a look into the market, and what earlier looks found. */
-export function ResearchSection({ brandId, chat }: { brandId: string; chat: string }) {
-  const query = useResearch(brandId);
+/** Start a look into the market, or drop an earlier one; every screen that shows either is refreshed. */
+function useResearchChange(brandId: string, onDone: () => void) {
   const client = useQueryClient();
-  const [picked, setPicked] = useState<ResearchKind[]>([]);
-  const change = useMutation({
+  return useMutation({
     mutationFn: (input: { remove: string } | { kinds: ResearchKind[] }) => ('remove' in input
       ? api(`/research/${input.remove}`, { method: 'DELETE', schema: brandResearchListSchema })
       : api(`/brands/${brandId}/research`, { method: 'POST', body: { kinds: input.kinds }, schema: brandResearchListSchema })),
     onSuccess: (next) => {
-      setPicked([]);
+      onDone();
       client.setQueryData<BrandResearchList>([`/brands/${brandId}/research`], next);
       for (const key of ['chat', 'todos', 'profile']) void client.invalidateQueries({ queryKey: [`/brands/${brandId}/${key}`] });
     },
   });
+}
+
+/** The same request from the chat, opened by /tìm hiểu. */
+export function ResearchModal({ brandId, open, setOpen }: { brandId: string; open: boolean; setOpen: (open: boolean) => void }) {
+  return <Modal open={open} setOpen={setOpen} title="Nhờ đội tìm hiểu" description="Đội tìm trên mạng và gửi thẻ kèm nguồn trong trò chuyện. Chỉ điều bạn xác nhận mới được dùng.">
+    {open && <ResearchAsk brandId={brandId} onDone={() => setOpen(false)} />}
+  </Modal>;
+}
+function ResearchAsk({ brandId, onDone }: { brandId: string; onDone: () => void }) {
+  const query = useResearch(brandId);
+  const [picked, setPicked] = useState<ResearchKind[]>([]);
+  const ask = useResearchChange(brandId, onDone);
+  const list = query.data;
+  return <Load loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>
+    {list && (list.canEdit && list.kinds.length ? <form className="grid gap-4" onSubmit={(event) => { event.preventDefault(); if (picked.length) ask.mutate({ kinds: picked }); }}>
+      <ResearchPicker list={list} picked={picked} onPick={setPicked} />
+      <ErrorText error={ask.error} />
+      <Button type="submit" variant="primary" className="justify-self-end" pending={ask.isPending} disabled={!picked.length}>Nhờ đội tìm hiểu</Button>
+    </form> : <p className="text-sm text-muted">Hiện đội chưa nhận tìm hiểu trên mạng cho thương hiệu này.</p>)}
+  </Load>;
+}
+
+/** At the end of the strategy: ask for a look into the market, and what earlier looks found. */
+export function ResearchSection({ brandId, chat }: { brandId: string; chat: string }) {
+  const query = useResearch(brandId);
+  const [picked, setPicked] = useState<ResearchKind[]>([]);
+  const change = useResearchChange(brandId, () => setPicked([]));
   const list = query.data;
   const canAsk = Boolean(list?.canEdit && list.kinds.length);
   if (query.error) return <ErrorText error={query.error} />;

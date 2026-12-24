@@ -31,7 +31,7 @@ const settingLabel: Record<keyof BusinessSettings, string> = {
   ANOMALY_VIEW_MULTIPLIER: 'Ngưỡng lượt xem bất thường',
   PLATFORM_FEE_RATE: 'Tỷ lệ phí nền tảng',
   TAX_WITHHOLDING_ENABLED: 'Bật khấu trừ thuế',
-  VIDEO_IDEA_CREDITS: 'Credit cho một video kể chuyện',
+  VIDEO_IDEA_CREDITS: 'Credit cho một video',
   VIDEO_REVISION_CREDITS: 'Credit cho mỗi lần sửa thêm',
 };
 

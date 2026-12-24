@@ -3,7 +3,7 @@
 import { brandAnswerLimit, autoIdeaInputSchema, autoIdeaResponseSchema, ideaOptionsSchema, itemKindLabels, itemKindSchema, itemKinds, newIdeaInputSchema, newIdeaResponseSchema, type IdeaOptions, type ItemKind } from '@campaign/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button, ErrorText, Field, Load, Modal, MoneyInput } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useApi, useMeta } from '@/lib/use-api';
@@ -16,23 +16,30 @@ type Errors = Partial<Record<'menuItemId' | 'dishName' | 'priceVnd' | 'branchId'
 /** "Làm bài mới" in the chat: the team picks and starts a post by itself, or makes the one the member has in mind. */
 export function NewPostButton({ brandId, disabled }: { brandId: string; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
-  return <Modal open={open} setOpen={setOpen} title="Làm bài mới" description="Mình lập kế hoạch rồi gửi bạn duyệt trong chat. Chưa trừ credit."
-    trigger={<Button variant="secondary" className="ai-new-post" disabled={disabled}><Plus className="size-4" aria-hidden />Làm bài mới</Button>}>
-    {open && <NewPostForm brandId={brandId} onDone={() => setOpen(false)} />}
+  return <NewPostModal brandId={brandId} open={open} setOpen={setOpen}
+    trigger={<Button variant="secondary" className="ai-new-post" disabled={disabled}><Plus className="size-4" aria-hidden />Làm bài mới</Button>} />;
+}
+
+/** What /lên bài already says: the item picked with @ and the words typed after the command. */
+export type NewPostStart = { itemId?: string; about?: string };
+
+export function NewPostModal({ brandId, open, setOpen, start, trigger }: { brandId: string; open: boolean; setOpen: (open: boolean) => void; start?: NewPostStart; trigger?: ReactNode }) {
+  return <Modal open={open} setOpen={setOpen} title="Làm bài mới" description="Mình lập kế hoạch rồi gửi bạn duyệt trong chat. Chưa trừ credit." trigger={trigger}>
+    {open && <NewPostForm brandId={brandId} start={start} onDone={() => setOpen(false)} />}
   </Modal>;
 }
 
-function NewPostForm({ brandId, onDone }: { brandId: string; onDone: () => void }) {
+function NewPostForm({ brandId, start, onDone }: { brandId: string; start?: NewPostStart; onDone: () => void }) {
   const options = useApi(`/brands/${brandId}/idea-options`, ideaOptionsSchema);
   return <Load loading={options.isLoading} error={options.error} retry={() => void options.refetch()}>
-    {options.data && <Form brandId={brandId} options={options.data} onDone={onDone} />}
+    {options.data && <Form brandId={brandId} options={options.data} start={start} onDone={onDone} />}
   </Load>;
 }
 
-function Form({ brandId, options, onDone }: { brandId: string; options: IdeaOptions; onDone: () => void }) {
+function Form({ brandId, options, start, onDone }: { brandId: string; options: IdeaOptions; start?: NewPostStart; onDone: () => void }) {
   const client = useQueryClient();
   const meta = useMeta();
-  const [menu, setMenu] = useState(options.menuItems[0]?.id ?? NEW);
+  const [menu, setMenu] = useState(options.menuItems.find((item) => item.id === start?.itemId)?.id ?? options.menuItems[0]?.id ?? NEW);
   const [dishName, setDishName] = useState('');
   const [kind, setKind] = useState<ItemKind>(options.usualKind);
   const [priceVnd, setPriceVnd] = useState(0);
@@ -41,8 +48,8 @@ function Form({ brandId, options, onDone }: { brandId: string; options: IdeaOpti
   const [areaCode, setAreaCode] = useState('');
   const [placing, setPlacing] = useState(options.branches.length > 1);
   // Off: the team reads the profile and past posts and picks everything; only something to post about is asked for when nothing is on file.
-  const [owning, setOwning] = useState(false);
-  const [own, setOwn] = useState('');
+  const [owning, setOwning] = useState(Boolean(start?.itemId || start?.about));
+  const [own, setOwn] = useState(start?.about?.slice(0, 200) ?? '');
   const [told, setTold] = useState<Partial<Record<IdeaOptions['ask'][number]['field'], string>>>({});
   const [errors, setErrors] = useState<Errors>({});
   const create = useMutation({
@@ -116,7 +123,7 @@ function Form({ brandId, options, onDone }: { brandId: string; options: IdeaOpti
     {options.ask.length > 0 && <p className="text-sm text-muted">Hồ sơ còn thiếu {options.ask.length} điều giúp bài sát với bạn hơn. Trả lời một lần, những lần sau không hỏi lại; bỏ trống cũng được.</p>}
     {options.ask.map(({ field, question, hint }) => <Field key={field} label={question} hint={hint ?? undefined}>{(props) => <textarea {...props} className="control" rows={2} value={told[field] ?? ''} maxLength={brandAnswerLimit}
       onChange={(e) => { const { value } = e.currentTarget; setTold((old) => ({ ...old, [field]: value })); }} />}</Field>)}
-    <p className="text-sm text-muted">Nếu chưa có chuyện thật nào hợp với bài, mình sẽ hỏi bạn một câu sau khi bạn duyệt kế hoạch.</p>
+    <p className="text-sm text-muted">Bài nào cần thêm một điều thật từ bạn, mình sẽ hỏi sau khi bạn duyệt kế hoạch.</p>
     <ErrorText error={create.error} />
     <div className="new-post-actions">
       <Button variant="ghost" disabled={create.isPending} onClick={() => { setOwning(!owning); setErrors({}); create.reset(); }}>{owning ? 'Để đội tự chọn' : 'Mình có ý riêng'}</Button>

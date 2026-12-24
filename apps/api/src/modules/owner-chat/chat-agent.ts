@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   rhythmNote, type AdminProposalTool, addressableCardKinds, cardLabels, cardKindSchema, chatBannedWords, chatDoneClaims, chatToolInputSchemas, brandFieldLabels, brandFieldSchema, chatToolNames, factInputTopicSchema, maxPostDaysAhead, subIndustryLabels, itemKindLabels, itemKindSchema, promptKeyOf,
   type ChatMessageAction, type ChatSubjectView, type ChatToolName, type AutoIdeaResponse, type NewIdeaInput, type SessionUser,
-  type AiRouteValue, maxChatSearches, checkpointHours, linksInputSchema, usualItemKind, type ProfileChange, type Results, type WeekDraftInput, type WeekDraftResponse, type PostFigures, videoEditSpecSchema, videoScriptSchema, pillarsText, strategyBodyLimit,
+  type AiRouteValue, maxChatSearches, beatLabel, checkpointHours, linksInputSchema, usualItemKind, type ProfileChange, type Results, type WeekDraftInput, type WeekDraftResponse, type PostFigures, videoEditSpecSchema, videoScriptSchema, pillarsText, strategyBodyLimit,
 } from '@campaign/shared';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -382,6 +382,13 @@ export class ChatAgent {
       const plan = await this.database.plan.findFirst({ where: { id: subject.id, brandId }, select: { weekStart: true, status: true, _count: { select: { items: true } } } });
       return plan && `${head}\nKế hoạch tuần bắt đầu ${plan.weekStart.toISOString().slice(0, 10)}, ${plan._count.items} bài, ${statusText(plan.status)}. Mã: ${subject.id}`;
     }
+    if (subject.type === 'item') {
+      const item = await this.database.menuItem.findFirst({ where: { id: subject.id, brandId }, select: { name: true, kind: true, note: true, priceVnd: true } });
+      return item && [
+        'Chủ thương hiệu đã chọn đang nói về mục này trong hồ sơ (hiểu "cái này", "món này", "sản phẩm này" là nó; đây chưa phải một bài):',
+        `${itemKindLabels[itemKindSchema.parse(item.kind)]} «${item.name}»${item.priceVnd === null ? '' : `, giá ${item.priceVnd} đồng`}${item.note ? `. ${item.note}` : ''}`,
+      ].join('\n');
+    }
     const post = await this.database.planItem.findFirst({
       where: { id: subject.id, brandId }, select: { topic: true, scheduledAt: true, channel: true, type: true, status: true, content: { select: { status: true, caption: true } } },
     });
@@ -657,7 +664,7 @@ export class ChatAgent {
       chu_de: post.topic, y_chinh: idea?.keyMessage ?? script?.keyMessage ?? null, kenh: post.channel, hen: `${weekdayOf(day)} ${day}`, trang_thai: statusText(content?.status ?? post.status),
       ...(content ? {
         caption: content.caption, hashtag: content.hashtags,
-        kich_ban: script ? script.beats.map((beat) => ({ giay: beat.seconds, loi: beat.line })) : 'không có kịch bản',
+        kich_ban: script ? script.beats.map((beat) => ({ phan: beatLabel(beat.section), giay: beat.seconds, loi: beat.line })) : 'không có kịch bản',
         ...(shots ? { canh_quay: shots.map((shot) => ({ giay: shot.seconds, quay: shot.description, chu_tren_hinh: shot.onScreen })) } : {}),
         da_yeu_cau_sua: content.versions.map((row) => row.request), link: content.postUrl, ngay_dang: content.postedAt ? vnDate(content.postedAt) : null,
       } : { noi_dung: 'đội chưa viết xong, chưa có gì để đọc' }),

@@ -129,6 +129,12 @@ export class PipelineMonitorService {
     ]);
     const inUse = resolved ? new Set(resolved.refs.map((ref) => ref.id)) : null;
     const items = published.filter((item) => !inUse || inUse.has(item.id));
+    // Which principles a step is given depends on the brand; for all brands together there is no one list to show.
+    const suggested = (step: string) => {
+      const writing = resolved?.writing;
+      const ids = new Set((!writing ? [] : step === 'script_write' ? [...writing.principles, ...writing.formulas] : step === 'caption_write' ? writing.caption : writing.shoot).map((row) => row.ref.id));
+      return published.filter((item) => ids.has(item.id));
+    };
     return brainDesignSchema.parse({
       since: since.toISOString(), brandName: brand?.name ?? null, quality,
       deadlines: { storyHours: this.config.VIDEO_MATERIAL_TTL_HOURS, cardHours: this.config.CARD_TTL_HOURS },
@@ -138,7 +144,8 @@ export class PipelineMonitorService {
           step: blueprint.step,
           knowledge: blueprint.reads.filter((read) => read.source === 'knowledge').map((read) => ({
             key: read.knowledgeKey ?? null, kind: read.knowledgeKind ?? null,
-            items: items.filter((item) => (read.knowledgeKey ? item.key === read.knowledgeKey : item.kind === read.knowledgeKind))
+            items: (read.knowledgeKind === 'principle' ? suggested(blueprint.step)
+              : items.filter((item) => (read.knowledgeKey ? item.key === read.knowledgeKey : item.kind === read.knowledgeKind)))
               .map(({ id, title, level, version, key }) => ({ id, title, level, version, key })),
           })),
           runs: own.reduce((sum, row) => sum + row._count._all, 0),

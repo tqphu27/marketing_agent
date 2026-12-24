@@ -22,7 +22,7 @@ import { ModelWriteError } from '../knowledge/model-client';
 import { ScriptJudgeService } from '../knowledge/script-judge';
 import { VideoWriter } from '../knowledge/video-writer';
 import { SettingsService } from '../settings/settings.service';
-import { checkVideoOutput, hasContactOrPrice, knowledgeRefsFor, questionFor, runVideoStep, templateFor, VideoGenerator, type Revision, type StepWriter, type VideoContext, type VideoKnowledge } from './video-generation';
+import { checkVideoOutput, hasContactOrPrice, knowledgeRefsFor, questionFor, runVideoStep, VideoGenerator, type Revision, type StepWriter, type VideoContext, type VideoKnowledge } from './video-generation';
 import { weekStartOf } from './week';
 
 const hour = 3_600_000;
@@ -157,13 +157,12 @@ export class VideoWorkflow {
       if (answer) await tx.executorHold.deleteMany({ where: { jobRunId } });
       const snapshot = context satisfies Prisma.InputJsonObject;
       const contextHash = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
-      const template = templateFor(context);
       // A model writer also read its instructions (plan 9c); the run records them with the rest.
-      const refs = [...knowledgeRefsFor(context), ...(written?.refs ?? [])];
-      const templateRef = refs.find((ref) => template && (ref.key === knowledgeSlots.storyScript || ref.key === knowledgeSlots.openScript));
+      const refs = [...new Map([...knowledgeRefsFor(context, written?.writer), ...(written?.refs ?? [])].map((ref) => [ref.id, ref])).values()];
+      const templateRef = written?.writer === 'template' ? refs.find((ref) => ref.key === knowledgeSlots.storyScript || ref.key === knowledgeSlots.openScript) : undefined;
       await tx.jobRun.update({
         where: { id: run.id },
-        data: { knowledgeRefs: refs as Prisma.InputJsonArray, ...(templateRef ? { playbookVersion: `${templateRef.key}@v${templateRef.version}` } : {}) },
+        data: { knowledgeRefs: refs as Prisma.InputJsonArray, ...(templateRef ? { playbookVersion: `${templateRef.key}@v${templateRef.version}` } : written && written.writer !== 'template' ? { playbookVersion: 'free@1' } : {}) },
       });
       const previousChecks = Array.isArray(run.checkResults) ? run.checkResults : [];
       const checkResults = [...previousChecks, {
@@ -180,13 +179,13 @@ export class VideoWorkflow {
       });
 
       if (result.status === 'needs_input') {
-        await this.askForStory(tx, run, checkResults, context);
+        await this.askForStory(tx, run, checkResults, context, result.question);
         return 'saved';
       }
       if (result.status === 'failed') {
         // While a delivered post is being changed the owner has a version that stands: the writer gets one more try, told
-        // what was wrong, and then that version goes back to them. Missing knowledge or no model is for staff to fix.
-        if (context.revision && result.rule !== 'knowledge' && result.rule !== 'revision') {
+        // what was wrong, and then that version goes back to them. No model is for staff to fix.
+        if (context.revision && result.rule !== 'revision') {
           await tx.jobRun.update({ where: { id: run.id }, data: { checkResults } });
           const pending = await this.pendingVersion(tx, run);
           if (pending && await tx.jobAttempt.count({ where: { jobRunId: run.id, outcome: 'failed', finishedAt: { gte: pending.createdAt } } }) < 2) {
@@ -286,6 +285,8 @@ export class VideoWorkflow {
     return {
       request: pending.request, lines: script.beats.map((beat) => beat.line), caption: pending.content.caption,
       hashtags: (pending.content.hashtags as string[]), shots: brief.shots.map((shot) => shot.description),
+      ...(script.format ? { format: script.format } : {}), beats: script.beats.map(({ section, seconds }) => ({ section, seconds })),
+      frames: brief.shots.map((shot) => ({ beat: shot.beat ?? null, seconds: shot.seconds, onScreen: shot.onScreen })),
       ...(last?.outcome === 'failed' && last.detail ? { problem: last.detail } : {}),
     };
   }
@@ -432,17 +433,20 @@ export class VideoWorkflow {
     if (autoApprovePlansAt) await this.jobs.send(tx, queues.planAutoApprove, { cardId: card.id });
   }
 
-  private async askForStory(tx: Prisma.TransactionClient, run: JobRun, checkResults: Prisma.InputJsonArray, context: VideoContext) {
-    const [ask] = questionFor(context)?.questions ?? [];
-    if (!ask) throw new Error('Chưa có câu hỏi xin câu chuyện.');
+  /** `asked`: the writer's own question, when the format it picked needs something nobody has told. */
+  private async askForStory(tx: Prisma.TransactionClient, run: JobRun, checkResults: Prisma.InputJsonArray, context: VideoContext, asked?: string) {
+    const [published] = questionFor(context).questions;
+    const ask = asked ? { text: asked, hint: 'Bạn trả lời đúng điều có thật. Không cần ghi giá hay địa chỉ. Bấm Bỏ qua sẽ dừng bài này và không trừ credit.' } : published;
     const waitUntil = new Date(Date.now() + this.config.VIDEO_MATERIAL_TTL_HOURS * hour);
     await transition(tx, run, 'waiting_user', { data: { waitUntil, checkResults }, detail: { waitUntil: waitUntil.toISOString() } });
+    const dish = context.facts.kind === 'dish' && context.knowledge.question;
     await createAssistantCard(tx, run.brandId, 'question', {
-      title: context.facts.kind === 'dish' ? 'Chia sẻ câu chuyện của quán' : 'Chia sẻ một câu chuyện thật', workflowRunId: run.id, dueAt: waitUntil.toISOString(),
+      title: asked ? 'Cho đội biết thêm một điều' : dish ? 'Chia sẻ câu chuyện của quán' : 'Chia sẻ một câu chuyện thật', workflowRunId: run.id, dueAt: waitUntil.toISOString(),
       body: {
         question: ask.text, options: [], long: true, ...(ask.hint ? { hint: ask.hint } : {}),
       },
-    }, context.facts.kind === 'dish' ? 'Mình cần một câu chuyện thật của quán để viết tiếp. Bạn kể trong thẻ này nhé.' : 'Mình cần một câu chuyện thật của bạn để viết tiếp. Bạn kể trong thẻ này nhé.', waitUntil);
+    }, asked ? `Mình cần bạn cho biết thêm một điều thật để viết bài «${context.plan.topic}». Bạn trả lời trong thẻ này nhé.`
+      : dish ? 'Mình cần một câu chuyện thật của quán để viết tiếp. Bạn kể trong thẻ này nhé.' : 'Mình cần một câu chuyện thật của bạn để viết tiếp. Bạn kể trong thẻ này nhé.', waitUntil);
   }
 
   /** Runs waiting for a story or for credit stop at their deadline. Nothing was charged, so nothing is refunded. */

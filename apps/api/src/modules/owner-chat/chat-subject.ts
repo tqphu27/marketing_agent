@@ -1,7 +1,7 @@
-import { chatSubjectSchema, type ChatSubject, type ChatSubjectView } from '@campaign/shared';
+import { chatSubjectSchema, itemKindSchema, type ChatSubject, type ChatSubjectView } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
 
-/** What a chat message is about (plan 10.2, step 6b): a planned post or a week's plan, always looked up inside the brand. */
+/** What a chat message is about (plan 10.2, step 6b): a planned post, a week's plan or something the brand makes posts about, always looked up inside the brand. */
 type Db = Prisma.TransactionClient;
 
 const dayMonth = (at: Date) => at.toISOString().slice(5, 10).split('-').reverse().join('/');
@@ -9,14 +9,16 @@ const dayMonth = (at: Date) => at.toISOString().slice(5, 10).split('-').reverse(
 /** Names for the chip. A subject that no longer exists, or is not this brand's, is left out. */
 export async function subjectViews(db: Db, brandId: string, subjects: (ChatSubject | null)[]): Promise<Map<string, ChatSubjectView>> {
   const idsOf = (type: ChatSubject['type']) => [...new Set(subjects.filter((item) => item?.type === type).map((item) => item!.id))];
-  const [postIds, planIds] = [idsOf('post'), idsOf('plan')];
-  const [posts, plans] = await Promise.all([
+  const [postIds, planIds, itemIds] = [idsOf('post'), idsOf('plan'), idsOf('item')];
+  const [posts, plans, items] = await Promise.all([
     postIds.length ? db.planItem.findMany({ where: { brandId, id: { in: postIds } }, select: { id: true, topic: true } }) : [],
     planIds.length ? db.plan.findMany({ where: { brandId, id: { in: planIds } }, select: { id: true, weekStart: true } }) : [],
+    itemIds.length ? db.menuItem.findMany({ where: { brandId, id: { in: itemIds } }, select: { id: true, name: true, kind: true } }) : [],
   ]);
   return new Map<string, ChatSubjectView>([
     ...posts.map((row) => [row.id, { type: 'post', id: row.id, label: row.topic }] as const),
     ...plans.map((row) => [row.id, { type: 'plan', id: row.id, label: `Kế hoạch tuần ${dayMonth(row.weekStart)}` }] as const),
+    ...items.map((row) => [row.id, { type: 'item', id: row.id, label: row.name, itemKind: itemKindSchema.parse(row.kind) }] as const),
   ]);
 }
 
@@ -63,4 +65,18 @@ export async function openSubjects(db: Db, brandId: string, now = new Date()): P
   const wanted: ChatSubject[] = [...posts.map(({ id }) => ({ type: 'post' as const, id })), ...plans.map(({ id }) => ({ type: 'plan' as const, id }))];
   const views = await subjectViews(db, brandId, wanted);
   return wanted.flatMap(({ id }) => views.get(id) ?? []);
+}
+
+/** Everything the owner can point at in a message: open posts and plans, then what the brand makes posts about, by name. */
+export async function pickableSubjects(db: Db, brandId: string): Promise<ChatSubjectView[]> {
+  const [open, items, cards] = await Promise.all([
+    openSubjects(db, brandId),
+    db.menuItem.findMany({ where: { brandId, archivedAt: null }, orderBy: [{ name: 'asc' }], take: 50, select: { id: true, name: true, kind: true } }),
+    db.actionCard.findMany({ where: { brandId, kind: 'asset_review', state: 'pending', expiresAt: { gt: new Date() } }, select: { id: true, payload: true } }),
+  ]);
+  const review = new Map((await Promise.all(cards.map(async (card) => [await postOfCard(db, brandId, card.payload), card.id] as const))).filter(([postId]) => postId));
+  return [
+    ...open.map((row) => ({ ...row, ...(row.type === 'post' && review.has(row.id) ? { reviewCardId: review.get(row.id) } : {}) })),
+    ...items.map((row) => ({ type: 'item' as const, id: row.id, label: row.name, itemKind: itemKindSchema.parse(row.kind) })),
+  ];
 }

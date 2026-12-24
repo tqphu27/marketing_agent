@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { promptKeyOf, scriptJudgeSchema, type ScriptJudge, type VideoScript } from '@campaign/shared';
+import { beatLabel, postFormatName, promptKeyOf, scriptJudgeSchema, type ScriptJudge, type VideoScript } from '@campaign/shared';
 import { z } from 'zod';
 import type { VideoContext } from '../assistant/video-generation';
 import { AiRouteService } from './ai-routes';
@@ -30,8 +30,6 @@ const marksJsonSchema = {
 } as const;
 const marksSchema = z.object({ marks: z.array(z.object({ id: z.string(), score: z.int().min(0).max(2), reason: z.string().trim().min(1).max(400) })) });
 
-const sectionNames = { hook: 'Mở đầu', story: 'Câu chuyện', visit: 'Lời kết' } as const;
-
 /** The judge's prompt: its instructions and the criteria in the cached part, the post and the script after. */
 export function judgePrompt(context: VideoContext, script: VideoScript) {
   const rubric = context.knowledge.scriptQc;
@@ -42,7 +40,10 @@ export function judgePrompt(context: VideoContext, script: VideoScript) {
     brand_story: context.material ? `Câu chuyện thật của thương hiệu: ${context.material.text}` : null,
     brand_voice: voiceBlock(context),
     post: [`Chủ đề: ${context.plan.topic}`, `Thông điệp chính: ${context.plan.keyMessage}`, `Người kể: ${context.plan.personaName}`].join('\n'),
-    script: script.beats.map((beat) => `${sectionNames[beat.section]} (${beat.seconds} giây): ${beat.line}`).join('\n'),
+    script: [
+      ...(script.format ? [`Kiểu bài: ${postFormatName(script.format)}`] : []),
+      ...script.beats.map((beat) => `${beatLabel(beat.section)} (${beat.seconds} giây): ${beat.line}`),
+    ].join('\n'),
   }, 'Chấm kịch bản trên theo từng tiêu chí.');
 }
 

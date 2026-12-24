@@ -6,11 +6,13 @@ import { AiRouteService } from './ai-routes';
 import { answersBlock } from './brand-answers';
 import { researchBlock, type ResearchItem } from './brand-researcher';
 import { buildPrompt } from './context-builder';
+import { guidanceBlock, recordingRefs } from './guidance';
 import type { ResolvedKnowledge } from './knowledge.service';
 import { MODEL_CLIENT, type ModelClient } from './model-client';
 import { occasionsBlock, type OpenOccasion } from '../occasions/open-occasions';
 import { pillarsOf, strategyBlock } from './strategy';
 import { askModel, type TaskRequest } from './task-request';
+import { rulesBlock } from './video-writer';
 
 const ideasJsonSchema = {
   type: 'object',
@@ -22,7 +24,7 @@ const ideasJsonSchema = {
         properties: {
           dish: { type: 'integer', description: 'Số của mục trong danh sách.' },
           topic: { type: 'string', description: 'Chủ đề của video, một câu ngắn, dưới 100 ký tự.' },
-          keyMessage: { type: 'string', description: 'Một câu khách cần nhớ sau khi xem, dưới 150 ký tự.' },
+          keyMessage: { type: 'string', description: 'Một câu người xem cần nhớ sau khi xem, dưới 150 ký tự.' },
           story: { type: 'integer', description: 'Số của chuyện đã kể dùng cho bài này; 0 nếu không có chuyện hợp.' },
           angle: { type: 'string', enum: [...ideaAngles], description: `Góc kể: ${ideaAngles.map((angle) => `${angle} ${ideaAngleLabels[angle].toLowerCase()}`).join(', ')}.` },
         },
@@ -113,7 +115,9 @@ export class IdeaSuggester {
     const occasions = options.occasions ?? [];
     const list = (title: string, rows: string[]) => (rows.length ? [title, ...rows.map((row) => `- ${row}`)].join('\n') : null);
     const pillars = pillarsOf(knowledge.strategy).map((row) => row.name);
-    const built = buildPrompt('idea_suggest', knowledge.prompts[promptKeyOf('idea_suggest')], {
+    const built = recordingRefs(buildPrompt('idea_suggest', knowledge.prompts[promptKeyOf('idea_suggest')], {
+      rules: rulesBlock(knowledge),
+      'knowledge:principles': guidanceBlock(knowledge.guidance?.idea),
       brand_profile: [
         `${brand.channelType === 'personal' ? 'Kênh cá nhân' : 'Thương hiệu'}: ${brand.name} (ngành ${brand.industry})`,
         `Danh sách để chọn:\n${dishes.map((dish, index) => `${index + 1}. ${dish}`).join('\n')}`,
@@ -131,7 +135,7 @@ export class IdeaSuggester {
       options.note ? `Chủ thương hiệu dặn cho lần này (làm theo khi không trái luật bắt buộc): "${options.note}"` : null,
       occasions.length ? 'Khối occasions chỉ để gợi ý: dịp nào hợp với mục trong danh sách và với kênh này thì dùng, không hợp thì bỏ qua. Nhiều nhất một nửa số phương án gắn với dịp, trừ khi chủ dặn khác. Không nói họ có món, ưu đãi hay sự kiện riêng cho dịp đó nếu dữ liệu không nói. Bài nhắc tới dịp nào thì ghi số của dịp đó vào occasion.' : null,
       `Chọn bài tiếp theo: đúng ${count} phương án, tốt nhất đứng đầu.${count > 3 ? ' Các phương án sẽ đăng gần nhau nên trải ra nhiều mục và nhiều góc kể, không có hai chủ đề na ná.' : ''}${pillars.length ? ' Chia các phương án theo tỉ lệ trụ cột đã duyệt.' : ''}`,
-    ].filter(Boolean).join('\n\n'));
+    ].filter(Boolean).join('\n\n')), knowledge.guidance?.idea);
     return {
       task: 'idea_suggest', built, schema: schemaFor(pillars, occasions.length), maxTokens: 4_000,
       read: (data) => answerSchema.parse(data).ideas.flatMap((raw) => {

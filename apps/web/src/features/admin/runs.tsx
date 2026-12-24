@@ -4,6 +4,7 @@ import {
   itemKindLabels, jobAttemptOutcomeLabels, jobCheckRuleLabels, jobCheckStatusLabels, knowledgeLevelLabels, jobQueueSchema, jobRunDetailSchema, jobRunKindLabels,
   jobRunStateLabels, pipelineActorLabels, pipelineEventLabels, pipelineStepLabels, pipelineTimelineSchema, type PipelineTimelineEntry, videoCaptionSchema, videoEditSpecSchema, videoPipelinesSchema, videoPlanSchema, videoScriptSchema,
   type ItemKind, type JobQueueFilter, type JobRunDetail, type JobRunKind, type JobRunState, type JobRunSummary, type VideoPipeline,
+  beatLabel, postFormatName,
 } from '@campaign/shared';
 import { useState } from 'react';
 import { Button, Empty, Load, Modal, PageHeader, TabStrip, Table } from '@/components/ui';
@@ -145,7 +146,7 @@ function Facts({ snapshot, kind }: { snapshot: unknown; kind: JobRunKind }) {
 function Output({ kind, output }: { kind: JobRunKind; output: unknown }) {
   if (kind === 'script_write') {
     const script = videoScriptSchema.safeParse(output).data;
-    if (script) return <ol className="run-list">{script.beats.map((beat) => <li key={beat.section}><strong>{beat.seconds} giây.</strong> {beat.line}</li>)}</ol>;
+    if (script) return <>{script.format && <p className="text-muted">Kiểu bài: {postFormatName(script.format)}</p>}<ol className="run-list">{script.beats.map((beat, index) => <li key={index}><strong>{beatLabel(beat.section)}, {beat.seconds} giây.</strong> {beat.line}</li>)}</ol></>;
   }
   if (kind === 'caption_write') {
     const caption = videoCaptionSchema.safeParse(output).data;
@@ -153,7 +154,7 @@ function Output({ kind, output }: { kind: JobRunKind; output: unknown }) {
   }
   if (kind === 'edit_spec_write') {
     const spec = videoEditSpecSchema.safeParse(output).data;
-    if (spec) return <ol className="run-list">{spec.shots.map((shot) => <li key={shot.description}><strong>{shot.seconds} giây.</strong> {shot.description}{shot.camera ? ` Góc máy: ${shot.camera}.` : ''} <span className="text-muted">Chữ trên màn hình «{shot.onScreen}»</span></li>)}</ol>;
+    if (spec) return <ol className="run-list">{spec.shots.map((shot, index) => <li key={index}><strong>{shot.seconds} giây.</strong> {shot.description}{shot.camera ? ` Góc máy: ${shot.camera}.` : ''} <span className="text-muted">Chữ trên màn hình «{shot.onScreen}»</span></li>)}</ol>;
   }
   if (kind === 'plan_draft') {
     const plan = videoPlanSchema.safeParse(output).data;
