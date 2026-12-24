@@ -1,7 +1,7 @@
 'use client';
 
 import { SelectControl } from '@/components/pickers';
-import { leadResponseSchema, pageResponseSchema, sessionUserSchema, settingsResponseSchema, userStatusSchema, creatorTierSchema,
+import { channelTypeLabels, leadResponseSchema, metaResponseSchema, pageResponseSchema, sessionUserSchema, settingsResponseSchema, userStatusSchema, creatorTierSchema,
   type BusinessSettings, type Role } from '@campaign/shared';
 import { useState } from 'react';
 import { z } from 'zod';
@@ -115,13 +115,16 @@ export function Pager({ page, total, setPage, pageSize = 20 }: { page: number; t
 
 export function Leads() {
   const query = useApi('/admin/leads', z.array(leadResponseSchema));
+  const meta = useApi('/meta', metaResponseSchema);
   return <>
     <PageHeader title="Liên hệ tư vấn" description="Các yêu cầu được gửi từ trang công khai." />
     <Load loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>
       {query.data?.length ? <Table rows={query.data} keyOf={(row) => row.id} columns={[
         { label: 'Doanh nghiệp', render: (row) => <><strong>{row.business}</strong><br />{row.name}</> },
         { label: 'Liên hệ', render: (row) => row.contact },
-        { label: 'Chi nhánh', render: (row) => row.branchCount },
+        { label: 'Kênh, ngành', render: (row) => row.channelType
+          ? <>{channelTypeLabels[row.channelType]}<br />{meta.data?.industries.find((item) => item.id === row.industry)?.label ?? row.industry}</>
+          : `${row.branchCount ?? '?'} chi nhánh` },
         { label: 'Nhu cầu', render: (row) => row.need },
         { label: 'Nhận lúc', render: (row) => dateTime(row.createdAt) },
       ]} /> : <Empty text="Chưa có yêu cầu liên hệ tư vấn." />}

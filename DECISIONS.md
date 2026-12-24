@@ -697,3 +697,11 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 - Đưa cùng các bài học cho cả ba bước, không chia theo loại: bài học không lưu loại; lời dẫn nói chỉ dùng khi hợp với phần đang viết.
 - Caption và brief lấy bài học từ bản chụp của kịch bản, như mọi kiến thức khác, để cả bộ theo cùng một phiên bản. Bài học xác nhận sau khi kịch bản xong thì dùng từ bài sau hoặc lần sửa sau.
 - Bài học đã đọc được ghi vào `context_reads` của lời gọi mô hình và vào refs của bước. Bản khung không đọc bài học.
+
+## 24/12/2026 · Trang chủ theo sản phẩm đang có
+
+- Cờ chợ creator tắt thì trang chủ nói về đội marketing AI cho mọi ngành và kênh cá nhân; bật thì giữ trang chợ cũ (`features/landing/market-landing.tsx`). Vì sao: trang cũ quảng cáo phần đã ẩn.
+- Chỉ hứa điều đang có: không dựng video, tạo ảnh, đăng hộ; không số khách, lời khen hay kết quả. Ví dụ kịch bản, brief viết tay và ghi rõ là minh hoạ.
+- Chưa ghi con số giá hay credit. Chỗ cho danh sách gói đánh dấu trong `team-landing.tsx`, chờ API thanh toán.
+- Liên hệ tư vấn hỏi loại kênh và ngành thay cho số chi nhánh. `leads.branch_count` thành tuỳ chọn, thêm `channel_type`, `industry`; yêu cầu cũ giữ nguyên.
+- `/terms` và `/privacy` là bản nháp, ghi ngay trên trang là chưa được luật sư xem, chỗ thiếu thông tin pháp nhân để trống. Đổi cách lưu hay gửi dữ liệu thì sửa `/privacy` cùng lúc.

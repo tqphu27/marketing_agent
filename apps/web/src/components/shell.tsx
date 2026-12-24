@@ -146,8 +146,8 @@ export function PublicHeader() {
   const session = useSession();
   const [open, setOpen] = useState(false);
   const links = [
-    { href: '/#thuong-hieu', label: t('brand') },
-    ...(creatorMarket ? [{ href: '/#nguoi-sang-tao', label: t('creator') }] : []),
+    ...(creatorMarket ? [{ href: '/#thuong-hieu', label: t('brand') }, { href: '/#nguoi-sang-tao', label: t('creator') }]
+      : [{ href: '/#cach-hoat-dong', label: t('howItWorks') }, { href: '/#vi-du', label: t('examples') }, { href: '/#gia', label: t('pricing') }]),
     { href: '/contact-sales', label: t('leads') },
   ];
   return <>

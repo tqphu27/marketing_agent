@@ -21,7 +21,8 @@
     "disputes": "Tranh chấp", "payouts": "Chi trả", "users": "Người dùng", "brands": "Thương hiệu", "audit": "Nhật ký",
     "leads": "Liên hệ tư vấn", "runs": "Quy trình nội dung", "brain": "Bộ não", "knowledge": "Kho kiến thức", "home": "Trang chủ", "brand": "Cho thương hiệu", "creator": "Cho người sáng tạo",
     "myBrand": "Thương hiệu của tôi", "brandProfile": "Hồ sơ thương hiệu", "strategy": "Chiến lược",
-    "occasions": "Dịp và mùa vụ"
+    "occasions": "Dịp và mùa vụ",
+    "howItWorks": "Cách hoạt động", "examples": "Ví dụ", "pricing": "Giá"
   },
   "status": { "conversation_viewed": "Đã xem chat",
     "draft": "Nháp", "pending_review": "Chờ duyệt", "pending_payment": "Chờ thanh toán",
@@ -49,5 +50,12 @@
     "faq": "Câu hỏi thường gặp",
     "forBrand": "Đưa món ngon đến đúng người",
     "forCreator": "Nhận công việc phù hợp"
+  },
+  "teamLanding": {
+    "headline": "Đội marketing AI cho thương hiệu và kênh của bạn.",
+    "headlineSupport": "Đội lên bài, bạn duyệt rồi quay.",
+    "description": "Cho mọi ngành và kênh cá nhân. Đội đề xuất kế hoạch video ngắn hằng tuần, viết kịch bản, caption và brief quay từ chính thông tin của bạn.",
+    "start": "Tạo tài khoản",
+    "aiNote": "Bạn trò chuyện với trợ lý AI, không phải người thật."
   }
 }

@@ -100,6 +100,10 @@ Luồng làm nội dung và trang quan sát do một session riêng phụ trách
 
 Kho kiến thức trên DB dev (đếm 20/12/2026): 66 mục đã phát hành (30 nguyên tắc, 11 bộ câu hỏi hệ thống và 1 ngành, 7 khung kịch bản hệ thống và 1 ngành, 2 luật, 2 rubric, 1 mẫu ý tưởng, 9 lời dặn, 2 giọng quán), 21 lưu trữ (phần lớn là bản cũ của lời dặn), 4 bộ câu hỏi đang nháp chờ duyệt. Chưa có mục nào ở tầng ngành con. DB khác (test, máy khác) không có các mục này cho tới khi chạy lệnh nạp. Từ 24/12/2026 các câu hỏi tầng hệ thống dùng lời trung tính cho mọi ngành; mỗi DB tự nhận khi API khởi động. Bộ viết đọc các bài học đã được xác nhận (tối đa 3 bài, còn hạn).
 
+## Trang công khai
+
+- **Trang chủ, liên hệ, điều khoản, bảo mật (24/12/2026): xong phần code.** Trang chủ nói về đội marketing AI khi cờ chợ creator tắt; có tiêu đề, mô tả, ảnh chia sẻ, sitemap, robots (địa chỉ lấy từ `WEB_ORIGIN` lúc build). **Còn:** giá gói chưa có (chờ chủ repo và API thanh toán); `/terms`, `/privacy` là bản nháp, cần thông tin pháp nhân và luật sư xem.
+
 ## Còn mở, chưa ai nhận
 
 Danh sách đầy đủ trước khi chạy thật (bảo mật, kho file, sao lưu, trang admin, chọn thương hiệu, giao diện chat), có mức P0–P2 và vùng phụ trách: `docs/ra-soat.md`.
