@@ -1821,29 +1821,40 @@ test('a shop\'s lessons count once confirmed: the model reads the newest three, 
   expect(listed.data.find((row) => row.id === expired.id)).toMatchObject({ expired: true });
 
   const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', enabled: true };
-  await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: sonnet, reason: 'Viết bằng mô hình cho test', force: true }).expect(created);
+  const writing = ['script_write', 'caption_write', 'edit_spec_write'];
+  for (const task of writing) await send(admin, '/admin/ai-routes', { task, brandId: sample.brand.id, route: sonnet, reason: 'Viết bằng mô hình cho test', force: true }).expect(created);
   const calls = [];
   const usage = { model: 'claude-sonnet-5-5', inputTokens: 300, outputTokens: 80, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 1000, latencyMs: 20 };
   const script = { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé.' };
+  const answers = {
+    script_write: script, caption_write: { caption: 'Bánh cuốn nóng tráng từng mẻ nhỏ.', hashtags: ['#banhcuon'] },
+    edit_spec_write: { shots: ['Cận cảnh nồi hơi bốc khói.', 'Mẹ tráng bánh bên bếp.', 'Dĩa bánh trên bàn.'].map((description) => ({ description, onScreen: 'Bánh cuốn' })) },
+  };
   jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
     if (request.brandId === sample.brand.id) calls.push(request);
-    return { data: script, usage };
+    return { data: answers[request.task] ?? script, usage };
   });
   try {
     await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
     await cardFor(sample, 'asset_review');
-    const write = calls.find((call) => call.task === 'script_write');
-    expect(write.contextReads).toContain('brand_lessons');
     const read = [older, ...newer];
     const texts = await database.brandLesson.findMany({ where: { id: { in: [owned, older, proposed, expired.id, ...newer] } } });
     const textOf = (id) => texts.find((row) => row.id === id).text;
-    for (const id of read) expect(write.prompt).toContain(textOf(id));
-    for (const id of [owned, proposed, expired.id]) expect(write.prompt).not.toContain(textOf(id));
-    expect(write.system).not.toContain(tag);
-    const run = await runOf(sample, 'script_write');
-    expect(run.knowledgeRefs.filter((ref) => ref.key === 'brand.lesson').map((ref) => ref.id).sort()).toEqual([...read].sort());
+    // The caption and the brief read them too: what the owner keeps asking to change is often there.
+    for (const task of writing) {
+      const write = calls.find((call) => call.task === task);
+      expect(write.contextReads).toContain('brand_lessons');
+      for (const id of read) expect(write.prompt).toContain(textOf(id));
+      for (const id of [owned, proposed, expired.id]) expect(write.prompt).not.toContain(textOf(id));
+      expect(write.system).not.toContain(tag);
+      const run = await runOf(sample, task);
+      expect(run).toMatchObject({ state: 'committed' });
+      expect(run.knowledgeRefs.filter((ref) => ref.key === 'brand.lesson').map((ref) => ref.id).sort()).toEqual([...read].sort());
+      const attempt = await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: run.id }, orderBy: { attempt: 'desc' } });
+      expect(attempt.contextSnapshot.knowledge.lessons.map((row) => row.ref.id).sort()).toEqual([...read].sort());
+    }
   } finally {
-    await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: null, reason: 'Tắt sau test' }).expect(created);
+    for (const task of writing) await send(admin, '/admin/ai-routes', { task, brandId: sample.brand.id, route: null, reason: 'Tắt sau test' }).expect(created);
   }
 
   // The same lesson in two more shops of the industry is offered once, as one group of three shops.

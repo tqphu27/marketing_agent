@@ -39,6 +39,7 @@ const revisionFailed: BlueprintBranch = {
 };
 const tone: BlueprintCheck = { rule: 'tone', label: 'Giọng văn', what: 'Một mô hình thứ hai chấm giọng văn và độ tự nhiên theo tiêu chí trong kho.', built: false };
 const rules: BlueprintRead = { label: 'Luật quảng cáo (cụm từ bị cấm)', source: 'knowledge', knowledgeKind: 'rule' };
+const lessons = { label: 'Bài học đã xác nhận, còn hạn, tối đa 3 (chỉ khi dùng mô hình hay app ngoài)', source: 'owner' } as const;
 const principles: BlueprintRead = { label: 'Vài nguyên tắc, công thức hợp với việc (gợi ý, khi dùng mô hình hay app ngoài)', source: 'knowledge', knowledgeKind: 'principle' };
 const template: BlueprintRead = { label: 'Khung kịch bản video dự phòng', source: 'knowledge', knowledgeKey: 'story_video.script' };
 const retry: BlueprintBranch = {
@@ -94,7 +95,7 @@ const designed: BlueprintStep[] = [
       { label: 'Tên món, giá, địa chỉ từ hồ sơ', source: 'facts' },
       { label: 'Câu chuyện thật chủ thương hiệu đã xác nhận', source: 'owner' },
       { label: 'Chiến lược đã xác nhận: khách mục tiêu, định vị, đã thử gì (chỉ khi dùng mô hình)', source: 'owner' },
-      template, { label: 'Câu hỏi xin câu chuyện', source: 'knowledge', knowledgeKey: 'story_video.question' }, rules, principles,
+      template, { label: 'Câu hỏi xin câu chuyện', source: 'knowledge', knowledgeKey: 'story_video.question' }, rules, principles, lessons,
     ],
     makes: 'Kịch bản có kiểu bài, số đoạn và độ dài do người viết chọn. Không có mô hình hay app ngoài thì theo khung ba nhịp.',
     checks: [
@@ -119,7 +120,7 @@ const designed: BlueprintStep[] = [
   {
     step: 'caption_write', type: 'job',
     purpose: 'Viết caption và hashtag từ kịch bản vừa duyệt qua kiểm tra.',
-    reads: [{ label: 'Kịch bản và đúng phiên bản kiến thức kịch bản đã dùng', source: 'previous' }, template, rules, principles],
+    reads: [{ label: 'Kịch bản và đúng phiên bản kiến thức kịch bản đã dùng', source: 'previous' }, template, rules, principles, lessons],
     makes: 'Caption có thông điệp và lời mời hợp kiểu bài, tối đa 5 hashtag do người viết chọn.',
     checks: [knowledgeReady, structure('Caption và hashtag trong giới hạn.'),
       { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Theo khung: giữ đúng thông điệp, món, giá, địa chỉ như kịch bản. Do mô hình hay app ngoài viết: không bắt buộc nhắc tên món, sản phẩm hay dịch vụ; không giá khác giá thương hiệu, không số điện thoại hay con số ngoài hồ sơ, câu chuyện và kịch bản.', built: true }, banned, revision, tone],
@@ -133,7 +134,7 @@ const designed: BlueprintStep[] = [
   {
     step: 'edit_spec_write', type: 'job',
     purpose: 'Viết brief quay và dựng: mỗi đoạn mấy cảnh, từng cảnh quay gì, bao lâu, chữ gì trên màn hình.',
-    reads: [{ label: 'Kịch bản và đúng phiên bản kiến thức kịch bản đã dùng', source: 'previous' }, template, rules, principles],
+    reads: [{ label: 'Kịch bản và đúng phiên bản kiến thức kịch bản đã dùng', source: 'previous' }, template, rules, principles, lessons],
     makes: 'Danh sách cảnh quay phủ đủ các đoạn và khớp thời lượng từng đoạn của kịch bản.',
     checks: [knowledgeReady, structure('Đủ cảnh quay.'),
       { rule: 'hard_rule', label: 'Luật cứng', what: 'Đoạn nào cũng có cảnh, đúng thứ tự; các cảnh của một đoạn cộng lại bằng độ dài đoạn đó.', built: true },

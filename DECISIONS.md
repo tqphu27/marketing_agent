@@ -690,3 +690,10 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 
 - Ba lệnh trong ô chat thành /new, /research, /edit, theo lối quen của các công cụ quốc tế; lời giải thích và phần còn lại của giao diện vẫn là tiếng Việt.
 - /lên bài, /tìm hiểu, /sửa vẫn chạy nên ai đã quen không bị gãy.
+
+## 24/12/2026 · Caption và brief đọc bài học
+
+- `caption_write` và `edit_spec_write` đọc bài học đã xác nhận, còn hạn, tối đa 3 như `script_write`, cả khi mô hình hay app ngoài viết. Vì sao: chủ thương hiệu hay sửa caption và cảnh quay, nhưng bài học rút ra chỉ tới kịch bản.
+- Đưa cùng các bài học cho cả ba bước, không chia theo loại: bài học không lưu loại; lời dẫn nói chỉ dùng khi hợp với phần đang viết.
+- Caption và brief lấy bài học từ bản chụp của kịch bản, như mọi kiến thức khác, để cả bộ theo cùng một phiên bản. Bài học xác nhận sau khi kịch bản xong thì dùng từ bài sau hoặc lần sửa sau.
+- Bài học đã đọc được ghi vào `context_reads` của lời gọi mô hình và vào refs của bước. Bản khung không đọc bài học.

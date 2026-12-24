@@ -127,7 +127,7 @@ export function scriptPrompt(context: VideoContext) {
     brand_strategy: strategyBlock(context.knowledge.strategy, 'words'),
     brand_story: context.material ? `Câu chuyện thật của thương hiệu: ${context.material.text}` : null,
     brand_voice: voiceBlock(context),
-    brand_lessons: list('Bài học từ các bài trước của thương hiệu (đã được xác nhận; dùng khi hợp với bài này):', context.knowledge.lessons),
+    brand_lessons: lessonsBlock(context),
     brand_facts: list('Điều đội đã ghi nhớ về thương hiệu (đã được xác nhận; tôn trọng điều cần tránh, chỉ nhắc điều khác khi hợp với bài):', context.knowledge.memory),
     post: postBlock(context),
     revision: revisionBlock(context, (now) => [
@@ -140,6 +140,9 @@ export function scriptPrompt(context: VideoContext) {
   }, askOf(context, context.material ? 'Chọn kiểu bài hợp nhất rồi viết kịch bản. Chủ thương hiệu đã kể điều cần kể, nên để needs trống.'
     : 'Chọn kiểu bài hợp nhất rồi viết kịch bản. Chưa có câu chuyện nào cho bài này: ưu tiên kiểu bài viết được từ dữ liệu đang có.'));
 }
+
+/** The brand's confirmed lessons (plan 7.2). Each may be about the script, the caption or the shots, so every writer gets them all. */
+const lessonsBlock = ({ knowledge }: VideoContext) => list('Bài học từ các bài trước của thương hiệu (đã được xác nhận; dùng khi hợp với bài này và phần bạn đang viết):', knowledge.lessons);
 
 /** The shop's voice (plan 7.1, 4a), or null before the shop has one: then the writer keeps the team's own voice. */
 export function voiceBlock(context: VideoContext) {
@@ -192,6 +195,7 @@ export function captionPrompt(context: VideoContext) {
     brand_strategy: strategyBlock(context.knowledge.strategy, 'words'),
     brand_story: context.material ? `Câu chuyện thật của thương hiệu: ${context.material.text}` : null,
     brand_voice: voiceBlock(context),
+    brand_lessons: lessonsBlock(context),
     post: postBlock(context),
     script: scriptBlock(context.script),
     revision: revisionBlock(context, (now) => `${now.caption}\nHashtag: ${now.hashtags.join(' ')}`),
@@ -209,6 +213,7 @@ export function editSpecPrompt(context: VideoContext) {
     brand_profile: profile(context),
     brand_answers: answersBlock(context.knowledge.answers, 'shoot'),
     brand_story: context.material ? `Câu chuyện thật của thương hiệu: ${context.material.text}` : null,
+    brand_lessons: lessonsBlock(context),
     post: postBlock(context),
     script: scriptBlock(script),
     revision: revisionBlock(context, (now) => now.shots.map((text, index) => {
@@ -383,6 +388,7 @@ export class VideoWriter {
     const refs = [
       ...(built.promptRef ? [built.promptRef] : []), ...(own ? [own.ref] : []),
       ...(read.has('knowledge:principles') ? (context.knowledge.writing?.caption ?? []).map((row) => row.ref) : []),
+      ...(context.knowledge.lessons ?? []).map((row) => row.ref),
       ...answersFor(context.knowledge.answers, 'words').map((row) => row.ref), ...strategyFor(context.knowledge.strategy, 'words').map((row) => row.ref),
     ];
     return { generated: { caption: parsed.data.caption, hashtags }, writer: 'model', usage: reply.usage, refs };
@@ -400,6 +406,7 @@ export class VideoWriter {
     if (!generated) throw new ModelWriteError(`Các cảnh phải đi theo thứ tự và phủ đủ ${context.script.beats.length} đoạn của kịch bản, mỗi cảnh ít nhất 1 giây.`, reply.usage);
     const refs = [
       ...(built.promptRef ? [built.promptRef] : []), ...(built.reads.includes('knowledge:principles') ? (context.knowledge.writing?.shoot ?? []).map((row) => row.ref) : []),
+      ...(context.knowledge.lessons ?? []).map((row) => row.ref),
       ...answersFor(context.knowledge.answers, 'shoot').map((row) => row.ref),
     ];
     return { generated, writer: 'model', usage: reply.usage, refs };

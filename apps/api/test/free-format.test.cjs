@@ -12,7 +12,7 @@ const { MODEL_CLIENT } = require('../dist/modules/knowledge/model-client');
 const { closestFew, principlesFor } = require('../dist/modules/knowledge/guidance');
 const { neutralWording, NeutralWording } = require('../dist/modules/knowledge/neutral-wording');
 const { KnowledgeService, videoStream } = require('../dist/modules/knowledge/knowledge.service');
-const { scriptPrompt, captionPrompt } = require('../dist/modules/knowledge/video-writer');
+const { scriptPrompt, captionPrompt, VideoWriter } = require('../dist/modules/knowledge/video-writer');
 const { videoScriptSchema } = require('@campaign/shared');
 const { setup } = require('../dist/setup');
 
@@ -288,6 +288,30 @@ test('the prompts carry the rules and suggestions they were given, and none of t
   for (const text of ['LUAT_DOI', 'NGUYEN_TAC', 'CONG_THUC']) expect(prompt.system).toContain(text);
   expect(captionPrompt(full).system).toContain('CHO_CAPTION');
   expect(captionPrompt(full).system).not.toContain('NGUYEN_TAC');
+});
+
+test('an outside app reads the confirmed lessons in the brief of every writing step, and they are recorded as read', async () => {
+  const lesson = { text: 'Caption ngắn, một ý.', ref: { id: randomUUID(), key: 'brand.lesson', version: 1, level: 'brand', title: 'Caption ngắn' } };
+  const bare = context();
+  const script = scriptOf(bare, [part('Mở đầu', 4, 'Da căng rít sau khi rửa?'), part('Kết', 8, 'Thử nhẹ tay lại nhé.')]);
+  const taught = { ...bare, knowledge: { ...bare.knowledge, lessons: [lesson] }, script };
+  // Snapshots from before lessons were kept have none.
+  const { lessons: _none, ...oldKnowledge } = bare.knowledge;
+  const answers = {
+    script_write: { needs: '', format: 'howto', formatName: '', beats: script.beats }, caption_write: { caption: 'Rửa mặt nhẹ tay.', hashtags: ['#chamda'] },
+    edit_spec_write: { shots: [1, 2].map((beat) => ({ beat, seconds: script.beats[beat - 1].seconds, description: 'Cận cảnh bồn rửa.', camera: 'Cận cảnh', onScreen: 'Nhẹ tay' })), music: 'Nhạc nhẹ', extras: [], needs: [] },
+  };
+  const writer = app.get(VideoWriter, { strict: false });
+  for (const [step, answer] of Object.entries(answers)) {
+    const brief = writer.brief(step, taught);
+    expect(brief.reads).toContain('brand_lessons');
+    expect(brief.prompt).toContain(lesson.text);
+    const written = await writer.fromApp(null, step, taught, answer);
+    expect(written.writer).toBe('mcp');
+    expect(written.refs.filter((ref) => ref.key === 'brand.lesson')).toEqual([lesson.ref]);
+    expect(writer.brief(step, { ...taught, knowledge: oldKnowledge }).reads).not.toContain('brand_lessons');
+    expect((await writer.fromApp(null, step, { ...taught, knowledge: oldKnowledge }, answer)).refs.some((ref) => ref.key === 'brand.lesson')).toBe(false);
+  }
 });
 
 test('questions that speak of a restaurant are reworded once on every database, and on import', async () => {
