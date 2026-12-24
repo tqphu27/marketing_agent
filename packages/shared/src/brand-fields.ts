@@ -38,7 +38,7 @@ export function brandFieldRequired(field: BrandField, channelType: string) {
 }
 
 const plainQuestions: Partial<Record<BrandField, string>> = {
-  'goals.goal': 'Bạn muốn kênh giúp được gì cho mình?', 'usp.usp': 'Bạn khác những nơi tương tự ở điểm nào?', 'audience.target': 'Bạn muốn ai xem bài nhất?',
+  'goals.goal': 'Bạn muốn kênh giúp được gì cho mình?', 'usp.usp': 'Điều gì làm bạn khác với những kênh hay những nơi tương tự?', 'audience.target': 'Bạn muốn ai xem bài nhất?',
   'goals.topic': 'Kênh của bạn nói về chủ đề gì là chính?', 'usp.products': 'Bạn bán sản phẩm hoặc dịch vụ nào là chính?',
   'resources.cast': 'Ai sẽ lên hình, và họ đã đồng ý chưa?', 'resources.capacity': 'Mỗi tháng bạn quay được mấy buổi, làm được khoảng bao nhiêu video?',
   'resources.crew': 'Ai quay và dựng video?', 'resources.setting': 'Thường quay ở đâu?',
