@@ -726,3 +726,13 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 - Chấm điểm mặc định bật khi kịch bản do mô hình viết, dùng chung mô hình đó ở mức thấp nhất. Dưới ngưỡng thì viết lại một lần, giữ bản điểm cao hơn, luôn giao bài; chấm lỗi thì bỏ qua. Bỏ điều kiện phải đủ 200 bài mới đặt ngưỡng, vì ngưỡng không còn chặn bài. Lần sửa theo yêu cầu của chủ thương hiệu không bị viết lại vì điểm.
 - Giọng văn là một tiêu chí trong chính lượt chấm đó. Caption chưa được chấm giọng.
 - Trần 20 lượt gọi mô hình cho một bài, tính từ lần gần nhất có người đẩy bài (duyệt kế hoạch, yêu cầu sửa, Thử lại). Caption và brief chạy song song nên có thể vượt một lượt.
+
+
+## 24/12/2026 · Dùng thử khi đăng ký, báo trước khi sắp hết
+
+- Thương hiệu đầu tiên của mỗi tài khoản tự được 3 USD hạn mức mô hình và 100 credit (`TRIAL_MODEL_MICRO_USD`, `TRIAL_CREDITS`; 0 là tắt). Vì sao: trước đây ô chat khoá ngay sau đăng ký, chỉ mở được bằng lệnh.
+- "Đầu tiên" là tài khoản chưa làm chủ thương hiệu nào. Chỉ là thành viên giúp việc ở nơi khác thì vẫn được. Thương hiệu tạo trước hôm nay giữ nguyên, và chủ của nó tạo thêm thương hiệu cũng không được dùng thử.
+- Đọc link và tách câu trả lời hồ sơ (`brand_extract`, `profile_extract`) tính vào hạn mức. Hết hạn mức thì vẫn lấy phần trang tự công bố (mô tả, giờ mở cửa, giá), vì code đọc không tốn tiền, và đội nói rõ là chưa đọc kỹ.
+- Khách chỉ thấy số credit. Hạn mức gọi là "phần dùng của gói", chỉ báo khi sắp hết hoặc đã hết, không nêu con số. "Sắp hết" là còn dưới 20% của lần cấp gần nhất, không phải của tổng từng cấp, để thương hiệu được cấp nhiều lần không bị báo khi vẫn còn nhiều.
+- Admin cấp thêm hạn mức và credit ở trang của từng thương hiệu, bắt buộc lý do, ghi nhật ký; ops chỉ xem. Mã của lần bấm là mã dòng được ghi, nên bấm hai lần chỉ cấp một lần. Cấp credit thì bài đang chờ credit chạy tiếp và thẻ nạp của bài đó đóng lại.
+- Thẻ kế hoạch báo khi thiếu credit, tính theo số dư lúc xem sau khi trừ các bài đã duyệt mà chưa giao. Vẫn cho duyệt, vì credit chỉ trừ khi giao bài.

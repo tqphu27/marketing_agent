@@ -3,7 +3,7 @@ import { CONFIG, type Config } from '../../core/config';
 import { Database } from '../../core/database';
 import { lockBrand } from '../assistant/credit-balance';
 import { vnDate } from '../assistant/week';
-import { remainingModelAllowance } from '../knowledge/model-allowance';
+import { modelAllowance } from '../knowledge/model-allowance';
 import type { ModelUsage } from '../knowledge/model-client';
 
 const today = () => new Date(`${vnDate(new Date())}T00:00:00Z`);
@@ -21,11 +21,11 @@ export class ChatBudget {
   }
 
   async access(brandId: string) {
-    const [balance, maxToolSteps] = await Promise.all([
-      remainingModelAllowance(this.database, brandId),
+    const [allowance, maxToolSteps] = await Promise.all([
+      modelAllowance(this.database, brandId),
       this.limitFor(brandId),
     ]);
-    return { maxToolSteps, spentOut: balance <= 0 };
+    return { maxToolSteps, spentOut: allowance.left <= 0, low: allowance.low };
   }
 
   /** Adds tokens and cost to the brand's day, under the brand lock like every balance write. A summary is no turn. */

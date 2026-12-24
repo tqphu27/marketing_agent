@@ -187,6 +187,8 @@ export const chatMessageActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ask_next') }),
   /** A link to the strategy screen, under a message that talks about it. */
   z.object({ type: z.literal('open_strategy') }),
+  /** A link to the brand's credit page, under a message that says the plan is spent. */
+  z.object({ type: z.literal('open_billing') }),
 ]);
 /** The question card "Trả lời tiếp" opened; null when the profile has nothing left to ask. */
 export const nextQuestionSchema = z.object({ cardId: z.uuid().nullable() });
@@ -222,6 +224,10 @@ export const assistantThreadSchema = z.object({
   stage: z.enum(journeyStages),
   canWrite: z.boolean(),
   planExhausted: z.boolean().default(false),
+  /** The plan is nearly spent; said in advance, without a second number beside the credit. */
+  planLow: z.boolean().default(false),
+  /** Credit left once posts already approved are paid for: what a new plan can count on. */
+  creditFree: z.number().int().nonnegative().optional(),
   /** What the team is doing for this brand right now; null when nothing is running. */
   working: z.enum(teamWork).nullable().default(null),
   messages: z.array(assistantMessageSchema),
@@ -259,6 +265,14 @@ export const creditEntrySchema = z.object({
   id: z.uuid(), type: z.enum(['topup', 'hold', 'charge', 'release', 'refund']), credits: z.number().int(), balanceAfter: z.number().int(),
   note: z.string().nullable(), createdAt: z.iso.datetime(),
 });
+/** What an admin gives a brand: model allowance (internal, in micro-USD) and credit. Either may be 0, not both. */
+export const brandGrantInputSchema = z.object({
+  microUsd: z.int().min(0).max(100_000_000, 'Mỗi lần cấp tối đa 100 USD.'),
+  credits: z.int().min(0).max(100_000, 'Mỗi lần cấp tối đa 100.000 credit.'),
+  reason: z.string().trim().min(5, 'Ghi lý do, tối thiểu 5 ký tự.').max(500),
+}).strict().refine((value) => value.microUsd > 0 || value.credits > 0, 'Nhập hạn mức hoặc số credit muốn cấp.');
+export type BrandGrantInput = z.infer<typeof brandGrantInputSchema>;
+export const brandAllowanceSchema = z.object({ grantedMicroUsd: z.int(), leftMicroUsd: z.int(), credits: z.int() });
 export const billingSchema = z.object({ balance: z.number().int(), entries: z.array(creditEntrySchema) });
 const httpsUrl = z.url({ protocol: /^https?$/, error: 'Link phải bắt đầu bằng https:// hoặc http://' }).max(500);
 const number = z.coerce.number({ error: 'Nhập số.' }).int('Nhập số nguyên.').min(0, 'Số không được âm.').max(1_000_000_000);

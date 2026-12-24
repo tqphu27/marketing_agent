@@ -3,9 +3,11 @@ import { Prisma, type Brand } from '@prisma/client';
 import {
   brandSwitchSchema, type BrandSwitchInput, brandMemberSchema, brandResponseSchema, myBrandSchema, type SessionUser, branchResponseSchema, verificationItemSchema, type BrandInput, type BranchInput, type MyBrandCreate,
 } from '@campaign/shared';
+import { CONFIG, type Config } from '../../core/config';
 import { conflict, notFound, ruleViolation } from '../../core/domain-error';
 import { ApiError } from '../../core/http';
 import { IDENTITY_PROVIDER, type IdentityProvider } from '../../integrations/identity';
+import { lockBrand } from '../assistant/credit-balance';
 import { AuditService } from '../audit/audit.service';
 import { FilesService } from '../files/files.service';
 import { SettingsService } from '../settings/settings.service';
@@ -22,6 +24,7 @@ export class BrandsService {
     private readonly users: UsersService,
     private readonly audit: AuditService,
     @Inject(IDENTITY_PROVIDER) private readonly identity: IdentityProvider,
+    @Inject(CONFIG) private readonly config: Config,
   ) {}
 
   async requireMembership(userId: string, tx?: Prisma.TransactionClient) {
@@ -82,7 +85,20 @@ export class BrandsService {
   async createForOwner(tx: Prisma.TransactionClient, userId: string, name: string, kind: Partial<Pick<MyBrandCreate, 'channelType' | 'industry'>> = {}) {
     const { meta } = await this.settings.get(tx);
     if (kind.industry && !meta.industries.some((row) => row.id === kind.industry)) throw ruleViolation('UNKNOWN_INDUSTRY', 'Chọn lại ngành.');
-    return this.repository.createForOwner(tx, userId, { name, industry: kind.industry ?? meta.industries[0].id, channelType: kind.channelType ?? 'business' });
+    await this.repository.lockOwner(tx, userId);
+    const first = !await this.repository.ownsBrand(tx, userId);
+    const brand = await this.repository.createForOwner(tx, userId, { name, industry: kind.industry ?? meta.industries[0].id, channelType: kind.channelType ?? 'business' });
+    if (first) await this.startTrial(tx, brand.id, userId);
+    return brand;
+  }
+
+  /** An account's first brand can be used right away; later ones, and brands from before the trial, get nothing here. */
+  private async startTrial(tx: Prisma.TransactionClient, brandId: string, userId: string) {
+    const { TRIAL_MODEL_MICRO_USD: microUsd, TRIAL_CREDITS: credits } = this.config;
+    if (!microUsd && !credits) return;
+    await lockBrand(tx, brandId);
+    await this.repository.giveTrial(tx, brandId, microUsd, credits);
+    await this.audit.record(tx, { entity: 'brand', entityId: brandId, brandIds: [brandId], to: 'trial_granted', actorId: userId, reason: `${microUsd} micro-USD · ${credits} credit` });
   }
 
   async switchState(user: Pick<SessionUser, 'id' | 'role'>, brandId: string, name: BrandSwitchName, tx?: Prisma.TransactionClient) {

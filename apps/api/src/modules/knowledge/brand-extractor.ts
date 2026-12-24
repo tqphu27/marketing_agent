@@ -6,10 +6,11 @@ import { AiRouteService } from './ai-routes';
 import { buildPrompt } from './context-builder';
 import type { ResolvedKnowledge } from './knowledge.service';
 import type { ReadPage } from './link-reader';
-import { MODEL_CLIENT, type ModelClient } from './model-client';
+import { AllowanceError, MODEL_CLIENT, type ModelClient } from './model-client';
 
 export type LinkItem = { name: string; kind: ItemKind; priceVnd: number | null };
-export type LinkFinds = { answers: { field: BrandField; text: string }[]; items: LinkItem[] };
+/** `spentOut`: the plan had nothing left, so only what the pages publish for search engines was read. */
+export type LinkFinds = { answers: { field: BrandField; text: string }[]; items: LinkItem[]; spentOut?: boolean };
 
 export const maxLinkItems = 8;
 const maxLine = 300;
@@ -40,7 +41,7 @@ export class BrandExtractor {
     const read = await this.read(brandId, pages, fields, knowledge);
     const answers = [...read.answers, ...plain.answers].filter((row, index, all) => fields.includes(row.field) && all.findIndex((other) => other.field === row.field) === index);
     const items = [...plain.items, ...read.items].filter((row, index, all) => all.findIndex((other) => fold(other.name) === fold(row.name)) === index);
-    return { answers, items: items.slice(0, maxLinkItems) };
+    return { answers, items: items.slice(0, maxLinkItems), spentOut: read.spentOut };
   }
 
   private published(pages: ReadPage[], kind: ItemKind): LinkFinds {
@@ -93,6 +94,7 @@ export class BrandExtractor {
         }),
       };
     } catch (error) {
+      if (error instanceof AllowanceError) return { ...nothing, spentOut: true };
       this.logger.warn(`Không đọc được trang của ${brandId}: ${error instanceof Error ? error.message : String(error)}`);
       return nothing;
     }

@@ -37,7 +37,7 @@ import { findSubject, openSubjects, postOfCard } from './chat-subject';
 import { ownerLink, ownerNamedIt, ownerNumbers, ownerSaid, pickByName, wordsFrom, wrongBrandOf } from './owner-words';
 
 /** Spec 6.5: what the owner reads once the brand's plan allowance is spent. */
-export const capReply = 'Thương hiệu đã hết hạn mức trò chuyện. Bạn có thể đăng ký thêm hoặc tiếp tục dùng các nút trong danh sách việc.';
+export const capReply = 'Phần dùng của gói đã hết nên đội tạm dừng trò chuyện, bài mới có thể phải chờ. Bạn vẫn xem và duyệt được kế hoạch, bài đã có, sửa hồ sơ và ghi số liệu. Credit còn lại giữ nguyên.';
 /** Said when the model cannot give a usable answer; nothing has been done on the owner's behalf. */
 export const failReply = 'Mình chưa trả lời được câu này. Bạn nhắn lại sau ít phút, hoặc dùng các thẻ trong danh sách việc nhé.';
 
@@ -215,9 +215,12 @@ export class ChatAgent {
     await tool.run(input);
   }
 
-  async isPlanExhausted(brandId: string) {
+  /** Whether the plan is spent or nearly so, for the notice in the chat. Neither when the chat is not on for this brand. */
+  async planState(brandId: string) {
     const route = await this.routes.routeOf('chat_reply', brandId);
-    return Boolean(route && route.executor === 'api' && this.model.readyFor(route.provider) && (await this.budget.access(brandId)).spentOut);
+    if (!route || route.executor !== 'api' || !this.model.readyFor(route.provider)) return { planExhausted: false, planLow: false };
+    const { spentOut, low } = await this.budget.access(brandId);
+    return { planExhausted: spentOut, planLow: low };
   }
 
   /** Null when the chat is not on for this brand; the caller keeps its fixed reply. */
@@ -253,7 +256,7 @@ export class ChatAgent {
     const limit = await this.budget.access(turn.brandId);
     if (limit.spentOut) {
       emit({ type: 'text', delta: capReply });
-      return { text: capReply, by: 'cap', subject: turn.subject, action: null };
+      return { text: capReply, by: 'cap', subject: turn.subject, action: { type: 'open_billing' } };
     }
 
     // Photos and PDFs become text first, so everything after this reads the message the way the owner meant it.

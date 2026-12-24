@@ -75,6 +75,9 @@ const envSchema = z.object({
   CHAT_MESSAGES_PER_MINUTE: z.coerce.number().int().min(1).max(120).default(10),
   CHAT_MAX_TOOL_STEPS: z.coerce.number().int().min(1).max(20).default(8),
   VIDEO_MATERIAL_TTL_HOURS: z.coerce.number().int().positive().default(168),
+  /** Given once to an account with the first brand it creates: model allowance in micro-USD, and credit. 0 turns either off. */
+  TRIAL_MODEL_MICRO_USD: z.preprocess((value) => (value === '' ? undefined : value), z.coerce.number().int().min(0).max(1_000_000_000).default(3_000_000)),
+  TRIAL_CREDITS: z.preprocess((value) => (value === '' ? undefined : value), z.coerce.number().int().min(0).max(1_000_000).default(100)),
   FEATURE_CREATOR_MARKET: flag,
   FEATURE_MCP: flag,
   /** The https origin outside apps reach this server at, for OAuth and the MCP address (plan 9.9b). Defaults to WEB_ORIGIN, which proxies /api. */
