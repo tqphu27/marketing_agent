@@ -9,6 +9,7 @@ const { Database } = require('../dist/core/database');
 const { orderCodes } = require('../dist/modules/billing/money');
 const { BillingOrders } = require('../dist/modules/billing/orders');
 const { billingMethods, DodoClient, dodoPaymentSchema, dodoSigned, SepayClient, sepaySigned, simulatedTopUp } = require('../dist/modules/billing/providers');
+const { ChatBudget } = require('../dist/modules/owner-chat/chat-budget');
 const { setup } = require('../dist/setup');
 
 jest.setTimeout(30_000);
@@ -146,9 +147,10 @@ describe('packages and orders', () => {
   test('admin edits packages, others cannot, and an unpriced package cannot go on sale', async () => {
     const admin = await signIn('admin');
     const finance = await signIn('finance');
-    const input = { name: 'Gói mới', description: '', interval: 'once', credits: 10, modelMicroUsd: 0, priceVnd: null, priceUsdCents: null, dodoProductId: null, active: true, sortOrder: 0 };
+    const input = { name: 'Gói mới', description: '', interval: 'once', credits: 10, modelMicroUsd: 1_000_000, priceVnd: null, priceUsdCents: null, dodoProductId: null, active: true, sortOrder: 0 };
     await post(admin.agent, '/admin/billing/packages', input).expect(400);
     await post(admin.agent, '/admin/billing/packages', { ...input, priceUsdCents: 500 }).expect(400);
+    await post(admin.agent, '/admin/billing/packages', { ...input, priceVnd: 5000, modelMicroUsd: 0 }).expect(400);
     const { body } = await post(admin.agent, '/admin/billing/packages', { ...input, priceVnd: 5000 }).expect(201);
     await post(finance.agent, '/admin/billing/packages', { ...input, priceVnd: 5000 }).expect(403);
     await finance.agent.get('/api/v1/admin/billing/packages').expect(200);
@@ -282,6 +284,18 @@ describe('SePay', () => {
     expect((await transaction(String(none.id))).problem).toBe('no_code');
     expect((await transaction(String(unknown.id))).problem).toBe('unknown_order');
     expect([await transaction(String(out.id)), await transaction(String(elsewhere.id))]).toEqual([null, null]);
+  });
+
+  test('paying opens a chat whose model allowance ran out', async () => {
+    const sample = await shop();
+    const locked = async () => (await app.get(ChatBudget).access(sample.brand.id)).spentOut;
+    await database.brandModelGrant.create({ data: { id: randomUUID(), brandId: sample.brand.id, microUsd: 1000 } });
+    await database.aiCall.create({ data: { brandId: sample.brand.id, task: 'chat_reply', provider: 'anthropic', model: 'fake', status: 'ok', costMicroUsd: 1500, paidBy: 'system' } });
+    expect(await locked()).toBe(true);
+    const made = await order(sample, (await pack()).id);
+    expect(await locked()).toBe(true);
+    await sendSepay(transfer(made.code, 100_000)).expect(200);
+    expect(await locked()).toBe(false);
   });
 
   test('paying lets a post waiting for credit go on and settles its card', async () => {

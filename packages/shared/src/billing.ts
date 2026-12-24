@@ -36,6 +36,8 @@ export const billingPackageInputSchema = packageFields.superRefine((value, ctx) 
   if (value.active && !value.priceVnd && !(value.priceUsdCents && value.dodoProductId)) {
     ctx.addIssue({ code: 'custom', path: ['active'], message: 'Gói đang bán cần giá VND, hoặc giá USD kèm mã sản phẩm Dodo.' });
   }
+  // Credit alone does not open a chat whose model allowance ran out.
+  if (value.active && value.modelMicroUsd === 0) ctx.addIssue({ code: 'custom', path: ['modelMicroUsd'], message: 'Gói đang bán cần hạn mức lớn hơn 0, nếu không khách trả tiền xong vẫn không trò chuyện được.' });
 });
 export type BillingPackageInput = z.infer<typeof billingPackageInputSchema>;
 export const adminBillingPackageSchema = z.object({ ...packageFields.shape, id: z.uuid(), updatedAt: z.iso.datetime() });

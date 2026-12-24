@@ -13,7 +13,7 @@ Mã nguồn ở `apps/api/src/modules/billing/`, màn khách ở `apps/web/src/f
    - Mỗi gói bán USD cần một sản phẩm đúng giá và đúng loại. Gói tháng: thu mỗi tháng, thời hạn đăng ký dài (ví dụ 20 năm), không dùng thử. Tắt Adaptive Currency.
    - Tạo webhook `<WEB_ORIGIN>/api/v1/webhooks/billing/dodo`, chọn các sự kiện payment, refund, dispute, subscription.
    - Điền `DODO_PAYMENTS_API_KEY`, `DODO_PAYMENTS_WEBHOOK_KEY`, `DODO_PAYMENTS_ENVIRONMENT=live_mode`. Khoá thử và khoá thật khác nhau.
-4. Vào `/admin/billing`, phần Gói: nhập giá, credit, hạn mức mô hình, mã sản phẩm Dodo, rồi bật Đang bán.
+4. Vào `/admin/billing`, phần Gói: nhập giá, credit, hạn mức mô hình, mã sản phẩm Dodo, rồi bật Đang bán. Gói đang bán bắt buộc có hạn mức lớn hơn 0, để khách trả tiền xong thì chat cũng mở khoá.
 
 Thiếu khoá, hoặc production còn dùng môi trường thử, thì cách trả đó tự ẩn và webhook của nó trả 404.
 
