@@ -1,92 +1,28 @@
 'use client';
 
 import { SelectControl } from '@/components/pickers';
-import { leadResponseSchema, pageResponseSchema, sessionUserSchema, settingsResponseSchema, userStatusSchema, creatorTierSchema,
-  type BusinessSettings, type Role } from '@campaign/shared';
+import { creatorTierSchema, leadResponseSchema, pageResponseSchema, sessionUserSchema, userStatusSchema, type Role } from '@campaign/shared';
 import { useState } from 'react';
 import { z } from 'zod';
 import { Button, Empty, ErrorText, Field, Load, Modal, PageHeader, Pagination, Section, StatusBadge, Table } from '@/components/ui';
+import { creatorMarket } from '@/lib/features';
 import { dateTime } from '@/lib/format';
 import { useApi, useApiAction, useSession } from '@/lib/use-api';
 import messages from '@/messages/vi.json';
 
-type Settings = z.infer<typeof settingsResponseSchema>;
 type User = z.infer<typeof sessionUserSchema> & { version: number };
 const userList = pageResponseSchema(sessionUserSchema.extend({ version: z.int().nonnegative() }));
 const roles: Record<Role, string> = {
-  admin: 'Quản trị', ops: 'Vận hành', finance: 'Tài chính', creator: 'Người sáng tạo', brand_owner: 'Chủ thương hiệu', brand_member: 'Thành viên thương hiệu',
+  admin: 'Quản trị', ops: 'Vận hành', finance: 'Tài chính', creator: creatorMarket ? 'Người sáng tạo' : 'Tài khoản đã ngừng dùng', brand_owner: 'Chủ thương hiệu', brand_member: 'Thành viên thương hiệu',
 };
 const staff = ['ops', 'finance', 'admin'] as const;
 const isStaff = (role: Role) => staff.some((item) => item === role);
-const settingLabel: Record<keyof BusinessSettings, string> = {
-  INVITE_TTL_HOURS: 'Hạn trả lời lời mời (giờ)',
-  DEFAULT_ACCEPT_RATE: 'Tỷ lệ nhận dự kiến',
-  REMINDER_BEFORE_DUE_HOURS: 'Nhắc trước hạn (giờ)',
-  MAX_REVISIONS: 'Số lần sửa miễn phí mỗi bài',
-  REVIEW_SLA_HOURS: 'Hạn duyệt bản nháp (giờ)',
-  METRIC_CHECKPOINTS_HOURS: 'Các mốc nộp số liệu (giờ)',
-  HOLD_DAYS: 'Số ngày giữ để rà soát',
-  NEW_CREATOR_MAX_ACTIVE: 'Số việc cùng lúc của người mới',
-  TRUSTED_MIN_APPROVED: 'Số việc đạt để lên hạng tin cậy',
-  ANOMALY_VIEW_MULTIPLIER: 'Ngưỡng lượt xem bất thường',
-  PLATFORM_FEE_RATE: 'Tỷ lệ phí nền tảng',
-  TAX_WITHHOLDING_ENABLED: 'Bật khấu trừ thuế',
-  VIDEO_IDEA_CREDITS: 'Credit cho một video',
-  VIDEO_REVISION_CREDITS: 'Credit cho mỗi lần sửa thêm',
-};
-
-export function AdminSettings() {
-  const query = useApi('/admin/settings', settingsResponseSchema);
-  return <>
-    <PageHeader title="Cấu hình" description="Giá trị nghiệp vụ được áp dụng ở backend." />
-    <Load loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>
-      {query.data && <SettingForm initial={query.data} />}
-    </Load>
-  </>;
-}
-
-function SettingForm({ initial }: { initial: Settings }) {
-  const [settings, setSettings] = useState(initial.business);
-  const [checkpoints, setCheckpoints] = useState(initial.business.METRIC_CHECKPOINTS_HOURS.join(', '));
-  const [meta, setMeta] = useState(JSON.stringify(initial.meta, null, 2));
-  const [clientError, setClientError] = useState<unknown>();
-  const action = useApiAction();
-  return <form className="grid max-w-4xl gap-4" onSubmit={(event) => {
-    event.preventDefault();
-    setClientError(undefined);
-    try {
-      const body = settingsResponseSchema.safeParse({
-        business: { ...settings, METRIC_CHECKPOINTS_HOURS: checkpoints.split(',').map((entry) => Number(entry.trim())) },
-        meta: JSON.parse(meta),
-      });
-      if (!body.success) throw new Error('Kiểm tra lại cấu hình và danh mục.');
-      action.mutate({ path: '/admin/settings', method: 'PUT', body: body.data });
-    } catch (failure) { setClientError(failure); }
-  }}>
-    <Section title="Luật nghiệp vụ"><div className="grid gap-3 md:grid-cols-2">
-      {(Object.entries(settings) as [keyof BusinessSettings, BusinessSettings[keyof BusinessSettings]][]).map(([key, value]) =>
-        typeof value === 'boolean'
-          ? <label key={key} className="flex min-h-11 items-center gap-2 text-sm">
-            <input type="checkbox" checked={value} onChange={(event) => setSettings({ ...settings, [key]: event.currentTarget.checked })} />{settingLabel[key]}</label>
-          : <Field key={key} label={settingLabel[key]}>{(props) => typeof value === 'number'
-            ? <input {...props} className="control" type="number" min="0" step="any" value={value}
-              onChange={(e) => setSettings({ ...settings, [key]: Number(e.currentTarget.value) })} />
-            : <input {...props} className="control" value={checkpoints} onChange={(e) => setCheckpoints(e.currentTarget.value)} />}</Field>)}
-    </div></Section>
-    <Section title="Danh mục"><Field label="Danh mục kênh, khu vực, brief và nhãn quảng cáo" hint="Định dạng JSON.">{(props) =>
-      <textarea {...props} className="control mono min-h-48" value={meta} onChange={(e) => setMeta(e.currentTarget.value)} />}</Field></Section>
-    <ErrorText error={clientError ?? action.error} />
-    {action.isSuccess && <p role="status" className="text-success">Đã lưu cấu hình.</p>}
-    <Button variant="primary" type="submit" pending={action.isPending} className="justify-self-start">Lưu cấu hình</Button>
-  </form>;
-}
-
 type Audit = { id: string; entity: string; entityId: string; actorId: string | null; to: string; from: string | null; at: string; reason?: string | null; rule?: string | null };
 export function Audit() {
   const [page, setPage] = useState(1);
   const query = useApi<{ data: Audit[]; meta: { total: number } }>(`/admin/audit?page=${page}&pageSize=20`);
   return <>
-    <PageHeader title="Nhật ký" description="Xem lịch sử thay đổi trạng thái và lý do quyết định." />
+    <PageHeader title="Nhật ký" description="Ai đã đổi gì, lúc nào và vì sao." />
     <Load loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>
       {query.data?.data.length ? <>
         <Table rows={query.data.data} keyOf={(row) => row.id} columns={[
@@ -104,9 +40,11 @@ export function Audit() {
 
 const entities: Record<string, string> = {
   campaign: 'Chiến dịch', task: 'Công việc', payment: 'Thanh toán', payout: 'Chi trả', refund: 'Hoàn tiền', dispute: 'Tranh chấp',
-  brand_verification: 'Xác minh thương hiệu', creator_verification: 'Xác minh creator', user_status: 'Tài khoản',
-  user_role: 'Vai trò', metric_flag: 'Cờ bất thường', appeal: 'Kháng nghị', creator_tier: 'Hạng người sáng tạo', brand: 'Thương hiệu',
-  occasion: 'Dịp và mùa vụ', action_card: 'Thẻ việc',
+  brand_verification: 'Xác minh thương hiệu', creator_verification: creatorMarket ? 'Xác minh creator' : 'Xác minh tài khoản', user_status: 'Tài khoản',
+  user_role: 'Vai trò', metric_flag: 'Cờ bất thường', appeal: 'Kháng nghị', creator_tier: creatorMarket ? 'Hạng người sáng tạo' : 'Hạng tài khoản', brand: 'Thương hiệu',
+  occasion: 'Dịp và mùa vụ', action_card: 'Thẻ việc', ai_route: 'Chọn mô hình', brand_answer: 'Câu trả lời hồ sơ', brand_fact: 'Ghi nhớ thương hiệu',
+  brand_lesson: 'Bài học', brand_strategy: 'Chiến lược', chat_limit: 'Trần chat', content: 'Bài nội dung', job_run: 'Lượt làm bài',
+  knowledge_item: 'Mục kiến thức', mcp_oauth: 'Kết nối ứng dụng', mcp_token: 'Mã kết nối ứng dụng', pipeline_alert: 'Cảnh báo', pipeline_pause: 'Tạm dừng',
 };
 
 export function Pager({ page, total, setPage, pageSize = 20 }: { page: number; total: number; setPage: (page: number) => void; pageSize?: number }) {
@@ -145,7 +83,7 @@ export function Users() {
     action.reset(); setEdit({ mode, row }); setReason(''); setValue(mode === 'tier' ? 'new' : row[mode]);
   }
   return <>
-    <PageHeader title="Người dùng" description="Quản lý hạn chế, vai trò nội bộ và hạng người sáng tạo."
+    <PageHeader title="Người dùng" description={creatorMarket ? 'Quản lý hạn chế, vai trò nội bộ và hạng người sáng tạo.' : 'Khoá hoặc hạn chế tài khoản, tạo và đổi vai trò cho người trong đội.'}
       action={admin && <Button variant="primary" onClick={() => { action.reset(); setName(''); setEmail(''); setValue('ops'); setAdding(true); }}>Tạo tài khoản nội bộ</Button>} />
     <Load loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>
       {query.data?.data.length ? <>
@@ -155,7 +93,7 @@ export function Users() {
           { label: 'Trạng thái', render: (row) => <StatusBadge status={row.status} /> },
           { label: 'Thao tác', render: (row) => row.id !== session.data?.user.id && <div className="flex flex-wrap gap-1">
             {(admin || !isStaff(row.role)) && <Button onClick={() => open('status', row)}>Đổi trạng thái</Button>}
-            {row.role === 'creator' && <Button onClick={() => open('tier', row)}>Đổi hạng</Button>}
+            {creatorMarket && row.role === 'creator' && <Button onClick={() => open('tier', row)}>Đổi hạng</Button>}
             {admin && isStaff(row.role) && <Button onClick={() => open('role', row)}>Đổi vai trò</Button>}
           </div> },
         ]} />
@@ -193,6 +131,7 @@ function Appeals() {
   const [active, setActive] = useState<Appeal>();
   const [reason, setReason] = useState('');
   const [accepted, setAccepted] = useState(false);
+  if (!creatorMarket && !query.error && !query.data?.some((row) => row.status === 'open')) return null;
   return <Section title="Kháng nghị tài khoản">
     <Load loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>
       {query.data?.length ? <Table rows={query.data} keyOf={(row) => row.id} columns={[
