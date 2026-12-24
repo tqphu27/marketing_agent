@@ -43,12 +43,15 @@ export const sessionUserSchema = z.object({
 export type SessionUser = z.infer<typeof sessionUserSchema>;
 
 export const otpRequestResponseSchema = z.object({
-  simulated: z.literal(true),
+  /** True on a developer's machine, where the code is fixed and nothing is sent. */
+  simulated: z.boolean(),
   expiresAt: z.iso.datetime(),
 });
 export const otpVerifyResponseSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('signed_in'), user: sessionUserSchema }),
   z.object({ status: z.literal('signup_required'), signupToken: z.string() }),
+  // Staff only: the email code was right, and the session does nothing until the authenticator step is done.
+  z.object({ status: z.enum(['totp_required', 'totp_setup_required']) }),
 ]);
 export const meResponseSchema = z.object({ user: sessionUserSchema });
 export const logoutResponseSchema = z.object({ success: z.literal(true) });
@@ -87,3 +90,4 @@ export * from './week-plan';
 export * from './learning';
 export * from './occasions';
 export * from './client-errors';
+export * from './totp';

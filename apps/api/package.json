@@ -18,6 +18,7 @@
     "db:backup": "tsc -p tsconfig.build.json && dotenv -e ../../.env -- node dist/cli/db-backup.js",
     "doctor": "tsc -p tsconfig.build.json && dotenv -e ../../.env -- node dist/cli/doctor.js",
     "chat:grant": "dotenv -e ../../.env -- tsx src/cli/chat-grant.ts",
+    "auth:totp-reset": "dotenv -e ../../.env -- tsx src/cli/totp-reset.ts",
     "chat:trial": "tsc -p tsconfig.build.json && dotenv -e ../../.env -- node dist/cli/chat-trial.js"
   },
   "dependencies": {
@@ -36,6 +37,7 @@
     "cookie": "^1.0.2",
     "heic-convert": "^2.1.0",
     "mammoth": "^1.13.1",
+    "nodemailer": "^11.1.0",
     "pdf-lib": "^1.17.1",
     "pg-boss": "10.3.3",
     "reflect-metadata": "^0.2.2",
@@ -46,8 +48,10 @@
     "@nestjs/cli": "^11.0.0",
     "@nestjs/testing": "^11.1.0",
     "@types/express": "^5.0.5",
+    "@types/nodemailer": "^8.0.2",
     "jest": "^30.2.0",
     "prisma": "6.19.0",
+    "smtp-server": "^3.23.1",
     "supertest": "^7.1.4",
     "tsx": "^4.20.6"
   }

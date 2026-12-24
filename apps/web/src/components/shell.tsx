@@ -71,6 +71,7 @@ const nav: Record<Area, Group[]> = {
     { path: '/admin/settings', title: 'brandSettings', icon: SlidersHorizontal, roles: ['admin'] },
     { path: '/admin/audit', title: 'audit', icon: History },
     { path: '/admin/leads', title: 'leads', icon: ContactRound },
+    { path: '/admin/security', title: 'security', icon: ShieldCheck },
   ] }],
 };
 const areaLabel = { brand: 'Thương hiệu', creator: 'Người sáng tạo', admin: 'Vận hành' };

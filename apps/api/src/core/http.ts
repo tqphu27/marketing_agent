@@ -9,7 +9,7 @@ import { errorReporter } from '../integrations/error-reporter';
 
 export interface ApiRequest extends Request {
   requestId: string;
-  session?: { id: string; user: SessionUser };
+  session?: { id: string; user: SessionUser; totpPassed: boolean };
 }
 
 export type AuthenticatedRequest = ApiRequest & { session: NonNullable<ApiRequest['session']> };

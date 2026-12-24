@@ -705,3 +705,13 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 - Khôi phục chỉ vào database trống, từ chối database trong `DATABASE_URL`.
 - Báo lỗi tự gửi theo giao thức Sentry, không dùng SDK: chỉ gửi loại, mã, vị trí trong mã và vài nhãn kỹ thuật, không gửi nội dung thông báo lỗi hay gì từ yêu cầu. Vì sao: không để lọt chat và dữ liệu khách; đổi lại muốn đọc thông báo phải xem log máy chủ.
 - Việc nền chỉ báo khi đã hết lượt thử.
+
+
+## 24/12/2026 · Đăng nhập và lớp bảo vệ chung
+
+- Mã đăng nhập là số ngẫu nhiên, gửi qua SMTP. Mã cố định `DEV_OTP_CODE` chỉ chạy ở development và test. Chưa có SMS nên người nhập số điện thoại được mời dùng email.
+- Production thiếu cấu hình thì không khởi động và liệt kê tên từng biến còn thiếu, không in giá trị.
+- Giới hạn tần suất đếm trong bảng PostgreSQL `rate_limits` để nhiều bản API dùng chung mà không cần thêm Redis. Người đã đăng nhập tính theo tài khoản, khách tính theo IP. `POST /mcp` và các route có đoạn `webhook` hoặc `webhooks` được miễn vì tự kiểm tra riêng.
+- `TRUST_PROXY` là số proxy đứng trước web, không tính Next.js. Bằng 0 thì bỏ qua `X-Forwarded-For`.
+- CSP dùng nonce theo từng lượt tải (`apps/web/src/proxy.ts`), nên mọi trang được dựng theo yêu cầu. Nguồn ngoài cần thêm thì khai trong `CSP_EXTRA_ORIGINS`.
+- Tài khoản nội bộ dùng thêm mã TOTP, có 10 mã khôi phục dùng một lần. Production bắt buộc, dev và test thì không (`STAFF_TOTP_REQUIRED`). Mất cả điện thoại lẫn mã khôi phục thì chạy `npm run auth:totp-reset -w @campaign/api`.

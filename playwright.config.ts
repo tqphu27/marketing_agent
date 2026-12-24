@@ -16,6 +16,7 @@ const env = {
   API_PORT: '4200',
   WORKERS_ENABLED: 'true',
   OTP_MAX_REQUESTS: '100',
+  RATE_LIMIT_ENABLED: 'false',
   NEXT_BUILD_DIR: '.next-e2e',
   STORAGE_LOCAL_DIR: join(tmpdir(), 'campaign-playwright-files'),
 };

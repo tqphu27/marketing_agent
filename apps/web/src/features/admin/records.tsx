@@ -104,7 +104,7 @@ export function Audit() {
 
 const entities: Record<string, string> = {
   campaign: 'Chiến dịch', task: 'Công việc', payment: 'Thanh toán', payout: 'Chi trả', refund: 'Hoàn tiền', dispute: 'Tranh chấp',
-  brand_verification: 'Xác minh thương hiệu', creator_verification: 'Xác minh creator', user_status: 'Tài khoản',
+  brand_verification: 'Xác minh thương hiệu', creator_verification: 'Xác minh creator', user_status: 'Tài khoản', user_totp: 'Xác thực hai bước',
   user_role: 'Vai trò', metric_flag: 'Cờ bất thường', appeal: 'Kháng nghị', creator_tier: 'Hạng người sáng tạo', brand: 'Thương hiệu',
   occasion: 'Dịp và mùa vụ', action_card: 'Thẻ việc',
 };

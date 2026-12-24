@@ -24,12 +24,20 @@ export class AuthRepository {
   findSession(tokenHash: string, now: Date) {
     return this.database.session.findUnique({
       where: { tokenHash, revokedAt: null, expiresAt: { gt: now }, user: { status: { not: 'locked' } } },
-      select: { id: true, user: { select: sessionUserSelect } },
+      select: { id: true, totpAt: true, user: { select: { ...sessionUserSelect, totp: { select: { confirmedAt: true } } } } },
     });
   }
 
   revokeUser(tx: Prisma.TransactionClient, userId: string, now: Date) {
     return tx.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } });
+  }
+
+  hasTotp(tx: Prisma.TransactionClient, userId: string) {
+    return tx.userTotp.count({ where: { userId, confirmedAt: { not: null } } }).then((count) => count > 0);
+  }
+
+  deleteOtp(id: string) {
+    return this.database.otpCode.deleteMany({ where: { id } });
   }
 
   async cleanup() {
@@ -38,6 +46,7 @@ export class AuthRepository {
       this.database.otpCode.deleteMany({ where: { expiresAt: { lt: new Date(now.getTime() - 86_400_000) },
         OR: [{ signupExpiresAt: null }, { signupExpiresAt: { lt: now } }] } }),
       this.database.session.deleteMany({ where: { OR: [{ expiresAt: { lt: now } }, { revokedAt: { not: null } }] } }),
+      this.database.rateLimit.deleteMany({ where: { resetAt: { lt: now } } }),
     ]);
   }
 
