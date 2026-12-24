@@ -49,6 +49,6 @@ function SubjectList({ brandId, value, onPick }: { brandId: string; value: ChatS
   return <Load loading={list.isLoading} error={list.error} retry={() => void list.refetch()}>
     {list.data?.data.length ? <ul aria-label="Những gì có thể chọn để nói về">{list.data.data.map((item) => <li key={item.id}>
       <button type="button" aria-pressed={item.id === value?.id} onClick={() => onPick(item)}><span>{item.label}</span><small>{subjectKind(item)}</small></button>
-    </li>)}</ul> : <p className="ai-muted">Chưa có bài, kế hoạch hay món, sản phẩm nào để chọn.</p>}
+    </li>)}</ul> : <p className="ai-muted">Chưa có bài, kế hoạch hay mục nào trong hồ sơ để chọn.</p>}
   </Load>;
 }

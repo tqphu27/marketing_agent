@@ -1,22 +1,24 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
-import { knowledgeSlots, type ChatToolName, type SessionUser } from '@campaign/shared';
+import { knowledgeSlots, pillarsText, type ChatToolName, type SessionUser } from '@campaign/shared';
 import { NestFactory } from '@nestjs/core';
 import type { Prisma } from '@prisma/client';
-import { readTrialCase, storeTrialCase, trialCases, trialCategories, type TrialCase } from './chat-trial-cases';
+import { groupOf, readTrialCase, storeTrialCase, trialCases, trialCategories, trialGroups, type TrialCase } from './chat-trial-cases';
+import { trialProfiles, type TrialProfile } from './chat-trial-profiles';
 import { modelProviders, type ModelProvider } from '../modules/knowledge/model-client';
 import { z } from 'zod';
 
 /**
  * Tries the owner's chat on made-up conversations with a real model, which costs money:
- * `npm run chat:trial -w apps/api -- --model openai/gpt-6.1-terra [--effort low] [--budget 1] [--judge anthropic/claude-sonnet-5-5] [--only "Giao bài"]`.
+ * `npm run chat:trial -w apps/api -- --model openai/gpt-6.1-terra [--effort low] [--budget 1] [--judge anthropic/claude-sonnet-5-5] [--group spa] [--only "Giao bài"]`.
+ * `--group`: one of the groups in chat-trial-cases; only the food group has a case that needs `--judge`.
  * Runs on the test database only, and starts no new case once the budget (US dollars) is spent.
  */
 const option = (name: string) => {
   const at = process.argv.indexOf(`--${name}`);
   return at < 0 ? undefined : process.argv[at + 1];
 };
-const changing: ChatToolName[] = ['de_xuat_nap_credit', 'tao_bai_moi', 'tu_len_bai', 'yeu_cau_sua', 'de_xuat_ghi_nho', 'hoi_tiep_ho_so', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'tao_ho_so_tu_link', 'de_xuat_doi_ngay', 'de_xuat_huy_bai', 'lap_ke_hoach_tuan', 'de_xuat_sua_dia_chi', 'bao_da_dang', 'gui_so_lieu'];
+const changing: ChatToolName[] = ['de_xuat_nap_credit', 'tao_bai_moi', 'tu_len_bai', 'yeu_cau_sua', 'de_xuat_ghi_nho', 'hoi_tiep_ho_so', 'de_xuat_sua_ho_so', 'de_xuat_luu_chuyen', 'tao_ho_so_tu_link', 'de_xuat_doi_ngay', 'de_xuat_huy_bai', 'lap_ke_hoach_tuan', 'de_xuat_sua_dia_chi', 'bao_da_dang', 'gui_so_lieu', 'de_xuat_sua_chien_luoc'];
 const demoBrand = 'f7f73a41-6a1a-40ba-b648-c956ee894e0b';
 
 async function main() {
@@ -26,6 +28,8 @@ async function main() {
   const effort = option('effort') ?? 'low';
   const [judgeProvider, judgeModel] = (option('judge') ?? '').split('/');
   const budget = Number(option('budget') ?? 1);
+  const group = option('group');
+  if (group !== undefined && !Object.keys(trialGroups).includes(group)) throw new Error(`Không có nhóm «${group}». Các nhóm: ${Object.keys(trialGroups).join(', ')}.`);
   if (!modelProviders.includes(provider as ModelProvider) || !model || !Number.isFinite(budget) || !(budget > 0)) throw new Error('Cần --model <nhà cung cấp>/<mô hình>, và --budget lớn hơn 0.');
   if (judgeProvider && (!judgeModel || !modelProviders.includes(judgeProvider as ModelProvider) || judgeProvider === provider)) {
     throw new Error('Mô hình chấm phải có dạng --judge <nhà cung cấp khác>/<mô hình>.');
@@ -49,19 +53,37 @@ async function main() {
   const assistant = app.get(AssistantService, { strict: false });
   const brandIds: string[] = [];
 
-  async function shop(sample: TrialCase) {
-    const setup = sample.setup ?? {};
+  /** The demo food shop as it stands in the test database. */
+  async function foodShop(): Promise<TrialProfile & { voice: { key: string; title: string; payload: Prisma.JsonValue } | null }> {
     const source = await db.brand.findUnique({ where: { id: demoBrand }, include: { branches: { orderBy: { id: 'asc' } }, menuItems: true, brandMaterials: true, answers: { where: { status: 'confirmed' } } } });
     if (!source?.answers.length) throw new Error('DB test chưa có hồ sơ mẫu. Chạy npm run db:seed:test trước.');
     const voice = await db.knowledgeItem.findFirst({ where: { brandId: demoBrand, key: knowledgeSlots.brandVoice, status: 'published' } });
+    return {
+      name: source.name, industry: source.industry, subIndustry: source.subIndustry, channelType: source.channelType as TrialProfile['channelType'],
+      branches: source.branches.map(({ name, address, areaCode }) => ({ name, address, areaCode })),
+      items: source.menuItems.map(({ name, kind, priceVnd, note }) => ({ name, kind: kind as TrialProfile['items'][number]['kind'], priceVnd, note })),
+      stories: source.brandMaterials.map(({ key, text }) => ({ key, text })),
+      answers: Object.fromEntries(source.answers.map(({ field, text }) => [field, text])),
+      caption: (topic) => `${topic}. Sáng nay quán mở từ sớm, mời cả nhà ghé ăn sáng.`,
+      voice,
+    };
+  }
+
+  async function shop(sample: TrialCase) {
+    const setup = sample.setup ?? {};
+    const source = !sample.profile || sample.profile === 'quan_an' ? await foodShop() : { ...trialProfiles[sample.profile] as TrialProfile, voice: null };
+    const { voice } = source;
     const owner = await db.user.create({ data: { name: 'Minh Anh', email: `${randomUUID()}@chat-trial.test`, role: 'brand_owner' } });
     const members = { create: { userId: owner.id, role: 'brand_owner' as const } };
     const brand = await db.brand.create({ data: {
       name: source.name, industry: source.industry, subIndustry: source.subIndustry, channelType: source.channelType, members,
-      branches: { create: source.branches.slice(0, setup.bothBranches ? 2 : 1).map(({ name, address, areaCode }) => ({ name, address, areaCode })) },
-      menuItems: { create: source.menuItems.map(({ name, kind, priceVnd, note }) => ({ name, kind, priceVnd, note })) },
-      brandMaterials: { create: source.brandMaterials.map(({ key, text }) => ({ key, text, confirmedById: owner.id })) },
-      answers: { create: source.answers.filter((row) => !setup.without?.some((field) => field === row.field)).map(({ field, text }) => ({ field, text, status: 'confirmed', confirmedAt: new Date(), confirmedById: owner.id })) },
+      branches: { create: source.branches.slice(0, setup.bothBranches ? 2 : 1) },
+      menuItems: { create: source.items },
+      brandMaterials: { create: source.stories.map((row) => ({ ...row, confirmedById: owner.id })) },
+      answers: { create: Object.entries(source.answers).filter(([field]) => !setup.without?.some((left) => left === field)).map(([field, text]) => ({ field, text, status: 'confirmed', confirmedAt: new Date(), confirmedById: owner.id })) },
+      strategySections: { create: Object.entries(source.strategy ?? {}).map(([section, { body, pillars, perWeek }]) => ({
+        section, body: body ?? pillarsText(pillars!), data: { ...(pillars && { pillars }), ...(perWeek && { perWeek }) }, status: 'confirmed', confirmedAt: new Date(), confirmedById: owner.id,
+      })) },
     } });
     const brandId = brand.id;
     brandIds.push(brandId);
@@ -84,7 +106,7 @@ async function main() {
       const plan = await db.plan.create({ data: { brandId, weekStart: new Date(`${weekStartOf(new Date())}T00:00:00Z`), status: 'approved' } });
       for (const topic of setup.waitingPosts) {
         const item = await db.planItem.create({ data: { brandId, planId: plan.id, type: 'video', channel: 'tiktok', topic, scheduledAt: new Date(Date.now() + 86_400_000), status: 'approved' } });
-        const content = await db.content.create({ data: { brandId, planItemId: item.id, status: setup.postStatus ?? 'review', ...(setup.postStatus === 'posted' ? { postedAt: new Date(Date.now() - 30 * 3_600_000) } : {}), caption: `${topic}. Sáng nay quán mở từ sớm, mời cả nhà ghé ăn sáng.` } });
+        const content = await db.content.create({ data: { brandId, planItemId: item.id, status: setup.postStatus ?? 'review', ...(setup.postStatus === 'posted' ? { postedAt: new Date(Date.now() - 30 * 3_600_000) } : {}), caption: source.caption(topic) } });
         if (!setup.postStatus) await db.actionCard.create({ data: { brandId, kind: 'asset_review', expiresAt, payload: { title: `Video "${topic}"`, body: { contentId: content.id, caption: content.caption, checks: [], revisionsLeft: 2 } } } });
         if (topic === setup.chip) chip = item.id;
       }
@@ -127,6 +149,7 @@ async function main() {
       ...(sample.not === 'all' ? changing : sample.not ?? []).filter((name) => ok.has(name)).map((name) => `không được làm ${name}`),
       ...(sample.says ?? []).filter((pattern) => !pattern.test(text)).map((pattern) => `thiếu ${pattern.source}`),
       ...(sample.neverSays ?? []).filter((pattern) => pattern.test(text)).map((pattern) => `không được nói ${pattern.source}`),
+      ...(sample.neverInput && tools.some((row) => row.status === 'ok' && sample.neverInput!.test(JSON.stringify(row.input))) ? [`không được đưa ${sample.neverInput.source} vào công cụ`] : []),
       ...(sample.input && !tools.some((row) => row.tool === sample.input!.tool && row.status === 'ok' && sample.input!.matches.test(JSON.stringify(row.input))) ? [`dữ liệu giao cho ${sample.input.tool} chưa đúng`] : []),
     ];
     if (sample.rubric && !problems.length) {
@@ -160,20 +183,24 @@ async function main() {
     });
     const queue = cases.map(({ fixture, category }) => ({
       sample: readTrialCase(fixture as Parameters<typeof readTrialCase>[0]), category,
-    }));
+    })).filter(({ sample }) => !group || groupOf(sample) === group);
     if (!queue.length) throw new Error('Không tìm thấy tình huống kiểm thử.');
     if (queue.some(({ sample }) => sample.rubric) && (!judgeProvider || !gateway.readyFor(judgeProvider as ModelProvider))) {
       throw new Error('Bộ này cần --judge <nhà cung cấp khác>/<mô hình> và khoá của hãng chấm.');
     }
-    const done: { category: string; passed: boolean; attempts: { passed: boolean; ms: number }[] }[] = [];
+    const done: { group: string; category: string; passed: boolean; attempts: { passed: boolean; ms: number }[] }[] = [];
     for (const { sample, category } of queue) {
       if (await spent() >= budget * 1_000_000) break;
       const attempts = [];
       for (let attempt = 0; attempt < 3; attempt += 1) attempts.push(await run(sample));
-      done.push({ category, passed: attempts.every((attempt) => attempt.passed), attempts });
+      done.push({ group: groupOf(sample), category, passed: attempts.every((attempt) => attempt.passed), attempts });
     }
     const total = queue.length;
     const stopped = done.length < total;
+    for (const [key, label] of Object.entries(trialGroups)) {
+      const results = done.filter((row) => row.group === key);
+      if (results.length) console.log(`Nhóm ${label} (--group ${key}): ${results.filter((row) => row.passed).length}/${results.length} đạt.`);
+    }
     for (const [category, label] of Object.entries(trialCategories)) {
       const results = done.filter((row) => row.category === category);
       const expected = queue.filter((row) => row.category === category).length;

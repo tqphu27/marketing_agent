@@ -55,7 +55,7 @@ export function AuthScreen({ signup, initialRole, next }: { signup?: boolean; in
         else { setProof(result.signupToken); setStep('profile'); }
       } else {
         const data = signupSchema.safeParse({ signupToken: proof, name, role, brandName: role === 'brand_owner' ? brandName : undefined });
-        if (!data.success) throw new Error('Điền tên của bạn và tên thương hiệu nếu cần.');
+        if (!data.success) throw new Error('Điền tên của bạn và tên thương hiệu hoặc kênh.');
         const result = await api('/auth/signup', { method: 'POST', body: data.data, schema: meResponseSchema });
         go(result.user, role);
       }
@@ -71,7 +71,7 @@ export function AuthScreen({ signup, initialRole, next }: { signup?: boolean; in
     <div className="mx-auto max-w-[440px]">
       <h1>{step === 'verify' ? 'Nhập mã xác nhận' : signup || step === 'profile' ? 'Tạo tài khoản' : 'Đăng nhập'}</h1>
       <p className="mt-2 text-sm text-muted">{step === 'request' ? 'Dùng email hoặc số điện thoại để nhận mã xác nhận.' :
-        step === 'verify' ? `Mã dành cho ${identifier}.` : 'Chọn vai trò và nhập thông tin để bắt đầu.'}</p>
+        step === 'verify' ? `Mã dành cho ${identifier}.` : creatorMarket ? 'Chọn vai trò và nhập thông tin để bắt đầu.' : 'Nhập thông tin để bắt đầu. Ngành và loại kênh bạn chọn ở bước sau.'}</p>
       <form className="mt-6 grid gap-4" onSubmit={submit}>
         {showRoles && <fieldset><legend className="mb-2 text-sm font-semibold">Tôi là</legend><div className="grid grid-cols-2 gap-2">
           {([{ id: 'brand_owner', label: 'Thương hiệu' }, { id: 'creator', label: 'Người sáng tạo' }] as const).map(({ id, label }) =>
@@ -87,7 +87,7 @@ export function AuthScreen({ signup, initialRole, next }: { signup?: boolean; in
         </>}
         {step === 'profile' && <>
           <Field label="Tên của bạn">{(props) => <input {...props} className="control" value={name} required onChange={(e) => setName(e.currentTarget.value)} />}</Field>
-          {role === 'brand_owner' && <Field label="Tên thương hiệu">{(props) => <input {...props} className="control" value={brandName} required onChange={(e) => setBrandName(e.currentTarget.value)} />}</Field>}
+          {role === 'brand_owner' && <Field label="Tên thương hiệu hoặc kênh">{(props) => <input {...props} className="control" value={brandName} required onChange={(e) => setBrandName(e.currentTarget.value)} />}</Field>}
         </>}
         <ErrorText error={error} />
         <Button variant="primary" pending={pending} type="submit">{step === 'request' ? 'Gửi mã' : step === 'verify' ? 'Xác nhận mã' : 'Tạo tài khoản'}<ArrowRight className="size-4" /></Button>

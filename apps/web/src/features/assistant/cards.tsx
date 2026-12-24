@@ -65,7 +65,7 @@ function Body({ card }: { card: ActionCard }) {
     case 'week_review': return <ul className="ai-found">{(data.posts as WeekPost[]).map((post) => <li key={post.postId}><WeekPostText post={post} /></li>)}</ul>;
     case 'brand_review': return <dl className="ai-facts">
       <dt>Thương hiệu</dt><dd>{data.name}<span>{data.description}</span></dd>
-      <dt>Món chính</dt><dd>{data.topItems.join(', ')}</dd>
+      <dt>Chủ lực</dt><dd>{data.topItems.join(', ')}</dd>
       <dt>Giọng điệu</dt><dd>{data.tone}{data.unconfirmed.includes('Giọng điệu') && <em>Cần xác nhận</em>}</dd>
       <dt>Khách mục tiêu</dt><dd>{data.audience}{data.unconfirmed.includes('Khách mục tiêu') && <em>Cần xác nhận</em>}</dd>
       <dt>Điều cấm</dt><dd>{data.banned.join(', ') || 'Chưa có'}</dd>

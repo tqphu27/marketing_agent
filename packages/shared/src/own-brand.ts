@@ -33,7 +33,8 @@ export type BrandSwitch = z.infer<typeof brandSwitchSchema>;
 
 /** What a brand most likely adds next, so a form starts on the right kind; every kind stays open to every brand. */
 export const usualItemKind = (channelType: string, industry: string): ItemKind =>
-  channelType === 'personal' ? 'topic' : industry === 'fnb' ? 'dish' : 'product';
+  channelType === 'personal' ? 'topic' : industry === 'fnb' ? 'dish' : serviceIndustries.includes(industry) ? 'service' : 'product';
+const serviceIndustries = ['beauty', 'health', 'education', 'travel', 'services'];
 
 /** What the "Làm bài mới" form chooses from. */
 export const ideaOptionsSchema = z.object({

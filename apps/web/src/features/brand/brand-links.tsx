@@ -9,7 +9,7 @@ export function BrandLinks({ brandId }: { brandId: string }) {
   const links = useApi(path, brandLinksSchema);
   const action = useApiAction();
   return <Section title="Liên kết thương hiệu">
-    <p className="mb-3 text-sm text-muted">Cho cuộc trò chuyện của thương hiệu đang chọn đọc tên món, địa chỉ và chuyện đã lưu từ thương hiệu được liên kết.</p>
+    <p className="mb-3 text-sm text-muted">Cho cuộc trò chuyện của thương hiệu đang chọn đọc tên món hoặc sản phẩm, địa chỉ và chuyện đã lưu từ thương hiệu được liên kết.</p>
     <ErrorText error={action.error} />
     <Load loading={links.isLoading} error={links.error} retry={() => void links.refetch()}>
       {links.data?.length ? <Table rows={links.data} keyOf={(row) => row.id} columns={[

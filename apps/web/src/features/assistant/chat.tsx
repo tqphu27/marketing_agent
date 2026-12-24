@@ -2,7 +2,7 @@
 
 import { SidebarThreads } from '@/components/page-actions';
 import {
-  chatAttachmentLimit, journeyStages, nextQuestionSchema, teamWorkLabels, type AssistantMessage, type ChatMessageAction, type ChatSubjectView, type MyBrand, type AssistantThread, type JourneyStage,
+  chatAttachmentLimit, itemKindLabels, journeyStages, nextQuestionSchema, teamWorkLabels, type AssistantMessage, type ChatMessageAction, type ChatSubjectView, type MyBrand, type AssistantThread, type ItemKind, type JourneyStage,
 } from '@campaign/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, FileText, Image as ImageIcon, ListChecks, Megaphone, PanelRightClose, Paperclip, Square, Store, X } from 'lucide-react';
@@ -30,12 +30,17 @@ import { useTodoPreview } from './use-todos';
 const stageLabels: Record<JourneyStage, string> = { profile: 'Hồ sơ', plan: 'Kế hoạch', content: 'Nội dung', publish: 'Đăng', results: 'Kết quả' };
 /** Opens the profile at its dishes; the other suggestions are sent as messages. */
 const ADD_DISH = 'Thêm vào hồ sơ';
-const chips: Record<JourneyStage, string[]> = {
-  profile: [ADD_DISH, 'Cập nhật giờ mở cửa'],
-  plan: ['Lập kế hoạch tuần sau', 'Ra món mới tuần sau'],
-  content: ['Lập kế hoạch tuần sau', 'Xem kết quả'],
-  publish: ['Xem kết quả', ADD_DISH],
-  results: ['Lập kế hoạch tuần sau', 'Xem kết quả', ADD_DISH],
+/** `kind`: what the brand mostly sells or talks about. A personal channel (`topic`) has no opening hours. */
+const chipsFor = (stage: JourneyStage, kind: ItemKind): string[] => {
+  const personal = kind === 'topic';
+  const fresh = `${personal ? 'Thử' : 'Ra'} ${itemKindLabels[kind].toLowerCase()} mới tuần sau`;
+  return {
+    profile: [ADD_DISH, personal ? 'Kể một chuyện của mình' : 'Cập nhật giờ mở cửa'],
+    plan: ['Lập kế hoạch tuần sau', fresh],
+    content: ['Lập kế hoạch tuần sau', 'Xem kết quả'],
+    publish: ['Xem kết quả', ADD_DISH],
+    results: ['Lập kế hoạch tuần sau', 'Xem kết quả', ADD_DISH],
+  }[stage];
 };
 const credits = new Intl.NumberFormat('vi-VN');
 const clock = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Ho_Chi_Minh' });
@@ -282,6 +287,8 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   const controller = useRef<AbortController | null>(null);
   const messages = messagesWithCards(thread.data?.messages ?? [], draft?.waiting ? draft.user?.id : undefined);
   const stage = thread.data?.stage ?? 'profile';
+  const usualKind = thread.data?.usualKind ?? 'product';
+  const itemWord = itemKindLabels[usualKind].toLowerCase();
   const working = draft ? null : thread.data?.working ?? null;
   const streaming = Boolean(draft?.waiting);
   const planExhausted = thread.data?.planExhausted ?? false;
@@ -477,7 +484,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
         {thread.data && (links && !(links.pages ?? !links.staff)
           ? <span className="ai-head-credit" title="Số dư credit hiện có">{credits.format(thread.data.balance)} credit</span>
           : <Link className="ai-head-credit" href="/brand/billing" title="Số dư credit hiện có, xem chi phí">{credits.format(thread.data.balance)} credit</Link>)}
-        {thread.data?.canWrite && <Button variant="ghost" className="header-icon" aria-label="Hồ sơ" title="Hồ sơ: món, địa chỉ, chuyện thật" aria-haspopup="dialog"
+        {thread.data?.canWrite && <Button variant="ghost" className="header-icon" aria-label="Hồ sơ" title={`Hồ sơ: ${itemWord}, ${usualKind === 'topic' ? '' : 'địa chỉ, '}chuyện thật`} aria-haspopup="dialog"
           onClick={() => setProfile('overview')}><Store className="size-4" aria-hidden /></Button>}
         <div className="ai-overview" ref={overviewRef}>
           <Button variant="ghost" className="header-icon ai-panel-toggle" aria-label="Tổng quan" title="Tổng quan" aria-expanded={overview} aria-haspopup="dialog"
@@ -520,7 +527,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
       </div>
       {away && <button type="button" className="ai-jump ui-button ui-secondary" onClick={() => { setAway(false); toBottom(true); }}><ArrowDown className="size-4" aria-hidden />Xuống mới nhất</button>}
       {canWrite ? <div className="ai-compose"><div className="ai-thread">
-        <ul className="ai-chips" aria-label="Gợi ý nhanh"><li className="ai-subject-item"><SubjectChip brandId={brandId} value={subject} onChange={setPicked} disabled={streaming} /></li><li><NewPostButton brandId={brandId} disabled={streaming} /></li>{chips[stage].slice(0, 3).map((chip) => <li key={chip}>
+        <ul className="ai-chips" aria-label="Gợi ý nhanh"><li className="ai-subject-item"><SubjectChip brandId={brandId} value={subject} onChange={setPicked} disabled={streaming} /></li><li><NewPostButton brandId={brandId} disabled={streaming} /></li>{chipsFor(stage, usualKind).slice(0, 3).map((chip) => <li key={chip}>
           <button type="button" className="ai-chip" disabled={streaming || (planExhausted && chip !== ADD_DISH)} onClick={() => chip === ADD_DISH ? setProfile('dishes') : void send(chip)}>{chip}</button>
         </li>)}</ul>
         <AttachmentList files={attached} onRemove={(index) => setAttached((current) => current.filter((_, at) => at !== index))} />
@@ -532,7 +539,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
           <button type="button" className="ai-attach-button" aria-label="Đính kèm ảnh hoặc tài liệu" title="Đính kèm ảnh hoặc tài liệu" disabled={streaming || planExhausted || attached.length >= chatAttachmentLimit} onClick={() => picker.current?.click()}><Paperclip className="size-4" aria-hidden /></button>
           <textarea ref={box} className="ai-composer-input" rows={1} value={text} aria-label="Nội dung tin nhắn" aria-describedby={disclosureId} placeholder={planExhausted ? 'Gõ / để giao việc' : thread.data ? `Nhắn cho đội của ${thread.data.brandName}` : 'Nhắn cho đội'}
             aria-autocomplete="list" aria-controls={options.length ? listId : undefined} aria-activedescendant={options.length ? `${listId}-${at}` : undefined}
-            title="Gõ @ để chọn bài, món, sản phẩm hay kế hoạch; gõ / để giao việc"
+            title={`Gõ @ để chọn bài, ${itemWord} hay kế hoạch; gõ / để giao việc`}
             onChange={(e) => { setText(e.currentTarget.value); setCaret(e.currentTarget.selectionStart); setActive(0); setMenuClosed(false); setNotice(null); setRevising(null); }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
             onKeyDown={(e) => {

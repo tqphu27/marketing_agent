@@ -218,6 +218,8 @@ export const assistantThreadSchema = z.object({
   balance: z.number().int(),
   stage: z.enum(journeyStages),
   canWrite: z.boolean(),
+  /** What this brand mostly sells or talks about, for the words on the chat screen. */
+  usualKind: itemKindSchema.default('product'),
   planExhausted: z.boolean().default(false),
   /** What the team is doing for this brand right now; null when nothing is running. */
   working: z.enum(teamWork).nullable().default(null),

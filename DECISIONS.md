@@ -697,3 +697,8 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 - Đưa cùng các bài học cho cả ba bước, không chia theo loại: bài học không lưu loại; lời dẫn nói chỉ dùng khi hợp với phần đang viết.
 - Caption và brief lấy bài học từ bản chụp của kịch bản, như mọi kiến thức khác, để cả bộ theo cùng một phiên bản. Bài học xác nhận sau khi kịch bản xong thì dùng từ bài sau hoặc lần sửa sau.
 - Bài học đã đọc được ghi vào `context_reads` của lời gọi mô hình và vào refs của bước. Bản khung không đọc bài học.
+
+## 24/12/2026 · Chat cho mọi ngành
+- Bộ thử chat có hồ sơ mẫu riêng cho spa, shop thời trang, giáo dục, kênh cá nhân và nhóm chiến lược; chạy riêng bằng `--group`. Thêm `neverInput`: điều không được đưa vào công cụ, như công dụng hay cam kết không có thật.
+- `usualItemKind`: làm đẹp, sức khoẻ, giáo dục, du lịch, dịch vụ mặc định là "dịch vụ". Gợi ý và chữ ở khung chat lấy theo `usualKind` của đoạn chat.
+- `start()` khoá theo brand để hai lần mở đầu tiên không tạo hai lời chào.

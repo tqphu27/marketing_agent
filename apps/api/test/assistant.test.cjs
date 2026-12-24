@@ -55,9 +55,21 @@ test('a new brand starts with one link_input card and the first stage', async ()
   const { brand, agent } = await owner();
   const thread = assistantThreadSchema.parse((await agent.get(`/api/v1/brands/${brand.id}/chat`).expect(200)).body);
   expect(thread.stage).toBe('profile');
+  expect(thread.usualKind).toBe('dish');
   expect(thread.messages.map((message) => message.card?.kind)).toEqual(['link_input']);
   const again = assistantThreadSchema.parse((await agent.get(`/api/v1/brands/${brand.id}/chat`).expect(200)).body);
   expect(again.messages).toHaveLength(1);
+});
+
+test('two first visits at once leave one greeting and one link_input card', async () => {
+  // Without the brand lock the check and the insert interleave only sometimes, so try a few new brands.
+  for (let round = 0; round < 3; round += 1) {
+    const { brand, agent } = await owner();
+    const visits = await Promise.all(Array.from({ length: 4 }, () => agent.get(`/api/v1/brands/${brand.id}/chat`)));
+    expect(visits.map((visit) => visit.status)).toEqual([200, 200, 200, 200]);
+    expect(await database.chatMessage.count({ where: { brandId: brand.id } })).toBe(1);
+    expect(await database.actionCard.count({ where: { brandId: brand.id, kind: 'link_input' } })).toBe(1);
+  }
 });
 
 test('two clicks on one card settle it once and leave one acknowledgement', async () => {
@@ -438,4 +450,14 @@ test('contents and the library list media with signed links, and cards about a p
   const other = await owner();
   await other.agent.get(`/api/v1/brands/${brand.id}/contents`).expect(404);
   await other.agent.get(`/api/v1/brands/${brand.id}/library`).expect(404);
+});
+
+test('the chat words a spa by its services and a shop by its products', async () => {
+  const { brand, agent } = await owner();
+  const kind = async (industry) => {
+    await database.brand.update({ where: { id: brand.id }, data: { industry } });
+    return (await agent.get(`/api/v1/brands/${brand.id}/chat`).expect(200)).body.usualKind;
+  };
+  expect(await kind('beauty')).toBe('service');
+  expect(await kind('fashion')).toBe('product');
 });

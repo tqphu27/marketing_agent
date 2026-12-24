@@ -66,7 +66,7 @@ function WeekDraftForm({ brands, weeks, initialWeek, onDone }: { brands: { id: s
       </select>}</Field>
     </div>
     {rhythm && <p className="text-sm text-muted" role="status">{rhythm}</p>}
-    <Field label="Dặn đội (không bắt buộc)">{(props) => <textarea {...props} className="control" rows={2} maxLength={500} value={note} onChange={(event) => setNote(event.currentTarget.value)} placeholder="Ví dụ: ưu tiên món mới, cuối tuần có khách đoàn" />}</Field>
+    <Field label="Dặn đội (không bắt buộc)">{(props) => <textarea {...props} className="control" rows={2} maxLength={500} value={note} onChange={(event) => setNote(event.currentTarget.value)} placeholder="Ví dụ: ưu tiên cái mới ra, cuối tuần có dịp gì, điều cần tránh" />}</Field>
     {looks.data && looks.data.canEdit && looks.data.kinds.length > 0 && <details className="week-research">
       <summary>Tìm hiểu thêm trước khi lên kế hoạch{research.length > 0 && ` (${research.length})`}</summary>
       <p className="text-sm text-muted">Đội tìm trên mạng, gửi bạn xác nhận rồi mới soạn. Có thể mất tới {weekAppWaitHours} giờ.</p>
