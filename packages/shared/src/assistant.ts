@@ -223,6 +223,8 @@ export const assistantThreadSchema = z.object({
   balance: z.number().int(),
   stage: z.enum(journeyStages),
   canWrite: z.boolean(),
+  /** What this brand mostly sells or talks about, for the words on the chat screen. */
+  usualKind: itemKindSchema.default('product'),
   planExhausted: z.boolean().default(false),
   /** The plan is nearly spent; said in advance, without a second number beside the credit. */
   planLow: z.boolean().default(false),

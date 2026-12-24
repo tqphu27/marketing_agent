@@ -4,7 +4,7 @@ import {
   billingSchema, cardActionDataSchemas, cardActionInputSchema, noteRequiredOnSecondary, cardKindSchema, cardLabels, creditEntrySchema, idempotencyKeySchema,
   postCancelInputSchema, postMoveInputSchema, type PostMoveInput,
   type ActionCard, type AssistantChatInput, type AssistantMessage, type ChatSubjectView, type SessionUser,
-  brandFieldLabels, brandFieldSchema, factTopicLabels, factTopicSchema, itemKindLabels, itemKindSchema,
+  brandFieldLabels, brandFieldSchema, factTopicLabels, factTopicSchema, itemKindLabels, itemKindSchema, usualItemKind,
   brandAnswerLimit, cardBodySchemas, chatToolInputSchemas, sessionUserSchema, type AdminProposalTool, nextQuestionSchema, publishPackSchema, type MediaView, type teamWork,
 } from '@campaign/shared';
 import type { ActionCard as CardRow, ChatMessage as MessageRow, Prisma } from '@prisma/client';
@@ -256,6 +256,8 @@ export class AssistantService {
   private async start(brandId: string) {
     if (await this.database.chatMessage.count({ where: { brandId } })) return;
     await this.database.$transaction(async (tx) => {
+      // Two tabs opening a new brand at once would otherwise each see no message and greet twice.
+      await lockBrand(tx, brandId);
       if (await tx.chatMessage.count({ where: { brandId } })) return;
       await createAssistantCard(tx, brandId, 'link_input', { title: 'Dán link trang của bạn', context: 'Facebook, Instagram, TikTok, Google Maps hoặc website.' },
         'Chào bạn, mình sẽ giúp bạn lên kế hoạch và làm nội dung. Bạn có trang hay kênh sẵn thì dán link vào đây nhé.', new Date(Date.now() + this.config.CARD_TTL_HOURS * 3_600_000));
@@ -290,7 +292,7 @@ export class AssistantService {
         where: { brandId, OR: [{ state: 'confirmed' }, { kind: { in: ['plan_review', 'week_review'] }, state: 'pending', expiresAt: { gt: new Date() } }] },
         select: { kind: true, state: true, result: true, payload: true },
       }),
-      this.database.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true } }),
+      this.database.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true, channelType: true, industry: true } }),
       this.balance(brandId),
       this.media.forContents([...page.map((row) => (row.card ? contentOf(row.card) : null)), ...cards.map(contentOf)]),
       subjectViews(this.database, brandId, page.map(subjectOfRow)),
@@ -303,7 +305,7 @@ export class AssistantService {
     if (progressCards.some((card) => card.kind === 'week_review' || (card.kind === 'plan_review' && (card.payload as CardPayload).workflowRunId))) done.add('brand_review');
     if (done.has('link_review')) done.add('brand_review');
     return assistantThreadSchema.parse({
-      brandId, brandName: brand.name, balance, stage: stageOf(done), canWrite: member, ...plan, creditFree: Math.max(0, balance - held), working,
+      brandId, usualKind: usualItemKind(brand.channelType, brand.industry), brandName: brand.name, balance, stage: stageOf(done), canWrite: member, ...plan, creditFree: Math.max(0, balance - held), working,
       messages: page.map((row) => this.toMessage(row, user.id, names, media, subjects)),
       cards: cards.map((card) => this.toCard(card, names, media)),
       syncedAt: syncedAt.toISOString(), hasOlder,

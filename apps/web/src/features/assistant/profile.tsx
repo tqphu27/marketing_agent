@@ -360,7 +360,7 @@ function DishForm({ brandId, item, usualKind, close }: { brandId: string; item?:
     </select>}</Field>
     <Field label={`Tên ${itemKindLabels[kind].toLowerCase()}`} error={errors.name}>{(props) => <input {...props} className="control" value={name} maxLength={120} autoFocus onChange={(e) => setName(e.currentTarget.value)} />}</Field>
     {kind !== 'topic' && <Field label="Giá" hint="Để trống nếu không có giá cố định. Bài sẽ không nhắc tới giá." error={errors.priceVnd}>{(props) => <MoneyInput {...props} value={priceVnd} onChange={setPriceVnd} />}</Field>}
-    <Field label="Ghi chú" hint="Điều đội nên biết, ví dụ nguyên liệu hoặc phục vụ cho ai. Không bắt buộc." error={errors.note}>{(props) => <input {...props} className="control" value={note} maxLength={300} onChange={(e) => setNote(e.currentTarget.value)} />}</Field>
+    <Field label="Ghi chú" hint="Điều đội nên biết, ví dụ làm từ gì, mất bao lâu hoặc dành cho ai. Không bắt buộc." error={errors.note}>{(props) => <input {...props} className="control" value={note} maxLength={300} onChange={(e) => setNote(e.currentTarget.value)} />}</Field>
     <FormActions pending={save.isPending} close={close} error={save.error} />
   </form>;
 }

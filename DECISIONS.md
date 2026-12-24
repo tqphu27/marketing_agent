@@ -745,3 +745,9 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 - Mỗi khoản trả cộng cả credit và hạn mức mô hình trong một transaction. Hoàn tiền không để số dư âm.
 - Gói tháng qua chuyển khoản chỉ trả cho một tháng, vì ngân hàng không cho tự thu. Credit không hết hạn.
 - Nạp giả lập nằm sau cờ `FEATURE_SIMULATED_TOPUP`, luôn tắt ở production. Chi tiết: `docs/thanh-toan.md`.
+
+
+## 24/12/2026 · Chat cho mọi ngành
+- Bộ thử chat có hồ sơ mẫu riêng cho spa, shop thời trang, giáo dục, kênh cá nhân và nhóm chiến lược; chạy riêng bằng `--group`. Thêm `neverInput`: điều không được đưa vào công cụ, như công dụng hay cam kết không có thật.
+- `usualItemKind`: làm đẹp, sức khoẻ, giáo dục, du lịch, dịch vụ mặc định là "dịch vụ". Gợi ý và chữ ở khung chat lấy theo `usualKind` của đoạn chat.
+- `start()` khoá theo brand để hai lần mở đầu tiên không tạo hai lời chào.
