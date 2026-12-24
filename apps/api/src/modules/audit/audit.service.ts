@@ -11,10 +11,16 @@ class AuditRepository {
   }
 
   async page({ page, pageSize }: { page: number; pageSize: number }) {
-    const [data, total] = await this.database.$transaction([
+    const [events, total] = await this.database.$transaction([
       this.database.auditEvent.findMany({ orderBy: [{ at: 'desc' }, { id: 'desc' }], skip: (page - 1) * pageSize, take: pageSize }),
       this.database.auditEvent.count(),
     ]);
+    // The log shows who did it by name; an id means nothing to whoever reads it.
+    const actors = await this.database.user.findMany({
+      where: { id: { in: [...new Set(events.flatMap((event) => event.actorId ?? []))] } }, select: { id: true, name: true },
+    });
+    const names = new Map(actors.map((actor) => [actor.id, actor.name]));
+    const data = events.map((event) => ({ ...event, actorName: event.actorId ? names.get(event.actorId) ?? null : null }));
     return { data, meta: { page, pageSize, total } };
   }
 

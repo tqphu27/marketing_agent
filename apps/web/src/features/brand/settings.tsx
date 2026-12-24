@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { z } from 'zod';
 import { UploadField, imageAccept } from '@/components/forms';
 import { Button, Empty, ErrorText, Field, Load, Modal, PageHeader, Section, StatusBadge, Table, TabStrip } from '@/components/ui';
+import { creatorMarket } from '@/lib/features';
 import { money } from '@/lib/format';
 import { chooseBrand } from '@/lib/brand-choice';
 import { AppConnections } from './app-connections';
@@ -25,8 +26,9 @@ export function BrandSettings({ onboarding = false }: { onboarding?: boolean }) 
   const profile = useApi('/brand/profile', brandResponseSchema);
   // Settings act on one brand at a time: the one chosen here, sent with every /brand/* call.
   const choice = useBrandChoice(!onboarding);
-  const groups = [{ id: 'profile', label: 'Pháp lý' }, { id: 'branches', label: 'Chi nhánh' }, { id: 'approval', label: 'Kế hoạch' },
-    ...(isOwner ? [{ id: 'members', label: 'Thành viên' }, { id: 'links', label: 'Liên kết thương hiệu' }, { id: 'apps', label: 'Kết nối ứng dụng' }] : []), { id: 'payments', label: 'Thanh toán' }];
+  // Verification and payment history belong to the creator marketplace; its API is off with the flag.
+  const groups = [{ id: 'profile', label: creatorMarket ? 'Pháp lý' : 'Thương hiệu' }, { id: 'branches', label: 'Chi nhánh' }, { id: 'approval', label: 'Kế hoạch' },
+    ...(isOwner ? [{ id: 'members', label: 'Thành viên' }, { id: 'links', label: 'Liên kết thương hiệu' }, { id: 'apps', label: 'Kết nối ứng dụng' }] : []), ...(creatorMarket ? [{ id: 'payments', label: 'Thanh toán' }] : [])];
   return <div className="max-w-3xl">
     <PageHeader title={onboarding ? 'Thiết lập thương hiệu' : 'Cài đặt'} description={onboarding ? 'Thêm hồ sơ doanh nghiệp để vận hành xác minh.' : undefined}
       action={!onboarding && <BrandFilterMenu brands={choice.brands} value={choice.chosen} onChange={(id) => chooseBrand(id)} allowAll={false} />} />
@@ -52,16 +54,16 @@ function ProfileForm({ brand }: { brand: Brand }) {
   const [fileId, setFileId] = useState('');
   const update = useApiAction();
   const verify = useApiAction();
-  const allowVerify = ['draft', 'rejected'].includes(brand.verificationStatus);
+  const allowVerify = creatorMarket && ['draft', 'rejected'].includes(brand.verificationStatus);
   return <div className="mb-4 grid gap-4">
-    <Section title="Hồ sơ doanh nghiệp" action={<StatusBadge status={brand.verificationStatus} />}>
+    <Section title={creatorMarket ? 'Hồ sơ doanh nghiệp' : 'Tên và ngành'} action={creatorMarket && <StatusBadge status={brand.verificationStatus} />}>
       <form className="grid max-w-lg gap-4" onSubmit={(event) => {
         event.preventDefault();
         update.mutate({ path: '/brand/profile', method: 'PUT', body: { name, legalName: legalName || null, taxCode: taxCode || null, industry, version: brand.version } });
       }}>
         <Field label="Tên thương hiệu">{(props) => <input {...props} className="control" value={name} required onChange={(e) => setName(e.currentTarget.value)} />}</Field>
-        <Field label="Tên pháp lý">{(props) => <input {...props} className="control" value={legalName} onChange={(e) => setLegalName(e.currentTarget.value)} />}</Field>
-        <Field label="Mã số thuế">{(props) => <input {...props} className="control" value={taxCode} onChange={(e) => setTaxCode(e.currentTarget.value)} />}</Field>
+        {creatorMarket && <><Field label="Tên pháp lý">{(props) => <input {...props} className="control" value={legalName} onChange={(e) => setLegalName(e.currentTarget.value)} />}</Field>
+        <Field label="Mã số thuế">{(props) => <input {...props} className="control" value={taxCode} onChange={(e) => setTaxCode(e.currentTarget.value)} />}</Field></>}
         <Field label="Ngành hoạt động">{(props) => <SelectControl label="Ngành hoạt động" {...props} value={industry} onValueChange={(picked) => setIndustry(picked)}>
           {meta.data?.industries.map((item) => <option value={item.id} key={item.id}>{item.label}</option>)}</SelectControl>}</Field>
         <ErrorText error={update.error} />
@@ -93,7 +95,7 @@ function Branches() {
         { label: 'Địa chỉ', render: (row) => row.address },
         { label: 'Thao tác', render: (row) => <div className="flex flex-wrap gap-1"><Button variant="ghost" onClick={() => setEditing(row)}>Sửa</Button>
           <Button variant="destructive" onClick={() => setDeleting(row)}>Xoá</Button></div> },
-      ]} /> : <Empty text="Chưa có chi nhánh. Thêm chi nhánh để tạo chiến dịch." />}
+      ]} /> : <Empty text={creatorMarket ? 'Chưa có chi nhánh. Thêm chi nhánh để tạo chiến dịch.' : 'Chưa có địa chỉ nào. Thêm địa chỉ để bài viết nhắc đúng nơi khách tìm đến.'} />}
     </Load>
     <Modal open={!!editing} setOpen={(open) => { if (!open) { setEditing(null); action.reset(); } }} title={editing?.id ? 'Sửa chi nhánh' : 'Thêm chi nhánh'}>
       {editing && <form className="grid max-w-lg gap-4" onSubmit={(event) => {

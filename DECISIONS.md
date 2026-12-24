@@ -751,3 +751,11 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 - Bộ thử chat có hồ sơ mẫu riêng cho spa, shop thời trang, giáo dục, kênh cá nhân và nhóm chiến lược; chạy riêng bằng `--group`. Thêm `neverInput`: điều không được đưa vào công cụ, như công dụng hay cam kết không có thật.
 - `usualItemKind`: làm đẹp, sức khoẻ, giáo dục, du lịch, dịch vụ mặc định là "dịch vụ". Gợi ý và chữ ở khung chat lấy theo `usualKind` của đoạn chat.
 - `start()` khoá theo brand để hai lần mở đầu tiên không tạo hai lời chào.
+
+
+## 24/12/2026 · Dọn trang admin và lịch dịp 2027
+
+- Khi `FEATURE_CREATOR_MARKET` tắt, chỉ hiện cấu hình và danh mục luồng đội AI còn dùng. Mỗi màn chỉ lưu đúng phần nó hiện (`PATCH /admin/settings/business`, `PUT /admin/settings/catalogs/:name`), nên giá trị đang ẩn không bị ghi đè. Vì sao: lưu cả cục dễ làm mất mục ẩn hoặc danh sách trang bị chặn vừa sửa ở màn khác.
+- Danh mục sửa từng mục thay cho ô JSON. Mã đang được dữ liệu trỏ tới thì không xoá được (máy chủ chặn, `CATALOG_IN_USE`); đổi tên vẫn được.
+- Cài đặt khách bỏ xác minh doanh nghiệp, tên pháp lý, mã số thuế và lịch sử thanh toán giả lập khi cờ tắt: chỉ chiến dịch của chợ creator dùng xác minh, và API lịch sử thanh toán đã tắt cùng cờ. Dữ liệu vẫn giữ.
+- Dịp 2027 là dữ liệu thật dùng chung, nạp bằng `occasions:seed`. Mỗi dịp có id cố định, nên chạy lại không đè dịp đã sửa, và dịp đã xoá (có trong Nhật ký) không bị thêm lại. Ngày âm lịch tính theo lịch Việt Nam (giờ +7) và đối chiếu trang tra cứu, ghi vào cột Nguồn.
