@@ -2021,6 +2021,56 @@ async function mcpApp(token) {
   return { client, call };
 }
 
+test('every admin MCP tool takes a post by the id of the plan, the queue or the results, and only within its brand', async () => {
+  const sample = await demo(100, story);
+  const other = await demo(100, story);
+  const admin = await staff('admin');
+  const send = (path, body) => admin.post(`/api/v1${path}`).set('Origin', config.WEB_ORIGIN).send(body);
+  const mcp = { executor: 'mcp', provider: 'anthropic', model: 'mcp', effort: 'medium', enabled: true };
+  const route = { task: 'script_write', brandId: sample.brand.id, route: mcp, reason: 'Thử mã bài qua MCP' };
+  await send('/admin/ai-routes', { ...route, force: true }).expect(created);
+  const token = (await send('/admin/mcp-tokens', { name: 'Mã bài', scope: 'admin' }).expect(created)).body.token;
+  try {
+    await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+    const { call } = await mcpApp(token);
+    const brand = { ma_quan: sample.brand.id };
+    const [queued] = await until(async () => { const rows = (await call('xem_hang_doi', brand)).body; return rows.length ? rows : null; }, 'việc trong hàng đợi');
+    const item = await database.planItem.findFirstOrThrow({ where: { brandId: sample.brand.id } });
+    expect(queued.postId).toBe(item.ideaId);
+    const plan = (await call('xem_ke_hoach', { ...brand, ngay_dau_tuan: (await database.plan.findUniqueOrThrow({ where: { id: item.planId } })).weekStart.toISOString().slice(0, 10) })).body;
+    expect(plan.items.map((row) => row.id)).toEqual([item.id]);
+    const content = await database.content.create({ data: { brandId: sample.brand.id, planItemId: item.id, status: 'drafting' } });
+
+    const day = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
+    const proposals = {
+      yeu_cau_sua: { yeu_cau: 'Mở đầu nhanh hơn', can_cu: 'bài này' }, de_xuat_doi_ngay: { ngay: day, gio: null, can_cu: 'bài này' }, de_xuat_huy_bai: { can_cu: 'bài này' },
+    };
+    const cards = [];
+    for (const id of [item.id, queued.postId, content.id]) {
+      expect(await call('xem_bai', { ...brand, ma_bai: id })).toMatchObject({ error: false, body: { id: item.id } });
+      expect(await call('xem_brief_truoc', { ma_bai: id, buoc: 'script_write' })).toMatchObject({ error: false, body: { postId: item.ideaId } });
+      const taken = await call('lay_viec_tiep_theo', { ten_app: 'App thử', ...brand, ma_bai: id });
+      expect(taken.body).toMatchObject({ jobId: queued.jobId, postId: item.ideaId });
+      await call('bao_loi', { ma_viec: queued.jobId, ly_do: 'Trả lại để thử mã khác' });
+      for (const [tool, input] of Object.entries(proposals)) {
+        const made = await call(tool, { ...brand, de_xuat: { ma: id, ...input } });
+        expect(made).toMatchObject({ error: false, body: { pending: true } });
+        cards.push(made.body.cardId);
+      }
+      // The same id under another brand finds nothing.
+      const foreign = { ma_quan: other.brand.id };
+      for (const [tool, args] of [['xem_bai', { ma_bai: id }], ['lay_viec_tiep_theo', { ten_app: 'App thử', ma_bai: id }], ['de_xuat_huy_bai', { de_xuat: { ma: id, can_cu: 'bài này' } }]]) {
+        expect(await call(tool, { ...foreign, ...args })).toMatchObject({ error: true, body: 'Không tìm thấy bài này.' });
+      }
+    }
+    // One post, one card per proposal, kept under the id that the chat's tools know once the owner agrees.
+    expect(new Set(cards).size).toBe(3);
+    for (const card of await database.actionCard.findMany({ where: { id: { in: cards } } })) expect(card.payload.body.input.ma).toBe(item.id);
+  } finally {
+    await send('/admin/ai-routes', { ...route, route: null, reason: 'Tắt sau test' });
+  }
+});
+
 test('an outside app works a script over MCP: it takes the job, reads the brief, and its answer goes through the same checks', async () => {
   const sample = await demo(100, story);
   const ops = await staff();

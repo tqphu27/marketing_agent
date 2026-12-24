@@ -211,6 +211,8 @@ function serverFor(
       ...(revisions ? { revisions: asMcpData(sanitizeMcp(revisions)) } : {}),
     };
   }
+  const postSource = 'xem_ke_hoach, xem_so_lieu, xem_hang_doi hoặc lay_viec_tiep_theo';
+  const post = z.uuid().describe(`Mã bài từ ${postSource}.`);
   const jobId = z.uuid().describe('Mã việc, lấy từ lay_viec_tiep_theo.');
   server.registerTool('lay_viec_tiep_theo', {
     title: 'Lấy việc tiếp theo',
@@ -219,7 +221,7 @@ function serverFor(
       ten_app: z.string().trim().min(2).max(80).describe('Tên app của bạn, ví dụ "Claude Code".'),
       loai_viec: z.enum(mcpTasks).optional().describe('Chỉ nhận loại việc này: script_write kịch bản, caption_write caption, edit_spec_write brief quay dựng, idea_suggest chọn ý cho tuần, strategy_draft soạn chiến lược, strategy_refresh xem lại chiến lược, lesson_extract rút bài học, research tìm hiểu thị trường trên web (cần có công cụ tìm web).'),
       mo_hinh: z.string().trim().max(120).optional().describe('Mô hình bạn đang chạy, nếu biết.'),
-      ...(admin && { ma_quan: brand.optional(), ma_bai: z.uuid().optional() }),
+      ...(admin && { ma_quan: brand.optional(), ma_bai: post.optional() }),
     },
   }, async (input) => guard('lay_viec_tiep_theo', async () => {
     const { ten_app, mo_hinh, loai_viec, ma_quan, ma_bai } = input;
@@ -254,7 +256,6 @@ function serverFor(
   }));
   if (admin) {
     const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
-    const post = z.uuid().describe('Mã bài từ xem_ke_hoach, xem_hang_doi hoặc lay_viec_tiep_theo.');
     server.registerTool('danh_sach_quan', {
       description: 'Tìm thương hiệu theo tên hoặc xem tối đa 60 thương hiệu.',
       inputSchema: { tu_khoa: z.string().trim().min(1).max(120).optional() }, annotations: readOnly,
@@ -308,7 +309,7 @@ function serverFor(
     } satisfies Record<(typeof adminProposalTools)[number], string>;
     for (const tool of adminProposalTools) {
       server.registerTool(tool, {
-        description: `${description[tool]} Tạo thẻ để chủ thương hiệu xem và xác nhận trong chat.`,
+        description: `${description[tool]} Tạo thẻ để chủ thương hiệu xem và xác nhận trong chat.${'ma' in chatToolInputSchemas[tool].shape ? ` ma là mã bài từ ${postSource}.` : ''}`,
         inputSchema: { ma_quan: brand, de_xuat: chatToolInputSchemas[tool] },
         annotations: { destructiveHint: false, idempotentHint: true },
       }, ({ ma_quan, de_xuat }) => guard(tool, async () => {

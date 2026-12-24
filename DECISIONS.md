@@ -675,3 +675,8 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 - Bản đã đọc ghi vào refs của bước; chọn ý và chiến lược không có bước nên ghi vào `context_reads`.
 - **Câu hỏi tầng hệ thống** viết lại cho mọi ngành bằng lời của đội (`knowledge/neutral-wording.ts`). Mỗi DB tự nhận một lần khi API khởi động: thêm phiên bản mới, lưu trữ bản cũ. Lệnh nạp tài liệu cũng đi qua bước này. Sau đó nhân viên sửa thế nào thì giữ thế ấy. Mục riêng của ngành F&B không đổi.
 - **Chat:** @ chọn bài, kế hoạch, hoặc món, sản phẩm và gắn vào chip "Đang nói về" (thêm loại `item`). /lên bài, /tìm hiểu, /sửa mở đúng hộp hoặc thẻ sẵn có, nên chạy được khi chat chưa có mô hình hoặc hết hạn mức. /sửa chỉ điền lời vào thẻ duyệt; người dùng đọc số lượt miễn phí hoặc credit rồi tự bấm gửi.
+
+## 24/12/2026 · Mã bài trong MCP admin
+
+- Mọi công cụ nhận mã bài (`xem_bai`, `xem_brief_truoc`, `lay_viec_tiep_theo`, `yeu_cau_sua`, `de_xuat_doi_ngay`, `de_xuat_huy_bai`) nhận cả ba loại mã: từ kế hoạch, từ hàng đợi và từ số liệu; công cụ có mã thương hiệu vẫn chỉ tìm trong thương hiệu đó. Vì sao: hàng đợi trả mã ý tưởng, còn `xem_bai` và ba công cụ đề xuất không nhận mã này.
+- Thẻ đề xuất luôn lưu mã của kế hoạch, nên gửi cùng đề xuất bằng mã khác không tạo thẻ thứ hai.

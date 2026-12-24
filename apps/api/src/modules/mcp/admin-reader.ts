@@ -4,6 +4,7 @@ import { notFound } from '../../core/domain-error';
 import { strategySectionLabels } from '@campaign/shared';
 import { readableFacts } from '../knowledge/knowledge.service';
 import { confirmedStrategy } from '../knowledge/strategy';
+import { byPostCode } from '../assistant/post-code';
 import { weekStartOf } from '../assistant/week';
 
 export const adminMcpLimit = 60;
@@ -117,7 +118,7 @@ export class McpAdminReader {
 
   async post(brandId: string, id: string) {
     const row = await this.database.planItem.findFirst({
-      where: { brandId, OR: [{ id }, { content: { id } }] },
+      where: { brandId, ...byPostCode(id) },
       select: { id: true, topic: true, status: true, channel: true, scheduledAt: true, content: {
         select: { id: true, currentVersionId: true, script: true, caption: true, hashtags: true, editSpec: true, versions: {
           orderBy: { version: 'desc' }, take: adminMcpLimit, select: { version: true, state: true, request: true, script: true, caption: true, editSpec: true },

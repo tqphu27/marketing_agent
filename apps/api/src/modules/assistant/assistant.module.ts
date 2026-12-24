@@ -60,6 +60,7 @@ import { InsightsController, InsightsService } from './insights';
 import { BrandProfileController, BrandProfileService } from './brand-profile';
 import { LinkProfileService } from './link-profile';
 import { IdeasController, IdeasService } from './ideas';
+import { byPostCode } from './post-code';
 import { PostChanges } from './post-changes';
 import { PostReports } from './post-reports';
 import { PostReminders, remindAgainHours } from './post-reminders';
@@ -490,9 +491,11 @@ export class AssistantService {
       if (!await tx.brand.findUnique({ where: { id: brandId }, select: { id: true } })) throw notFound('Không tìm thấy thương hiệu.');
       await lockBrand(tx, brandId);
       const post = typeof input.ma === 'string' ? await tx.planItem.findFirst({
-        where: { brandId, id: input.ma }, select: { topic: true },
+        where: { brandId, ...byPostCode(input.ma) }, select: { id: true, topic: true },
       }) : null;
       if (input.ma && !post) throw notFound('Không tìm thấy bài này.');
+      // The chat's own tools, which carry the proposal out, know a post by its plan id.
+      if (post) input.ma = post.id;
       const details = [
         ...(post ? [`Bài · ${post.topic}`] : []),
         ...Object.entries(input).flatMap(([key, value]) => fields[key] && value !== null && value !== false ? [`${fields[key]} · ${proposalValue(tool, key, value)}`] : []),

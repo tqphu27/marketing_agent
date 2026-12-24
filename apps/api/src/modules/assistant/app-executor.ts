@@ -14,6 +14,7 @@ import { BrandResearchService } from './research';
 import { StrategyPlans } from './strategy';
 import type { VideoContext } from './video-generation';
 import { VideoWorkflow } from './video-workflow';
+import { byPostCode } from './post-code';
 import { WeekPlans } from './week-plans';
 
 /** Who works a job from outside: the staff member and their token; taking a job also says what the app is. */
@@ -204,7 +205,7 @@ export class AppExecutor {
   }
 
   private async ideaOf(id: string, brandId?: string) {
-    const post = await this.database.planItem.findFirst({ where: { brandId, OR: [{ id }, { content: { id } }] }, select: { ideaId: true, brandId: true } });
+    const post = await this.database.planItem.findFirst({ where: { brandId, ...byPostCode(id) }, select: { ideaId: true, brandId: true } });
     const idea = post?.ideaId ? { id: post.ideaId, brandId: post.brandId }
       : await this.database.contentIdea.findFirst({ where: { id, brandId }, select: { id: true, brandId: true } });
     if (!idea) throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy bài này.');
