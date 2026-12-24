@@ -1,10 +1,11 @@
 import {
-  ArgumentsHost, Catch, ExceptionFilter, HttpException, Logger, PipeTransform,
+  ArgumentsHost, Catch, ExceptionFilter, HttpException, PipeTransform,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import type { SessionUser } from '@campaign/shared';
 import type { ZodType } from 'zod';
+import { errorReporter } from '../integrations/error-reporter';
 
 export interface ApiRequest extends Request {
   requestId: string;
@@ -43,15 +44,17 @@ const fallbackErrors: Record<number, [string, string]> = {
 
 @Catch()
 export class ApiExceptionFilter implements ExceptionFilter {
-  private readonly logger = new Logger(ApiExceptionFilter.name);
-
   catch(exception: unknown, host: ArgumentsHost) {
     const request = host.switchToHttp().getRequest<ApiRequest>();
     const response = host.switchToHttp().getResponse<Response>();
     const requestId = request.requestId ?? randomUUID();
     const status = exception instanceof HttpException ? exception.getStatus() : 500;
 
-    if (status >= 500) this.logger.error(`requestId=${requestId} status=${status}`);
+    // The log and the error service get the type and the stack; the answer to the caller stays generic.
+    if (status >= 500) {
+      const route = (request.route as { path?: string } | undefined)?.path;
+      errorReporter().capture(exception, { source: 'api', requestId, status, method: request.method, route });
+    }
 
     const [defaultCode, defaultMessage] = fallbackErrors[status] ?? fallbackErrors[500];
     const error = exception instanceof ApiError ? exception : undefined;

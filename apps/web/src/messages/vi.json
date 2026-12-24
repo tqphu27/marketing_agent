@@ -49,5 +49,10 @@
     "faq": "Câu hỏi thường gặp",
     "forBrand": "Đưa món ngon đến đúng người",
     "forCreator": "Nhận công việc phù hợp"
+  },
+  "errorPage": {
+    "title": "Trang này đang gặp lỗi",
+    "description": "Đội đã nhận được thông báo. Bạn thử tải lại nhé.",
+    "retry": "Thử lại"
   }
 }

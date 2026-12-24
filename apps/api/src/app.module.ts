@@ -10,6 +10,8 @@ import { CampaignsModule } from './modules/campaigns/campaigns.module';
 import { FilesModule } from './modules/files/files.module';
 import { VerificationModule } from './modules/verification/verification.module';
 import { JobsModule } from './modules/jobs/jobs.module';
+import { JobsService } from './modules/jobs/jobs.service';
+import { ClientErrorsModule } from './modules/errors/client-errors.module';
 import { TasksModule } from './modules/tasks/tasks.module';
 import { MatchingModule } from './modules/matching/matching.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
@@ -29,24 +31,34 @@ import { OccasionsModule } from './modules/occasions/occasions.module';
 import { SettingsModule } from './modules/settings/settings.module';
 import { SourcesModule } from './modules/sources/sources.module';
 
+/** Answers within a few seconds, or gives up: a hung dependency is a failed one. */
+function within<T>(work: Promise<T>, ms = 3_000) {
+  let timer: NodeJS.Timeout;
+  const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('timeout')), ms); });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
 @Controller()
 class HealthController {
-  constructor(private readonly database: Database) {}
+  constructor(private readonly database: Database, private readonly jobs: JobsService) {}
 
   @Public()
   @Get('health')
   async health() {
     try {
-      await this.database.$queryRaw`SELECT 1`;
+      await within(this.database.$queryRaw`SELECT 1`);
     } catch {
       throw new ApiError(503, 'DATABASE_UNAVAILABLE', 'Cơ sở dữ liệu chưa sẵn sàng.');
+    }
+    if (!await within(this.jobs.healthy()).catch(() => false)) {
+      throw new ApiError(503, 'QUEUE_UNAVAILABLE', 'Hàng đợi công việc chưa sẵn sàng.');
     }
     return healthResponseSchema.parse({ status: 'ok' });
   }
 }
 
 @Module({
-  imports: [CoreModule, JobsModule, AuthModule, SettingsModule, CampaignsModule, FilesModule, VerificationModule, TasksModule, MatchingModule, NotificationsModule, SubmissionsModule, MetricsModule, PayoutsModule, DisputesModule, ChatModule, AssistantModule, SettlementModule, ReportsModule, LeadsModule, OperationsModule, UserAdminModule, ShowcaseModule, OccasionsModule, SourcesModule, McpModule],
+  imports: [CoreModule, JobsModule, AuthModule, SettingsModule, CampaignsModule, FilesModule, VerificationModule, TasksModule, MatchingModule, NotificationsModule, SubmissionsModule, MetricsModule, PayoutsModule, DisputesModule, ChatModule, AssistantModule, SettlementModule, ReportsModule, LeadsModule, OperationsModule, UserAdminModule, ShowcaseModule, OccasionsModule, SourcesModule, McpModule, ClientErrorsModule],
   controllers: [HealthController],
 })
 export class AppModule {}

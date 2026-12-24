@@ -86,3 +86,4 @@ export * from './chat-agent';
 export * from './week-plan';
 export * from './learning';
 export * from './occasions';
+export * from './client-errors';

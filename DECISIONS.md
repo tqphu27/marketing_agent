@@ -697,3 +697,11 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 - Đưa cùng các bài học cho cả ba bước, không chia theo loại: bài học không lưu loại; lời dẫn nói chỉ dùng khi hợp với phần đang viết.
 - Caption và brief lấy bài học từ bản chụp của kịch bản, như mọi kiến thức khác, để cả bộ theo cùng một phiên bản. Bài học xác nhận sau khi kịch bản xong thì dùng từ bài sau hoặc lần sửa sau.
 - Bài học đã đọc được ghi vào `context_reads` của lời gọi mô hình và vào refs của bước. Bản khung không đọc bài học.
+
+## 24/12/2026 · Kho file S3, sao lưu và báo lỗi
+
+- `STORAGE_DRIVER=s3` cho R2; tệp tải lên được kiểm trên đĩa tạm rồi mới đẩy lên bucket, không ghi đè; bucket riêng tư, vẫn đi qua link có chữ ký. Vì sao: tệp sai không bao giờ vào bucket.
+- Sao lưu là một tệp mã hoá AES-256-GCM chứa `pg_dump` và số dòng đếm cùng một snapshot, nên khôi phục được so từng bảng. Nơi lưu và khoá truy cập tách khỏi kho file.
+- Khôi phục chỉ vào database trống, từ chối database trong `DATABASE_URL`.
+- Báo lỗi tự gửi theo giao thức Sentry, không dùng SDK: chỉ gửi loại, mã, vị trí trong mã và vài nhãn kỹ thuật, không gửi nội dung thông báo lỗi hay gì từ yêu cầu. Vì sao: không để lọt chat và dữ liệu khách; đổi lại muốn đọc thông báo phải xem log máy chủ.
+- Việc nền chỉ báo khi đã hết lượt thử.

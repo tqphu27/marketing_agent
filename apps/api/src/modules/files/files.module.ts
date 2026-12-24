@@ -2,8 +2,9 @@ import { Body, Controller, Get, Headers, HttpCode, Module, Param, Post, Put, Que
 import { uploadRequestSchema, type UploadRequest } from '@campaign/shared';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { CONFIG } from '../../core/config';
 import { ZodBody, type AuthenticatedRequest } from '../../core/http';
-import { LocalStorageProvider, STORAGE_PROVIDER } from '../../integrations/storage';
+import { createStorageProvider, STORAGE_PROVIDER } from '../../integrations/storage';
 import { Public } from '../auth/access.guard';
 import { FilesRepository } from './files.repository';
 import { FilesService } from './files.service';
@@ -65,7 +66,7 @@ class FilesController {
   controllers: [FilesController],
   providers: [
     FilesRepository, FilesService,
-    { provide: STORAGE_PROVIDER, useClass: LocalStorageProvider },
+    { provide: STORAGE_PROVIDER, useFactory: createStorageProvider, inject: [CONFIG] },
   ],
   exports: [FilesService],
 })

@@ -18,6 +18,12 @@
     "db:migrate": "npm run db:migrate -w @campaign/api",
     "db:seed": "npm run db:seed -w @campaign/api",
     "db:seed:p0": "npm run build -w @campaign/shared && npm run db:seed:p0 -w @campaign/api",
+    "doctor": "npm run build -w @campaign/shared && npm run doctor -w @campaign/api",
+    "storage:migrate": "npm run build -w @campaign/shared && npm run storage:migrate -w @campaign/api --",
+    "db:backup": "npm run build -w @campaign/shared && npm run db:backup -w @campaign/api -- create",
+    "db:backup:list": "npm run build -w @campaign/shared && npm run db:backup -w @campaign/api -- list",
+    "db:backup:verify": "npm run build -w @campaign/shared && npm run db:backup -w @campaign/api -- verify",
+    "db:restore": "npm run build -w @campaign/shared && npm run db:backup -w @campaign/api -- restore",
     "db:migrate:test": "npm run db:migrate:test -w @campaign/api",
     "test:e2e": "dotenv -e .env -- playwright test",
     "db:seed:test": "npm run db:seed:test -w @campaign/api"

@@ -21,7 +21,15 @@ const envSchema = z.object({
   CHAT_ARCHIVE_R2_BUCKET: z.string().trim().transform((value) => value || undefined).optional(),
   CHAT_ARCHIVE_R2_ACCESS_KEY_ID: z.string().trim().transform((value) => value || undefined).optional(),
   CHAT_ARCHIVE_R2_SECRET_ACCESS_KEY: z.string().trim().transform((value) => value || undefined).optional(),
-  STORAGE_DRIVER: z.literal('local'),
+  STORAGE_DRIVER: z.enum(['local', 's3']),
+  /** S3-compatible storage (Cloudflare R2). All required when STORAGE_DRIVER=s3; the bucket stays private. */
+  STORAGE_S3_ENDPOINT: z.preprocess((value) => value === '' ? undefined : value, origin.optional()),
+  STORAGE_S3_REGION: z.string().trim().transform((value) => value || 'auto').default('auto'),
+  STORAGE_S3_BUCKET: z.string().trim().transform((value) => value || undefined).optional(),
+  STORAGE_S3_ACCESS_KEY_ID: z.string().trim().transform((value) => value || undefined).optional(),
+  STORAGE_S3_SECRET_ACCESS_KEY: z.string().trim().transform((value) => value || undefined).optional(),
+  /** Errors go to this Sentry-compatible service; empty: they are only logged. */
+  SENTRY_DSN: z.preprocess((value) => value === '' ? undefined : value, z.url().optional()),
   STORAGE_LOCAL_DIR: z.string().min(1),
   STORAGE_URL_TTL_MINUTES: z.coerce.number().int().positive().default(15),
   STORAGE_IMAGE_MAX_MB: z.coerce.number().int().positive().default(10),
@@ -75,6 +83,12 @@ const envSchema = z.object({
   AI_DEFAULT_ROUTE: z.preprocess((value) => (typeof value === 'string' && value.trim() === '' ? undefined : value), z.string().trim()
     .regex(/^(anthropic|openai|google)\/[a-z0-9][a-z0-9.-]{1,79}\/(low|medium|high)$/, 'AI_DEFAULT_ROUTE viết dạng nhà-cung-cấp/mô-hình/mức, ví dụ openai/gpt-6.1-terra/low.').optional()),
 }).superRefine((config, ctx) => {
+  if (config.STORAGE_DRIVER === 's3') {
+    for (const key of ['STORAGE_S3_ENDPOINT', 'STORAGE_S3_BUCKET', 'STORAGE_S3_ACCESS_KEY_ID', 'STORAGE_S3_SECRET_ACCESS_KEY'] as const) {
+      if (!config[key]) ctx.addIssue({ code: 'custom', path: [key], message: 'STORAGE_DRIVER=s3 cần biến này.' });
+    }
+  }
+}).superRefine((config, ctx) => {
   const required = ['CHAT_ARCHIVE_R2_ENDPOINT', 'CHAT_ARCHIVE_R2_BUCKET', 'CHAT_ARCHIVE_R2_ACCESS_KEY_ID', 'CHAT_ARCHIVE_R2_SECRET_ACCESS_KEY'] as const;
   if (!config.CHAT_ARCHIVE_ENABLED && required.every((key) => !config[key])) return;
   for (const key of required) {
@@ -84,6 +98,11 @@ const envSchema = z.object({
 
 export const CONFIG = Symbol('campaign.config');
 export type Config = z.infer<typeof envSchema>;
+
+/** For `npm run doctor`, which reports on every variable instead of stopping at the first failure. */
+export function checkConfig(env: NodeJS.ProcessEnv) {
+  return envSchema.safeParse(env);
+}
 
 export function loadConfig(): Config {
   if (process.env.NODE_ENV === 'production') {

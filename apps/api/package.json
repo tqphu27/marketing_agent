@@ -14,6 +14,9 @@
     "db:seed:test": "dotenv -e ../../.env -- node prisma/on-test-db.cjs seed",
     "knowledge:import": "tsc -p tsconfig.build.json && dotenv -e ../../.env -- node dist/cli/knowledge-import.js",
     "eval:seed": "tsc -p tsconfig.build.json && dotenv -e ../../.env -- node dist/cli/eval-seed.js",
+    "storage:migrate": "tsc -p tsconfig.build.json && dotenv -e ../../.env -- node dist/cli/storage-migrate.js",
+    "db:backup": "tsc -p tsconfig.build.json && dotenv -e ../../.env -- node dist/cli/db-backup.js",
+    "doctor": "tsc -p tsconfig.build.json && dotenv -e ../../.env -- node dist/cli/doctor.js",
     "chat:grant": "dotenv -e ../../.env -- tsx src/cli/chat-grant.ts",
     "chat:trial": "tsc -p tsconfig.build.json && dotenv -e ../../.env -- node dist/cli/chat-trial.js"
   },

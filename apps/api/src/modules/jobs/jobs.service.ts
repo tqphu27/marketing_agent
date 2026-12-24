@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } f
 import type { Prisma } from '@prisma/client';
 import PgBoss from 'pg-boss';
 import { CONFIG, type Config } from '../../core/config';
+import { errorReporter } from '../../integrations/error-reporter';
 
 export const queues = {
   matching: 'matching.invite',
@@ -47,7 +48,10 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
       schedule: config.WORKERS_ENABLED,
       supervise: config.WORKERS_ENABLED,
     });
-    this.boss.on('error', () => this.logger.error('Không thể xử lý hàng đợi PostgreSQL.'));
+    this.boss.on('error', (error) => {
+      this.logger.error('Không thể xử lý hàng đợi PostgreSQL.');
+      errorReporter().capture(error, { source: 'queue' });
+    });
   }
 
   async onModuleInit() {
@@ -75,13 +79,32 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
 
   async listen<T>(queue: Queue, run: (payload: T) => Promise<unknown>) {
     if (!this.config.WORKERS_ENABLED || !this.active(queue)) return;
-    await this.boss.work<T>(queue, { batchSize: 1 }, async (jobs) => {
-      for (const job of jobs) await run(job.data);
+    await this.boss.work<T>(queue, { batchSize: 1, includeMetadata: true }, async (jobs) => {
+      for (const job of jobs) {
+        try {
+          await run(job.data);
+        } catch (error) {
+          // Earlier attempts are retried quietly; only the one that gives up is worth a report.
+          if (job.retryCount >= job.retryLimit) errorReporter().capture(error, { source: 'job', queue });
+          throw error;
+        }
+      }
     });
   }
 
   async schedule(queue: Queue, cron: string) {
     if (this.config.WORKERS_ENABLED && this.active(queue)) await this.boss.schedule(queue, cron);
+  }
+
+  /** For /health: whether pg-boss answers and, when this process runs the workers, still ticks its clock. */
+  async healthy() {
+    const [state] = await this.boss.getDb().executeSql(
+      'SELECT EXTRACT(EPOCH FROM now() - cron_on) AS idle FROM pgboss.version', [],
+    ).then((result) => result.rows as { idle: unknown }[]);
+    if (!state) return false;
+    if (!this.config.WORKERS_ENABLED) return true;
+    // pg-boss stamps cron_on every half minute; give a fresh start the same five minutes of grace.
+    return (state.idle !== null && Number(state.idle) < 300) || process.uptime() < 300;
   }
 
   private active(queue: Queue) {
