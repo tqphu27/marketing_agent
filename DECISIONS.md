@@ -697,3 +697,11 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 - Đưa cùng các bài học cho cả ba bước, không chia theo loại: bài học không lưu loại; lời dẫn nói chỉ dùng khi hợp với phần đang viết.
 - Caption và brief lấy bài học từ bản chụp của kịch bản, như mọi kiến thức khác, để cả bộ theo cùng một phiên bản. Bài học xác nhận sau khi kịch bản xong thì dùng từ bài sau hoặc lần sửa sau.
 - Bài học đã đọc được ghi vào `context_reads` của lời gọi mô hình và vào refs của bước. Bản khung không đọc bài học.
+
+## 24/12/2026 · Thanh toán thật bằng SePay và Dodo
+
+- Khách Việt Nam trả VND qua SePay, khách quốc tế trả USD qua Dodo; mặc định theo múi giờ và ngôn ngữ, khách đổi được. Giá do admin nhập, repo không đặt sẵn.
+- Chỉ webhook ký đúng hoặc câu trả lời từ máy chủ nhà cung cấp mới cộng credit. Khoản không khớp chờ đối soát, vì cộng sai khó thu lại hơn cộng chậm.
+- Mỗi khoản trả cộng cả credit và hạn mức mô hình trong một transaction. Hoàn tiền không để số dư âm.
+- Gói tháng qua chuyển khoản chỉ trả cho một tháng, vì ngân hàng không cho tự thu. Credit không hết hạn.
+- Nạp giả lập nằm sau cờ `FEATURE_SIMULATED_TOPUP`, luôn tắt ở production. Chi tiết: `docs/thanh-toan.md`.

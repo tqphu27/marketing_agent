@@ -74,6 +74,22 @@ const envSchema = z.object({
    */
   AI_DEFAULT_ROUTE: z.preprocess((value) => (typeof value === 'string' && value.trim() === '' ? undefined : value), z.string().trim()
     .regex(/^(anthropic|openai|google)\/[a-z0-9][a-z0-9.-]{1,79}\/(low|medium|high)$/, 'AI_DEFAULT_ROUTE viết dạng nhà-cung-cấp/mô-hình/mức, ví dụ openai/gpt-6.1-terra/low.').optional()),
+  /** Bank transfers through SePay. Any of the first three missing hides the method. */
+  SEPAY_WEBHOOK_SECRET: z.string().optional().transform((value) => value?.trim() || undefined),
+  /** The bank's short name in vietqr.app/banks.json, the account money goes to, and its holder. */
+  SEPAY_BANK: z.string().optional().transform((value) => value?.trim() || undefined),
+  SEPAY_ACCOUNT_NUMBER: z.string().optional().transform((value) => value?.trim() || undefined),
+  SEPAY_ACCOUNT_NAME: z.string().optional().transform((value) => value?.trim() || undefined),
+  /** Optional: lets the server look for transfers whose webhook never arrived. */
+  SEPAY_API_TOKEN: z.string().optional().transform((value) => value?.trim() || undefined),
+  SEPAY_SANDBOX: flag,
+  /** Cards through Dodo Payments. Without both keys the method is hidden. */
+  DODO_PAYMENTS_API_KEY: z.string().optional().transform((value) => value?.trim() || undefined),
+  DODO_PAYMENTS_WEBHOOK_KEY: z.string().optional().transform((value) => value?.trim() || undefined),
+  DODO_PAYMENTS_ENVIRONMENT: z.enum(['test_mode', 'live_mode']).default('test_mode'),
+  BILLING_ORDER_TTL_HOURS: z.coerce.number().int().min(1).max(24).default(24),
+  /** The pretend top-up in the chat card, for trying things locally. Ignored in production. */
+  FEATURE_SIMULATED_TOPUP: flag,
 }).superRefine((config, ctx) => {
   const required = ['CHAT_ARCHIVE_R2_ENDPOINT', 'CHAT_ARCHIVE_R2_BUCKET', 'CHAT_ARCHIVE_R2_ACCESS_KEY_ID', 'CHAT_ARCHIVE_R2_SECRET_ACCESS_KEY'] as const;
   if (!config.CHAT_ARCHIVE_ENABLED && required.every((key) => !config[key])) return;

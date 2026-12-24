@@ -21,7 +21,8 @@
     "disputes": "Tranh chấp", "payouts": "Chi trả", "users": "Người dùng", "brands": "Thương hiệu", "audit": "Nhật ký",
     "leads": "Liên hệ tư vấn", "runs": "Quy trình nội dung", "brain": "Bộ não", "knowledge": "Kho kiến thức", "home": "Trang chủ", "brand": "Cho thương hiệu", "creator": "Cho người sáng tạo",
     "myBrand": "Thương hiệu của tôi", "brandProfile": "Hồ sơ thương hiệu", "strategy": "Chiến lược",
-    "occasions": "Dịp và mùa vụ"
+    "occasions": "Dịp và mùa vụ",
+    "payments": "Thanh toán"
   },
   "status": { "conversation_viewed": "Đã xem chat",
     "draft": "Nháp", "pending_review": "Chờ duyệt", "pending_payment": "Chờ thanh toán",
@@ -36,7 +37,8 @@
     "new": "Mới", "contacted": "Đã liên hệ",
     "created": "Đã thêm", "updated": "Đã sửa", "deleted": "Đã xoá",
     "auto_approve_on": "Bật tự duyệt kế hoạch", "auto_approve_off": "Tắt tự duyệt kế hoạch", "auto_approved": "Đã tự duyệt",
-    "auto_plan_on": "Bật tự soạn kế hoạch tuần", "auto_plan_off": "Tắt tự soạn kế hoạch tuần"
+    "auto_plan_on": "Bật tự soạn kế hoạch tuần", "auto_plan_off": "Tắt tự soạn kế hoạch tuần",
+    "applied": "Đã cộng credit", "dismissed": "Đã đóng, không cộng", "review": "Cần đối soát"
   },
   "landing": {
     "tag": "Dành cho ngành ẩm thực và đồ uống",

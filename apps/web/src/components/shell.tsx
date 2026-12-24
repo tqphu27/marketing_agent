@@ -54,6 +54,7 @@ const nav: Record<Area, Group[]> = {
     { path: '/admin/my-brand', title: 'myBrand', icon: UtensilsCrossed, roles: ['ops', 'admin'] },
     { path: '/admin/my-brand/profile', title: 'brandProfile', icon: Store, roles: ['ops', 'admin'] },
     { path: '/admin/my-brand/strategy', title: 'strategy', icon: Compass, roles: ['ops', 'admin'] },
+    { path: '/admin/my-brand/billing', title: 'billing', icon: Coins, roles: ['ops', 'admin'] },
   ] }, { label: 'Xử lý', items: [
     { path: '/admin', title: 'queue', icon: Inbox, roles: ['ops', 'admin'], market: true },
     { path: '/admin/verifications', title: 'verify', icon: ShieldCheck, roles: ['ops', 'admin'], market: true },
@@ -71,6 +72,7 @@ const nav: Record<Area, Group[]> = {
     { path: '/admin/settings', title: 'brandSettings', icon: SlidersHorizontal, roles: ['admin'] },
     { path: '/admin/audit', title: 'audit', icon: History },
     { path: '/admin/leads', title: 'leads', icon: ContactRound },
+    { path: '/admin/billing', title: 'payments', icon: Wallet, roles: ['finance', 'admin'] },
   ] }],
 };
 const areaLabel = { brand: 'Thương hiệu', creator: 'Người sáng tạo', admin: 'Vận hành' };

@@ -1,11 +1,13 @@
 'use client';
 
-import { brandAnswerLimit, cardActionDataSchemas, cardBodySchemas, brandFieldLabels, ideaAngleLabels, researchKindLabels, noteRequiredOnSecondary, percentsAddUp, publishPackSchema, strategySectionLabels, strategySourceLabels, type ActionCard } from '@campaign/shared';
+import { billingOptionsSchema, brandAnswerLimit, cardActionDataSchemas, cardBodySchemas, brandFieldLabels, ideaAngleLabels, researchKindLabels, noteRequiredOnSecondary, percentsAddUp, publishPackSchema, strategySectionLabels, strategySourceLabels, type ActionCard } from '@campaign/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Clapperboard, Download, Image as ImageIcon, Layers, Video } from 'lucide-react';
+import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { Button, ErrorText } from '@/components/ui';
+import { Button, ErrorText, LinkButton } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useApi } from '@/lib/use-api';
 import { dateTime } from '@/lib/format';
 import { Finding } from '@/features/brand/research';
 import { DueChip } from './due';
@@ -185,7 +187,8 @@ function resultSummary(card: ActionCard): string | null {
     case 'question': return String(data.answer);
     case 'metrics_request': return `${metricFields.map(([key, label]) => `${number.format(Number(data[key] ?? 0))} ${label.toLowerCase()}`).join(' · ')} · Khách nhập`;
     case 'publish_pack': return data.postUrl ? String(data.postUrl) : 'Chưa có link bài';
-    case 'budget_raise': return `Nạp ${number.format(Number(data.credits))} credit (giả lập)`;
+    // Only the pretend top-up is pressed by someone; real money and staff settle the card themselves.
+    case 'budget_raise': return card.result?.actedBy ? `Nạp ${number.format(Number(data.credits))} credit (giả lập)` : `Đã cộng ${number.format(Number(data.credits))} credit${data.orderCode ? ` · đơn ${String(data.orderCode)}` : ''}`;
     default: return card.result?.note ?? null;
   }
 }
@@ -340,6 +343,11 @@ export function ActionCardView({ card, brandId, readOnly = false, asked }: { car
     setFields((current) => ({ ...current, ...Object.fromEntries(Object.entries(values).map(([name, value]) => [name, String(value)])) }));
     setRevealed(true);
   }, [told]);
+  // Not enough credit: paying happens on the billing screen, unless this server lets people pretend.
+  const buying = card.kind === 'budget_raise' && card.state === 'pending' && !readOnly;
+  const billing = useApi(`/brands/${brandId}/billing/options`, billingOptionsSchema, buying);
+  const toBilling = buying && !billing.data?.simulated;
+  const billingPath = usePathname().startsWith('/admin') ? '/admin/my-brand/billing' : '/brand/billing';
   const act = useMutation({
     mutationFn: (input: { action: 'primary' | 'secondary'; data?: unknown }) => api(`/cards/${card.id}/act`, {
       method: 'POST', key: key.current, body: { action: input.action, note: note.trim() || undefined, data: input.data },
@@ -407,16 +415,16 @@ export function ActionCardView({ card, brandId, readOnly = false, asked }: { car
     <header><h3>{card.title}</h3>{card.dueAt && <DueChip at={card.dueAt} />}</header>
     {card.context && <p className="ai-muted">{card.context}</p>}
     <div className="ai-card-body">{card.kind !== 'link_review' && card.kind !== 'week_review' && card.kind !== 'strategy_review' && card.kind !== 'research_review' && <Body card={card} />}
-      <Inputs card={card} fields={fields} set={set} revealed={revealed} />
+      {toBilling ? <p className="ai-muted">Bạn chọn gói và thanh toán ở màn Chi phí. Trả xong, bài đang chờ được làm tiếp ngay.</p> : <Inputs card={card} fields={fields} set={set} revealed={revealed} />}
       {asking && <textarea className="control ai-note-input" rows={2} value={note} onChange={(e) => { setInvalid(null); setNote(e.currentTarget.value); }}
         aria-label="Bạn muốn sửa gì" placeholder="Bạn muốn sửa gì?" autoFocus={!draftNote} />}
     </div>
     {invalid && <p className="ai-failed" role="alert">{invalid}</p>}
     <ErrorText error={act.error} />
     <footer>
-      <Button variant={card.kind === 'research_offer' ? 'secondary' : 'primary'} pending={act.isPending && act.variables?.action === 'primary'} disabled={act.isPending || uploadPending} onClick={() => send('primary')}>
+      {toBilling ? <LinkButton href={`${billingPath}?brand=${brandId}`} variant="primary">{card.primaryLabel}</LinkButton> : <Button variant={card.kind === 'research_offer' ? 'secondary' : 'primary'} pending={act.isPending && act.variables?.action === 'primary'} disabled={act.isPending || uploadPending} onClick={() => send('primary')}>
         {primaryText}
-      </Button>
+      </Button>}
       {card.secondaryLabel && <Button variant="ghost" disabled={act.isPending} onClick={() => send('secondary')}>{asking ? 'Gửi yêu cầu' : card.secondaryLabel}</Button>}
     </footer>
     {uploadPending && <p className="ai-muted">Tải clip sẽ mở khi có Thư viện. Trong lúc này bạn có thể chọn dùng ảnh có sẵn.</p>}
