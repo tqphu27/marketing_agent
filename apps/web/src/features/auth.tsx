@@ -151,6 +151,9 @@ export function AuthScreen({ signup, initialRole, next }: { signup?: boolean; in
           <Button variant="ghost" onClick={() => { setStep('request'); setError(undefined); setCode(''); }}>Đổi email</Button>
         </div>}
       </form>
+      {(signup || step === 'profile') && <p className="mt-4 text-center text-sm text-muted">
+        Khi tạo tài khoản, bạn đồng ý với <Link className="inline-link" href="/terms">Điều khoản</Link> và <Link className="inline-link" href="/privacy">Chính sách bảo mật</Link>.
+      </p>}
       {step === 'request' && <p className="mt-5 text-center text-sm text-muted">
         {signup ? 'Đã có tài khoản? ' : 'Chưa có tài khoản? '}
         <Link className="inline-link" href={signup ? '/login' : '/signup'}>{signup ? 'Đăng nhập' : 'Tạo tài khoản'}</Link>

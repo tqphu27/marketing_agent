@@ -723,7 +723,10 @@ model Lead {
   name        String
   business    String
   contact     String
-  branchCount Int        @map("branch_count")
+  /// Only filled by the old form; the current one asks for the kind of channel and the industry.
+  branchCount Int?       @map("branch_count")
+  channelType String?    @map("channel_type")
+  industry    String?
   need        String
   status      LeadStatus @default(new)
   version     Int        @default(0)

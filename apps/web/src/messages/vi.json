@@ -23,7 +23,8 @@
     "myBrand": "Thương hiệu của tôi", "brandProfile": "Hồ sơ thương hiệu", "strategy": "Chiến lược",
     "occasions": "Dịp và mùa vụ",
     "security": "Bảo mật",
-    "payments": "Thanh toán"
+    "payments": "Thanh toán",
+    "howItWorks": "Cách hoạt động", "examples": "Ví dụ", "pricing": "Giá"
   },
   "status": { "conversation_viewed": "Đã xem chat",
     "draft": "Nháp", "pending_review": "Chờ duyệt", "pending_payment": "Chờ thanh toán",
@@ -77,5 +78,12 @@
     "title": "Trang này đang gặp lỗi",
     "description": "Đội đã nhận được thông báo. Bạn thử tải lại nhé.",
     "retry": "Thử lại"
+  },
+  "teamLanding": {
+    "headline": "Đội marketing AI cho thương hiệu và kênh của bạn.",
+    "headlineSupport": "Đội lên bài, bạn duyệt rồi quay.",
+    "description": "Cho mọi ngành và kênh cá nhân. Đội đề xuất kế hoạch video ngắn hằng tuần, viết kịch bản, caption và brief quay từ chính thông tin của bạn.",
+    "start": "Tạo tài khoản",
+    "aiNote": "Bạn trò chuyện với trợ lý AI, không phải người thật."
   }
 }
