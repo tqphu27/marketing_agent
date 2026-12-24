@@ -87,6 +87,8 @@ test('a 500 is answered plainly and reported without the request or the message'
 test('the server log line is scrubbed too, and keeps the stack', () => {
   const line = scrubText('POST https://api.example/x?key=1 của khach@quan.example, 0912 345 678, cookie=abc; "quán mình bán phở"');
   expect(line).toBe('POST https://[địa chỉ] của [email], [số], cookie=[ẩn]; […]');
+  expect(scrubText('Invalid `db.x.findMany()` invocation in\n/a.js:1\n\n  12 const bí = 1\nToo many database connections opened'))
+    .toBe('Invalid `db.x.findMany()` invocation in Too many database connections opened');
   const { frames, safeMessage } = describeError(new TypeError("Cannot read properties of undefined (reading 'id')"));
   expect(frames.length).toBeGreaterThan(0);
   expect(safeMessage).toContain("reading 'id'");

@@ -23,9 +23,12 @@ export interface ErrorDescription { type: string; code?: string; message?: strin
 
 const SENSITIVE_PAIR = /\b(cookie|set-cookie|authorization|token|otp|code|password|secret|signature|api[_-]?key)\b(["']?\s*[:=]\s*)[^\s,;&]+/gi;
 
-/** For the server's own log: the first line only, with what looks like a secret or personal data taken out. */
+/** For the server's own log: one line, with what looks like a secret or personal data taken out. */
 export function scrubText(text: string) {
-  return (text.split('\n').map((line) => line.trim()).find(Boolean) ?? '')
+  const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
+  // Prisma opens with where the call was and ends with what went wrong.
+  const line = lines.length > 1 && lines[0]!.startsWith('Invalid `') ? `${lines[0]} ${lines[lines.length - 1]}` : lines[0] ?? '';
+  return line
     // From the first brace on is data (a query's arguments, a parsed document): drop it before marking anything.
     .replace(/[{[].*$/, '[…]')
     .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s"'<>]+/gi, '$1[địa chỉ]')
