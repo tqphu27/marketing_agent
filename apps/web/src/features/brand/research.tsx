@@ -52,7 +52,7 @@ function useResearchChange(brandId: string, onDone: () => void) {
   });
 }
 
-/** The same request from the chat, opened by /tìm hiểu. */
+/** The same request from the chat, opened by /research. */
 export function ResearchModal({ brandId, open, setOpen }: { brandId: string; open: boolean; setOpen: (open: boolean) => void }) {
   return <Modal open={open} setOpen={setOpen} title="Nhờ đội tìm hiểu" description="Đội tìm trên mạng và gửi thẻ kèm nguồn trong trò chuyện. Chỉ điều bạn xác nhận mới được dùng.">
     {open && <ResearchAsk brandId={brandId} onDone={() => setOpen(false)} />}

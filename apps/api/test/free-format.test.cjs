@@ -141,7 +141,7 @@ test.each(trades)('$it gets a post in the format the writer picked, with no stor
   await cardFor(sample, 'asset_review');
 });
 
-test('typing @ offers posts, plans and what the brand has; a waiting post comes with the card /sửa opens, and an item can be what a message is about', async () => {
+test('typing @ offers posts, plans and what the brand has; a waiting post comes with the card /edit opens, and an item can be what a message is about', async () => {
   const input = trades[1].shop;
   const sample = await shop(input);
   writes(sample, input.name, () => trades[1].script);

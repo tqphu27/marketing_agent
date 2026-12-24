@@ -6,24 +6,26 @@ import { subjectKind } from './subject';
 
 /** Jobs handed over from the chat box. Each opens what a button already does; none needs the chat's model. */
 const commands = [
-  { id: 'post', word: 'lên bài', hint: 'Làm một bài mới' },
-  { id: 'research', word: 'tìm hiểu', hint: 'Tìm hiểu đối thủ, thị trường trên mạng' },
-  { id: 'revise', word: 'sửa', hint: 'Sửa bài đang chờ duyệt' },
+  { id: 'post', word: 'new', was: 'lên bài', hint: 'Làm một bài mới' },
+  { id: 'research', word: 'research', was: 'tìm hiểu', hint: 'Tìm hiểu đối thủ, thị trường trên mạng' },
+  { id: 'revise', word: 'edit', was: 'sửa', hint: 'Sửa bài đang chờ duyệt' },
 ] as const;
 type Command = (typeof commands)[number];
 export type ChatCommand = Command['id'];
 export type ComposerOption = { type: 'command'; command: Command } | { type: 'subject'; item: ChatSubjectView };
 
-/** Compared without accents or case, so "/len bai" and "/Lên bài" are the same. */
+/** Compared without accents or case. The Vietnamese words the commands first had still work, so "/len bai" is "/new". */
 const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase();
 
 /** The command a message starts with and the words after it, or null for an ordinary message. */
 export function commandIn(text: string): { id: ChatCommand; rest: string } | null {
   const words = /^\s*\/\s*(\S[\s\S]*)$/.exec(text)?.[1].trim().split(/\s+/);
   if (!words) return null;
-  for (const { id, word } of commands) {
-    const length = word.split(' ').length;
-    if (plain(words.slice(0, length).join(' ')) === plain(word)) return { id, rest: words.slice(length).join(' ') };
+  for (const { id, word, was } of commands) {
+    for (const name of [word, was]) {
+      const length = name.split(' ').length;
+      if (plain(words.slice(0, length).join(' ')) === plain(name)) return { id, rest: words.slice(length).join(' ') };
+    }
   }
   return null;
 }
@@ -43,7 +45,10 @@ export function optionsFor(text: string, caret: number, subjects: ChatSubjectVie
   const slash = /^\s*\/(.*)$/.exec(text);
   if (slash) {
     const typed = plain(slash[1].trim());
-    return commands.filter(({ word }) => plain(word).startsWith(typed) && plain(word) !== typed).map((command) => ({ type: 'command', command }));
+    return commands.filter(({ word, was }) => {
+      const names = [plain(word), plain(was)];
+      return names.some((name) => name.startsWith(typed)) && !names.includes(typed);
+    }).map((command) => ({ type: 'command', command }));
   }
   const mention = mentionAt(text, caret);
   if (!mention) return [];

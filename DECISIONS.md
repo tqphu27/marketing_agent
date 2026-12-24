@@ -680,3 +680,13 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 
 - Mọi công cụ nhận mã bài (`xem_bai`, `xem_brief_truoc`, `lay_viec_tiep_theo`, `yeu_cau_sua`, `de_xuat_doi_ngay`, `de_xuat_huy_bai`) nhận cả ba loại mã: từ kế hoạch, từ hàng đợi và từ số liệu; công cụ có mã thương hiệu vẫn chỉ tìm trong thương hiệu đó. Vì sao: hàng đợi trả mã ý tưởng, còn `xem_bai` và ba công cụ đề xuất không nhận mã này.
 - Thẻ đề xuất luôn lưu mã của kế hoạch, nên gửi cùng đề xuất bằng mã khác không tạo thẻ thứ hai.
+
+## 24/12/2026 · Để phần dựng ảnh và video làm sau
+
+- Trước mắt chỉ cần giao brief để người dùng tự quay, dựng video hoặc làm ảnh; chưa làm dựng video, tạo ảnh, slide.
+- Đã có brief quay/dựng cho video. Brief cho bài ảnh chưa có.
+
+## 24/12/2026 · Lệnh chat bằng tiếng Anh
+
+- Ba lệnh trong ô chat thành /new, /research, /edit, theo lối quen của các công cụ quốc tế; lời giải thích và phần còn lại của giao diện vẫn là tiếng Việt.
+- /lên bài, /tìm hiểu, /sửa vẫn chạy nên ai đã quen không bị gãy.

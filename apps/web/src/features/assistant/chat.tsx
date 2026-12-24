@@ -387,7 +387,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   const [notice, setNotice] = useState<string | null>(null);
   const [newPost, setNewPost] = useState<NewPostStart | null>(null);
   const [researching, setResearching] = useState(false);
-  // /sửa with several posts waiting: the note is kept while the owner picks which one.
+  // /edit with several posts waiting: the note is kept while the owner picks which one.
   const [revising, setRevising] = useState<{ note: string } | null>(null);
   const [asked, setAsked] = useState<{ cardId: string; note: string } | null>(null);
   const typing = /[@/]/.test(text) || revising !== null;

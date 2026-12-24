@@ -316,7 +316,7 @@ function Inputs({ card, fields, set, revealed }: { card: ActionCard; fields: Fie
 /** One action card. The primary button sends a fresh Idempotency-Key per card and disables itself at once. */
 /**
  * `readOnly`: staff watching a brand see what is asked of the brand, without the controls. `asked`: the change typed after
- * /sửa in the chat box, a new object each time; it is written into the card and the member sends it from there.
+ * /edit in the chat box, a new object each time; it is written into the card and the member sends it from there.
  */
 export function ActionCardView({ card, brandId, readOnly = false, asked }: { card: ActionCard; brandId: string; readOnly?: boolean; asked?: { note: string } }) {
   const client = useQueryClient();

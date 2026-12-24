@@ -20,7 +20,7 @@ export function NewPostButton({ brandId, disabled }: { brandId: string; disabled
     trigger={<Button variant="secondary" className="ai-new-post" disabled={disabled}><Plus className="size-4" aria-hidden />Làm bài mới</Button>} />;
 }
 
-/** What /lên bài already says: the item picked with @ and the words typed after the command. */
+/** What /new already says: the item picked with @ and the words typed after the command. */
 export type NewPostStart = { itemId?: string; about?: string };
 
 export function NewPostModal({ brandId, open, setOpen, start, trigger }: { brandId: string; open: boolean; setOpen: (open: boolean) => void; start?: NewPostStart; trigger?: ReactNode }) {
