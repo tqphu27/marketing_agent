@@ -49,11 +49,11 @@ export const aiTasks: readonly AiTask[] = [
   { key: 'plan_draft', label: 'Lên kế hoạch bài', reads: ['rules', 'brand_profile', 'brand_answers', 'brand_strategy', 'brand_facts', 'occasions'], fallback: 'template', wired: false, trial: true, suggested: sonnet },
   {
     key: 'script_write', label: 'Viết kịch bản',
-    reads: ['rules', 'knowledge:script', 'knowledge:formulas', 'knowledge:principles', 'knowledge:concepts', 'knowledge:exemplars', 'brand_profile', 'brand_answers', 'brand_strategy', 'brand_story', 'brand_voice', 'brand_lessons', 'brand_facts', 'post', 'revision'],
+    reads: ['rules', 'knowledge:script', 'knowledge:formulas', 'knowledge:principles', 'knowledge:concepts', 'knowledge:exemplars', 'brand_profile', 'brand_answers', 'brand_strategy', 'brand_story', 'brand_voice', 'brand_lessons', 'brand_facts', 'post', 'revision', 'retry'],
     fallback: 'template', wired: true, trial: true, suggested: opus,
   },
-  { key: 'caption_write', label: 'Viết caption', reads: ['rules', 'knowledge:caption', 'knowledge:principles', 'brand_profile', 'brand_answers', 'brand_strategy', 'brand_story', 'brand_voice', 'brand_lessons', 'post', 'script', 'revision'], fallback: 'template', wired: true, trial: true, suggested: sonnet },
-  { key: 'edit_spec_write', label: 'Viết hướng dẫn dựng', reads: ['rules', 'knowledge:edit_spec', 'knowledge:principles', 'brand_profile', 'brand_answers', 'brand_story', 'brand_lessons', 'post', 'script', 'revision'], fallback: 'template', wired: true, trial: true, suggested: sonnet },
+  { key: 'caption_write', label: 'Viết caption', reads: ['rules', 'knowledge:caption', 'knowledge:principles', 'brand_profile', 'brand_answers', 'brand_strategy', 'brand_story', 'brand_voice', 'brand_lessons', 'post', 'script', 'revision', 'retry'], fallback: 'template', wired: true, trial: true, suggested: sonnet },
+  { key: 'edit_spec_write', label: 'Viết hướng dẫn dựng', reads: ['rules', 'knowledge:edit_spec', 'knowledge:principles', 'brand_profile', 'brand_answers', 'brand_story', 'brand_lessons', 'post', 'script', 'revision', 'retry'], fallback: 'template', wired: true, trial: true, suggested: sonnet },
   { key: 'script_judge', label: 'Chấm kịch bản', reads: ['rules', 'knowledge:script_qc', 'brand_answers', 'brand_story', 'brand_voice', 'post', 'script'], fallback: 'skip', wired: true, trial: false, suggested: sonnet },
   // Picks the dish and angle when the owner asks for a post without an idea; they still approve the plan on its card.
   { key: 'idea_suggest', label: 'Tự chọn bài mới', reads: ['rules', 'knowledge:principles', 'brand_profile', 'brand_answers', 'brand_strategy', 'brand_research', 'brand_lessons', 'brand_facts', 'occasions', 'post'], fallback: 'template', wired: true, trial: false, suggested: { ...sonnet, effort: 'low' } },
@@ -129,12 +129,12 @@ export const aiRouteInputSchema = z.object({
    */
   force: z.boolean().default(false),
   /**
-   * Only for `script_judge` (plan 8.4, 5e): hold a passed script scored below this (1–100). Null records only. Setting it
-   * needs enough scored, delivered scripts to show the score foretells revisions, or `force` with the reason.
+   * Only for `script_judge`: a passed script scored below this (1–100) is written once more with the judge's comments, and the
+   * better one is delivered. Null records only.
    */
   blockBelow: z.int().min(1).max(100).nullable().default(null),
 }).strict().refine((value) => value.blockBelow === null || (value.task === 'script_judge' && value.route?.enabled), {
-  path: ['blockBelow'], message: 'Chỉ đặt ngưỡng chặn cho việc Chấm kịch bản đang dùng mô hình.',
+  path: ['blockBelow'], message: 'Chỉ đặt ngưỡng viết lại cho việc Chấm kịch bản đang dùng mô hình.',
 }).refine((value) => !['chat_reply', 'chat_attachment', 'chat_compact', 'profile_extract', 'brand_extract', 'fact_extract'].includes(value.task) || value.route?.executor !== 'mcp', {
   path: ['route', 'executor'], message: 'Việc này không chạy qua app ngoài.',
 });
@@ -221,12 +221,15 @@ export const scriptJudgeSchema = z.object({
 export type ScriptJudge = z.infer<typeof scriptJudgeSchema>;
 
 
-/** Scored, delivered scripts needed before the judge may hold scripts (plan 8.4: about two weeks, 200 runs). */
+/** The threshold while no admin has set the judge's route: about "partly met" on most criteria. */
+export const judgeDefaultThreshold = 60;
+
+/** Scored, delivered scripts needed before the scores say anything about owners' revisions (plan 8.4: about two weeks, 200 runs). */
 export const judgeEvidenceMin = 200;
 /** Points by which scripts the owner sent back must score below those approved at once. */
 export const judgeEvidenceGap = 5;
 
-/** Whether the scores foretell revisions well enough to let the judge hold scripts; the reason when not. */
+/** Whether the scores foretell revisions, to help an admin choose a threshold; the reason when not. */
 export function judgeEvidence(quality: ScriptQuality): { ok: boolean; reason: string } {
   const { clean, revised } = quality.judged;
   const scored = clean.count + revised.count;

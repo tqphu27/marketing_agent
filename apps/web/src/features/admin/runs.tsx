@@ -43,10 +43,11 @@ export function RunState({ state }: { state: JobRunState }) {
 function reasonOf(run: JobRunSummary) {
   if (run.state === 'waiting_user') return `Chờ câu chuyện thật · ${remaining(run.waitUntil) ?? ''}`;
   if (run.state === 'waiting_credit') return `Đã qua kiểm tra, chờ nạp credit · ${remaining(run.waitUntil) ?? ''}`;
+  if (run.state === 'waiting_allowance') return `Gói hết hạn mức, tự làm tiếp khi có thêm · ${remaining(run.waitUntil) ?? ''}`;
   if (run.state === 'needs_review' && run.lastCheck?.status === 'failed') {
     return `${jobCheckRuleLabels[run.lastCheck.rule ?? ''] ?? 'Kiểm tra'}: ${run.lastCheck.detail ?? 'trượt'}`;
   }
-  if (run.state === 'needs_review') return 'Thông tin thương hiệu đổi trong lúc làm, cần kiểm tra lại';
+  if (run.state === 'needs_review') return 'Thông tin thương hiệu đổi trong lúc làm';
   if (run.state === 'cancelled_no_charge') return 'Đã dừng, không trừ credit';
   return null;
 }
@@ -286,7 +287,7 @@ function Timeline({ ideaId, runId }: { ideaId: string; runId: string }) {
 }
 
 const filters: { id: JobQueueFilter; label: string }[] = [
-  { id: 'attention', label: 'Cần kiểm tra' }, { id: 'waiting', label: 'Chờ chủ thương hiệu' }, { id: 'all', label: 'Tất cả' },
+  { id: 'attention', label: 'Đang dừng' }, { id: 'waiting', label: 'Chờ chủ thương hiệu' }, { id: 'all', label: 'Tất cả' },
 ];
 
 /** All brands: the steps that stopped, oldest first, so nothing waits unseen. */

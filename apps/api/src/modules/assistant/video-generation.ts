@@ -57,6 +57,8 @@ export type VideoContext = {
   knowledge: VideoKnowledge;
   /** Set while a delivered post is being changed: what the owner asked, the version they have, why the last try failed. */
   revision?: Revision;
+  /** Set when this step's last answer was not good enough: what was wrong with it, and what it said. */
+  retry?: { problem: string; previous?: string };
 };
 export type Revision = {
   request: string; lines: string[]; caption: string; hashtags: string[]; shots: string[]; problem?: string;

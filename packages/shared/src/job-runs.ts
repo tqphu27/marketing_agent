@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 /** What staff see of the content pipeline: each job, its checks, what it read and what it wrote. */
 export const jobRunKindSchema = z.enum(['plan_draft', 'script_write', 'caption_write', 'edit_spec_write']);
-export const jobRunStateSchema = z.enum(['queued', 'waiting_user', 'needs_review', 'waiting_credit', 'committed', 'cancelled_no_charge']);
+export const jobRunStateSchema = z.enum(['queued', 'waiting_user', 'needs_review', 'waiting_credit', 'waiting_allowance', 'committed', 'cancelled_no_charge']);
 export type JobRunKind = z.infer<typeof jobRunKindSchema>;
 export type JobRunState = z.infer<typeof jobRunStateSchema>;
 
@@ -10,12 +10,13 @@ export const jobRunKindLabels: Record<JobRunKind, string> = {
   plan_draft: 'Kế hoạch', script_write: 'Kịch bản', caption_write: 'Caption', edit_spec_write: 'Brief quay/dựng',
 };
 export const jobRunStateLabels: Record<JobRunState, string> = {
-  queued: 'Đang chạy', waiting_user: 'Chờ chủ thương hiệu', needs_review: 'Chờ kiểm tra', waiting_credit: 'Chờ nạp credit',
+  queued: 'Đang chạy', waiting_user: 'Chờ chủ thương hiệu', needs_review: 'Đang dừng, chờ chọn', waiting_credit: 'Chờ nạp credit', waiting_allowance: 'Chờ thêm hạn mức',
   committed: 'Xong', cancelled_no_charge: 'Đã dừng',
 };
 export const jobCheckStatusLabels: Record<string, string> = { passed: 'Đạt', failed: 'Trượt', needs_input: 'Thiếu chất liệu' };
 export const jobCheckRuleLabels: Record<string, string> = {
   schema: 'Cấu trúc', hard_rule: 'Luật cứng', fact_match: 'So khớp dữ kiện', story: 'Câu chuyện thật', knowledge: 'Kiến thức',
+  judge: 'Điểm chấm', revision: 'Sửa theo yêu cầu', error: 'Lỗi hệ thống', call_limit: 'Hết lượt gọi mô hình',
 };
 
 /** One knowledge version a job read (see knowledge.ts). */

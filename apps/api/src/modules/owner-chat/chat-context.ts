@@ -15,7 +15,8 @@ export const weekdayOf = (date: string) => weekdays[new Date(`${date}T00:00:00Z`
 /** Plan, post and content states as the team says them; the raw codes would end up in a reply. */
 const statusWords: Record<string, string> = {
   draft: 'đang soạn', drafting: 'đang làm', making: 'đang làm', review: 'chờ chủ thương hiệu duyệt', approved: 'đã duyệt', posted: 'đã đăng', cancelled: 'đã huỷ',
-  queued: 'đội đang làm', needs_review: 'đội đang xem lại', waiting_credit: 'chờ đủ credit',
+  queued: 'đội đang làm', needs_review: 'đang dừng, chờ chủ chọn trên thẻ «Bài đang dừng»: thử lại hoặc bỏ bài', waiting_credit: 'chờ đủ credit',
+  waiting_allowance: 'tạm chờ vì gói hết hạn mức; có thêm hạn mức thì đội tự làm tiếp',
 };
 export const statusText = (status: string) => statusWords[status] ?? status;
 
@@ -54,7 +55,7 @@ export async function stateText(database: Db & { $transaction: <T>(run: (tx: Db)
       where: { brandId, status: { notIn: ['posted', 'cancelled'] }, NOT: { content: { status: 'posted' } }, scheduledAt: { gte: startOfVnDay(addDays(today, -14)) } }, orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }], take: shown,
       select: { id: true, topic: true, scheduledAt: true, status: true, content: { select: { status: true } } },
     }),
-    database.jobRun.findMany({ where: { brandId, state: { in: ['queued', 'needs_review', 'waiting_credit'] } }, orderBy: { createdAt: 'desc' }, take: shown, select: { state: true, idea: { select: { topic: true } } } }),
+    database.jobRun.findMany({ where: { brandId, state: { in: ['queued', 'needs_review', 'waiting_credit', 'waiting_allowance'] } }, orderBy: { createdAt: 'desc' }, take: shown, select: { state: true, idea: { select: { topic: true } } } }),
     database.brandMember.findFirst({ where: { brandId, userId: user.id }, select: { role: true } }),
     questions.missing(database, brandId),
     weeksInProgress(database, brandId, now),
@@ -75,7 +76,7 @@ export async function stateText(database: Db & { $transaction: <T>(run: (tx: Db)
     plan ? `Kế hoạch tuần này: ${plan._count.items} bài, ${statusText(plan.status)}` : 'Kế hoạch tuần này: chưa có',
     ...list('Đội đang soạn kế hoạch tuần, chưa có thẻ', weeks.map((week) => `tuần bắt đầu ${week.weekStart}, ${week.count} bài${week.note ? `, lời dặn: «${oneLine(week.note, 200)}»` : ''}`)),
     ...list('Bài sắp tới', posts.map((post) => `«${oneLine(post.topic, 120)}», hẹn ${weekdayOf(vnDate(post.scheduledAt))} ${vnDate(post.scheduledAt)} ${new Date(post.scheduledAt.getTime() + 7 * 3_600_000).toISOString().slice(11, 16)}, ${statusText(post.content?.status ?? post.status)}. Mã: ${post.id}`)),
-    ...list('Đội đang xử lý', [...new Set(jobs.map((job) => `«${oneLine(job.idea.topic, 120)}»: ${statusText(job.state)}`))]),
+    ...list('Bài đang làm hoặc đang chờ', [...new Set(jobs.map((job) => `«${oneLine(job.idea.topic, 120)}»: ${statusText(job.state)}`))]),
     `Thẻ đang chờ bấm: ${waitingCount}`,
     ...waiting.map((card) => { const { kind, text } = cardText(card); return `- ${kind ? cardLabels[kind].todo : card.kind}: ${text}`; }),
     ...list('Thẻ vừa xử lý (mới nhất trước)', settled.map((card) => {

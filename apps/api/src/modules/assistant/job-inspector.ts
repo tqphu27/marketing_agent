@@ -13,9 +13,9 @@ import { Roles } from '../auth/access.guard';
 const uuid = new ZodBody(z.uuid());
 const queueQuery = new ZodBody(z.object({ filter: jobQueueFilterSchema.default('attention') }));
 
-/** Staff act on these; the owner acts on the waiting ones. */
+/** Posts the team could not finish: the owner has a card, and staff may restart them too. The others wait for their time. */
 const attentionStates: JobRunState[] = ['needs_review'];
-const waitingStates: JobRunState[] = ['waiting_user', 'waiting_credit'];
+const waitingStates: JobRunState[] = ['waiting_user', 'waiting_credit', 'waiting_allowance'];
 const order = ['plan_draft', 'script_write', 'caption_write', 'edit_spec_write'];
 
 function checksOf(run: Pick<JobRun, 'checkResults'>) {

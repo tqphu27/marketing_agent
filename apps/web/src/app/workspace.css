@@ -949,7 +949,7 @@ a.ai-head-credit:hover { background: var(--hover); color: var(--text); }
 /* ---------------------------------------------------------------- 22. Admin: content pipeline (job inspector) */
 .status-badge[data-run=committed] { --status-ink: var(--hue-green); }
 .status-badge[data-run=queued] { --status-ink: var(--hue-blue); }
-.status-badge[data-run=waiting_user], .status-badge[data-run=waiting_credit] { --status-ink: var(--hue-amber); }
+.status-badge[data-run=waiting_user], .status-badge[data-run=waiting_credit], .status-badge[data-run=waiting_allowance] { --status-ink: var(--hue-amber); }
 .status-badge[data-run=needs_review] { --status-ink: var(--hue-red); }
 .status-badge[data-run=cancelled_no_charge] { --status-ink: var(--text-muted); }
 

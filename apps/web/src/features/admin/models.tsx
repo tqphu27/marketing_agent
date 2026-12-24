@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  aiExecutorLabels, aiRouteTrialLatestSchema, aiRoutesSchema, judgeEvidence, mcpHoldMinutes, mcpOverviewSchema, mcpTasks, weekAppWaitHours, appTaskWaitDays,
+  aiExecutorLabels, aiRouteTrialLatestSchema, aiRoutesSchema, judgeEvidence, mcpHoldMinutes, mcpOverviewSchema, mcpTasks, judgeDefaultThreshold, weekAppWaitHours, appTaskWaitDays,
   blockedDomainsInputSchema, maxBlockedDomains,
   type AiEffort, type AiExecutor, type AiProvider, type AiRoute, type AiRoutes, type AiRouteTrial, type AiRouteValue, type AiTaskStats,
 } from '@campaign/shared';
@@ -46,9 +46,9 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
   const [reason, setReason] = useState('');
   const [forcing, setForcing] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
-  const [blockBelow, setBlockBelow] = useState<number | null>(saved?.blockBelow ?? null);
+  const [blockBelow, setBlockBelow] = useState<number | null>(saved ? saved.blockBelow : judgeDefaultThreshold);
   // Another scope starts from what that scope has, or the suggestion.
-  useEffect(() => { setRoute(start()); setBlockBelow(saved?.blockBelow ?? null); setForcing(false); setPicked(null); }, [brandId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setRoute(start()); setBlockBelow(saved ? saved.blockBelow : judgeDefaultThreshold); setForcing(false); setPicked(null); }, [brandId]); // eslint-disable-line react-hooks/exhaustive-deps
   const latest = useApi(`/admin/ai-routes/trial?task=${task.key}${brandId ? `&brandId=${brandId}` : ''}`, aiRouteTrialLatestSchema);
   const tryIt = useApiAction<AiRouteTrial>();
   const save = useApiAction();
@@ -60,12 +60,10 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
   const needsTrial = route.enabled && task.trial && !byApp;
   const ready = byApp || (data.providers.find((row) => row.provider === route.provider)?.ready ?? false);
   const models = data.models.filter((row) => row.provider === route.provider).map((row) => row.model);
-  // Only the judge takes a threshold (plan 5e); raising it needs the shops' numbers to back it, or a reason.
+  // Only the judge takes a threshold. A low score has the script written once more, so it needs no evidence first.
   const judging = task.key === 'script_judge' && route.enabled;
   const threshold = judging ? blockBelow : null;
   const evidence = judgeEvidence(data.quality);
-  const raising = threshold !== null && threshold > (saved?.blockBelow ?? 0);
-  const unbacked = raising && !evidence.ok;
   const go = (force: boolean, value: AiRouteValue | null) => save.mutate({
     path: '/admin/ai-routes', body: { task: task.key, brandId, route: value, reason: reason.trim(), force, blockBelow: value ? threshold : null },
   }, { onSuccess: () => { setForcing(false); setReason(''); } });
@@ -74,7 +72,7 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
   const shown = trial?.results.filter((row) => (picked ? row.caseId === picked : changed.has(row.caseId))) ?? [];
   const reasonOk = reason.trim().length >= 5;
   // An outside app cannot be tried on the samples, so turning it on always takes a reason (plan 9.9).
-  const clean = (!needsTrial || (fresh && !worse)) && !unbacked && !byApp;
+  const clean = (!needsTrial || (fresh && !worse)) && !byApp;
   return <div className="grid gap-5">
     <section className="grid gap-2">
       <h3 className="text-sm font-semibold">Đang dùng</h3>
@@ -150,8 +148,8 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
     {route.enabled && !task.trial && <p className="text-sm text-muted">Việc này không viết bài nên lưu không cần thử trên bộ bài mẫu.{task.key === 'script_judge' && ' Điểm hiện ở bước Kịch bản trên tab Đội agent.'}</p>}
 
     {judging && <section className="grid gap-2">
-      <h3 className="text-sm font-semibold">Chặn bài điểm thấp</h3>
-      <Field label="Ngưỡng chặn" hint="Kịch bản do mô hình viết có điểm dưới ngưỡng sẽ chờ nhân viên kiểm tra, chưa gửi chủ thương hiệu. Để trống: chỉ ghi điểm.">
+      <h3 className="text-sm font-semibold">Viết lại bài điểm thấp</h3>
+      <Field label="Ngưỡng viết lại" hint="Kịch bản có điểm dưới ngưỡng được viết lại một lần kèm nhận xét, rồi giao bản điểm cao hơn. Để trống: chỉ ghi điểm.">
         {(props) => <input {...props} className="control mono judge-floor" type="number" min={1} max={100} inputMode="numeric" value={blockBelow ?? ''}
           onChange={(event) => { const value = event.currentTarget.valueAsNumber; setBlockBelow(Number.isInteger(value) ? Math.min(100, Math.max(1, value)) : null); }} />}
       </Field>
@@ -166,7 +164,7 @@ function RouteEditor({ data, task, brands, isAdmin }: { data: AiRoutes; task: Ai
         {same ? 'Thử lại' : 'Thử trên bộ bài mẫu'}</Button>}
       <span className="flex-1" />
       {isAdmin && clean && <Button variant="primary" pending={save.isPending} disabled={!reasonOk} onClick={() => go(false, route)}>Lưu</Button>}
-      {isAdmin && !clean && !forcing && <Button variant="ghost" onClick={() => setForcing(true)}>{unbacked ? 'Đặt ngưỡng dù chưa đủ số liệu…' : byApp ? 'Lưu với lý do…' : worse ? 'Vẫn lưu dù kém hơn…' : 'Lưu mà không thử…'}</Button>}
+      {isAdmin && !clean && !forcing && <Button variant="ghost" onClick={() => setForcing(true)}>{byApp ? 'Lưu với lý do…' : worse ? 'Vẫn lưu dù kém hơn…' : 'Lưu mà không thử…'}</Button>}
       {isAdmin && !clean && forcing && <Button variant="ghost" pending={save.isPending} disabled={!reasonOk} onClick={() => go(true, route)}>Vẫn lưu với lý do trên</Button>}
     </div>
     {isAdmin && brandId && saved && <p className="text-sm">

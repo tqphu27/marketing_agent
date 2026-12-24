@@ -15,6 +15,7 @@ export type PipelineStep = z.infer<typeof pipelineStepSchema>;
 export const pipelineEventKindSchema = z.enum([
   'state_changed', 'plan_approved', 'story_answered', 'story_declined', 'credit_charged', 'bundle_approved', 'staff_retried', 'discarded',
   'paused', 'revision_requested', 'revision_stopped', 'post_moved', 'post_cancelled',
+  'owner_retried', 'auto_rewrite', 'requeued',
 ]);
 export type PipelineEventKind = z.infer<typeof pipelineEventKindSchema>;
 
@@ -28,18 +29,29 @@ export type JobAttemptOutcome = z.infer<typeof jobAttemptOutcomeSchema>;
  * The only state changes a job may make. Creating a job is the move from `new`. A script job is committed once its own
  * draft is saved; gathering the bundle then moves it again (to review, to waiting for credit) or charges it in place.
  * A change the owner asks for queues the committed script job again; a rewrite that is given up goes back to committed,
- * because the version delivered before still stands. The owner may
+ * because the version delivered before still stands. `needs_review` is a post that stopped after the team's own tries: the
+ * owner has a card to try again or drop it, and staff may restart it too. `waiting_allowance` waits for the brand's plan to
+ * have model allowance again and then goes on by itself. The owner may
  * cancel a post at any step: what is still open stops without a charge.
  */
 export const allowedTransitions: Record<JobRunState | 'new', readonly JobRunState[]> = {
   new: ['queued'],
-  queued: ['waiting_user', 'needs_review', 'waiting_credit', 'committed', 'cancelled_no_charge'],
+  queued: ['waiting_user', 'needs_review', 'waiting_credit', 'waiting_allowance', 'committed', 'cancelled_no_charge'],
   waiting_user: ['queued', 'cancelled_no_charge', 'committed'],
   waiting_credit: ['queued', 'cancelled_no_charge', 'committed'],
+  waiting_allowance: ['queued', 'cancelled_no_charge', 'committed'],
   needs_review: ['queued', 'committed', 'cancelled_no_charge'],
   committed: ['needs_review', 'waiting_credit', 'queued'],
   cancelled_no_charge: [],
 };
+
+/** After a failed check the team writes the step again this many times, told what was wrong, before the post stops. */
+export const maxAutoRewrites = 2;
+/**
+ * Model calls one post may use, judge included, from one push by a person (plan approved, a change asked for, "Thử lại") to
+ * the next. The usual worst case is 12: three tries of each step, one rewrite after a low score and two scores.
+ */
+export const maxModelCallsPerPost = 20;
 
 export const canTransition = (from: JobRunState | 'new', to: JobRunState) => allowedTransitions[from].includes(to);
 
@@ -53,6 +65,7 @@ export const pipelineEventLabels: Record<PipelineEventKind, string> = {
   staff_retried: 'Nhân viên cho chạy lại', discarded: 'Bỏ bản cũ để viết lại', paused: 'Đang tạm dừng, chờ chạy lại',
   revision_requested: 'Chủ thương hiệu yêu cầu sửa', revision_stopped: 'Dừng lần sửa, giữ bản cũ',
   post_moved: 'Chủ thương hiệu đổi ngày đăng', post_cancelled: 'Chủ thương hiệu huỷ bài',
+  owner_retried: 'Chủ thương hiệu bấm thử lại', auto_rewrite: 'Đội tự viết lại', requeued: 'Tự xếp lại vào hàng đợi',
 };
 export const jobAttemptOutcomeLabels: Record<JobAttemptOutcome, string> = {
   passed: 'Đạt', failed: 'Trượt kiểm tra', needs_input: 'Thiếu chất liệu', error: 'Lỗi hệ thống',
@@ -101,9 +114,9 @@ export const pipelineAlertRules: Record<PipelineAlertRule, { severity: PipelineA
   balance_mismatch: { severity: 'critical', title: 'Số dư credit lệch với sổ', action: 'Đối chiếu sổ credit của thương hiệu trước khi thương hiệu nạp hoặc trừ tiếp.' },
   queue_stalled: { severity: 'critical', title: 'Hàng đợi làm nội dung đứng', action: 'Kiểm tra worker còn chạy không; khởi động lại nếu cần.' },
   queue_maintenance_stale: { severity: 'critical', title: 'Hàng đợi không còn được bảo trì', action: 'Worker hoặc lịch của pg-boss đã dừng; kiểm tra tiến trình nền.' },
-  job_lost: { severity: 'critical', title: 'Bước ghi là đang chạy nhưng không còn trong hàng đợi', action: 'Xếp lại bước này vào hàng đợi; báo kỹ thuật vì việc bị mất.' },
+  job_lost: { severity: 'critical', title: 'Bước ghi là đang chạy nhưng không còn trong hàng đợi', action: 'Hệ thống tự xếp lại trong vài phút; còn cảnh báo thì kiểm tra worker và báo kỹ thuật.' },
   overdue_wait: { severity: 'critical', title: 'Quá hạn chờ mà hệ thống chưa dừng bài', action: 'Kiểm tra lịch dừng bài quá hạn; bài này cần được dừng, không trừ credit.' },
-  review_backlog: { severity: 'warning', title: 'Bước chờ nhân viên kiểm tra quá 24 giờ', action: 'Mở bước, xem lý do trượt rồi cho chạy lại hoặc sửa dữ kiện thương hiệu.' },
+  review_backlog: { severity: 'warning', title: 'Bài đang dừng quá 24 giờ, chủ thương hiệu chưa chọn', action: 'Chủ thương hiệu đã có thẻ để thử lại hoặc bỏ bài. Xem lý do dừng; nhiều bài dừng cùng một lý do thì báo kỹ thuật.' },
   plan_waiting: { severity: 'warning', title: 'Kế hoạch chờ chủ thương hiệu duyệt quá 48 giờ', action: 'Nhắc chủ thương hiệu duyệt kế hoạch.' },
   story_expiring: { severity: 'warning', title: 'Chờ câu chuyện, còn dưới 24 giờ là bài tự dừng', action: 'Nhắc chủ thương hiệu kể câu chuyện trước hạn.' },
   credit_waiting: { severity: 'warning', title: 'Bộ nội dung chờ nạp credit quá 24 giờ', action: 'Nhắc chủ thương hiệu nạp credit để nhận bài.' },

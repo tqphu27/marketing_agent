@@ -59,6 +59,13 @@ export class ModelWriteError extends Error {
   }
 }
 
+/** The brand's plan has no model allowance left. Trying again changes nothing until it is given more. */
+export class AllowanceError extends ModelWriteError {
+  constructor() {
+    super('Thương hiệu đã hết hạn mức của gói.');
+  }
+}
+
 /** Micro-USD per token, which equals USD per million tokens. */
 export type ModelPrice = { input: number; output: number; cacheRead: number; cacheWrite: number };
 

@@ -323,7 +323,7 @@ test('a bundle waiting for credit has a card that lasts as long as the wait, the
   expect(await database.content.count({ where: { brandId: sample.brand.id } })).toBe(0);
 });
 
-test('staff can rerun a draft that failed its checks; the brand owner cannot, and the bundle is charged once', async () => {
+test('staff can rerun a draft that stopped; the brand owner cannot through that route, and the bundle is charged once', async () => {
   const generator = app.get(VideoGenerator);
   const original = generator.generate.bind(generator);
   const spy = jest.spyOn(generator, 'generate').mockImplementation((kind, context) => {
@@ -885,16 +885,21 @@ test('a brand routed to a model gets its script from the model, checked like any
   jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
     // Jobs of other brands left in the queue may still run; count only this brand's calls.
     if (request.brandId !== sample.brand.id) return { data: answers[1], usage };
+    // The judge follows the writer's model; its marks have their own tests.
+    if (request.task === 'script_judge') throw new ModelWriteError('Không chấm trong test này.');
     calls.push(request);
     return { data: answers[Math.min(calls.length, answers.length) - 1], usage };
   });
   await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
-  // The story beat must keep a detail of the owner's story; this one is held for review.
-  const held = await until(async () => {
-    const run = await runOf(sample, 'script_write');
-    return run?.state === 'needs_review' ? run : null;
-  }, 'kịch bản do mô hình viết');
-  expect(calls).toHaveLength(1);
+  // The story beat must keep a detail of the owner's story. The first answer does not, so the team writes it again by
+  // itself, told what was wrong; the second passes, also at the bundle's re-check, and the owner is charged once.
+  await cardFor(sample, 'asset_review');
+  const run = await runOf(sample, 'script_write');
+  expect(calls).toHaveLength(2);
+  expect(calls[0].prompt).not.toContain('Bản vừa viết chưa dùng được vì');
+  expect(calls[1].prompt).toContain('Bản vừa viết chưa dùng được vì: Kịch bản phải giữ ít nhất một chi tiết');
+  expect(calls[1].prompt).toContain(answers[0].story);
+  expect(calls[1].contextReads).toContain('retry');
   expect(calls[0]).toMatchObject({ model: 'claude-opus-5-5', effort: 'medium', schema: { additionalProperties: false, required: ['needs', 'format', 'formatName', 'beats'] } });
   // The prompt is built from named blocks (plan 9c); the instructions come from the knowledge store.
   const instructions = await database.knowledgeItem.findFirstOrThrow({ where: { scope: 'system', key: 'prompt.script_write', status: 'published' } });
@@ -909,26 +914,19 @@ test('a brand routed to a model gets its script from the model, checked like any
   // The cached part carries no detail of the post, or every call would miss the cache.
   for (const detail of ['Bánh cuốn nóng', '39.000', 'Nguyễn Thiện Thuật', 'Chị Mai', story]) expect(calls[0].system).not.toContain(detail);
   for (const detail of ['Bánh cuốn nóng', '39.000 đồng', '24 Nguyễn Thiện Thuật', 'Chị Mai', story]) expect(calls[0].prompt).toContain(detail);
-  const attempt = await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: held.id } });
+  const attempt = await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: run.id }, orderBy: { attempt: 'asc' } });
   expect(attempt).toMatchObject({
     writer: 'model', model: 'claude-opus-5-5', inputTokens: 900, outputTokens: 400, cacheReadTokens: 6000, costMicroUsd: 12800, latencyMs: 2100, outcome: 'failed', rule: 'story',
   });
   // What the model read is on the attempt and the run, instructions included.
   expect(attempt.knowledgeRefs).toEqual(expect.arrayContaining([expect.objectContaining({ id: instructions.id, key: 'prompt.script_write', version: instructions.version })]));
-  expect((await database.jobRun.findUniqueOrThrow({ where: { id: held.id } })).knowledgeRefs).toEqual(expect.arrayContaining([expect.objectContaining({ id: instructions.id })]));
+  expect((await database.jobRun.findUniqueOrThrow({ where: { id: run.id } })).knowledgeRefs).toEqual(expect.arrayContaining([expect.objectContaining({ id: instructions.id })]));
   expect(attempt.output.beats.map((beat) => beat.line)).toEqual(Object.values(answers[0]));
   expect(attempt.output.beats.map((beat) => beat.section)).toEqual(['hook', 'story', 'visit']);
-  expect(await charges(sample)).toHaveLength(0);
-
-  // The retry is written by the model again; in its own words, with the shop's price and address, it passes, the bundle's
-  // re-check holds it to the model's checks, and the owner is charged once.
-  await ops.post(`/api/v1/job-runs/${held.id}/retry`).set('Origin', config.WEB_ORIGIN).expect(200);
-  await cardFor(sample, 'asset_review');
-  expect(calls).toHaveLength(2);
   expect(await charges(sample)).toHaveLength(1);
-  const attempts = await database.jobAttempt.findMany({ where: { jobRunId: held.id }, orderBy: { attempt: 'asc' } });
+  const attempts = await database.jobAttempt.findMany({ where: { jobRunId: run.id }, orderBy: { attempt: 'asc' } });
   expect(attempts.map((row) => [row.writer, row.outcome, row.costMicroUsd])).toEqual([['model', 'failed', 12800], ['model', 'passed', 12800]]);
-  const artifact = await database.generationArtifact.findUniqueOrThrow({ where: { jobRunId: held.id } });
+  const artifact = await database.generationArtifact.findUniqueOrThrow({ where: { jobRunId: run.id } });
   expect(artifact.output.beats.map((beat) => beat.line)).toEqual(Object.values(answers[1]));
 
   // Back to the template for this brand.
@@ -948,6 +946,7 @@ async function delivered(reply, credits = 100) {
   const first = { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé.' };
   jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
     if (request.brandId !== sample.brand.id) return { data: first, usage };
+    if (request.task === 'script_judge') throw new ModelWriteError('Không chấm trong test này.');
     calls.push(request);
     return { data: request.prompt.includes('<revision>') ? reply(request, calls) : first, usage };
   });
@@ -1092,12 +1091,12 @@ test('cancelling a delivered post during a rewrite keeps the version paid for an
   expect(contents[0]).toMatchObject({ status: 'cancelled', cardId: null });
 });
 
-test('a rewrite that breaks the checks twice, or changes nothing, gives the owner back the version they had', async () => {
+test('a rewrite that keeps breaking the checks, or changes nothing, gives the owner back the version they had', async () => {
   const bad = await delivered((request) => ({ ...rewritten(request), ...(request.task === 'script_write' ? { hook: 'Hôm nay chỉ 19.000 đồng.' } : {}) }));
   await askChange(bad.sample, bad.card, 'Ghi giá rẻ hơn').expect(200);
   const back = await cardFor(bad.sample, 'asset_review');
   const tries = bad.calls.filter((call) => call.prompt.includes('<revision>'));
-  expect(tries.map((call) => call.task)).toEqual(['script_write', 'script_write']);
+  expect(tries.map((call) => call.task)).toEqual(['script_write', 'script_write', 'script_write']);
   expect(tries[0].prompt).not.toContain('Lần sửa vừa rồi');
   expect(tries[1].prompt).toContain('Lần sửa vừa rồi không dùng được vì');
   const kept = await database.content.findUniqueOrThrow({ where: { id: bad.content.id }, include: { versions: { orderBy: { version: 'asc' } } } });
@@ -1145,31 +1144,38 @@ test('a paid rewrite whose credit ran out meanwhile waits for a top-up, then giv
   expect(await charges(sample)).toHaveLength(2);
 });
 
-test('with no model to read the request, the change waits for staff instead of sending the old text back', async () => {
+test('with no model to read the request, the change ends at once with the version the owner has', async () => {
   const sample = await demo(100, story);
   await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
   const card = await cardFor(sample, 'asset_review');
+  const before = await database.content.findFirstOrThrow({ where: { brandId: sample.brand.id } });
   await askChange(sample, card, 'Vui hơn chút').expect(200);
-  const held = await until(async () => { const run = await runOf(sample, 'script_write'); return run.state === 'needs_review' ? run : null; }, 'lần sửa chờ nhân viên');
-  expect(held.checkResults.at(-1)).toMatchObject({ rule: 'revision' });
-  const [view] = (await sample.agent.get(`/api/v1/brands/${sample.brand.id}/contents`).expect(200)).body.data;
-  expect(view).toMatchObject({ status: 'making', revising: 'Vui hơn chút' });
-  // Once a model is on, staff run it again and the owner gets the new version.
-  await routeTo(sample, { provider: 'anthropic', model: 'claude-opus-5-5', effort: 'medium' });
-  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => ({ data: rewritten(request) }));
-  await (await staff()).post(`/api/v1/job-runs/${held.id}/retry`).set('Origin', config.WEB_ORIGIN).expect(200);
-  expect((await cardFor(sample, 'asset_review')).payload.context).toContain('Vui hơn chút');
+  const back = await cardFor(sample, 'asset_review');
+  expect(back.id).not.toBe(card.id);
+  const run = await runOf(sample, 'script_write');
+  expect(run.state).toBe('committed');
+  expect(run.checkResults.at(-1)).toMatchObject({ rule: 'revision' });
+  expect(await database.content.findUniqueOrThrow({ where: { id: before.id } })).toMatchObject({ status: 'review', revisionCount: 0, caption: before.caption });
+  // Why is said without naming what is missing on our side, and nobody has to press anything for the owner.
+  const { text } = await database.chatMessage.findFirstOrThrow({ where: { cardId: back.id } });
+  expect(text).toMatch(/vẫn giữ bản cũ/);
+  expect(text).not.toMatch(/mô hình|khung/i);
+  expect(await charges(sample)).toHaveLength(1);
 });
 
-test('an unusable model answer is kept as an error attempt with its cost, and the step stays queued for a retry', async () => {
+test('an answer nobody can use is a failed try with its cost: two more tries, then the post stops and the owner is told', async () => {
   const sample = await demo(100, story);
   await routeTo(sample, { provider: 'anthropic', model: 'claude-opus-5-5' });
   const usage = { model: 'claude-opus-5-5', inputTokens: 900, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 6000, costMicroUsd: 33600, latencyMs: 800 };
   jest.spyOn(fakeModel, 'complete').mockImplementation(async () => { throw new ModelWriteError('Mô hình từ chối viết bài này.', usage); });
   await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
-  const attempt = await until(() => database.jobAttempt.findFirst({ where: { ideaId: sample.idea.id, kind: 'script_write', outcome: 'error' } }), 'lần gọi mô hình lỗi');
-  expect(attempt).toMatchObject({ writer: 'model', model: 'claude-opus-5-5', cacheWriteTokens: 6000, costMicroUsd: 33600, detail: 'Mô hình từ chối viết bài này.' });
-  expect((await runOf(sample, 'script_write')).state).toBe('queued');
+  const card = await cardFor(sample, 'post_stopped');
+  const attempts = await database.jobAttempt.findMany({ where: { ideaId: sample.idea.id, kind: 'script_write' } });
+  expect(attempts).toHaveLength(3);
+  for (const attempt of attempts) expect(attempt).toMatchObject({ outcome: 'failed', rule: 'schema', writer: 'model', model: 'claude-opus-5-5', cacheWriteTokens: 6000, costMicroUsd: 33600, detail: 'Mô hình từ chối viết bài này.' });
+  expect((await runOf(sample, 'script_write')).state).toBe('needs_review');
+  expect(card.payload.body.text).toContain('Thử lại');
+  expect(card.payload.body.text).not.toContain('Mô hình');
   expect(await charges(sample)).toHaveLength(0);
 });
 
@@ -1466,7 +1472,7 @@ test('the model reads the team\'s script principles, concept patterns and at mos
   expect(scriptPrompt({ ...context, knowledge: { ...context.knowledge, writing: undefined } }).reads).not.toContain('knowledge:principles');
 });
 
-test('a judge marks each passed script against script_qc and records it, stopping nothing', async () => {
+test('a judge marks each passed script against script_qc and its tone, stopping nothing', async () => {
   const sample = await demo(100, story);
   const ops = await staff();
   const admin = await staff('admin');
@@ -1497,7 +1503,7 @@ test('a judge marks each passed script against script_qc and records it, stoppin
   const usage = { model: 'claude-sonnet-5-5', inputTokens: 300, outputTokens: 80, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 1400, latencyMs: 20 };
   jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
     if (request.brandId === sample.brand.id) calls.push(request);
-    return { data: { marks: [{ id: 'one-key', score: 1, reason: 'Thông điệp rõ nhưng hơi dài.' }, { id: 'hook-reason', score: 2, reason: 'Câu hỏi mở đầu gợi tò mò.' }] }, usage };
+    return { data: { marks: [{ id: 'one-key', score: 1, reason: 'Thông điệp rõ nhưng hơi dài.' }, { id: 'hook-reason', score: 2, reason: 'Câu hỏi mở đầu gợi tò mò.' }, { id: 'giong-van', score: 2, reason: 'Nghe như đang nói.' }] }, usage };
   });
   try {
     await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
@@ -1511,18 +1517,18 @@ test('a judge marks each passed script against script_qc and records it, stoppin
     expect(calls[0].prompt).toContain('Mở đầu (3 giây):');
     const run = await runOf(sample, 'script_write');
     const attempt = await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: run.id, outcome: 'passed' } });
-    expect(attempt).toMatchObject({ writer: 'template', costMicroUsd: 0, judgeScore: 75 });
+    expect(attempt).toMatchObject({ writer: 'template', costMicroUsd: 0, judgeScore: 83 });
     expect(attempt.judge).toEqual({
-      score: 75, model: 'claude-sonnet-5-5', rubric: `cos.06.script-qc@v${version}`,
-      marks: [{ id: 'hook-reason', score: 2, reason: 'Câu hỏi mở đầu gợi tò mò.' }, { id: 'one-key', score: 1, reason: 'Thông điệp rõ nhưng hơi dài.' }],
+      score: 83, model: 'claude-sonnet-5-5', rubric: `cos.06.script-qc@v${version}`,
+      marks: [{ id: 'hook-reason', score: 2, reason: 'Câu hỏi mở đầu gợi tò mò.' }, { id: 'one-key', score: 1, reason: 'Thông điệp rõ nhưng hơi dài.' }, { id: 'giong-van', score: 2, reason: 'Nghe như đang nói.' }],
     });
     expect(await charges(sample)).toHaveLength(1);
 
     const design = (await ops.get(`/api/v1/admin/brain/design?brand=${sample.brand.id}`).expect(200)).body;
-    expect(design.steps.find((row) => row.step === 'script_write').judge).toEqual({ scored: 1, average: 75 });
+    expect(design.steps.find((row) => row.step === 'script_write').judge).toEqual({ scored: 1, average: 83 });
     expect(design.steps.find((row) => row.step === 'caption_write').judge).toEqual({ scored: 0, average: null });
     const seen = (await ops.get(`/api/v1/admin/brain/sample?brand=${sample.brand.id}&step=script_write&offset=0`).expect(200)).body;
-    expect(seen.attempt.judge).toMatchObject({ score: 75, rubric: `cos.06.script-qc@v${version}` });
+    expect(seen.attempt.judge).toMatchObject({ score: 83, rubric: `cos.06.script-qc@v${version}` });
 
     // An answer that leaves out a criterion is not a score; the script is unaffected.
     const judge = app.get(ScriptJudgeService);
@@ -1530,10 +1536,10 @@ test('a judge marks each passed script against script_qc and records it, stoppin
     context.knowledge = { ...context.knowledge, scriptQc: { criteria: criteria.slice(0, 2).map(({ id, text }) => ({ id, text })), ref: { id: rubric.id, key: rubric.key, version, level: 'system', title: rubric.title } } };
     fakeModel.complete.mockImplementation(async () => ({ data: { marks: [{ id: 'one-key', score: 2, reason: 'Rõ.' }] }, usage }));
     expect(await judge.score(context, attempt.output, sample.brand.id)).toBeNull();
-    // Without a rubric, nothing is called.
-    const before = calls.length;
+    // Without a rubric in the store the script is still marked, on the built-in questions.
     expect(await judge.score({ ...context, knowledge: { ...context.knowledge, scriptQc: null } }, attempt.output, sample.brand.id)).toBeNull();
-    expect(calls).toHaveLength(before);
+    expect(fakeModel.complete.mock.calls.at(-1)[0].system).toContain('giong-van: ');
+    expect(fakeModel.complete.mock.calls.at(-1)[0].system).toContain('mo-dau: ');
   } finally {
     await database.knowledgeItem.update({ where: { id: rubric.id }, data: { status: 'archived' } });
     await database.knowledgeItem.updateMany({ where: { id: { in: holding.map((row) => row.id) } }, data: { status: 'published' } });
@@ -1656,7 +1662,7 @@ test('a brand routed to a model for caption and brief gets both from it, with th
   for (const task of ['caption_write', 'edit_spec_write']) await post(admin, '', { task, brandId: sample.brand.id, route: null, reason: 'Tắt sau test' }).expect(created);
 });
 
-test('the judge holds a model-written script scored below its threshold, which needs the shops\' numbers to be set', async () => {
+test('a script scored below the threshold is written once more with the judge\'s comments, the better one is delivered, and an admin sets the threshold', async () => {
   const quality = (clean, revised) => ({ byWriter: [], judged: { clean, revised } });
   expect(judgeEvidence(quality({ count: 150, average: 80 }, { count: 20, average: 50 }))).toMatchObject({ ok: false });
   expect(judgeEvidence(quality({ count: judgeEvidenceMin, average: 80 }, { count: 0, average: null }))).toMatchObject({ ok: false });
@@ -1670,14 +1676,13 @@ test('the judge holds a model-written script scored below its threshold, which n
   const post = (body) => admin.post(routes).set('Origin', config.WEB_ORIGIN).send({ brandId: sample.brand.id, ...body });
   const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', enabled: true };
   await post({ task: 'script_write', route: sonnet, reason: 'Viết bằng mô hình cho test', force: true }).expect(created);
-  // Only the judge takes a threshold; the test database has far fewer than 200 scored posts, so setting one needs a reason.
+  // Only the judge takes a threshold; it stops no post, so it needs no numbers behind it.
   await post({ task: 'script_write', route: sonnet, reason: 'Đặt ngưỡng sai việc', force: true, blockBelow: 60 }).expect(400);
-  expect((await post({ task: 'script_judge', route: sonnet, reason: 'Chặn bài điểm thấp', blockBelow: 60 }).expect(409)).body.error.code).toBe('NEEDS_EVIDENCE');
-  const saved = (await post({ task: 'script_judge', route: sonnet, reason: 'Chặn bài điểm thấp', blockBelow: 60, force: true }).expect(created)).body;
+  const saved = (await post({ task: 'script_judge', route: sonnet, reason: 'Viết lại bài điểm thấp', blockBelow: 60 }).expect(created)).body;
   expect(saved.data.find((row) => row.task === 'script_judge' && row.brandId === sample.brand.id)).toMatchObject({ blockBelow: 60 });
   expect(saved.quality.byWriter.map((row) => row.writer)).toEqual(['template', 'model']);
-  const audit = await database.auditEvent.findFirstOrThrow({ where: { entity: 'ai_route', reason: { contains: 'Chặn bài điểm thấp' } } });
-  expect(audit.reason).toContain('đặt ngưỡng chặn khi chưa đủ số liệu · ngưỡng chặn không → 60');
+  const audit = await database.auditEvent.findFirstOrThrow({ where: { entity: 'ai_route', reason: { contains: 'Viết lại bài điểm thấp' } } });
+  expect(audit.reason).toContain('ngưỡng viết lại không → 60');
 
   const criteria = [{ id: 'hook-reason', text: 'Hook tạo được lý do xem tiếp.', checkedBy: 'judge' }, { id: 'one-key', text: 'Xác định đúng một key chính.', checkedBy: 'judge' }];
   const holding = await database.knowledgeItem.findMany({ where: { scope: 'system', key: 'cos.06.script-qc', status: 'published' } });
@@ -1689,26 +1694,50 @@ test('the judge holds a model-written script scored below its threshold, which n
   } });
   const usage = { model: 'claude-sonnet-5-5', inputTokens: 300, outputTokens: 80, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: 1000, latencyMs: 20 };
   const script = { hook: 'Bánh cuốn ở đây tráng từng mẻ nhỏ.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật, bánh 39.000 đồng nhé.' };
-  const low = { marks: [{ id: 'hook-reason', score: 1, reason: 'Mở đầu chưa gợi tò mò.' }, { id: 'one-key', score: 0, reason: 'Không rõ ý chính.' }] };
-  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => ({ data: request.task === 'script_judge' ? low : script, usage }));
+  const better = { ...script, hook: 'Vì sao bánh ở đây lúc nào cũng nóng?' };
+  const marks = (hook, key) => ({ marks: [{ id: 'hook-reason', score: hook, reason: 'Mở đầu chưa gợi tò mò.' }, { id: 'one-key', score: key, reason: 'Không rõ ý chính.' }, { id: 'giong-van', score: 1, reason: 'Hơi giống quảng cáo.' }] });
+  const calls = [];
+  let scores = [marks(1, 0), marks(2, 1)];
+  jest.spyOn(fakeModel, 'complete').mockImplementation(async (request) => {
+    if (request.brandId === sample.brand.id) calls.push(request);
+    if (request.task === 'script_judge') return { data: scores.shift(), usage };
+    return { data: request.prompt.includes('Bản vừa viết') ? better : script, usage };
+  });
   try {
     await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
-    const held = await until(async () => {
-      const run = await runOf(sample, 'script_write');
-      return run?.state === 'needs_review' ? run : null;
-    }, 'kịch bản bị giữ vì điểm thấp');
-    const attempt = await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: held.id } });
-    expect(attempt).toMatchObject({ writer: 'model', outcome: 'failed', rule: 'judge', judgeScore: 25, detail: 'Điểm chấm 25/100, dưới ngưỡng 60.' });
-    expect(await charges(sample)).toHaveLength(0);
-
-    // Lowering the threshold needs no numbers; the staff retry writes again and the script goes on, charged once.
-    await post({ task: 'script_judge', route: sonnet, reason: 'Hạ ngưỡng', blockBelow: 20 }).expect(created);
-    await ops.post(`/api/v1/job-runs/${held.id}/retry`).set('Origin', config.WEB_ORIGIN).expect(200);
     await cardFor(sample, 'asset_review');
+    const run = await runOf(sample, 'script_write');
+    const attempts = await database.jobAttempt.findMany({ where: { jobRunId: run.id }, orderBy: { attempt: 'asc' } });
+    expect(attempts.map((row) => [row.outcome, row.rule, row.judgeScore])).toEqual([['passed', 'judge', 33], ['passed', null, 67]]);
+    expect(calls.map((call) => call.task)).toEqual(['script_write', 'script_judge', 'script_write', 'script_judge']);
+    expect(calls[2].prompt).toContain('Mở đầu chưa gợi tò mò.');
+    expect(calls[2].prompt).toContain('Hơi giống quảng cáo.');
+    const hookOf = async () => (await database.content.findFirstOrThrow({ where: { brandId: sample.brand.id }, orderBy: { createdAt: 'desc' } })).script.beats[0].line;
+    expect(await hookOf()).toBe(better.hook);
     expect(await charges(sample)).toHaveLength(1);
+
     const design = (await ops.get(`/api/v1/admin/brain/design?brand=${sample.brand.id}`).expect(200)).body;
-    expect(design.quality.judged).toEqual({ clean: { count: 0, average: null }, revised: { count: 0, average: null } });
     expect(design.steps.find((row) => row.step === 'script_write').checks.map((check) => check.rule)).toContain('judge');
+    expect(design.steps.find((row) => row.step === 'script_write').events).toContainEqual({ event: 'auto_rewrite', count: 1 });
+
+    // A second try that scores lower, or breaks a check, leaves the first one standing; it is still delivered.
+    for (const second of ['worse', 'broken']) {
+      const other = await demo(100, story);
+      for (const task of ['script_write', 'script_judge']) {
+        await database.aiRoute.create({ data: { task, scopeKey: other.brand.id, brandId: other.brand.id, ...sonnet, ...(task === 'script_judge' ? { blockBelow: 60 } : {}), updatedById: other.owner.id } });
+      }
+      scores = [marks(1, 0), marks(0, 0)];
+      fakeModel.complete.mockImplementation(async (request) => {
+        if (request.task === 'script_judge') return { data: scores.shift(), usage };
+        return { data: !request.prompt.includes('Bản vừa viết') ? script : second === 'worse' ? better : { ...better, hook: 'Hôm nay chỉ 19.000 đồng.' }, usage };
+      });
+      await act(other, await cardFor(other, 'plan_review'), 'primary').expect(200);
+      await cardFor(other, 'asset_review');
+      const content = await database.content.findFirstOrThrow({ where: { brandId: other.brand.id } });
+      expect(content.script.beats[0].line).toBe(script.hook);
+      expect((await database.jobAttempt.findMany({ where: { ideaId: other.idea.id, kind: 'script_write' }, orderBy: { attempt: 'asc' } })).map((row) => row.outcome)).toEqual(['passed', 'failed']);
+      expect(await charges(other)).toHaveLength(1);
+    }
   } finally {
     await database.knowledgeItem.update({ where: { id: rubric.id }, data: { status: 'archived' } });
     await database.knowledgeItem.updateMany({ where: { id: { in: holding.map((row) => row.id) } }, data: { status: 'published' } });
@@ -2160,7 +2189,7 @@ test('an outside app works a script over MCP: it takes the job, reads the brief,
   }
 });
 
-test('an outside app\'s script with a price is held for review like a model\'s, and an app that gives up hands the job back', async () => {
+test('an outside app\'s script with a price goes back to be written again with the reason, stops after the third, and an app that gives up hands the job back', async () => {
   const sample = await demo(100, story);
   const admin = await staff('admin');
   const send = (agent, path, body) => agent.post(`/api/v1${path}`).set('Origin', config.WEB_ORIGIN).send(body);
@@ -2180,8 +2209,15 @@ test('an outside app\'s script with a price is held for review like a model\'s, 
     expect(await database.jobAttempt.findFirstOrThrow({ where: { jobRunId: run.id } })).toMatchObject({ outcome: 'error', detail: expect.stringContaining('Không đọc được câu chuyện') });
     await take();
     const priced = { hook: 'Bánh cuốn chỉ 25.000 đồng một đĩa.', story: 'Mẹ dặn đợi khách gọi mới tráng bánh.', visit: 'Ghé 24 Nguyễn Thiện Thuật nhé.' };
+    for (const again of [1, 2]) {
+      expect((await call('nop_ket_qua', { ma_viec: run.id, ket_qua: priced })).body).toMatchObject({ outcome: 'failed' });
+      expect(await database.jobRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({ state: 'queued', attemptCount: again + 1 });
+      await take();
+      expect(JSON.stringify((await call('xem_brief', { ma_viec: run.id })).body)).toContain('Bản vừa viết chưa dùng được vì');
+    }
     expect((await call('nop_ket_qua', { ma_viec: run.id, ket_qua: priced })).body).toMatchObject({ outcome: 'failed' });
     expect(await database.jobRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({ state: 'needs_review' });
+    await cardFor(sample, 'post_stopped');
     await client.close();
   } finally {
     await send(admin, '/admin/ai-routes', { task: 'script_write', brandId: sample.brand.id, route: null, reason: 'Tắt sau test' }).expect(created);

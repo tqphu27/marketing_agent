@@ -309,12 +309,15 @@ export class AssistantService {
 
   /** What the team is doing for this brand now, so its chat refreshes faster meanwhile. */
   private async working(brandId: string): Promise<(typeof teamWork)[number] | null> {
-    const [runs, drafts, strategy, brand] = await Promise.all([
-      this.database.jobRun.findMany({ where: { brandId, state: 'queued' }, select: { kind: true } }),
+    const [queued, pauses, drafts, strategy, brand] = await Promise.all([
+      this.database.jobRun.findMany({ where: { brandId, state: 'queued' }, select: { kind: true, artifact: { select: { id: true } } } }),
+      this.database.pipelinePause.findMany({ where: { resumedAt: null, OR: [{ scope: 'all' }, { scope: 'step' }, { scope: 'brand', value: brandId }] }, select: { scope: true, value: true } }),
       this.database.weekDraft.findMany({ where: { brandId, status: 'drafting' }, orderBy: { createdAt: 'desc' }, take: 5 }),
       strategyDrafting(this.database, brandId),
       this.database.brand.findUniqueOrThrow({ where: { id: brandId }, select: { autoApprovePlansAt: true } }),
     ]);
+    // A paused step is not being worked on, so the chat does not say it is.
+    const runs = queued.filter((run) => !pauses.some((pause) => pause.scope !== 'step' || pause.value === (run.artifact ? 'bundle' : run.kind)));
     if (runs.some((run) => run.kind === 'plan_draft')) return 'plan';
     for (const draft of drafts) if (await weekDrafting(this.database, draft)) return 'plan';
     if (runs.length) return 'write';
@@ -835,12 +838,15 @@ class AssistantWorker implements OnApplicationBootstrap {
   async onApplicationBootstrap() {
     await this.jobs.listen(queues.cardExpire, async () => {
       await this.assistant.expireAll();
+      await this.videoWorkflow.resumeAllowance();
       await this.videoWorkflow.expireWaits();
+      await this.videoWorkflow.rescueStuck();
       await this.executor.settleTasks();
       await this.research.settleWeeks();
     });
     await this.jobs.schedule(queues.cardExpire, '* * * * *');
     await this.jobs.listen<{ jobRunId: string }>(queues.videoWorkflow, ({ jobRunId }) => this.videoWorkflow.run(jobRunId));
+    await this.jobs.listenFailed<{ jobRunId: string }>(queues.videoWorkflow, ({ jobRunId }) => this.videoWorkflow.settleStuck(jobRunId));
     await this.jobs.listen<{ cardId: string }>(queues.adminProposal, ({ cardId }) => this.assistant.runMcpProposal(cardId));
     await this.jobs.listen<{ cardId: string }>(queues.brandExtract, ({ cardId }) => this.links.run(cardId));
     await this.jobs.listen<{ draftId: string }>(queues.weekDraft, ({ draftId }) => this.weeks.run(draftId));

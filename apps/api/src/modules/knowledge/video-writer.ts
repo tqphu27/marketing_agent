@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
-  beatLabel, itemKindLabels, knowledgeSlots, postFormatLabels, postFormatName, postFormats, postFormatSchema, promptKeyOf, scriptLimits, voiceFieldLabels,
+  beatLabel, itemKindLabels, knowledgeSlots, postFormatLabels, postFormatName, postFormats, postFormatSchema, promptKeyOf, scriptLimits, videoCaptionSchema, videoEditSpecSchema, videoScriptSchema, voiceFieldLabels,
   type AiRouteValue, type KnowledgeRef, type RoutableAiTask, type VideoScript,
 } from '@campaign/shared';
 import type { GenerationJobKind } from '@prisma/client';
@@ -137,6 +137,7 @@ export function scriptPrompt(context: VideoContext) {
         return beat ? `${beatLabel(beat.section)} (${beat.seconds} giây): ${text}` : `Đoạn ${index + 1}: ${text}`;
       }),
     ].join('\n')),
+    retry: retryBlock(context),
   }, askOf(context, context.material ? 'Chọn kiểu bài hợp nhất rồi viết kịch bản. Chủ thương hiệu đã kể điều cần kể, nên để needs trống.'
     : 'Chọn kiểu bài hợp nhất rồi viết kịch bản. Chưa có câu chuyện nào cho bài này: ưu tiên kiểu bài viết được từ dữ liệu đang có.'));
 }
@@ -174,6 +175,25 @@ const revisionBlock = ({ revision }: VideoContext, current: (revision: NonNullab
   ...(revision.problem ? [`Lần sửa vừa rồi không dùng được vì: ${revision.problem} Viết lại tránh lỗi này.`] : []),
 ].join('\n') : null;
 const askOf = (context: VideoContext, ask: string) => context.revision ? `${ask} ${revisionAsk}` : ask;
+/** Why this step's last answer was not used. In a change the owner asked for, the revision block already says it. */
+const retryBlock = ({ retry, revision }: VideoContext) => retry && !revision ? [
+  `Bản vừa viết chưa dùng được vì: ${retry.problem}`,
+  'Viết lại cho hết lỗi này, giữ phần đang tốt. Dữ kiện vẫn chỉ theo hồ sơ và câu chuyện ở trên, dù bản cũ ghi khác.',
+  ...(retry.previous ? ['Bản vừa viết:', retry.previous] : []),
+].join('\n') : null;
+/** What a step wrote, as text its next try can read. Null when it was not even the right shape. */
+export function previousText(kind: GenerationJobKind, output: unknown): string | null {
+  if (kind === 'script_write') {
+    const script = videoScriptSchema.safeParse(output).data;
+    return script ? scriptBlock(script) : null;
+  }
+  if (kind === 'caption_write') {
+    const caption = videoCaptionSchema.safeParse(output).data;
+    return caption ? `${caption.caption}\nHashtag: ${caption.hashtags.join(' ')}` : null;
+  }
+  const brief = kind === 'edit_spec_write' ? videoEditSpecSchema.safeParse(output).data : null;
+  return brief ? brief.shots.map((shot, index) => `- Đoạn ${shot.beat ?? index + 1}, ${shot.seconds} giây, chữ trên hình «${shot.onScreen}»: ${shot.description}`).join('\n') : null;
+}
 
 /** The brand's own hashtags, when staff wrote a template for this very brand; those of wider templates suit no brand in particular. */
 function brandTags(context: VideoContext): { tags: string[]; ref: KnowledgeRef } | null {
@@ -199,6 +219,7 @@ export function captionPrompt(context: VideoContext) {
     post: postBlock(context),
     script: scriptBlock(context.script),
     revision: revisionBlock(context, (now) => `${now.caption}\nHashtag: ${now.hashtags.join(' ')}`),
+    retry: retryBlock(context),
   }, askOf(context, 'Viết caption và chọn hashtag cho video này.'));
 }
 
@@ -220,6 +241,7 @@ export function editSpecPrompt(context: VideoContext) {
       const frame = now.frames?.[index];
       return frame ? `- Đoạn ${frame.beat ?? index + 1}, ${frame.seconds} giây, chữ trên hình «${frame.onScreen}»: ${text}` : `- ${text}`;
     }).join('\n')),
+    retry: retryBlock(context),
   }, askOf(context, 'Chia cảnh quay cho từng đoạn và viết mô tả cho mỗi cảnh.'));
 }
 
@@ -272,7 +294,7 @@ export class VideoWriter {
    * The route of a step. While a delivered post is being changed, a caption or brief step with no model of its own uses
    * the script's: the template cannot read what the owner asked.
    */
-  private async routeFor(kind: GenerationJobKind, context: VideoContext, brandId: string | null) {
+  async routeFor(kind: GenerationJobKind, context: Pick<VideoContext, 'revision'>, brandId: string | null) {
     const own = await this.routes.routeOf(kind as RoutableAiTask, brandId);
     return own ?? (context.revision && kind !== 'script_write' ? await this.routes.routeOf('script_write', brandId) : null);
   }

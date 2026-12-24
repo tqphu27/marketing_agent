@@ -114,7 +114,8 @@ test.each(trades)('$it gets a post in the format the writer picked, with no stor
   await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
   const card = await cardFor(sample, 'asset_review');
   expect(await database.actionCard.count({ where: { brandId: sample.brand.id, kind: 'question' } })).toBe(0);
-  expect(calls.map((call) => call.task).sort()).toEqual(['caption_write', 'edit_spec_write', 'script_write']);
+  // The judge follows the writer's model and marks the script once.
+  expect(calls.map((call) => call.task).sort()).toEqual(['caption_write', 'edit_spec_write', 'script_judge', 'script_write']);
   const [content] = (await sample.agent.get(`/api/v1/brands/${sample.brand.id}/contents`).expect(200)).body.data;
   expect(content.script.format).toEqual({ kind: script.format, ...(script.formatName ? { name: script.formatName } : {}) });
   expect(content.script.beats).toEqual(script.beats);

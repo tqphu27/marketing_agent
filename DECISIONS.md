@@ -697,3 +697,13 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 - Đưa cùng các bài học cho cả ba bước, không chia theo loại: bài học không lưu loại; lời dẫn nói chỉ dùng khi hợp với phần đang viết.
 - Caption và brief lấy bài học từ bản chụp của kịch bản, như mọi kiến thức khác, để cả bộ theo cùng một phiên bản. Bài học xác nhận sau khi kịch bản xong thì dùng từ bài sau hoặc lần sửa sau.
 - Bài học đã đọc được ghi vào `context_reads` của lời gọi mô hình và vào refs của bước. Bản khung không đọc bài học.
+
+## 24/12/2026 · Không bài nào kẹt im lặng, bài kém tự viết lại
+
+- Trượt kiểm tra thì tự viết lại tối đa 2 lần, lần sau đọc lý do và bản vừa trượt. Bản theo khung không viết lại vì sẽ ra y như cũ. Vẫn trượt thì dừng, gửi thẻ "Bài đang dừng": thử lại, sửa hồ sơ hoặc bỏ bài, chưa trừ credit. Không cần nhân viên. Quá hạn chờ (`VIDEO_MATERIAL_TTL_HOURS`) thì tự bỏ bài và báo.
+- Hồ sơ đổi trong lúc làm thì tự viết lại từ kịch bản theo thông tin mới, tối đa 2 lần, thay cho việc chờ nhân viên.
+- Hết hạn mức là trạng thái riêng `waiting_allowance`: không thử lại, báo một lần dù nhiều bài cùng hết. Mỗi phút hệ thống tự xem hạn mức rồi làm tiếp, nên phần cấp hạn mức không phải gọi gì.
+- Lỗi kỹ thuật hết lượt thử của pg-boss được xử lý ở hàng đợi lỗi; việc mất khỏi hàng đợi được xếp lại một lần. "Thử lại" dùng đúng job cũ nên không có bài thứ hai hay lần trừ credit thứ hai. Lần sửa bài đã giao mà không xong thì trả lại bản cũ.
+- Chấm điểm mặc định bật khi kịch bản do mô hình viết, dùng chung mô hình đó ở mức thấp nhất. Dưới ngưỡng thì viết lại một lần, giữ bản điểm cao hơn, luôn giao bài; chấm lỗi thì bỏ qua. Bỏ điều kiện phải đủ 200 bài mới đặt ngưỡng, vì ngưỡng không còn chặn bài. Lần sửa theo yêu cầu của chủ thương hiệu không bị viết lại vì điểm.
+- Giọng văn là một tiêu chí trong chính lượt chấm đó. Caption chưa được chấm giọng.
+- Trần 20 lượt gọi mô hình cho một bài, tính từ lần gần nhất có người đẩy bài (duyệt kế hoạch, yêu cầu sửa, Thử lại). Caption và brief chạy song song nên có thể vượt một lượt.

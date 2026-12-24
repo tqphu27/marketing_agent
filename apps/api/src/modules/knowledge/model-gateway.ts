@@ -7,7 +7,7 @@ import { BrandKeys, withoutKeys } from './brand-keys';
 import { callScope } from './call-scope';
 import { Database } from '../../core/database';
 import {
-  costMicroUsd, defaultPrices, ModelWriteError,
+  AllowanceError, costMicroUsd, defaultPrices, ModelWriteError,
   type ChatModel, type ConverseReply, type ConverseRequest,
   type ModelClient, type ModelPrice, type ModelProvider, type ModelReply, type ModelRequest, type ModelUsage,
 } from './model-client';
@@ -419,7 +419,7 @@ export class ModelGateway implements ModelClient, ChatModel {
     const paidBy = own ? 'brand_key' : 'system';
     if (!own && request.brandId && (request.search || writesFromAllowance(request.task))) {
       const left = await remainingModelAllowance(this.database, request.brandId);
-      if (left <= 0) throw new ModelWriteError('Thương hiệu đã hết hạn mức của gói.');
+      if (left <= 0) throw new AllowanceError();
       // A run with searches does not start unless what is left covers all of it (design 5.2).
       if (request.search && left < await this.ceilingOf(request)) throw new ModelWriteError('Hạn mức còn lại không đủ cho một lần tìm web.');
     }
