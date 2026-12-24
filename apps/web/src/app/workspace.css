@@ -1956,3 +1956,5 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 
 /* ── Thẻ kế hoạch: báo trước khi chưa đủ credit ──────────────────────────────── */
 .ai-credit-short { margin-block-start: 12px; padding-block-start: 12px; border-block-start: 1px solid var(--border); font-size: 14px; }
+/* The admin grant form: solid, so the page behind never shows through the fields. */
+.dialog-panel:has(.grant-form) { background: var(--surface); }

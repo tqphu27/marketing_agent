@@ -438,7 +438,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   const submit = () => {
     const command = commandIn(text);
     if (command) { void runCommand(command.id, command.rest); return; }
-    if (planExhausted) { if (text.trim()) setNotice('Phần dùng của gói đã hết nên chưa nhắn tin được. Bạn vẫn gõ / để giao việc.'); return; }
+    if (planExhausted) { if (text.trim()) setNotice('Tin này chưa gửi được. Bạn vẫn gõ / để giao việc.'); return; }
     if (!text.trim() && !ready.length) { box.current?.focus(); return; }
     void send(text);
   };

@@ -15,7 +15,7 @@ export function BrandGrant({ brandId }: { brandId: string }) {
   const isAdmin = useSession().data?.user.role === 'admin';
   const [open, setOpen] = useState(false);
   const data = allowance.data;
-  return <section className="mt-8">
+  return <section className="mt-8! mb-8">
     <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
       <h2>Hạn mức và credit</h2>
       {isAdmin && <Button variant="secondary" onClick={() => setOpen(true)}>Cấp thêm</Button>}
@@ -50,7 +50,7 @@ function GrantForm({ brandId, done }: { brandId: string; done: () => void }) {
       onError: (error) => { if (error instanceof ApiFailure && error.status === 409) key.current = crypto.randomUUID(); },
     });
   };
-  return <form className="grid gap-4" onSubmit={(event) => { event.preventDefault(); if (!save.isPending) send(); }}>
+  return <form className="grant-form grid gap-4" onSubmit={(event) => { event.preventDefault(); if (!save.isPending) send(); }}>
     <Field label="Hạn mức mô hình (USD)" hint="Chi phí tối đa đội được dùng thêm cho thương hiệu này. Để trống nếu chỉ cấp credit.">
       {(props) => <input {...props} className="control" inputMode="decimal" value={dollars} onChange={(event) => setDollars(event.currentTarget.value.replace(/[^\d.,]/g, ''))} />}
     </Field>
