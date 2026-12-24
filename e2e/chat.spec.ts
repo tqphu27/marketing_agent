@@ -6,7 +6,7 @@ async function signIn(page: Page, email: string) {
   const otp = process.env.DEV_OTP_CODE;
   if (!otp) throw new Error('Thiếu DEV_OTP_CODE.');
   await page.goto('/login');
-  await page.getByLabel('Email hoặc số điện thoại').fill(email);
+  await page.getByLabel('Email').fill(email);
   await page.getByRole('button', { name: 'Gửi mã', exact: true }).click();
   await page.getByLabel('Mã xác nhận').fill(otp);
   await page.getByRole('button', { name: 'Xác nhận mã' }).click();

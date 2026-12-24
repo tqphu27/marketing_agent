@@ -7,20 +7,22 @@ import type { CookieOptions, Response } from 'express';
 import type { z } from 'zod';
 import { CONFIG, type Config } from '../../core/config';
 import { ApiError, type ApiRequest, ZodBody } from '../../core/http';
-import { Public, SESSION_COOKIE } from './access.guard';
+import { BeforeTotp, Public, SESSION_COOKIE } from './access.guard';
 import { AuthService } from './auth.service';
+
+export const sessionCookieOptions = (config: Config): CookieOptions => ({
+  httpOnly: true,
+  secure: new URL(config.WEB_ORIGIN).protocol === 'https:',
+  sameSite: 'lax',
+  path: '/',
+});
 
 @Controller('auth')
 export class AuthController {
   private readonly cookieOptions: CookieOptions;
 
   constructor(private readonly auth: AuthService, @Inject(CONFIG) config: Config) {
-    this.cookieOptions = {
-      httpOnly: true,
-      secure: new URL(config.WEB_ORIGIN).protocol === 'https:',
-      sameSite: 'lax',
-      path: '/',
-    };
+    this.cookieOptions = sessionCookieOptions(config);
   }
 
   @Public()
@@ -42,6 +44,7 @@ export class AuthController {
       return otpVerifyResponseSchema.parse({ status: result.kind, signupToken: result.signupToken });
     }
     response.cookie(SESSION_COOKIE, result.session.token, { ...this.cookieOptions, expires: result.session.expiresAt });
+    if (result.session.next) return otpVerifyResponseSchema.parse({ status: result.session.next });
     return otpVerifyResponseSchema.parse({ status: result.kind, user: result.session.user });
   }
 
@@ -58,6 +61,7 @@ export class AuthController {
     return meResponseSchema.parse({ user: this.session(request).user });
   }
 
+  @BeforeTotp()
   @Post('logout')
   @HttpCode(200)
   async logout(@Req() request: ApiRequest, @Res({ passthrough: true }) response: Response) {

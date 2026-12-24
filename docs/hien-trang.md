@@ -104,6 +104,7 @@ Kho kiến thức trên DB dev (đếm 20/12/2026): 66 mục đã phát hành (3
 
 Danh sách đầy đủ trước khi chạy thật (bảo mật, kho file, sao lưu, trang admin, chọn thương hiệu, giao diện chat), có mức P0–P2 và vùng phụ trách: `docs/ra-soat.md`.
 
+- Đăng nhập và lớp bảo vệ chung (**xong phần code 24/12**): mã ngẫu nhiên qua SMTP, giới hạn tần suất theo tài khoản và IP, header CSP và HSTS, xác thực hai bước cho tài khoản nội bộ (`/admin/security`), test truy cập chéo thương hiệu. Còn thiếu: tài khoản SMTP thật, gửi mã qua SMS.
 - Chat (cập nhật 20/12): có bộ đánh giá 6d, tab Trò chuyện, liên kết thương hiệu 6e, tóm tắt theo chủ đề, ghi nhớ đề xuất, hạn mức gói cấp tay và lưu ngữ cảnh mới. Còn nghiệm thu trọn bộ với mô hình thật, giao diện cấp thử A10 (để sau) và kiểm chứng bucket R2 thật cho B5 (tác vụ lưu trữ và đọc lại đã kiểm cục bộ). A8 dùng thẻ credit hiện có và quyền đổi tuyến ở admin; Q10 có thông báo AI ở đầu khung chat. Chi tiết từng mục ở kế hoạch bộ não 10.18.
 - Màn Hồ sơ (**xong 18/12**, nút ở đầu khung chat, dùng chung cho chủ quán và Thương hiệu của tôi): 6 phần theo Content OS: dữ kiện (tên, ngành, món, địa chỉ, liên hệ), mong muốn và chuyện thật, điểm khác biệt, nguồn lực quay, người xem, giọng. **Còn**: nhân viên chưa có màn xem hồ sơ của quán khác (API đã cho đọc); chọn theo luật chưa dùng chuyện thật nhập sẵn, chỉ mô hình mới dùng.
 - Gắn mô hình cho các bước viết, chấm theo `script_qc`: vùng bộ não đang làm (giai đoạn 5, mục 6 ở trên).

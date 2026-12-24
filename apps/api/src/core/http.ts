@@ -8,7 +8,7 @@ import type { ZodType } from 'zod';
 
 export interface ApiRequest extends Request {
   requestId: string;
-  session?: { id: string; user: SessionUser };
+  session?: { id: string; user: SessionUser; totpPassed: boolean };
 }
 
 export type AuthenticatedRequest = ApiRequest & { session: NonNullable<ApiRequest['session']> };

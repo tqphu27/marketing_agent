@@ -697,3 +697,12 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 - Đưa cùng các bài học cho cả ba bước, không chia theo loại: bài học không lưu loại; lời dẫn nói chỉ dùng khi hợp với phần đang viết.
 - Caption và brief lấy bài học từ bản chụp của kịch bản, như mọi kiến thức khác, để cả bộ theo cùng một phiên bản. Bài học xác nhận sau khi kịch bản xong thì dùng từ bài sau hoặc lần sửa sau.
 - Bài học đã đọc được ghi vào `context_reads` của lời gọi mô hình và vào refs của bước. Bản khung không đọc bài học.
+
+## 24/12/2026 · Đăng nhập và lớp bảo vệ chung
+
+- Mã đăng nhập là số ngẫu nhiên, gửi qua SMTP. Mã cố định `DEV_OTP_CODE` chỉ chạy ở development và test. Chưa có SMS nên người nhập số điện thoại được mời dùng email.
+- Production thiếu cấu hình thì không khởi động và liệt kê tên từng biến còn thiếu, không in giá trị.
+- Giới hạn tần suất đếm trong bảng PostgreSQL `rate_limits` để nhiều bản API dùng chung mà không cần thêm Redis. Người đã đăng nhập tính theo tài khoản, khách tính theo IP. `POST /mcp` và các route có đoạn `webhook` hoặc `webhooks` được miễn vì tự kiểm tra riêng.
+- `TRUST_PROXY` là số proxy đứng trước web, không tính Next.js. Bằng 0 thì bỏ qua `X-Forwarded-For`.
+- CSP dùng nonce theo từng lượt tải (`apps/web/src/proxy.ts`), nên mọi trang được dựng theo yêu cầu. Nguồn ngoài cần thêm thì khai trong `CSP_EXTRA_ORIGINS`.
+- Tài khoản nội bộ dùng thêm mã TOTP, có 10 mã khôi phục dùng một lần. Production bắt buộc, dev và test thì không (`STAFF_TOTP_REQUIRED`). Mất cả điện thoại lẫn mã khôi phục thì chạy `npm run auth:totp-reset -w @campaign/api`.

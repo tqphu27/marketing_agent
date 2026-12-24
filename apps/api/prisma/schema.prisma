@@ -54,6 +54,8 @@ model User {
   appeals       Appeal[]
 
   enabledBrandLinks BrandLink[]
+  totp              UserTotp?
+  recoveryCodes     TotpRecoveryCode[]
 
   @@map("users")
 }
@@ -64,6 +66,8 @@ model Session {
   tokenHash String    @unique @map("token_hash")
   expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
   revokedAt DateTime? @map("revoked_at") @db.Timestamptz(3)
+  /// When this session passed the authenticator code. Staff who need one can do nothing else until it is set.
+  totpAt    DateTime? @map("totp_at") @db.Timestamptz(3)
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
   user      User      @relation(fields: [userId], references: [id])
@@ -1975,4 +1979,42 @@ model Occasion {
   @@unique([year, name])
   @@index([startsOn])
   @@map("occasions")
+}
+
+/// Authenticator app of a staff account (TOTP, RFC 6238). Secrets are sealed with KEY_ENCRYPTION_SECRET.
+model UserTotp {
+  userId        String    @id @map("user_id") @db.Uuid
+  secret        String?
+  /// A new app being set up; it replaces `secret` once a code from it is entered.
+  pendingSecret String?   @map("pending_secret")
+  confirmedAt   DateTime? @map("confirmed_at") @db.Timestamptz(3)
+  /// The 30-second step of the last accepted code, so a code works once.
+  lastStep      Int       @default(0) @map("last_step")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_totp")
+}
+
+model TotpRecoveryCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  codeHash  String    @map("code_hash")
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, codeHash])
+  @@map("totp_recovery_codes")
+}
+
+/// Request counters shared by every API instance. The migration makes the table UNLOGGED: losing it only resets the counts.
+model RateLimit {
+  key     String   @id
+  count   Int
+  resetAt DateTime @map("reset_at") @db.Timestamptz(3)
+
+  @@index([resetAt])
+  @@map("rate_limits")
 }

@@ -7,7 +7,7 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 async function signIn(page: Page, account: string) {
   if (!otp) throw new Error('Thiếu DEV_OTP_CODE.');
   await page.goto('/login');
-  await page.getByLabel('Email hoặc số điện thoại').fill(account);
+  await page.getByLabel('Email').fill(account);
   await page.getByRole('button', { name: 'Gửi mã', exact: true }).click();
   await page.getByLabel('Mã xác nhận').fill(otp);
   await page.getByRole('button', { name: 'Xác nhận mã' }).click();
