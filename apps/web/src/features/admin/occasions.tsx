@@ -6,6 +6,8 @@ import { Button, Empty, ErrorText, Field, Load, Modal, PageHeader, Table, TabStr
 import { useApi, useApiAction, useMeta } from '@/lib/use-api';
 
 const shown = (day: string) => day.split('-').reverse().join('/');
+/** A pasted link shows as its site name, so one source does not stretch the whole row; the full one is in the form. */
+const shortSource = (text: string) => text.replace(/https?:\/\/(?:www\.)?([^/\s]+)\S*/g, '$1');
 const daysOf = (row: Occasion) => (row.startsOn === row.endsOn ? shown(row.startsOn) : `${shown(row.startsOn)} – ${shown(row.endsOn)}`);
 /** The day posts about it start to be suggested. */
 const openFrom = (row: Occasion) => shown(new Date(Date.parse(`${row.startsOn}T00:00:00Z`) - row.leadDays * 86_400_000).toISOString().slice(0, 10));
@@ -30,7 +32,7 @@ export function Occasions() {
         { label: 'Ngày dương lịch', render: (row) => <span className="tabular-nums">{daysOf(row)}</span> },
         { label: 'Gợi ý bài từ', render: (row) => <span className="tabular-nums">{openFrom(row)}</span> },
         { label: 'Ngành', render: (row) => (row.industries.length ? row.industries.map((code) => industries.find((item) => item.id === code)?.label ?? code).join(', ') : 'Mọi ngành') },
-        { label: 'Nguồn', render: (row) => row.source || '—' },
+        { label: 'Nguồn', render: (row) => (row.source ? shortSource(row.source) : '—') },
         { label: 'Thao tác', render: (row) => <Button onClick={() => setEdit(row)}>Sửa</Button> },
       ]} /> : <Empty text={tab === 'ahead' ? 'Chưa có dịp nào sắp tới. Thêm các dịp của năm để đội gợi ý bài đúng lúc.' : 'Chưa có dịp nào đã qua.'} />}
     </Load>

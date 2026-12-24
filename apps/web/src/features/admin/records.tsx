@@ -13,11 +13,11 @@ import messages from '@/messages/vi.json';
 type User = z.infer<typeof sessionUserSchema> & { version: number };
 const userList = pageResponseSchema(sessionUserSchema.extend({ version: z.int().nonnegative() }));
 const roles: Record<Role, string> = {
-  admin: 'Quản trị', ops: 'Vận hành', finance: 'Tài chính', creator: creatorMarket ? 'Người sáng tạo' : 'Tài khoản đã ngừng dùng', brand_owner: 'Chủ thương hiệu', brand_member: 'Thành viên thương hiệu',
+  admin: 'Quản trị', ops: 'Vận hành', finance: 'Tài chính', creator: creatorMarket ? 'Người sáng tạo' : 'Loại tài khoản cũ', brand_owner: 'Chủ thương hiệu', brand_member: 'Thành viên thương hiệu',
 };
 const staff = ['ops', 'finance', 'admin'] as const;
 const isStaff = (role: Role) => staff.some((item) => item === role);
-type Audit = { id: string; entity: string; entityId: string; actorId: string | null; to: string; from: string | null; at: string; reason?: string | null; rule?: string | null };
+type Audit = { id: string; entity: string; entityId: string; actorId: string | null; actorName?: string | null; to: string; from: string | null; at: string; reason?: string | null; rule?: string | null };
 export function Audit() {
   const [page, setPage] = useState(1);
   const query = useApi<{ data: Audit[]; meta: { total: number } }>(`/admin/audit?page=${page}&pageSize=20`);
@@ -29,7 +29,7 @@ export function Audit() {
           { label: 'Thời gian', render: (row) => <span className="mono">{dateTime(row.at)}</span> },
           { label: 'Đối tượng', render: (row) => <span>{entities[row.entity] ?? row.entity} · <span className="mono">{row.entityId.slice(0, 8)}</span></span> },
           { label: 'Thay đổi', render: (row) => <div className="flex flex-wrap items-center gap-1">{row.from && <><StatusBadge status={row.from} />→</>}<StatusBadge status={row.to} /></div> },
-          { label: 'Người thực hiện', render: (row) => row.actorId ? <span className="mono">{row.actorId.slice(0, 8)}</span> : 'Hệ thống' },
+          { label: 'Người thực hiện', render: (row) => row.actorId ? row.actorName ?? <span className="mono">{row.actorId.slice(0, 8)}</span> : 'Hệ thống' },
           { label: 'Lý do', render: (row) => row.reason ?? '—' },
         ]} />
         <Pager page={page} total={query.data.meta.total} setPage={setPage} />
@@ -62,7 +62,7 @@ export function Leads() {
         { label: 'Chi nhánh', render: (row) => row.branchCount },
         { label: 'Nhu cầu', render: (row) => row.need },
         { label: 'Nhận lúc', render: (row) => dateTime(row.createdAt) },
-      ]} /> : <Empty text="Chưa có yêu cầu liên hệ tư vấn." />}
+      ]} /> : <Empty text="Chưa có ai để lại yêu cầu. Yêu cầu gửi từ trang Liên hệ tư vấn ngoài trang chủ sẽ hiện ở đây." />}
     </Load>
   </>;
 }

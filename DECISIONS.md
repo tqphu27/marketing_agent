@@ -697,3 +697,10 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 - Đưa cùng các bài học cho cả ba bước, không chia theo loại: bài học không lưu loại; lời dẫn nói chỉ dùng khi hợp với phần đang viết.
 - Caption và brief lấy bài học từ bản chụp của kịch bản, như mọi kiến thức khác, để cả bộ theo cùng một phiên bản. Bài học xác nhận sau khi kịch bản xong thì dùng từ bài sau hoặc lần sửa sau.
 - Bài học đã đọc được ghi vào `context_reads` của lời gọi mô hình và vào refs của bước. Bản khung không đọc bài học.
+
+## 24/12/2026 · Dọn trang admin và lịch dịp 2027
+
+- Khi `FEATURE_CREATOR_MARKET` tắt, chỉ hiện cấu hình và danh mục luồng đội AI còn dùng. Mỗi màn chỉ lưu đúng phần nó hiện (`PATCH /admin/settings/business`, `PUT /admin/settings/catalogs/:name`), nên giá trị đang ẩn không bị ghi đè. Vì sao: lưu cả cục dễ làm mất mục ẩn hoặc danh sách trang bị chặn vừa sửa ở màn khác.
+- Danh mục sửa từng mục thay cho ô JSON. Mã đang được dữ liệu trỏ tới thì không xoá được (máy chủ chặn, `CATALOG_IN_USE`); đổi tên vẫn được.
+- Cài đặt khách bỏ xác minh doanh nghiệp, tên pháp lý, mã số thuế và lịch sử thanh toán giả lập khi cờ tắt: chỉ chiến dịch của chợ creator dùng xác minh, và API lịch sử thanh toán đã tắt cùng cờ. Dữ liệu vẫn giữ.
+- Dịp 2027 là dữ liệu thật dùng chung, nạp bằng `occasions:seed`. Mỗi dịp có id cố định, nên chạy lại không đè dịp đã sửa, và dịp đã xoá (có trong Nhật ký) không bị thêm lại. Ngày âm lịch tính theo lịch Việt Nam (giờ +7) và đối chiếu trang tra cứu, ghi vào cột Nguồn.

@@ -71,7 +71,7 @@ function BusinessForm({ initial }: { initial: BusinessSettings }) {
     }
     save.mutate({ path: '/admin/settings/business', method: 'PATCH', body: parsed.data });
   }}>
-    <div className="grid gap-3 sm:grid-cols-2">
+    <div className="grid items-start gap-3 sm:grid-cols-2">
       {keys.map((key) => {
         const value = values[key];
         const { label, hint } = settingText[key];

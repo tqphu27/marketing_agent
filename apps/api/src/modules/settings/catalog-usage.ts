@@ -24,7 +24,7 @@ export async function catalogUsage(db: Prisma.TransactionClient): Promise<Catalo
   add('industries', 'bài mẫu', counted((await db.evalCase.findMany({ where: { archivedAt: null }, select: { industry: true } })).map((row) => row.industry)));
 
   add('areas', 'chi nhánh', counted((await db.branch.findMany({ select: { areaCode: true } })).map((row) => row.areaCode)));
-  add('areas', 'người làm nội dung', counted((await db.creatorProfile.findMany({ select: { areaCode: true } })).map((row) => row.areaCode)));
+  add('areas', 'hồ sơ tài khoản', counted((await db.creatorProfile.findMany({ select: { areaCode: true } })).map((row) => row.areaCode)));
   add('areas', 'chiến dịch', counted((await db.campaign.findMany({ select: { areaCode: true } })).map((row) => row.areaCode)));
 
   const packages = await db.workPackage.findMany({ select: { channel: true, contentType: true } });
