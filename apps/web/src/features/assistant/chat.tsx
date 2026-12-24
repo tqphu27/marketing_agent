@@ -12,7 +12,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { useMedia } from '@/components/page-actions';
 import { Button, ErrorText, Load, Modal } from '@/components/ui';
 import { api, uploadFile } from '@/lib/api';
-import { ActionCardView } from './cards';
+import { ActionCardView, type CardCredit } from './cards';
 import { DueChip, groupByDue, useMinute } from './due';
 import { WeekSummary } from './insights';
 import { streamChat } from './stream';
@@ -285,6 +285,8 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   const working = draft ? null : thread.data?.working ?? null;
   const streaming = Boolean(draft?.waiting);
   const planExhausted = thread.data?.planExhausted ?? false;
+  const billingHref = links && !(links.pages ?? !links.staff) ? null : `/brand/billing?brand=${brandId}`;
+  const credit = thread.data?.creditFree === undefined ? undefined : { balance: thread.data.balance, free: thread.data.creditFree, href: billingHref };
   const subject = picked === undefined ? currentSubject(messages) : picked;
 
   const toBottom = useCallback((smooth = false) => {
@@ -436,7 +438,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   const submit = () => {
     const command = commandIn(text);
     if (command) { void runCommand(command.id, command.rest); return; }
-    if (planExhausted) { if (text.trim()) setNotice('Bạn đã hết lượt nhắn tin. Gõ / để giao việc cho đội.'); return; }
+    if (planExhausted) { if (text.trim()) setNotice('Phần dùng của gói đã hết nên chưa nhắn tin được. Bạn vẫn gõ / để giao việc.'); return; }
     if (!text.trim() && !ready.length) { box.current?.focus(); return; }
     void send(text);
   };
@@ -458,7 +460,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   const onAction = (action: ChatMessageAction, choice: 'open' | 'keep') => {
     if (action.type === 'open_card') { void showCard(action.cardId); return; }
     if (action.type === 'ask_next') { askNext.mutate(); return; }
-    if (action.type === 'open_strategy') return;
+    if (action.type === 'open_strategy' || action.type === 'open_billing') return;
     if (choice === 'keep') { void send(action.text, undefined, true); return; }
     carryText(action.brandId, action.text);
     router.push((links?.brand ?? brandHref)(action.brandId));
@@ -501,8 +503,8 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
             const follows = !newDay && sameRun(previous, message);
             return <div key={message.id} className="ai-row" data-role={message.role} data-follows={follows ? '' : undefined}>
               {newDay && <p className="ai-day"><span>{dayLabel.format(new Date(message.createdAt))}</span></p>}
-              <Bubble message={message} brandId={brandId} readOnly={!canWrite} showTime={!sameRun(message, messages[index + 1])} first={!follows} asked={asked && message.card?.id === asked.cardId ? asked : undefined} />
-              {message.action && canWrite && <MessageAction action={message.action} brandName={thread.data?.brandName ?? ''} strategy={links?.strategy ?? `/brand/strategy?brand=${brandId}`} latest={index === messages.length - 1 && !draft} pending={askNext.isPending} onAction={onAction} />}
+              <Bubble message={message} brandId={brandId} readOnly={!canWrite} showTime={!sameRun(message, messages[index + 1])} first={!follows} credit={credit} asked={asked && message.card?.id === asked.cardId ? asked : undefined} />
+              {message.action && canWrite && <MessageAction action={message.action} billing={billingHref} brandName={thread.data?.brandName ?? ''} strategy={links?.strategy ?? `/brand/strategy?brand=${brandId}`} latest={index === messages.length - 1 && !draft} pending={askNext.isPending} onAction={onAction} />}
               {message.action?.type === 'ask_next' && index === messages.length - 1 && <ErrorText error={askNext.error} />}
             </div>;
           })}
@@ -524,7 +526,8 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
           <button type="button" className="ai-chip" disabled={streaming || (planExhausted && chip !== ADD_DISH)} onClick={() => chip === ADD_DISH ? setProfile('dishes') : void send(chip)}>{chip}</button>
         </li>)}</ul>
         <AttachmentList files={attached} onRemove={(index) => setAttached((current) => current.filter((_, at) => at !== index))} />
-        {planExhausted && <p className="text-sm text-muted" role="status">Thương hiệu đã hết hạn mức trò chuyện. Bạn vẫn giao việc được bằng cách gõ /, hoặc mở <Link className="inline-link" href={links?.all ?? '/brand/todos'}>Cần bạn làm</Link>.</p>}
+        {planExhausted && <p className="text-sm text-muted" role="status">Phần dùng của gói đã hết nên đội tạm dừng trò chuyện, bài mới có thể phải chờ. Bạn vẫn xử lý được <Link className="inline-link" href={links?.all ?? '/brand/todos'}>việc đang chờ</Link>, sửa hồ sơ và ghi số liệu.{billingHref && <> <Link className="inline-link" href={billingHref}>Xem Chi phí</Link></>}</p>}
+        {!planExhausted && thread.data?.planLow && <p className="text-sm text-muted" role="status">Phần dùng của gói sắp hết. Khi hết, đội sẽ tạm dừng trò chuyện.{billingHref && <> <Link className="inline-link" href={billingHref}>Xem Chi phí</Link></>}</p>}
         {notice && <p className="text-sm text-muted" role="status">{notice}</p>}
         <form className="ai-composer" onSubmit={(event) => { event.preventDefault(); submit(); }}>
           {options.length > 0 && <ComposerMenu id={listId} options={options} active={at} onPick={choose} label={revising ? 'Chọn bài cần sửa' : options[0].type === 'command' ? 'Giao việc nhanh' : 'Chọn mục để nói về'} />}
@@ -567,9 +570,10 @@ function sameRun(a: AssistantMessage | undefined, b: AssistantMessage | undefine
 }
 
 /** The buttons under a message: go to the brand the owner probably meant (or stay), or jump to the card or the strategy it talks about. */
-function MessageAction({ action, brandName, strategy, latest, pending, onAction }: { action: ChatMessageAction; brandName: string; strategy: string; latest: boolean; pending: boolean; onAction: (action: ChatMessageAction, choice: 'open' | 'keep') => void }) {
+function MessageAction({ action, brandName, strategy, billing, latest, pending, onAction }: { action: ChatMessageAction; brandName: string; strategy: string; billing: string | null; latest: boolean; pending: boolean; onAction: (action: ChatMessageAction, choice: 'open' | 'keep') => void }) {
   if (action.type === 'open_card') return <div className="ai-msg-actions"><Button variant="secondary" onClick={() => onAction(action, 'open')}>{action.label}</Button></div>;
   if (action.type === 'open_strategy') return <div className="ai-msg-actions"><Link className="inline-link ai-msg-link" href={strategy}>Xem chiến lược</Link></div>;
+  if (action.type === 'open_billing') return billing && <div className="ai-msg-actions"><Link className="inline-link ai-msg-link" href={billing}>Xem Chi phí</Link></div>;
   // Only the newest question is still open; an older one has been settled by what came after it.
   if (!latest) return null;
   if (action.type === 'ask_next') return <div className="ai-msg-actions"><Button variant="secondary" pending={pending} onClick={() => onAction(action, 'open')}>Trả lời tiếp</Button></div>;
@@ -579,13 +583,13 @@ function MessageAction({ action, brandName, strategy, latest, pending, onAction 
   </div>;
 }
 
-function Bubble({ message, brandId, readOnly, showTime, first = true, asked }: { message: AssistantMessage; brandId: string; readOnly: boolean; showTime: boolean; first?: boolean; asked?: { note: string } }) {
+function Bubble({ message, brandId, readOnly, showTime, first = true, asked, credit }: { message: AssistantMessage; brandId: string; readOnly: boolean; showTime: boolean; first?: boolean; asked?: { note: string }; credit?: CardCredit }) {
   const who = message.role === 'user' ? (message.mine ? null : message.author) : null;
   return <div className="ai-msg" data-role={message.role} id={message.card ? `card-${message.card.id}` : undefined}>
     {message.role === 'assistant' && first && <div className="ai-msg-head"><span className="ai-avatar" data-team aria-hidden><Megaphone className="size-3.5" /></span><strong>Đội marketing</strong></div>}
     {message.text && <p>{message.text}</p>}
     <AttachmentList files={message.attachments} />
-    {message.card && <ActionCardView card={message.card} brandId={brandId} readOnly={readOnly} asked={asked} />}
+    {message.card && <ActionCardView card={message.card} brandId={brandId} readOnly={readOnly} asked={asked} credit={credit} />}
     {showTime && <time className="ai-time" dateTime={message.createdAt}>{who ? `${who} · ` : ''}{clock.format(new Date(message.createdAt))}</time>}
   </div>;
 }

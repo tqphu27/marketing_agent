@@ -13,6 +13,7 @@ import { Conversation, type TodoLinks } from '@/features/assistant/chat';
 import { api } from '@/lib/api';
 import { dateTime } from '@/lib/format';
 import { useApi } from '@/lib/use-api';
+import { BrandGrant } from './brand-grant';
 import { Pager } from './records';
 import { VideoPipelines } from './runs';
 
@@ -129,6 +130,7 @@ export function BrandDetail({ brandId, focusCard }: { brandId: string; focusCard
         <p className="mb-3 text-sm text-muted">Lượt mở trang này được ghi vào Nhật ký.</p>
         <div className="admin-brand-chat"><Conversation brandId={brandId} focusCard={focusCard} links={links} /></div>
         <VideoPipelines brandId={brandId} />
+        <BrandGrant brandId={brandId} />
         <Credits brandId={brandId} />
       </>}
     </Load>

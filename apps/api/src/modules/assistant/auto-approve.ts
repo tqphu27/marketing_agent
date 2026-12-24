@@ -8,7 +8,7 @@ type Tx = Prisma.TransactionClient;
 const number = new Intl.NumberFormat('vi-VN');
 
 /** Credit already spoken for: posts approved but not delivered yet, and rewrites under way. It is charged on delivery. */
-async function promised(tx: Tx, brandId: string) {
+export async function promised(tx: Tx, brandId: string) {
   const [posts, rewrites] = await Promise.all([
     tx.planItem.aggregate({ where: { brandId, status: 'approved', ideaId: { not: null }, content: null }, _sum: { estimateCredits: true } }),
     tx.contentVersion.aggregate({ where: { brandId, state: 'making' }, _sum: { credits: true } }),

@@ -44,7 +44,7 @@ import { VideoGenerator } from './video-generation';
 import { VideoWorkflow } from './video-workflow';
 import { AppExecutor } from './app-executor';
 import { AppTasks, strategyDrafting, weekDrafting } from './app-tasks';
-import { autoApprovalOf } from './auto-approve';
+import { autoApprovalOf, promised } from './auto-approve';
 import { PipelineMonitorController, PipelineMonitorService } from './pipeline-monitor';
 
 /** Cards about one planned post carry its contentId in the body. */
@@ -67,6 +67,7 @@ import { PostReminders, remindAgainHours } from './post-reminders';
 import { IdeaBank } from './idea-bank';
 import { BrandResearchController, BrandResearchService } from './research';
 import { LearningLoop } from './learning';
+import { BrandGrantsController, BrandGrantsService } from './brand-grants';
 import { addDays, weekStartOf } from './week';
 import { WeekPlans, WeekPlansController } from './week-plans';
 
@@ -282,7 +283,7 @@ export class AssistantService {
     const hasOlder = !since && rows.length > PAGE_SIZE;
     const page = await this.chatArchive.hydrate(brandId, hasOlder ? rows.slice(1) : rows);
     const cards = since ? await this.database.actionCard.findMany({ where: { brandId, updatedAt: { gt: since } } }) : [];
-    const [names, progressCards, brand, balance, media, subjects, planExhausted, working] = await Promise.all([
+    const [names, progressCards, brand, balance, media, subjects, plan, working, held] = await Promise.all([
       this.names([...page.flatMap((row) => [row.authorId, row.card?.actedById]), ...cards.map((card) => card.actedById)]),
       this.database.actionCard.findMany({
         where: { brandId, OR: [{ state: 'confirmed' }, { kind: { in: ['plan_review', 'week_review'] }, state: 'pending', expiresAt: { gt: new Date() } }] },
@@ -292,15 +293,16 @@ export class AssistantService {
       this.balance(brandId),
       this.media.forContents([...page.map((row) => (row.card ? contentOf(row.card) : null)), ...cards.map(contentOf)]),
       subjectViews(this.database, brandId, page.map(subjectOfRow)),
-      member ? this.chatAgent.isPlanExhausted(brandId) : false,
+      member ? this.chatAgent.planState(brandId) : { planExhausted: false, planLow: false },
       this.working(brandId),
+      promised(this.database, brandId),
     ]);
     const done = new Set(progressCards.filter((card) => card.state === 'confirmed' && (card.result as { action?: string } | null)?.action === 'primary').map((card) => card.kind));
     // A generated plan already has a prepared brand brief, even when the sample skips onboarding.
     if (progressCards.some((card) => card.kind === 'week_review' || (card.kind === 'plan_review' && (card.payload as CardPayload).workflowRunId))) done.add('brand_review');
     if (done.has('link_review')) done.add('brand_review');
     return assistantThreadSchema.parse({
-      brandId, brandName: brand.name, balance, stage: stageOf(done), canWrite: member, planExhausted, working,
+      brandId, brandName: brand.name, balance, stage: stageOf(done), canWrite: member, ...plan, creditFree: Math.max(0, balance - held), working,
       messages: page.map((row) => this.toMessage(row, user.id, names, media, subjects)),
       cards: cards.map((card) => this.toCard(card, names, media)),
       syncedAt: syncedAt.toISOString(), hasOlder,
@@ -857,5 +859,5 @@ class AssistantWorker implements OnApplicationBootstrap {
   }
 }
 
-@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, StrategyController, BrandResearchController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, PostReports, PostReminders, IdeaBank, WeekPlans, StrategyPlans, LearningLoop, AppTasks, BrandResearchService, AppExecutor], exports: [AppExecutor, AssistantService] })
+@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, BrandGrantsController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, StrategyController, BrandResearchController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, BrandGrantsService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, PostReports, PostReminders, IdeaBank, WeekPlans, StrategyPlans, LearningLoop, AppTasks, BrandResearchService, AppExecutor], exports: [AppExecutor, AssistantService] })
 export class AssistantModule {}

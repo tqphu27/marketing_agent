@@ -1,6 +1,7 @@
 'use client';
 
 import { brandAnswerLimit, cardActionDataSchemas, cardBodySchemas, brandFieldLabels, ideaAngleLabels, researchKindLabels, noteRequiredOnSecondary, percentsAddUp, publishPackSchema, strategySectionLabels, strategySourceLabels, type ActionCard } from '@campaign/shared';
+import Link from 'next/link';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Clapperboard, Download, Image as ImageIcon, Layers, Video } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -313,12 +314,29 @@ function Inputs({ card, fields, set, revealed }: { card: ActionCard; fields: Fie
   }
 }
 
+/** The brand's credit now: all of it, and what is left once posts already approved are paid for. `href` is null where its page cannot be opened. */
+export type CardCredit = { balance: number; free: number; href: string | null };
+const planKinds: readonly string[] = ['plan_review', 'week_review'];
+
+/** Said before the plan is approved: how much it needs, how much there is, and what happens if they approve anyway. */
+function CreditShort({ card, fields, credit }: { card: ActionCard; fields: Fields; credit: CardCredit }) {
+  const need = card.kind === 'plan_review' ? Number(card.body.estimateCredits)
+    : ((card.body.posts ?? []) as WeekPost[]).filter((post) => !fields[`drop:${post.postId}`]).reduce((sum, post) => sum + post.credits, 0);
+  if (need <= credit.free) return null;
+  return <p className="ai-credit-short" role="status">
+    <strong>Chưa đủ credit.</strong> Kế hoạch này cần {number.format(need)} credit, bạn còn {number.format(credit.free)} credit{credit.free < credit.balance ? ' sau khi trừ các bài đã duyệt' : ''}. Bạn vẫn duyệt được, nhưng đội chỉ giao bài khi đủ credit.
+    {credit.href && <> <Link className="inline-link" href={credit.href}>Xem Chi phí</Link></>}
+  </p>;
+}
+
 /** One action card. The primary button sends a fresh Idempotency-Key per card and disables itself at once. */
 /**
  * `readOnly`: staff watching a brand see what is asked of the brand, without the controls. `asked`: the change typed after
  * /edit in the chat box, a new object each time; it is written into the card and the member sends it from there.
  */
-export function ActionCardView({ card, brandId, readOnly = false, asked }: { card: ActionCard; brandId: string; readOnly?: boolean; asked?: { note: string } }) {
+export function ActionCardView({ card: given, brandId, readOnly = false, asked, credit }: { card: ActionCard; brandId: string; readOnly?: boolean; asked?: { note: string }; credit?: CardCredit }) {
+  // A plan card keeps the balance of the day it was made; while it waits, the owner decides on today's.
+  const card = credit && given.state === 'pending' && planKinds.includes(given.kind) ? { ...given, body: { ...given.body, balance: Math.max(0, credit.balance) } } : given;
   const client = useQueryClient();
   const key = useRef(crypto.randomUUID());
   const [note, setNote] = useState('');
@@ -410,6 +428,7 @@ export function ActionCardView({ card, brandId, readOnly = false, asked }: { car
       <Inputs card={card} fields={fields} set={set} revealed={revealed} />
       {asking && <textarea className="control ai-note-input" rows={2} value={note} onChange={(e) => { setInvalid(null); setNote(e.currentTarget.value); }}
         aria-label="Bạn muốn sửa gì" placeholder="Bạn muốn sửa gì?" autoFocus={!draftNote} />}
+      {credit && planKinds.includes(card.kind) && <CreditShort card={card} fields={fields} credit={credit} />}
     </div>
     {invalid && <p className="ai-failed" role="alert">{invalid}</p>}
     <ErrorText error={act.error} />

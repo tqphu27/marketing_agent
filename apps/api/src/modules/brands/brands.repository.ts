@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { type Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import { Database } from '../../core/database';
+import { nextCreditEntry } from '../assistant/credit-balance';
 
 export type BrandSwitchName = 'approve' | 'plan';
 
@@ -117,6 +119,23 @@ export class BrandsRepository {
 
   branch(id: string, brandId: string, tx: Prisma.TransactionClient = this.database) {
     return tx.branch.findUnique({ where: { id, brandId } });
+  }
+
+  /** One brand creation at a time per account, so two sent at once cannot both count as the first. */
+  async lockOwner(tx: Prisma.TransactionClient, userId: string) {
+    await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${userId}, 19708))`;
+  }
+
+  ownsBrand(tx: Prisma.TransactionClient, userId: string) {
+    return tx.brandMember.count({ where: { userId, role: 'brand_owner' } });
+  }
+
+  /** What a new brand starts with. Callers hold the brand lock. */
+  async giveTrial(tx: Prisma.TransactionClient, brandId: string, microUsd: number, credits: number) {
+    if (microUsd) await tx.brandModelGrant.create({ data: { id: randomUUID(), brandId, microUsd } });
+    if (!credits) return;
+    const { balance, createdAt } = await nextCreditEntry(tx, brandId);
+    await tx.creditLedger.create({ data: { accountId: brandId, type: 'topup', credits, balanceAfter: balance + credits, createdAt, note: 'Credit dùng thử' } });
   }
 
   createForOwner(tx: Prisma.TransactionClient, userId: string, data: { name: string; industry: string; channelType: string }) {

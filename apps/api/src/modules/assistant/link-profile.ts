@@ -99,15 +99,17 @@ export class LinkProfileService {
       }
       const unread = [...new Set(results.filter((row) => !row.page).map((row) => row.host))];
       const missed = unread.length ? `Đội chưa mở được ${unread.join(', ')}, có thể trang cần đăng nhập.` : '';
+      // Read by code only: say so, or the owner takes the short list for all their pages hold.
+      const spent = found.spentOut ? `Phần dùng của gói đã hết nên đội ${rows.length ? 'mới đọc được vài thông tin cơ bản trên trang' : 'chưa đọc kỹ được link này'}. Bạn tự điền ở Hồ sơ được, hoặc xem gói ở Chi phí.` : '';
       if (rows.length) {
         await createAssistantCard(tx, brandId, 'link_review', { title: 'Điều đội đọc được từ link', body: { hosts: [...new Set(pages.map((page) => page.host))], found: rows } },
-          ['Đội đọc xong rồi. Bạn bỏ tích điều nào chưa đúng rồi lưu nhé.', missed].filter(Boolean).join(' '), new Date(Date.now() + reviewDays * 86_400_000));
+          ['Đội đọc xong rồi. Bạn bỏ tích điều nào chưa đúng rồi lưu nhé.', spent, missed].filter(Boolean).join(' '), new Date(Date.now() + reviewDays * 86_400_000));
         return;
       }
       const left = (await this.questions.askable(tx, brandId)).open.length;
       await tx.chatMessage.create({ data: {
-        brandId, role: 'assistant', ...(left ? { action: { type: 'ask_next' } } : {}),
-        text: [missed || 'Đội đọc xong link nhưng không thấy điều gì mới cho hồ sơ.', left ? 'Bạn trả lời giúp vài câu ngắn là đội đủ thông tin.' : ''].filter(Boolean).join(' '),
+        brandId, role: 'assistant', ...(left ? { action: { type: 'ask_next' } } : spent ? { action: { type: 'open_billing' } } : {}),
+        text: [spent, missed || (spent ? '' : 'Đội đọc xong link nhưng không thấy điều gì mới cho hồ sơ.'), left ? 'Bạn trả lời giúp vài câu ngắn là đội đủ thông tin.' : ''].filter(Boolean).join(' '),
       } });
     });
   }

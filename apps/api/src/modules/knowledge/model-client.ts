@@ -59,6 +59,13 @@ export class ModelWriteError extends Error {
   }
 }
 
+/** Refused before the call: the brand's plan has nothing left. Nothing was spent. */
+export class AllowanceSpentError extends ModelWriteError {
+  constructor() {
+    super('Thương hiệu đã hết hạn mức của gói.');
+  }
+}
+
 /** Micro-USD per token, which equals USD per million tokens. */
 export type ModelPrice = { input: number; output: number; cacheRead: number; cacheWrite: number };
 

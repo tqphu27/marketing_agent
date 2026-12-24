@@ -23,7 +23,7 @@ beforeAll(async () => {
   config = loadConfig();
   if (!config.TEST_DATABASE_URL || config.TEST_DATABASE_URL === config.DATABASE_URL) throw new Error('Cần database kiểm thử riêng.');
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
-    .overrideProvider(CONFIG).useValue({ ...config, DATABASE_URL: config.TEST_DATABASE_URL, WORKERS_ENABLED: true, FEATURE_CREATOR_MARKET: false })
+    .overrideProvider(CONFIG).useValue({ ...config, DATABASE_URL: config.TEST_DATABASE_URL, WORKERS_ENABLED: true, FEATURE_CREATOR_MARKET: false, TRIAL_MODEL_MICRO_USD: 0, TRIAL_CREDITS: 0 })
     .compile();
   app = moduleRef.createNestApplication();
   setup(app);
