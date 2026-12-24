@@ -367,7 +367,7 @@ export function ActionCardView({ card: given, brandId, readOnly = false, asked, 
   const buying = card.kind === 'budget_raise' && card.state === 'pending' && !readOnly;
   const billing = useApi(`/brands/${brandId}/billing/options`, billingOptionsSchema, buying);
   const toBilling = buying && !billing.data?.simulated;
-  const billingPath = usePathname().startsWith('/admin') ? '/admin/my-brand/billing' : '/brand/billing';
+  const billingPath = usePathname().startsWith('/admin') ? '/admin/my-brand/billing/plans' : '/brand/billing/plans';
   const act = useMutation({
     mutationFn: (input: { action: 'primary' | 'secondary'; data?: unknown }) => api(`/cards/${card.id}/act`, {
       method: 'POST', key: key.current, body: { action: input.action, note: note.trim() || undefined, data: input.data },

@@ -21,6 +21,10 @@ const price = (max: number) => z.int('Nhập số nguyên.').min(1, 'Giá phải
 const packageFields = z.object({
   name: z.string().trim().min(2, 'Ghi tên gói.').max(80, 'Tối đa 80 ký tự.'),
   description: z.string().trim().max(300, 'Tối đa 300 ký tự.'),
+  /** What the customer gets, one short line each, as shown on the plan card. */
+  highlights: z.array(z.string().trim().min(1).max(120, 'Mỗi dòng tối đa 120 ký tự.')).max(8, 'Tối đa 8 dòng.').default([]),
+  /** The one plan to point people to. Saving it here takes the mark off every other package. */
+  recommended: z.boolean().default(false),
   interval: billingIntervalSchema,
   credits: z.int('Nhập số nguyên.').min(1, 'Ít nhất 1 credit.').max(1_000_000, 'Tối đa 1.000.000 credit.'),
   /** Model spending that comes with it, in micro-dollars. Staff only: customers never see it. */
@@ -46,16 +50,28 @@ export const adminBillingPackagesSchema = z.object({ data: z.array(adminBillingP
 
 /** A package as anyone may see it, the landing page included. */
 export const publicBillingPackageSchema = z.object({
-  id: z.uuid(), name: z.string(), description: z.string(), interval: billingIntervalSchema, credits: z.int(),
+  id: z.uuid(), name: z.string(), description: z.string(), highlights: z.array(z.string()), recommended: z.boolean(), interval: billingIntervalSchema, credits: z.int(),
   priceVnd: z.int().nullable(), priceUsdCents: z.int().nullable(),
 });
 export type PublicBillingPackage = z.infer<typeof publicBillingPackageSchema>;
-export const publicBillingPackagesSchema = z.object({ data: z.array(publicBillingPackageSchema) });
+const planFacts = {
+  /** Credit a new account's first brand starts with; 0 when there is no trial. */
+  trialCredits: z.int(),
+  /** What one new post costs today, to say roughly how many posts a plan is worth. */
+  creditsPerPost: z.int(),
+};
+export const publicBillingPackagesSchema = z.object({ data: z.array(publicBillingPackageSchema), ...planFacts });
+export type PublicBillingPackages = z.infer<typeof publicBillingPackagesSchema>;
 
 export const billingOptionsSchema = z.object({
   /** Only packages at least one open method can sell. */
   packages: z.array(publicBillingPackageSchema.extend({ methods: z.array(billingMethodSchema) })),
   methods: z.array(billingMethodSchema),
+  ...planFacts,
+  /** The monthly plan running now. `renews` false: it stops by itself at `until`. */
+  current: z.object({ packageId: z.uuid(), packageName: z.string(), method: billingMethodSchema, until: z.iso.datetime().nullable(), renews: z.boolean() }).nullable(),
+  /** Started with the trial and has not paid for anything yet. */
+  onTrial: z.boolean(),
   /** The pretend top-up in the chat card: never in production, and only behind its flag. */
   simulated: z.boolean(),
 });

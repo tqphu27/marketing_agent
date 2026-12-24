@@ -1956,21 +1956,13 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 
 /* ── Thẻ kế hoạch: báo trước khi chưa đủ credit ──────────────────────────────── */
 .ai-credit-short { margin-block-start: 12px; padding-block-start: 12px; border-block-start: 1px solid var(--border); font-size: 14px; }
-/* The admin grant form: solid, so the page behind never shows through the fields. */
-.dialog-panel:has(.grant-form) { background: var(--surface); }
+/* Dialogs with a form: solid, so the page behind never shows through the fields. */
+.dialog-panel:has(form) { background: var(--surface); }
 
 /* ── Chi phí: mua credit, đơn đang trả, gói theo tháng; trang Thanh toán của admin ─ */
 .billing-buy { display: grid; gap: 14px; max-width: 640px; min-width: 0; margin-bottom: 28px; }
 .billing-buy > header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .billing-buy h2 { font-size: var(--fs-h2); font-weight: var(--fw-strong); }
-.billing-packages { display: grid; min-width: 0; margin: 0; padding: 0; border: 0; border-block: 1px solid var(--border); }
-.billing-packages label { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 14px 4px; font-size: 14px; cursor: pointer; }
-.billing-packages label + label { border-top: 1px solid var(--border); }
-.billing-packages label:hover { background: var(--hover); }
-.billing-packages input { width: 16px; height: 16px; margin-top: 2px; accent-color: var(--accent); }
-.billing-packages label > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-.billing-packages strong, .billing-packages b { font-weight: var(--fw-strong); font-variant-numeric: tabular-nums; }
-.billing-packages span > span, .billing-packages small { color: var(--text-secondary); font-size: var(--fs-small); font-weight: 400; }
 .billing-transfer { display: grid; grid-template-columns: 240px minmax(0, 1fr); align-items: start; gap: 16px 24px; padding-block: 16px; border-block: 1px solid var(--border); }
 /* Banking apps need the code on white, in the dark theme too. */
 .billing-transfer img { width: 240px; height: 240px; border-radius: 12px; background: #fff; object-fit: contain; }
@@ -2023,3 +2015,28 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
   .lp-thread { padding: 14px; }
 }
 @media (prefers-reduced-motion: reduce) { .lp-window, .lp .hero-ui { animation: none; } }
+
+/* ===== Trang chọn gói: thẻ gói ở khu khách và trang chủ (24/12/2026) ===== */
+.billing-now { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin-bottom: 28px; padding-bottom: 20px; border-bottom: 1px solid var(--border); font-size: 14px; }
+.plans, .plans > section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.plans > section + section { margin-top: 20px; }
+.plans h2 { font-size: var(--fs-h2); font-weight: var(--fw-strong); }
+.plan-grid { display: flex; flex-wrap: wrap; gap: 16px; }
+.plan-card { display: flex; flex: 1 1 220px; flex-direction: column; max-width: 340px; gap: 12px; padding: 20px; font-size: 14px; line-height: 22px; overflow-wrap: anywhere; }
+.plan-card[data-featured] { border-color: var(--text); }
+.plan-card header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; min-height: 24px; }
+.plan-card h3 { font-size: 16px; font-weight: var(--fw-strong); }
+.plan-badge { padding: 1px 10px; border: 1px solid var(--border-hover); border-radius: var(--radius-pill); font-size: var(--fs-small); }
+.plan-price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; }
+.plan-price strong { font-size: var(--fs-stat); line-height: var(--lh-stat); font-weight: var(--fw-strong); font-variant-numeric: tabular-nums; }
+.plan-price span { color: var(--text-secondary); }
+.plan-worth { padding-bottom: 12px; border-bottom: 1px solid var(--border); font-weight: var(--fw-medium); }
+.plan-card ul { display: grid; gap: 8px; }
+.plan-card ul li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; }
+.plan-card ul svg { margin-top: 3px; }
+.plan-action { display: grid; margin-top: auto; padding-top: 4px; }
+.plans-public { justify-items: center; }
+.plans-public h3.plan-more { margin-top: 12px; font-weight: var(--fw-strong); }
+.plans-public .plan-grid { width: 100%; justify-content: center; }
+.plans-public > .ai-muted { max-width: 640px; text-align: center; }
+@media (max-width: 639px) { .plan-card { flex-basis: 100%; max-width: none; } .plan-action > * { min-height: 44px; } }

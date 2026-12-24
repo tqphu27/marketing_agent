@@ -7,7 +7,8 @@ import {
 import { useDeferredValue, useState } from 'react';
 import type { z } from 'zod';
 import { Button, Empty, ErrorText, Field, Load, Modal, MoneyInput, PageHeader, Pagination, Table, TabStrip } from '@/components/ui';
-import { amountText, OrderBadge } from '@/features/assistant/billing';
+import { OrderBadge } from '@/features/assistant/billing';
+import { amountText } from '@/features/assistant/plans';
 import { dateTime, integer } from '@/lib/format';
 import { useApi, useApiAction, useSession } from '@/lib/use-api';
 
@@ -161,7 +162,7 @@ function Packages({ admin }: { admin: boolean }) {
     <Load loading={packages.isLoading} error={packages.error} retry={() => void packages.refetch()}>
       {admin && <div className="billing-search"><Button variant="primary" onClick={() => setEdit('new')}>Thêm gói</Button></div>}
       {packages.data?.data.length ? <Table rows={packages.data.data} keyOf={(row) => row.id} onRowClick={admin ? setEdit : undefined} columns={[
-        { label: 'Gói', render: (row) => <><strong>{row.name}</strong>{row.description && <><br /><small className="text-muted">{row.description}</small></>}</> },
+        { label: 'Gói', render: (row) => <><strong>{row.name}</strong>{row.recommended && ' · Khuyên dùng'}{row.description && <><br /><small className="text-muted">{row.description}</small></>}</> },
         { label: 'Loại', render: (row) => billingIntervalLabels[row.interval] },
         { label: 'Credit', numeric: true, render: (row) => integer(row.credits) },
         { label: 'Hạn mức mô hình', numeric: true, render: (row) => `$${(row.modelMicroUsd / 1_000_000).toFixed(2)}` },
@@ -177,10 +178,16 @@ function Packages({ admin }: { admin: boolean }) {
   </>;
 }
 
+/** Words only: what a plan costs and holds is the admin's decision. */
+const planDrafts = [
+  { name: 'Plus', description: 'Cho một thương hiệu hay kênh đăng đều.', highlights: 'Đủ mọi tính năng\nKế hoạch tuần, kịch bản, caption và brief quay', interval: 'month' as const, recommended: true },
+  { name: 'Pro', description: 'Cho nơi đăng nhiều và sửa nhiều.', highlights: 'Đủ mọi tính năng\nNhiều credit hơn Plus\nTrò chuyện với đội nhiều hơn Plus', interval: 'month' as const, recommended: false },
+];
+
 function PackageForm({ initial, done }: { initial?: AdminBillingPackage; done: () => void }) {
   const save = useApiAction();
   const [form, setForm] = useState({
-    name: initial?.name ?? '', description: initial?.description ?? '', interval: initial?.interval ?? 'once' as BillingInterval, credits: initial ? String(initial.credits) : '',
+    name: initial?.name ?? '', description: initial?.description ?? '', highlights: initial?.highlights.join('\n') ?? '', recommended: initial?.recommended ?? false, interval: initial?.interval ?? 'once' as BillingInterval, credits: initial ? String(initial.credits) : '',
     model: initial ? String(initial.modelMicroUsd / 1_000_000) : '', priceVnd: initial?.priceVnd ?? 0, usd: initial?.priceUsdCents ? String(initial.priceUsdCents / 100) : '',
     dodoProductId: initial?.dodoProductId ?? '', sortOrder: String(initial?.sortOrder ?? 0), active: initial?.active ?? false,
   });
@@ -191,14 +198,17 @@ function PackageForm({ initial, done }: { initial?: AdminBillingPackage; done: (
   return <form className="grid gap-3" noValidate onSubmit={(event) => {
     event.preventDefault();
     const parsed = billingPackageInputSchema.safeParse({
-      name: form.name, description: form.description, interval: form.interval, credits: form.credits ? Number(form.credits) : NaN, modelMicroUsd: scaled(form.model, 1_000_000),
+      name: form.name, description: form.description, highlights: form.highlights.split('\n').map((line) => line.trim()).filter(Boolean), recommended: form.recommended, interval: form.interval, credits: form.credits ? Number(form.credits) : NaN, modelMicroUsd: scaled(form.model, 1_000_000),
       priceVnd: form.priceVnd || null, priceUsdCents: form.usd.trim() ? scaled(form.usd, 100) : null, dodoProductId: form.dodoProductId.trim() || null, active: form.active, sortOrder: Number(form.sortOrder) || 0,
     });
     if (!parsed.success) { setErrors(issuesOf(parsed.error)); return; }
     save.mutate({ path: `/admin/billing/packages${initial ? `/${initial.id}` : ''}`, method: initial ? 'PUT' : 'POST', body: parsed.data }, { onSuccess: done });
   }}>
+    {!initial && <div className="ai-chips" role="group" aria-label="Điền sẵn">{planDrafts.map((draft) =>
+      <button key={draft.name} type="button" className="ai-chip" onClick={() => change(draft)}>Điền mẫu {draft.name}</button>)}</div>}
     <Field label="Tên gói" error={errors.name}>{(props) => <input {...props} className="control" maxLength={80} value={form.name} onChange={(event) => change({ name: event.currentTarget.value })} />}</Field>
     <Field label="Mô tả" hint="Không bắt buộc. Khách thấy dòng này." error={errors.description}>{(props) => <input {...props} className="control" maxLength={300} value={form.description} onChange={(event) => change({ description: event.currentTarget.value })} />}</Field>
+    <Field label="Quyền lợi" hint="Mỗi dòng một ý, tối đa 8 dòng. Số credit và số bài đã tự hiện trên thẻ gói." error={errors.highlights}>{(props) => <textarea {...props} className="control" rows={4} maxLength={1000} value={form.highlights} onChange={(event) => change({ highlights: event.currentTarget.value })} />}</Field>
     <div className="grid gap-3 sm:grid-cols-2">
       <Field label="Loại">{(props) => <select {...props} className="control" value={form.interval} onChange={(event) => change({ interval: event.currentTarget.value as BillingInterval })}>
         {Object.entries(billingIntervalLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>}</Field>
@@ -210,6 +220,7 @@ function PackageForm({ initial, done }: { initial?: AdminBillingPackage; done: (
     </div>
     <Field label="Mã sản phẩm Dodo" hint="Tạo sản phẩm bên Dodo với đúng giá USD và đúng loại, rồi dán mã pdt_... vào đây." error={errors.dodoProductId}>{(props) => <input {...props} className="control mono" value={form.dodoProductId} onChange={(event) => change({ dodoProductId: event.currentTarget.value })} />}</Field>
     <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-8"><input type="checkbox" checked={form.active} onChange={(event) => change({ active: event.currentTarget.checked })} />Đang bán</label>
+    <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-8"><input type="checkbox" checked={form.recommended} onChange={(event) => change({ recommended: event.currentTarget.checked })} />Gói khuyên dùng (chỉ một gói, gói cũ tự bỏ dấu)</label>
     {errors.active && <p className="text-sm text-danger" role="alert">{errors.active}</p>}
     <ErrorText error={save.error} />
     <div><Button type="submit" variant="primary" pending={save.isPending}>{initial ? 'Lưu thay đổi' : 'Thêm gói'}</Button></div>

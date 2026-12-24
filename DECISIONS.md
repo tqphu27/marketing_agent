@@ -768,3 +768,12 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 - Chưa ghi con số giá hay credit. Chỗ cho danh sách gói đánh dấu trong `team-landing.tsx`, chờ API thanh toán.
 - Liên hệ tư vấn hỏi loại kênh và ngành thay cho số chi nhánh. `leads.branch_count` thành tuỳ chọn, thêm `channel_type`, `industry`; yêu cầu cũ giữ nguyên.
 - `/terms` và `/privacy` là bản nháp, ghi ngay trên trang là chưa được luật sư xem, chỗ thiếu thông tin pháp nhân để trống. Đổi cách lưu hay gửi dữ liệu thì sửa `/privacy` cùng lúc.
+
+
+## 24/12/2026 · Trang chọn gói
+
+- `/brand/billing/plans` hiện gói tháng thành thẻ cạnh nhau (Dùng thử, rồi các gói đang bán), dưới là gói mua lẻ. Trang chủ dùng cùng thẻ, lấy từ `GET /billing/packages`; chưa có gói bán thì vẫn mời liên hệ.
+- Gói chỉ khác credit và hạn mức, không khoá tính năng, và tính riêng từng thương hiệu. Vì sao: đã chốt không giới hạn gì ngoài token, và credit vốn ghi theo thương hiệu.
+- "Khoảng N bài" lấy credit của gói chia cho giá một bài đang đặt trong Cấu hình, để người mới hiểu credit đáng bao nhiêu.
+- Admin ghi quyền lợi từng dòng và đánh dấu một gói khuyên dùng. Mẫu Plus, Pro chỉ điền sẵn chữ, không điền giá hay số credit.
+- Gói hiện tại là gói thẻ đang gia hạn, hoặc gói tháng chuyển khoản gần nhất trong một tháng kể từ lúc trả. Đang có gói thẻ thì chưa đổi thẳng sang gói thẻ khác được, phải dừng gia hạn trước.

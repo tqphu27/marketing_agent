@@ -7,7 +7,7 @@ const { AppModule } = require('../dist/app.module');
 const { CONFIG, loadConfig } = require('../dist/core/config');
 const { Database } = require('../dist/core/database');
 const { orderCodes } = require('../dist/modules/billing/money');
-const { BillingOrders } = require('../dist/modules/billing/orders');
+const { BillingOrders, monthAfter } = require('../dist/modules/billing/orders');
 const { billingMethods, DodoClient, dodoPaymentSchema, dodoSigned, SepayClient, sepaySigned, simulatedTopUp } = require('../dist/modules/billing/providers');
 const { ChatBudget } = require('../dist/modules/owner-chat/chat-budget');
 const { setup } = require('../dist/setup');
@@ -141,7 +141,9 @@ describe('packages and orders', () => {
     const shown = await pack();
     await pack({ name: 'Ẩn', active: false });
     const { body } = await request(http()).get('/api/v1/billing/packages').expect(200);
-    expect(body.data).toEqual([{ id: shown.id, name: 'Gói thử', description: '', interval: 'once', credits: 100, priceVnd: 100_000, priceUsdCents: 500 }]);
+    expect(body.trialCredits).toBe(settings.TRIAL_CREDITS);
+    expect(body.creditsPerPost).toBeGreaterThan(0);
+    expect(body.data).toEqual([{ id: shown.id, name: 'Gói thử', description: '', highlights: [], recommended: false, interval: 'once', credits: 100, priceVnd: 100_000, priceUsdCents: 500 }]);
   });
 
   test('admin edits packages, others cannot, and an unpriced package cannot go on sale', async () => {
@@ -160,6 +162,39 @@ describe('packages and orders', () => {
     const setupView = await finance.agent.get('/api/v1/admin/billing/setup').expect(200);
     expect(setupView.body.methods[0].webhookUrl).toBe(`${config.WEB_ORIGIN}/api/v1/webhooks/billing/sepay`);
     expect(JSON.stringify(setupView.body)).not.toContain(sepaySecret);
+  });
+
+  test('only one package is recommended, and its lines are kept', async () => {
+    const admin = await signIn('admin');
+    const input = { name: 'Plus', description: '', highlights: ['Dòng một', 'Dòng hai'], recommended: true, interval: 'month', credits: 10, modelMicroUsd: 1_000_000, priceVnd: 5000, priceUsdCents: null, dodoProductId: null, active: true, sortOrder: 0 };
+    const first = (await post(admin.agent, '/admin/billing/packages', input).expect(201)).body;
+    const second = (await post(admin.agent, '/admin/billing/packages', { ...input, name: 'Pro' }).expect(201)).body;
+    const { data } = (await admin.agent.get('/api/v1/admin/billing/packages').expect(200)).body;
+    expect(data.filter((row) => row.recommended).map((row) => row.id)).toEqual([second.id]);
+    expect(data.find((row) => row.id === first.id).highlights).toEqual(input.highlights);
+    await post(admin.agent, '/admin/billing/packages', { ...input, highlights: Array(9).fill('Dài') }).expect(400);
+  });
+
+  test('the plan running now: none, then a month paid by transfer, then none once it ends; a card plan until it stops', async () => {
+    const sample = await shop();
+    const row = await pack({ interval: 'month', name: 'Plus' });
+    const seen = async () => (await sample.agent.get(`/api/v1/brands/${sample.brand.id}/billing/options`).expect(200)).body;
+    expect(await seen()).toMatchObject({ current: null, onTrial: false });
+    await database.auditEvent.create({ data: { entity: 'brand', entityId: sample.brand.id, to: 'trial_granted', actorId: sample.user.id } });
+    expect(await seen()).toMatchObject({ onTrial: true });
+    const made = await order(sample, row.id);
+    expect((await seen()).current).toBeNull();
+    await sendSepay(transfer(made.code, 100_000)).expect(200);
+    expect(await seen()).toMatchObject({ onTrial: false, current: { packageId: row.id, packageName: 'Plus', method: 'sepay', renews: false } });
+    await database.billingOrder.update({ where: { id: made.id }, data: { paidAt: new Date(Date.now() - 32 * 86_400_000) } });
+    expect((await seen()).current).toBeNull();
+
+    const card = await order(sample, row.id, 'dodo');
+    const plan = await database.billingSubscription.create({ data: { brandId: sample.brand.id, orderId: card.id, provider: 'dodo', providerRef: `sub_${randomUUID()}`, status: 'active', currentPeriodEnd: new Date(Date.now() + 86_400_000), syncedAt: new Date() } });
+    expect((await seen()).current).toMatchObject({ packageId: row.id, method: 'dodo', renews: true });
+    await database.billingSubscription.update({ where: { id: plan.id }, data: { status: 'cancelled' } });
+    expect((await seen()).current).toBeNull();
+    expect(monthAfter(new Date('2027-01-31T05:00:00Z')).toISOString()).toBe('2027-02-28T05:00:00.000Z');
   });
 
   test('the price is the server\'s, fixed when the order is made, and a second press gives the same order', async () => {

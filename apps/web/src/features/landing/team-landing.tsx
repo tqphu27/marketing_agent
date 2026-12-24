@@ -1,15 +1,16 @@
-import { APP_NAME } from '@campaign/shared';
+import { APP_NAME, publicBillingPackagesSchema } from '@campaign/shared';
 import { ArrowRight, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { PublicHeader } from '@/components/shell';
 import { LinkButton } from '@/components/ui';
+import { PublicPlans } from '@/features/assistant/plans';
 import messages from '@/messages/vi.json';
 import { LandingExamples } from './examples';
 import { SiteFooter } from './site-footer';
 
 const copy = messages.teamLanding;
 
-/* Every sentence here must be true of the product today: no video or image making, no posting for the user, no prices. */
+/* Every sentence here must be true of the product today: no video or image making, no posting for the user. Prices only ever come from the API. */
 const steps = [
   ['Giới thiệu', 'Trả lời vài câu hoặc dán link website. Đội đọc rồi gửi lại để bạn chọn điều đúng.'],
   ['Duyệt kế hoạch tuần', 'Đội đề xuất các bài trong tuần, kèm ngày đăng và số credit. Bạn đổi ngày, bỏ bài rồi duyệt.'],
@@ -35,7 +36,19 @@ const questions: [string, string][] = [
   ['Thông tin của tôi được gửi đi đâu?', 'Thông tin cần để viết bài được gửi tới nhà cung cấp mô hình AI. Chi tiết có trong Chính sách bảo mật.'],
 ];
 
-export function TeamLanding() {
+/** Null when nothing is on sale or the API does not answer: the page then asks people to get in touch instead. */
+async function plansOnSale() {
+  try {
+    const response = await fetch(`${process.env.API_ORIGIN ?? 'http://localhost:4000'}/api/v1/billing/packages`, { next: { revalidate: 60 }, signal: AbortSignal.timeout(2000) });
+    const plans = publicBillingPackagesSchema.parse(await response.json());
+    return plans.data.length ? plans : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function TeamLanding() {
+  const plans = await plansOnSale();
   return <>
     <PublicHeader />
     <main id="main" className="landing-frame lp">
@@ -74,15 +87,15 @@ export function TeamLanding() {
       <section id="gia" className="landing-section lp-section">
         <header className="lp-heading">
           <h2 className="marketing-heading">Trả theo credit</h2>
-          <p className="text-muted">Bảng giá gói chưa được công bố. Liên hệ để hỏi giá cho thương hiệu hoặc kênh của bạn.</p>
+          <p className="text-muted">{plans ? 'Dùng thử trước, chọn gói khi bạn thấy hợp.' : 'Bảng giá gói chưa được công bố. Liên hệ để hỏi giá cho thương hiệu hoặc kênh của bạn.'}</p>
         </header>
+        {plans && <PublicPlans {...plans} start="/signup?role=brand_owner" />}
         <dl className="lp-rules">
           {creditRules.map(([title, text]) => <div key={title} className="panel lp-tile">
             <dt className="font-semibold">{title}</dt><dd className="text-sm text-muted">{text}</dd>
           </div>)}
         </dl>
-        {/* The list of packages goes here once the payments API serves it. */}
-        <LinkButton href="/contact-sales" className="min-h-11 justify-self-center sm:min-h-11">Hỏi giá</LinkButton>
+        <LinkButton href="/contact-sales" className="min-h-11 justify-self-center sm:min-h-11">{plans ? 'Liên hệ tư vấn' : 'Hỏi giá'}</LinkButton>
       </section>
 
       <section id="hoi-dap" className="landing-section landing-grid">

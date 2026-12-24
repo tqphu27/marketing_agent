@@ -2035,6 +2035,10 @@ model BillingPackage {
   updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
   name          String
   description   String         @default("")
+  /// Short lines for the plan card.
+  highlights    String[]       @default([])
+  /// At most one package: the one people are pointed to.
+  recommended   Boolean        @default(false)
   /// once or month.
   interval      String
   credits       Int

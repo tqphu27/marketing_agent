@@ -13,6 +13,7 @@ import { ApiError } from '../../core/http';
 import { lockBrand } from '../assistant/credit-balance';
 import { AuditService } from '../audit/audit.service';
 import { BrandsService } from '../brands/brands.service';
+import { SettingsService } from '../settings/settings.service';
 import { BillingMoney, codeAlphabet, codePrefix, isLive } from './money';
 import { billingMethods, DodoClient, methodReady, SepayClient, simulatedTopUp } from './providers';
 
@@ -22,6 +23,13 @@ const pageSize = 30;
 /** An open order is handed back instead of a new one only while there is still time to pay it. */
 const reuseLeftMs = 30 * 60_000;
 const checkGapMs = 5000;
+/** The same day next month, or that month's last day when it is shorter. */
+export function monthAfter(date: Date) {
+  const next = new Date(date);
+  next.setUTCMonth(next.getUTCMonth() + 1);
+  if (next.getUTCDate() !== date.getUTCDate()) next.setUTCDate(0);
+  return next;
+}
 const newCode = () => codePrefix + Array.from({ length: 8 }, () => codeAlphabet[randomInt(codeAlphabet.length)]).join('');
 const priceIn = (row: BillingPackage, method: BillingMethod) => (method === 'sepay' ? row.priceVnd : row.dodoProductId ? row.priceUsdCents : null);
 const publicView = (row: BillingPackage) => publicBillingPackageSchema.parse({ ...row, priceUsdCents: priceIn(row, 'dodo') });
@@ -33,20 +41,21 @@ export class BillingOrders {
 
   constructor(
     private readonly database: Database, private readonly brands: BrandsService, private readonly audit: AuditService, private readonly money: BillingMoney,
-    private readonly dodo: DodoClient, private readonly sepay: SepayClient, @Inject(CONFIG) private readonly config: Config,
+    private readonly dodo: DodoClient, private readonly sepay: SepayClient, private readonly settings: SettingsService, @Inject(CONFIG) private readonly config: Config,
   ) {}
 
   /** What anyone may see: only packages on sale through a method that is open. */
   async onSale() {
     return publicBillingPackagesSchema.parse({ data: (await this.selling()).map(({ row, methods }) => ({
       ...publicView(row), ...(methods.includes('sepay') ? {} : { priceVnd: null }), ...(methods.includes('dodo') ? {} : { priceUsdCents: null }),
-    })) });
+    })), ...await this.planFacts() });
   }
 
   async options(brandId: string, user: User) {
     await this.brands.access(user, brandId);
-    const packages = (await this.selling()).map(({ row, methods }) => ({ ...publicView(row), methods }));
-    return billingOptionsSchema.parse({ packages, methods: billingMethods(this.config).filter((row) => row.ready).map((row) => row.id), simulated: simulatedTopUp(this.config) });
+    const [selling, facts, current, onTrial] = await Promise.all([this.selling(), this.planFacts(), this.currentPlan(brandId), this.onTrial(brandId)]);
+    const packages = selling.map(({ row, methods }) => ({ ...publicView(row), methods }));
+    return billingOptionsSchema.parse({ packages, ...facts, current, onTrial, methods: billingMethods(this.config).filter((row) => row.ready).map((row) => row.id), simulated: simulatedTopUp(this.config) });
   }
 
   async history(brandId: string, user: User) {
@@ -240,6 +249,32 @@ export class BillingOrders {
     return rows.map((row) => ({ row, methods: open.filter((method) => priceIn(row, method)) })).filter(({ methods }) => methods.length);
   }
 
+  private async planFacts() {
+    const { business } = await this.settings.get();
+    return { trialCredits: this.config.TRIAL_CREDITS, creditsPerPost: business.VIDEO_IDEA_CREDITS };
+  }
+
+  /** A plan that renews by card, or else the last month paid by transfer while that month lasts. */
+  private async currentPlan(brandId: string) {
+    const plan = await this.database.billingSubscription.findFirst({
+      where: { brandId, status: { in: liveSubscriptionStatuses.filter((status) => status !== 'pending') } }, include: { order: true }, orderBy: { createdAt: 'desc' },
+    });
+    if (plan) {
+      return { packageId: plan.order.packageId, packageName: plan.order.packageName, method: plan.provider, until: plan.currentPeriodEnd?.toISOString() ?? null, renews: !plan.cancelAtPeriodEnd };
+    }
+    const month = await this.database.billingOrder.findFirst({ where: { brandId, provider: 'sepay', interval: 'month', status: 'paid', paidAt: { not: null } }, orderBy: { paidAt: 'desc' } });
+    if (!month?.paidAt) return null;
+    const until = monthAfter(month.paidAt);
+    return until > new Date() ? { packageId: month.packageId, packageName: month.packageName, method: month.provider, until: until.toISOString(), renews: false } : null;
+  }
+
+  private async onTrial(brandId: string) {
+    const [trial, paid] = await Promise.all([
+      this.database.auditEvent.count({ where: { entity: 'brand', entityId: brandId, to: 'trial_granted' } }), this.database.billingOrder.count({ where: { brandId, paidAt: { not: null } } }),
+    ]);
+    return trial > 0 && !paid;
+  }
+
   /** What came in for orders that are still short. */
   private async received(orders: BillingOrder[]) {
     const ids = orders.filter((row) => row.status === 'review').map((row) => row.id);
@@ -271,6 +306,7 @@ export class BillingOrders {
       const before = id ? await tx.billingPackage.findUnique({ where: { id } }) : null;
       if (id && !before) throw notFound('Không tìm thấy gói này.');
       const row = id ? await tx.billingPackage.update({ where: { id }, data: input }) : await tx.billingPackage.create({ data: input });
+      if (input.recommended) await tx.billingPackage.updateMany({ where: { id: { not: row.id }, recommended: true }, data: { recommended: false } });
       const terms = (value: BillingPackage) => `${value.active ? 'bán' : 'ẩn'}, ${value.credits} credit, ${value.priceVnd ?? '-'} VND, ${value.priceUsdCents ?? '-'} cent, ${value.modelMicroUsd} micro-USD`;
       await this.audit.record(tx, { entity: 'billing_package', entityId: row.id, from: before ? terms(before) : undefined, to: terms(row), actorId, reason: row.name });
       return adminView(row);

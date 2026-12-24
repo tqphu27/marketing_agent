@@ -10,6 +10,8 @@ const time = new Intl.DateTimeFormat('vi-VN', {
 export const integer = (value: number) => number.format(value);
 export const money = (value: number) => `${integer(value)}đ`;
 export const dateTime = (value: string | null | undefined) => value ? time.format(new Date(value)) : '—';
+const day = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' });
+export const dateOnly = (value: string) => day.format(new Date(value));
 export const roleHome = (role: Role) => role.startsWith('brand_') ? '/brand' : role === 'creator' ? '/creator'
   : !creatorMarket ? (role === 'finance' ? '/admin/audit' : '/admin/brands') : role === 'finance' ? '/admin/payouts' : '/admin';
 

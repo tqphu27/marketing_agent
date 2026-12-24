@@ -10,7 +10,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useMedia } from '@/components/page-actions';
-import { Button, ErrorText, Load, Modal } from '@/components/ui';
+import { Button, ErrorText, LinkButton, Load, Modal } from '@/components/ui';
 import { api, uploadFile } from '@/lib/api';
 import { ActionCardView, type CardCredit } from './cards';
 import { DueChip, groupByDue, useMinute } from './due';
@@ -293,6 +293,7 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
   const streaming = Boolean(draft?.waiting);
   const planExhausted = thread.data?.planExhausted ?? false;
   const billingHref = links && !(links.pages ?? !links.staff) ? null : `/brand/billing?brand=${brandId}`;
+  const plansHref = billingHref?.replace('/billing', '/billing/plans');
   const credit = thread.data?.creditFree === undefined ? undefined : { balance: thread.data.balance, free: thread.data.creditFree, href: billingHref };
   const subject = picked === undefined ? currentSubject(messages) : picked;
 
@@ -533,8 +534,9 @@ export function Conversation({ brandId, focusCard, links, onBack }: { brandId: s
           <button type="button" className="ai-chip" disabled={streaming || (planExhausted && chip !== ADD_DISH)} onClick={() => chip === ADD_DISH ? setProfile('dishes') : void send(chip)}>{chip}</button>
         </li>)}</ul>
         <AttachmentList files={attached} onRemove={(index) => setAttached((current) => current.filter((_, at) => at !== index))} />
-        {planExhausted && <p className="text-sm text-muted" role="status">Phần dùng của gói đã hết nên đội tạm dừng trò chuyện, bài mới có thể phải chờ. Bạn vẫn xử lý được <Link className="inline-link" href={links?.all ?? '/brand/todos'}>việc đang chờ</Link>, sửa hồ sơ và ghi số liệu.{billingHref && <> <Link className="inline-link" href={billingHref}>Xem Chi phí</Link></>}</p>}
-        {!planExhausted && thread.data?.planLow && <p className="text-sm text-muted" role="status">Phần dùng của gói sắp hết. Khi hết, đội sẽ tạm dừng trò chuyện.{billingHref && <> <Link className="inline-link" href={billingHref}>Xem Chi phí</Link></>}</p>}
+        {planExhausted && <p className="text-sm text-muted" role="status">Phần dùng của gói đã hết nên đội tạm dừng trò chuyện, bài mới có thể phải chờ. Bạn vẫn xử lý được <Link className="inline-link" href={links?.all ?? '/brand/todos'}>việc đang chờ</Link>, sửa hồ sơ và ghi số liệu.</p>}
+        {planExhausted && plansHref && <LinkButton href={plansHref} variant="primary" className="self-start justify-self-start">Chọn gói để dùng tiếp</LinkButton>}
+        {!planExhausted && thread.data?.planLow && <p className="text-sm text-muted" role="status">Phần dùng của gói sắp hết. Khi hết, đội sẽ tạm dừng trò chuyện.{plansHref && <> <Link className="inline-link" href={plansHref}>Xem các gói</Link></>}</p>}
         {notice && <p className="text-sm text-muted" role="status">{notice}</p>}
         <form className="ai-composer" onSubmit={(event) => { event.preventDefault(); submit(); }}>
           {options.length > 0 && <ComposerMenu id={listId} options={options} active={at} onPick={choose} label={revising ? 'Chọn bài cần sửa' : options[0].type === 'command' ? 'Giao việc nhanh' : 'Chọn mục để nói về'} />}

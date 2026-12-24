@@ -12,6 +12,7 @@ import { AuditModule } from '../audit/audit.module';
 import { BearerAuth, Public, Roles } from '../auth/access.guard';
 import { BrandsModule } from '../brands/brands.module';
 import { JobsService, queues } from '../jobs/jobs.service';
+import { SettingsModule } from '../settings/settings.module';
 import { BillingMoney } from './money';
 import { BillingOrders } from './orders';
 import {
@@ -200,7 +201,7 @@ class BillingWorker implements OnApplicationBootstrap {
 }
 
 @Module({
-  imports: [AssistantModule, AuditModule, BrandsModule], controllers: [BillingController, AdminBillingController, BillingWebhooks],
+  imports: [AssistantModule, AuditModule, BrandsModule, SettingsModule], controllers: [BillingController, AdminBillingController, BillingWebhooks],
   providers: [BillingMoney, BillingOrders, DodoClient, SepayClient, BillingWorker],
 })
 export class BillingModule {}
