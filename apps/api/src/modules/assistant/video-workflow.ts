@@ -702,14 +702,13 @@ export class VideoWorkflow {
     const ask = asked ? { text: asked, hint: 'Bạn trả lời đúng điều có thật. Không cần ghi giá hay địa chỉ. Bấm Bỏ qua sẽ dừng bài này và không trừ credit.' } : published;
     const waitUntil = new Date(Date.now() + this.config.VIDEO_MATERIAL_TTL_HOURS * hour);
     await transition(tx, run, 'waiting_user', { data: { waitUntil }, detail: { waitUntil: waitUntil.toISOString() } });
-    const dish = context.facts.kind === 'dish' && context.knowledge.question;
     await createAssistantCard(tx, run.brandId, 'question', {
-      title: asked ? 'Cho đội biết thêm một điều' : dish ? 'Chia sẻ câu chuyện của quán' : 'Chia sẻ một câu chuyện thật', workflowRunId: run.id, dueAt: waitUntil.toISOString(),
+      title: asked ? 'Cho đội biết thêm một điều' : 'Chia sẻ một câu chuyện thật', workflowRunId: run.id, dueAt: waitUntil.toISOString(),
       body: {
         question: ask.text, options: [], long: true, ...(ask.hint ? { hint: ask.hint } : {}),
       },
     }, asked ? `Mình cần bạn cho biết thêm một điều thật để viết bài «${context.plan.topic}». Bạn trả lời trong thẻ này nhé.`
-      : dish ? 'Mình cần một câu chuyện thật của quán để viết tiếp. Bạn kể trong thẻ này nhé.' : 'Mình cần một câu chuyện thật của bạn để viết tiếp. Bạn kể trong thẻ này nhé.', waitUntil);
+      : 'Mình cần một câu chuyện thật của bạn để viết tiếp. Bạn kể trong thẻ này nhé.', waitUntil);
   }
 
   /** Posts waiting for the owner, for credit or for allowance stop at their deadline. Nothing was charged, so nothing is refunded. */
