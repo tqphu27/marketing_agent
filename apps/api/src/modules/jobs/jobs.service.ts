@@ -92,6 +92,14 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  /** Jobs that failed every retry land in the queue's dead letter queue; whoever owns the queue settles them here. */
+  async listenFailed<T>(queue: Queue, run: (payload: T) => Promise<unknown>) {
+    if (!this.config.WORKERS_ENABLED || !this.active(queue)) return;
+    await this.boss.work<T>(`${queue}.failed`, { batchSize: 1 }, async (jobs) => {
+      for (const job of jobs) await run(job.data);
+    });
+  }
+
   async schedule(queue: Queue, cron: string) {
     if (this.config.WORKERS_ENABLED && this.active(queue)) await this.boss.schedule(queue, cron);
   }

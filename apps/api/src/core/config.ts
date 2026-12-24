@@ -101,7 +101,7 @@ const envSchema = z.object({
   /**
    * The model every task runs on until an admin sets one in Bộ não › Mô hình, written `provider/model/effort`, for example
    * `openai/gpt-6.1-terra/low`. Empty: a task with no route of its own uses its fallback. An admin's row, including one that
-   * turns the task off, always wins. The judge never takes it: it only records a score and costs a call for each script.
+   * turns the task off, always wins. Web research never takes it.
    */
   AI_DEFAULT_ROUTE: z.preprocess((value) => (typeof value === 'string' && value.trim() === '' ? undefined : value), z.string().trim()
     .regex(/^(anthropic|openai|google)\/[a-z0-9][a-z0-9.-]{1,79}\/(low|medium|high)$/, 'AI_DEFAULT_ROUTE viết dạng nhà-cung-cấp/mô-hình/mức, ví dụ openai/gpt-6.1-terra/low.').optional()),

@@ -434,7 +434,7 @@ export class KnowledgeService {
     });
     const current = await this.database.knowledgeItem.findFirst({ where: { scope: item.scope, key: item.key, status: 'published' }, select: { id: true } });
     const [row] = current ? await this.database.$queryRaw<{ n: number }[]>`
-      SELECT count(*)::int AS n FROM job_runs WHERE state IN ('queued','waiting_user','waiting_credit','needs_review')
+      SELECT count(*)::int AS n FROM job_runs WHERE state IN ('queued','waiting_user','waiting_credit','waiting_allowance','needs_review')
         AND knowledge_refs @> ${JSON.stringify([{ id: current.id }])}::jsonb` : [];
     return { brands, openRuns: row?.n ?? 0 };
   }

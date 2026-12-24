@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { jobRunStateSchema, type JobRunState } from './job-runs';
 import { scriptQualitySchema } from './ai-tasks';
 import { knowledgeLevelSchema } from './knowledge';
-import { pipelineStepSchema, type PipelineStep, type PipelineWait } from './pipeline';
+import { maxAutoRewrites, maxModelCallsPerPost, pipelineStepSchema, type PipelineStep, type PipelineWait } from './pipeline';
 
 /**
  * The pipeline as designed: for each step, what it reads, what it makes, which checks run in which order, where it
@@ -26,33 +26,51 @@ const knowledgeReady: BlueprintCheck = { rule: 'knowledge', label: 'Kiến thứ
 const banned: BlueprintCheck = { rule: 'hard_rule', label: 'Cụm từ bị cấm', what: 'Không chứa cụm từ trong các luật đang dùng (ví dụ "ngon nhất", "rẻ nhất").', built: true };
 const judge: BlueprintCheck = {
   rule: 'judge', label: 'Điểm chấm',
-  what: 'Một mô hình thứ hai chấm kịch bản theo tiêu chí script_qc. Mặc định chỉ ghi điểm. Khi có ngưỡng chặn (chỉ đặt được khi số liệu cho thấy điểm thấp đi cùng việc chủ thương hiệu bắt sửa), kịch bản do mô hình viết dưới ngưỡng dừng ở "Chờ kiểm tra", chưa trừ credit.',
+  what: 'Một lượt gọi mô hình riêng chấm kịch bản theo tiêu chí trong kho (hoặc bộ tiêu chí mặc định). Dưới ngưỡng thì viết lại một lần kèm nhận xét, giữ bản điểm cao hơn rồi vẫn giao bài. Ngưỡng và bật/tắt đặt ở tab Mô hình. Chấm lỗi thì không chặn bài.',
   built: true,
 };
 const revision: BlueprintCheck = {
   rule: 'revision', label: 'Sửa theo yêu cầu',
-  what: 'Lần sửa theo yêu cầu phải do mô hình hoặc app ngoài viết, vì khung không đọc được yêu cầu. Chưa có mô hình thì dừng ở "Chờ kiểm tra" cho nhân viên.', built: true,
+  what: 'Lần sửa theo yêu cầu phải do mô hình hoặc app ngoài viết, vì khung không đọc được yêu cầu. Chưa có mô hình thì giữ bản cũ và báo chủ thương hiệu.', built: true,
 };
 const revisionFailed: BlueprintBranch = {
-  when: 'Lần sửa trượt kiểm tra lần thứ hai', then: 'Bỏ lần sửa, trả lại bản cũ cho chủ thương hiệu kèm lý do, không tính lượt sửa', by: 'system', outcome: 'stop',
+  when: `Lần sửa vẫn không xong sau ${maxAutoRewrites} lần tự viết lại`, then: 'Bỏ lần sửa, trả lại bản cũ cho chủ thương hiệu kèm lý do, không tính lượt sửa', by: 'system', outcome: 'stop',
   moves: [['queued', 'committed']], event: 'revision_stopped',
 };
-const tone: BlueprintCheck = { rule: 'tone', label: 'Giọng văn', what: 'Một mô hình thứ hai chấm giọng văn và độ tự nhiên theo tiêu chí trong kho.', built: false };
+const tone: BlueprintCheck = { rule: 'tone', label: 'Giọng văn', what: 'Chấm chung trong lượt chấm kịch bản: đúng giọng thương hiệu, nghe như người thật nói. Tính vào điểm chấm. Caption chưa được chấm giọng.', built: true };
 const rules: BlueprintRead = { label: 'Luật quảng cáo (cụm từ bị cấm)', source: 'knowledge', knowledgeKind: 'rule' };
 const lessons = { label: 'Bài học đã xác nhận, còn hạn, tối đa 3 (chỉ khi dùng mô hình hay app ngoài)', source: 'owner' } as const;
 const principles: BlueprintRead = { label: 'Vài nguyên tắc, công thức hợp với việc (gợi ý, khi dùng mô hình hay app ngoài)', source: 'knowledge', knowledgeKind: 'principle' };
 const template: BlueprintRead = { label: 'Khung kịch bản video dự phòng', source: 'knowledge', knowledgeKey: 'story_video.script' };
-const retry: BlueprintBranch = {
-  when: 'Nhân viên xem lý do và cho chạy lại', then: 'Bước chạy lại từ dữ liệu hiện tại', by: 'staff', outcome: 'retry',
-  moves: [['needs_review', 'queued']], event: 'staff_retried',
+const retries: BlueprintBranch[] = [
+  {
+    when: 'Chủ thương hiệu bấm "Thử lại" trên thẻ "Bài đang dừng"', then: 'Làm lại bước đã dừng; hồ sơ đã đổi thì viết lại từ kịch bản. Vẫn là bài đó, không trừ credit thêm',
+    by: 'owner', outcome: 'retry', moves: [['needs_review', 'queued']],
+  },
+  { when: 'Nhân viên cho chạy lại thay chủ thương hiệu', then: 'Bước chạy lại từ dữ liệu hiện tại', by: 'staff', outcome: 'retry', moves: [], event: 'staff_retried' },
+];
+const rewrite: BlueprintBranch = {
+  when: 'Trượt một lớp kiểm tra', then: `Tự viết lại tối đa ${maxAutoRewrites} lần, lần sau đọc lý do trượt lần trước (bản theo khung thì không viết lại vì sẽ ra y như cũ)`,
+  by: 'system', outcome: 'retry', moves: [], event: 'auto_rewrite',
 };
-const failed = (then = 'Dừng ở "Chờ kiểm tra", chưa trừ credit, báo chủ thương hiệu là đang kiểm tra thêm'): BlueprintBranch => ({
-  when: 'Trượt một lớp kiểm tra', then, by: 'staff', outcome: 'review', moves: [['queued', 'needs_review']],
-});
+const stopped: BlueprintBranch = {
+  when: `Hết lần tự viết lại, lỗi kỹ thuật hết lượt thử, hoặc bài đã dùng hết ${maxModelCallsPerPost} lượt gọi mô hình`,
+  then: 'Dừng bài, chưa trừ credit, gửi thẻ "Bài đang dừng" kèm lý do: thử lại, sửa hồ sơ, hoặc bỏ bài', by: 'owner', outcome: 'review', moves: [['queued', 'needs_review']], deadline: 'story',
+};
+const requeued: BlueprintBranch = {
+  when: 'Việc bị mất khỏi hàng đợi', then: 'Tự xếp lại một lần; vẫn mất thì dừng bài và báo chủ thương hiệu', by: 'system', outcome: 'retry', moves: [], event: 'requeued',
+};
+const failed = [rewrite, stopped, ...retries];
+/** Only steps written by a model can run out of allowance. */
+const allowance: BlueprintBranch[] = [
+  { when: 'Gói hết hạn mức', then: 'Báo chủ thương hiệu rồi chờ, không thử lại vô ích', by: 'owner', outcome: 'wait', moves: [['queued', 'waiting_allowance']], deadline: 'story' },
+  { when: 'Gói có thêm hạn mức', then: 'Tự làm tiếp trong một phút', by: 'system', outcome: 'next', moves: [['waiting_allowance', 'queued']] },
+  { when: 'Hết hạn chờ thêm hạn mức', then: 'Dừng bài, không trừ credit; đang sửa bài thì giữ bản cũ', by: 'system', outcome: 'stop', moves: [['waiting_allowance', 'cancelled_no_charge'], ['waiting_allowance', 'committed']], deadline: 'story' },
+];
 
 /** The owner cancels a post that has not been delivered: whatever step is open stops. */
 const cancelled: BlueprintStep['branches'][number] = {
-  when: 'Chủ thương hiệu huỷ bài khi chưa giao', then: 'Dừng bài, không trừ credit', by: 'owner', outcome: 'stop', event: 'post_cancelled',
+  when: 'Chủ thương hiệu huỷ hoặc bỏ bài khi chưa giao, hoặc bài dừng quá hạn mà chưa chọn', then: 'Dừng bài, không trừ credit', by: 'owner', outcome: 'stop', event: 'post_cancelled',
   moves: [['queued', 'cancelled_no_charge'], ['waiting_user', 'cancelled_no_charge'], ['waiting_credit', 'cancelled_no_charge'], ['needs_review', 'cancelled_no_charge']],
 };
 const paused: BlueprintBranch = {
@@ -71,9 +89,9 @@ const designed: BlueprintStep[] = [
     branches: [
       { when: 'Ý tưởng được đưa vào làm', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
       { when: 'Qua mọi kiểm tra', then: 'Lưu kế hoạch, gửi thẻ "Duyệt kế hoạch" cho chủ thương hiệu', by: 'system', outcome: 'next', moves: [['queued', 'committed']] },
-      failed('Dừng ở "Chờ kiểm tra"'), retry,
+      ...failed,
     ],
-    people: 'Nhân viên cho chạy lại khi trượt kiểm tra.', gaps: [],
+    people: 'Chủ thương hiệu chọn khi bài dừng.', gaps: [],
   },
   {
     step: 'plan_approval', type: 'gate',
@@ -104,7 +122,7 @@ const designed: BlueprintStep[] = [
       structure('Từ 2 đến 10 đoạn, mỗi đoạn có tên, độ dài và lời.'),
       { rule: 'hard_rule', label: 'Luật cứng', what: 'Đúng thông điệp, người kể và câu chuyện đã xác nhận. Bài theo khung khớp từng chữ. Bài do mô hình hay app ngoài viết: 10–90 giây, mở đầu không quá 5 giây, lời nói vừa thời lượng, giữ ít nhất một chi tiết của câu chuyện nếu có, không nêu giá khác giá thương hiệu hay số điện thoại.', built: true },
       { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Tên món, giá, địa chỉ khớp hồ sơ; câu chuyện không chứa giá hay số điện thoại. Bài do mô hình viết: không có con số nào ngoài hồ sơ, kế hoạch và câu chuyện.', built: true },
-      banned, judge, revision,
+      banned, judge, tone, revision,
     ],
     branches: [
       { when: 'Chủ thương hiệu duyệt kế hoạch', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
@@ -113,9 +131,10 @@ const designed: BlueprintStep[] = [
       { when: 'Chủ thương hiệu dừng bài, hoặc hết hạn chờ', then: 'Dừng bài, không trừ credit', by: 'owner', outcome: 'stop', moves: [['waiting_user', 'cancelled_no_charge']], event: 'story_declined', deadline: 'story' },
       { when: 'Đang sửa bài mà thiếu câu chuyện và chủ thương hiệu không kể', then: 'Bỏ lần sửa, giữ bản cũ', by: 'owner', outcome: 'stop', moves: [['waiting_user', 'committed']], deadline: 'story' },
       { when: 'Qua mọi kiểm tra', then: 'Viết caption và brief quay/dựng song song', by: 'system', outcome: 'next', moves: [['queued', 'committed']] },
-      failed(), revisionFailed, { ...retry, then: 'Viết lại kịch bản; caption và brief cũ bị bỏ để viết lại theo kịch bản mới' },
+      { when: 'Điểm chấm dưới ngưỡng', then: 'Viết lại một lần kèm nhận xét, giữ bản điểm cao hơn, rồi giao bình thường', by: 'system', outcome: 'retry', moves: [], event: 'auto_rewrite' },
+      ...failed, revisionFailed, ...allowance,
     ],
-    people: 'Chủ thương hiệu kể câu chuyện; nhân viên cho chạy lại khi trượt.', gaps: [],
+    people: 'Chủ thương hiệu kể câu chuyện, và chọn khi bài dừng.', gaps: [],
   },
   {
     step: 'caption_write', type: 'job',
@@ -123,13 +142,13 @@ const designed: BlueprintStep[] = [
     reads: [{ label: 'Kịch bản và đúng phiên bản kiến thức kịch bản đã dùng', source: 'previous' }, template, rules, principles, lessons],
     makes: 'Caption có thông điệp và lời mời hợp kiểu bài, tối đa 5 hashtag do người viết chọn.',
     checks: [knowledgeReady, structure('Caption và hashtag trong giới hạn.'),
-      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Theo khung: giữ đúng thông điệp, món, giá, địa chỉ như kịch bản. Do mô hình hay app ngoài viết: không bắt buộc nhắc tên món, sản phẩm hay dịch vụ; không giá khác giá thương hiệu, không số điện thoại hay con số ngoài hồ sơ, câu chuyện và kịch bản.', built: true }, banned, revision, tone],
+      { rule: 'fact_match', label: 'So khớp dữ kiện', what: 'Theo khung: giữ đúng thông điệp, món, giá, địa chỉ như kịch bản. Do mô hình hay app ngoài viết: không bắt buộc nhắc tên món, sản phẩm hay dịch vụ; không giá khác giá thương hiệu, không số điện thoại hay con số ngoài hồ sơ, câu chuyện và kịch bản.', built: true }, banned, revision],
     branches: [
       { when: 'Kịch bản qua kiểm tra', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
       { when: 'Qua mọi kiểm tra', then: 'Sang gom bộ khi brief cũng xong', by: 'system', outcome: 'next', moves: [['queued', 'committed']] },
-      failed(), revisionFailed, retry,
+      ...failed, revisionFailed, ...allowance,
     ],
-    people: 'Nhân viên cho chạy lại khi trượt.', gaps: [],
+    people: 'Chủ thương hiệu chọn khi bài dừng.', gaps: [],
   },
   {
     step: 'edit_spec_write', type: 'job',
@@ -142,9 +161,9 @@ const designed: BlueprintStep[] = [
     branches: [
       { when: 'Kịch bản qua kiểm tra', then: 'Xếp vào hàng đợi', by: 'system', outcome: 'next', moves: [['new', 'queued']] },
       { when: 'Qua mọi kiểm tra', then: 'Sang gom bộ khi caption cũng xong', by: 'system', outcome: 'next', moves: [['queued', 'committed']] },
-      failed(), revisionFailed, retry,
+      ...failed, revisionFailed, ...allowance,
     ],
-    people: 'Nhân viên cho chạy lại khi trượt.', gaps: [],
+    people: 'Chủ thương hiệu chọn khi bài dừng.', gaps: [],
   },
   {
     step: 'bundle', type: 'job',
@@ -154,14 +173,15 @@ const designed: BlueprintStep[] = [
     checks: [{ rule: 'fact_match', label: 'Kiểm tra lại dữ kiện', what: 'Chạy lại kiểm tra kịch bản với giá, địa chỉ hiện tại nhưng giữ phiên bản kiến thức cũ.', built: true },
       { rule: 'credit', label: 'Đủ credit', what: 'Số dư phải đủ số credit dự kiến của bài.', built: true }],
     branches: [
-      { when: 'Dữ kiện thương hiệu đổi trong lúc làm', then: 'Dừng ở "Chờ kiểm tra", chưa trừ credit', by: 'staff', outcome: 'review', moves: [['committed', 'needs_review'], ['queued', 'needs_review']] },
+      { when: 'Dữ kiện thương hiệu đổi trong lúc làm', then: `Tự viết lại từ kịch bản theo dữ kiện mới, tối đa ${maxAutoRewrites} lần, chưa trừ credit`, by: 'system', outcome: 'retry', moves: [], event: 'auto_rewrite' },
+      { when: 'Viết lại rồi mà vẫn không khớp dữ kiện', then: 'Dừng bài, chưa trừ credit, gửi thẻ "Bài đang dừng"', by: 'owner', outcome: 'review', moves: [['committed', 'needs_review'], ['queued', 'needs_review']], deadline: 'story' },
       { when: 'Thiếu credit', then: 'Gửi thẻ nạp credit, chờ chủ thương hiệu', by: 'owner', outcome: 'wait', moves: [['committed', 'waiting_credit'], ['queued', 'waiting_credit']], deadline: 'story' },
       { when: 'Chủ thương hiệu nạp thêm credit', then: 'Gom bộ lại', by: 'owner', outcome: 'next', moves: [['waiting_credit', 'queued']] },
       { when: 'Hết hạn chờ nạp', then: 'Dừng bài, không trừ credit', by: 'system', outcome: 'stop', moves: [['waiting_credit', 'cancelled_no_charge']], deadline: 'story' },
       { when: 'Đang sửa bài mà hết hạn chờ nạp', then: 'Bỏ lần sửa, giữ bản cũ', by: 'system', outcome: 'stop', moves: [['waiting_credit', 'committed']], deadline: 'story' },
       { when: 'Đủ credit và kiểm tra lại đạt', then: 'Trừ credit, giao bộ nội dung (lần sửa miễn phí thì không trừ)', by: 'system', outcome: 'next', moves: [['queued', 'committed']], event: 'credit_charged' },
     ],
-    people: 'Chủ thương hiệu nạp credit; nhân viên xem khi kiểm tra lại không đạt.', gaps: [],
+    people: 'Chủ thương hiệu nạp credit; chọn khi bài dừng.', gaps: [],
   },
   {
     step: 'bundle_approval', type: 'gate',
@@ -179,7 +199,7 @@ const designed: BlueprintStep[] = [
 ];
 
 /** Every step the system runs can be held by a pause. */
-export const pipelineBlueprint: BlueprintStep[] = designed.map((step) => (step.type === 'job' ? { ...step, branches: [...step.branches, ...(step.step === 'plan_draft' ? [] : [cancelled]), paused] } : step));
+export const pipelineBlueprint: BlueprintStep[] = designed.map((step) => (step.type === 'job' ? { ...step, branches: [...step.branches, cancelled, requeued, paused] } : step));
 
 /** Every check rule the generator can return, plus the planned ones. Used by tests to keep the two in step. */
 export const blueprintRules = [...new Set(pipelineBlueprint.flatMap((step) => step.checks.map((check) => check.rule)))];

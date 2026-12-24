@@ -101,7 +101,7 @@ function Agents({ design, live, selected, choose }: { design: BrainDesign; live?
 }
 
 const sourceLabels: Record<BlueprintStep['reads'][number]['source'], string> = { knowledge: 'Kho', facts: 'Hồ sơ', owner: 'Chủ thương hiệu', previous: 'Bước trước' };
-const outcomeLabels: Record<BlueprintBranch['outcome'], string> = { next: 'Đi tiếp', wait: 'Chờ', review: 'Chờ nhân viên', stop: 'Dừng', retry: 'Chạy lại' };
+const outcomeLabels: Record<BlueprintBranch['outcome'], string> = { next: 'Đi tiếp', wait: 'Chờ', review: 'Dừng, báo chủ thương hiệu', stop: 'Dừng', retry: 'Chạy lại' };
 
 function branchCount(branch: BlueprintBranch, stats?: Stats) {
   if (!stats) return 0;
@@ -179,7 +179,7 @@ function StepDetail({ step, design, live, now, sample, view }: {
           <RuleBars blueprint={blueprint} stats={stats} />
           {step === 'script_write' && <p className="mt-3 text-sm">
             Điểm chấm · 7 ngày: {stats?.judge.average == null
-              ? <span className="text-muted">chưa có. Bật Chấm kịch bản ở tab Mô hình để chấm các kịch bản qua kiểm tra (mặc định chỉ ghi điểm).</span>
+              ? <span className="text-muted">chưa có. Kịch bản được chấm khi có mô hình cho Chấm kịch bản ở tab Mô hình.</span>
               : <><span className="mono">{stats.judge.average}/100</span> <span className="text-muted">· {n.format(stats.judge.scored)} kịch bản</span></>}
           </p>}
           {step === 'script_write' && <Quality quality={design.quality} />}
@@ -277,7 +277,7 @@ function Sample({ step, brand }: { step: PipelineStep; brand: string }) {
           : '—'}</Line>
         <Line label="Ra">{attempt.output === null ? <span className="text-muted">Không có đầu ra.</span> : <Value value={attempt.output} />}</Line>
         {attempt.judge && <Line label="Điểm chấm">
-          <p><span className="mono">{attempt.judge.score}/100</span> <span className="text-sm text-muted">· {attempt.judge.model} · {attempt.judge.rubric} · chỉ ghi điểm</span></p>
+          <p><span className="mono">{attempt.judge.score}/100</span> <span className="text-sm text-muted">· {attempt.judge.model} · {attempt.judge.rubric === 'default' ? 'tiêu chí mặc định' : attempt.judge.rubric}</span></p>
           <ul className="judge-marks">{attempt.judge.marks.map((mark) => <li key={mark.id}>
             <span className="mono">{mark.score}/2</span> <span className="mono text-sm text-muted">{mark.id}</span> <span className="text-sm">{mark.reason}</span>
           </li>)}</ul>

@@ -32,11 +32,13 @@ type QueueStats = { ready: number; active: number; oldest_ready: Date | null; la
 
 /** What the item is waiting for, more precise than the state's own label; who it waits on is shown beside it. */
 const liveLabels: Partial<Record<JobRun['state'], string>> = {
-  queued: 'Đang chạy', waiting_user: 'Chờ câu chuyện thật', waiting_credit: 'Chờ nạp credit', needs_review: 'Trượt kiểm tra',
+  queued: 'Đang chạy', waiting_user: 'Chờ câu chuyện thật', waiting_credit: 'Chờ nạp credit', waiting_allowance: 'Chờ thêm hạn mức', needs_review: 'Đang dừng, chờ thử lại hoặc bỏ',
 };
 
+const openStates: JobRun['state'][] = ['queued', 'waiting_user', 'waiting_credit', 'waiting_allowance', 'needs_review'];
+
 const waitOf = (state: JobRun['state']): PipelineWait =>
-  state === 'needs_review' ? 'staff' : state === 'waiting_user' || state === 'waiting_credit' ? 'owner' : 'system';
+  state === 'queued' ? 'system' : 'owner';
 
 /**
  * Where a job sits on the map. The script job does double duty: once its own draft is saved, gathering the bundle,
@@ -154,7 +156,7 @@ export class PipelineMonitorService {
             const row = judged.find((item) => item.kind === blueprint.step);
             return { scored: row?._count.judgeScore ?? 0, average: row?._avg.judgeScore == null ? null : Math.round(row._avg.judgeScore) };
           })(),
-          checks: own.filter((row) => row.outcome !== 'passed').map((row) => ({ rule: row.rule ?? 'error', outcome: row.outcome, count: row._count._all })),
+          checks: own.filter((row) => row.outcome !== 'passed' || row.rule).map((row) => ({ rule: row.rule ?? 'error', outcome: row.outcome, count: row._count._all })),
           moves: moves.filter((row) => row.step === blueprint.step && row.toState).map((row) => ({ from: row.fromState ?? 'new', to: row.toState, count: row._count._all })),
           events: events.filter((row) => row.step === blueprint.step).map((row) => ({ event: row.event, count: row._count._all })),
         };
@@ -255,7 +257,7 @@ export class PipelineMonitorService {
     for (const run of lost) found.push({ rule: 'job_lost', subject: run.id, brandId: run.brandId, ideaId: run.ideaId, jobRunId: run.id, step: run.kind });
 
     const open = await db.jobRun.findMany({
-      where: { state: { in: ['queued', 'waiting_user', 'waiting_credit', 'needs_review'] } },
+      where: { state: { in: openStates } },
       select: { id: true, brandId: true, ideaId: true, kind: true, state: true, stateEnteredAt: true, waitUntil: true, artifact: { select: { id: true } } },
     });
     const errors = await db.jobAttempt.groupBy({
@@ -264,7 +266,7 @@ export class PipelineMonitorService {
     const errorCount = new Map(errors.map((row) => [row.jobRunId, row._count._all]));
     for (const run of open) {
       const subject = { subject: run.id, brandId: run.brandId, ideaId: run.ideaId, jobRunId: run.id, step: stepOf(run, Boolean(run.artifact)) };
-      const waiting = run.state === 'waiting_user' || run.state === 'waiting_credit';
+      const waiting = run.state !== 'queued';
       if (waiting && run.waitUntil && run.waitUntil < before(grace)) found.push({ ...subject, rule: 'overdue_wait' });
       else if (run.state === 'waiting_user' && run.waitUntil && run.waitUntil > now && run.waitUntil.getTime() - now.getTime() < day) found.push({ ...subject, rule: 'story_expiring' });
       if (run.state === 'waiting_credit' && run.stateEnteredAt < before(day) && !(run.waitUntil && run.waitUntil < before(grace))) found.push({ ...subject, rule: 'credit_waiting' });
@@ -422,7 +424,7 @@ export class PipelineMonitorService {
     const brandScope = brandId ? { brandId } : {};
     const [runs, plans, bundles, alerts, brands, queue, maintainedAt, lastSweep, delivered, approved, cancelled, staleDrafts] = await Promise.all([
       db.jobRun.findMany({
-        where: { ...brandScope, state: { in: ['queued', 'waiting_user', 'waiting_credit', 'needs_review'] } },
+        where: { ...brandScope, state: { in: openStates } },
         select: {
           id: true, kind: true, state: true, stateEnteredAt: true, waitUntil: true, ideaId: true, brandId: true,
           artifact: { select: { id: true } }, idea: { select: { topic: true } }, brand: { select: { name: true } },

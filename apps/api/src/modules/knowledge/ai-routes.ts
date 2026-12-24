@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
-  aiTaskOf, judgeEvidence, scriptQualitySchema,
+  aiTaskOf, judgeDefaultThreshold, scriptQualitySchema,
   aiEffortSchema, aiExecutorSchema, aiProviderSchema, aiRoutesSchema, aiTasks,
   type AiRouteInput, type AiRouteValue, type AiTaskKey,
 } from '@campaign/shared';
@@ -64,30 +64,36 @@ export class AiRouteService {
 
   /**
    * The route a task runs on for a brand (`null`: the row for all brands). The brand's row wins over the row for all;
-   * a disabled row, or no row, means the task uses its fallback.
+   * a disabled row, or no row, means the task uses its fallback. The judge with no row follows the model that writes scripts.
    */
   async routeOf(task: AiTaskKey, brandId: string | null): Promise<AiRouteValue | null> {
     const rows = await this.database.aiRoute.findMany({ where: { task, scopeKey: { in: brandId ? ['all', brandId] : ['all'] } } });
     const row = rows.find((item) => item.scopeKey === brandId) ?? rows.find((item) => item.scopeKey === 'all');
-    if (!row) return this.defaultRoute(task);
+    if (!row) return this.unsetRoute(task, brandId);
     if (!row.enabled) return null;
     return {
       executor: aiExecutorSchema.parse(row.executor), provider: aiProviderSchema.parse(row.provider), model: row.model, effort: aiEffortSchema.parse(row.effort), enabled: true,
     };
   }
 
+  /** What a task with no row runs on. The judge follows the model that writes the scripts, at the lowest effort. */
+  private async unsetRoute(task: AiTaskKey, brandId: string | null): Promise<AiRouteValue | null> {
+    const writer = task === 'script_judge' ? await this.routeOf('script_write', brandId) : null;
+    return writer?.executor === 'api' ? { ...writer, effort: 'low' } : this.defaultRoute(task);
+  }
+
   /** What a task runs on when no admin row covers it: the server's default, for the tasks that call a model and are worth the cost. */
   defaultRoute(task: AiTaskKey): AiRouteValue | null {
-    if (!this.config.AI_DEFAULT_ROUTE || !aiTaskOf(task).wired || task === 'script_judge' || task === 'research') return null;
+    if (!this.config.AI_DEFAULT_ROUTE || !aiTaskOf(task).wired || task === 'research') return null;
     const [provider, model, effort] = this.config.AI_DEFAULT_ROUTE.split('/');
     return { executor: 'api', provider: aiProviderSchema.parse(provider), model, effort: aiEffortSchema.parse(effort), enabled: true };
   }
 
-  /** The score below which the judge holds a model-written script for review, or null: it only records (plan 5e). */
+  /** The score below which a script is written once more, or null: the judge only records. No row: the default threshold. */
   async blockBelow(brandId: string | null): Promise<number | null> {
     const rows = await this.database.aiRoute.findMany({ where: { task: 'script_judge', scopeKey: { in: brandId ? ['all', brandId] : ['all'] } } });
     const row = rows.find((item) => item.scopeKey === brandId) ?? rows.find((item) => item.scopeKey === 'all');
-    return row?.enabled ? row.blockBelow : null;
+    return !row ? judgeDefaultThreshold : row.enabled ? row.blockBelow : null;
   }
 
   /** The last change to the routes a scope runs on: its own row and, for a brand, the row for all brands. */
@@ -124,16 +130,6 @@ export class AiRouteService {
     }
   }
 
-  /**
-   * Letting the judge hold scripts (plan 8.4, 5e) needs evidence from every shop that low scores go with owners'
-   * revisions. Lowering or removing the threshold needs none; `force` saves anyway, with the reason.
-   */
-  private async evidenceGate(tx: Prisma.TransactionClient, input: AiRouteInput, before: number | null) {
-    if (input.blockBelow === null || input.force || (before !== null && input.blockBelow <= before)) return;
-    const evidence = judgeEvidence(await scriptQuality(tx));
-    if (!evidence.ok) throw new ApiError(409, 'NEEDS_EVIDENCE', `${evidence.reason} Ghi lý do nếu vẫn đặt ngưỡng.`);
-  }
-
   /** Seven days per task: model calls and their cost, and how many model-written attempts passed the checks. */
   private async stats() {
     const since = new Date(Date.now() - 7 * 24 * 60 * 60_000);
@@ -166,7 +162,10 @@ export class AiRouteService {
     return aiRoutesSchema.parse({
       providers: modelProviders.map((provider) => ({ provider, ready: this.client.readyFor(provider) })),
       webSearch: this.config.FEATURE_WEB_SEARCH,
-      tasks: aiTasks.map((task) => ({ ...task, reads: [...task.reads], defaultRoute: (() => { const route = this.defaultRoute(task.key); return route && { provider: route.provider, model: route.model, effort: route.effort }; })() })),
+      tasks: await Promise.all(aiTasks.map(async (task) => {
+        const route = await this.unsetRoute(task.key, null);
+        return { ...task, reads: [...task.reads], defaultRoute: route && { provider: route.provider, model: route.model, effort: route.effort } };
+      })),
       data: rows.map((row) => ({
         task: row.task, brandId: row.brandId, brandName: brands.find((brand) => brand.id === row.brandId)?.name ?? null,
         executor: row.executor, provider: row.provider, model: row.model, effort: row.effort, enabled: row.enabled,
@@ -190,11 +189,9 @@ export class AiRouteService {
       const scopeKey = input.brandId ?? 'all';
       const where = { task_scopeKey: { task: input.task, scopeKey } };
       const before = await tx.aiRoute.findUnique({ where });
-      await this.evidenceGate(tx, input, before?.blockBelow ?? null);
       const from = before ? describe({ ...before, executor: aiExecutorSchema.parse(before.executor), provider: aiProviderSchema.parse(before.provider), effort: aiEffortSchema.parse(before.effort) }) : null;
-      const forced = !input.force ? '' : aiTaskOf(input.task).trial ? 'lưu khi chưa thử hoặc thử kém hơn · '
-        : input.blockBelow !== null && input.blockBelow > (before?.blockBelow ?? 0) ? 'đặt ngưỡng chặn khi chưa đủ số liệu · ' : '';
-      const threshold = input.blockBelow === (before?.blockBelow ?? null) ? '' : `ngưỡng chặn ${before?.blockBelow ?? 'không'} → ${input.blockBelow ?? 'không'} · `;
+      const forced = !input.force ? '' : aiTaskOf(input.task).trial ? 'lưu khi chưa thử hoặc thử kém hơn · ' : '';
+      const threshold = input.blockBelow === (before?.blockBelow ?? null) ? '' : `ngưỡng viết lại ${before?.blockBelow ?? 'không'} → ${input.blockBelow ?? 'không'} · `;
       const reason = `${input.task} · ${input.brandId ? 'một thương hiệu' : 'mọi thương hiệu'} · ${forced}${threshold}${input.reason}`;
       if (input.route === null) {
         if (!before) return;

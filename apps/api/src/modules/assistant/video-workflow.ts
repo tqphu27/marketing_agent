@@ -1,10 +1,11 @@
 import { withCallScope } from '../knowledge/call-scope';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
-  itemKindSchema, knowledgeSlots, videoCaptionSchema, videoEditSpecSchema, videoFactsSchema, videoPlanSchema, videoScriptSchema, type CardKind, type PipelineStep, type VideoEditSpec, type VideoPlan, type VideoScript,
+  appTaskWaitDays, itemKindSchema, knowledgeSlots, maxAutoRewrites, maxModelCallsPerPost, videoCaptionSchema, videoEditSpecSchema, videoFactsSchema, videoPlanSchema, videoScriptSchema, type CardKind, type PipelineStep, type VideoEditSpec, type VideoPlan, type VideoScript,
 } from '@campaign/shared';
-import type { Content, ContentVersion, GenerationJobKind, JobRun, Prisma } from '@prisma/client';
+import type { Content, ContentVersion, GenerationJobKind, GenerationJobState, JobAttempt, JobRun, Prisma } from '@prisma/client';
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { CONFIG, type Config } from '../../core/config';
 import { Database } from '../../core/database';
 import { notFound } from '../../core/domain-error';
@@ -18,14 +19,38 @@ import { activePause, recordAttempt, recordCreated, recordEvent, transition, typ
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { revisionKindsOf } from '../knowledge/learning-signals';
 import { bannedPhraseIn } from '../knowledge/text-rules';
-import { ModelWriteError } from '../knowledge/model-client';
-import { ScriptJudgeService } from '../knowledge/script-judge';
-import { VideoWriter } from '../knowledge/video-writer';
+import { remainingModelAllowance } from '../knowledge/model-allowance';
+import { AllowanceError, ModelWriteError } from '../knowledge/model-client';
+import { judgeNotes, ScriptJudgeService } from '../knowledge/script-judge';
+import { previousText, VideoWriter } from '../knowledge/video-writer';
 import { SettingsService } from '../settings/settings.service';
 import { checkVideoOutput, hasContactOrPrice, knowledgeRefsFor, questionFor, runVideoStep, VideoGenerator, type Revision, type StepWriter, type VideoContext, type VideoKnowledge } from './video-generation';
 import { weekStartOf } from './week';
 
 const hour = 3_600_000;
+/** A queued step with no job in pg-boss for this long is stuck. */
+const stuckAfter = 10 * 60_000;
+/** How long a script that scored low waits for an outside app to write it better before it is delivered as it is. */
+const appRewriteWait = 30 * 60_000;
+/** States in which a post is still under way or waiting; `stopPost` ends them all. */
+const openStates: GenerationJobState[] = ['queued', 'waiting_user', 'waiting_credit', 'waiting_allowance', 'needs_review'];
+/** Open states that end at `waitUntil`. */
+const waitingStates: GenerationJobState[] = openStates.filter((state) => state !== 'queued');
+/** Where the move shows on the map: a script job waiting for credit stands at the bundle. */
+const stepAt = (run: Pick<JobRun, 'state'>) => (run.state === 'waiting_credit' ? { step: 'bundle' as const } : {});
+
+type Why = { rule: string; detail?: string };
+/** Checks whose finding the owner can do something about; anything else is the team's own trouble and is not explained. */
+const ownerRules = ['hard_rule', 'fact_match', 'story'];
+/** Why a post stopped, for its owner. */
+const stopText = ({ rule, detail }: Why) => ownerRules.includes(rule)
+  ? `Đội đã viết nhưng bài chưa đạt kiểm tra trước khi gửi bạn. ${detail ?? ''} Bạn bổ sung hoặc sửa thông tin ở Hồ sơ rồi bấm "Thử lại", hay bỏ bài này để chọn ý khác. Chưa trừ credit.`.replace(/ {2,}/g, ' ')
+  : 'Đội gặp trục trặc nên chưa làm xong bài này. Bạn bấm "Thử lại" để đội làm lại, hay bỏ bài này để chọn ý khác. Chưa trừ credit.';
+const revisionStopText = ({ rule }: Why) => ownerRules.includes(rule)
+  ? 'Đội đã thử sửa nhưng bản mới chưa khớp với hồ sơ hoặc quy định quảng cáo, nên vẫn giữ bản cũ. Nếu bạn muốn thêm giá, địa chỉ hay thông tin mới, bạn cập nhật ở Hồ sơ rồi gửi lại yêu cầu nhé.'
+  : 'Đội gặp trục trặc nên chưa sửa được bài lần này và vẫn giữ bản cũ. Bạn gửi lại yêu cầu sau ít phút nhé.';
+const dayMonth = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
+
 /** An outside app's answer to a held step (plan 9.9): the context its brief came from, what it wrote, and who it says it is. */
 export type AppAnswer = { context: VideoContext; data: unknown; app: { name: string; model: string | null } };
 
@@ -39,6 +64,8 @@ const unchanged = (now: Content, script: VideoScript, caption: string, hashtags:
 
 @Injectable()
 export class VideoWorkflow {
+  private readonly logger = new Logger(VideoWorkflow.name);
+
   constructor(
     private readonly database: Database,
     private readonly jobs: JobsService,
@@ -76,15 +103,202 @@ export class VideoWorkflow {
     try {
       await this.execute(jobRunId, target.brandId, startedAt);
     } catch (error) {
-      // The work rolled back; the attempt is still part of the history, and pg-boss will try again.
-      await this.database.$transaction(async (tx) => {
-        const run = await tx.jobRun.findUnique({ where: { id: jobRunId } });
-        if (run?.state !== 'queued') return;
+      if (!await this.settleError(jobRunId, target.brandId, error, startedAt).catch(() => false)) throw error;
+    }
+  }
+
+  /**
+   * What an error leaves behind; false when pg-boss should try again. Out of allowance is known beforehand to fail every
+   * time, so the step waits for more at once. A script that only failed its optional second try is delivered as it was.
+   */
+  private async settleError(jobRunId: string, brandId: string, error: unknown, startedAt: Date) {
+    return this.database.$transaction(async (tx) => {
+      await lockBrand(tx, brandId);
+      const run = await tx.jobRun.findUnique({ where: { id: jobRunId } });
+      if (run?.state !== 'queued') return false;
+      const outOfAllowance = error instanceof AllowanceError;
+      if (!outOfAllowance) {
         const usage = error instanceof ModelWriteError ? error.usage : undefined;
         await recordAttempt(tx, run, { startedAt, outcome: 'error', detail: error instanceof Error ? error.message : String(error), ...(usage ? { usage } : {}) });
-      }).catch(() => undefined);
-      throw error;
+      }
+      const kept = await this.lowScored(tx, run);
+      if (kept) {
+        await this.commitKept(tx, run, kept);
+        return true;
+      }
+      if (!outOfAllowance) return false;
+      const waitUntil = new Date(Date.now() + this.config.VIDEO_MATERIAL_TTL_HOURS * hour);
+      // One message however many posts of the brand run out at once.
+      const told = await tx.jobRun.count({ where: { brandId, state: 'waiting_allowance' } });
+      await transition(tx, run, 'waiting_allowance', { data: { waitUntil }, reason: 'Thương hiệu hết hạn mức của gói' });
+      if (!told) await this.message(tx, brandId, `Gói của bạn đã hết hạn mức làm bài nên bài «${await this.topicOf(tx, run)}» đang tạm chờ. Chưa trừ credit. Khi gói có thêm hạn mức, đội tự làm tiếp; đến ${dayMonth.format(waitUntil).replace('-', '/')} vẫn chưa có thì đội dừng bài.`);
+      return true;
+    });
+  }
+
+  private async topicOf(tx: Prisma.TransactionClient, run: Pick<JobRun, 'ideaId'>) {
+    return (await tx.contentIdea.findUniqueOrThrow({ where: { id: run.ideaId }, select: { topic: true } })).topic;
+  }
+
+  /** The last time a person pushed this post forward; the ceilings on what the team does by itself count from here. */
+  private async lastPush(tx: Prisma.TransactionClient, ideaId: string) {
+    const push = await tx.pipelineEvent.findFirst({
+      where: { ideaId, event: { in: ['plan_approved', 'revision_requested', 'owner_retried', 'staff_retried'] } }, orderBy: { occurredAt: 'desc' }, select: { occurredAt: true },
+    });
+    return push?.occurredAt ?? new Date(0);
+  }
+
+  /** Whether this post has used up its model calls since a person last pushed it. */
+  private async outOfCalls(ideaId: string) {
+    // From the log, because a rewrite deletes the caption and brief jobs whose calls still count.
+    const runs = await this.database.pipelineEvent.findMany({ where: { ideaId, jobRunId: { not: null } }, distinct: ['jobRunId'], select: { jobRunId: true } });
+    const used = await this.database.aiCall.count({ where: { jobRunId: { in: runs.map((run) => run.jobRunId!) }, createdAt: { gte: await this.lastPush(this.database, ideaId) } } });
+    return used >= maxModelCallsPerPost;
+  }
+
+  /** The script of this round that passed every check but scored low, kept while it is written once more. */
+  private lowScored(tx: Prisma.TransactionClient, run: JobRun) {
+    return run.kind === 'script_write'
+      ? tx.jobAttempt.findFirst({ where: { jobRunId: run.id, outcome: 'passed', rule: 'judge', finishedAt: { gte: run.stateEnteredAt } }, orderBy: { attempt: 'desc' } })
+      : null;
+  }
+
+  private async commitKept(tx: Prisma.TransactionClient, run: JobRun, kept: JobAttempt) {
+    await tx.jobRun.update({ where: { id: run.id }, data: { knowledgeRefs: kept.knowledgeRefs as Prisma.InputJsonArray } });
+    await this.commit(tx, run, { output: videoScriptSchema.parse(kept.output), snapshot: kept.contextSnapshot as Prisma.InputJsonObject, contextHash: kept.contextHash! });
+  }
+
+  /**
+   * The team is done trying by itself: the owner is told why and gets a card to try again or drop the post. A change to a
+   * delivered post ends instead with the version the owner already has. Nothing is charged either way.
+   */
+  private async stop(tx: Prisma.TransactionClient, run: JobRun, why: Why, step?: PipelineStep) {
+    if (await this.pendingVersion(tx, run)) {
+      const script = run.kind === 'script_write' ? run : await tx.jobRun.findUniqueOrThrow({ where: { id: run.parentRunId! } });
+      await this.stopRevision(tx, script, { rule: why.rule }, revisionStopText(why));
+      return;
     }
+    const waitUntil = new Date(Date.now() + this.config.VIDEO_MATERIAL_TTL_HOURS * hour);
+    await transition(tx, run, 'needs_review', { data: { waitUntil }, detail: { rule: why.rule }, ...(step ? { step } : {}) });
+    await this.stoppedCard(tx, run, why, waitUntil);
+    if (run.kind === 'plan_draft') {
+      const { weekDraftId } = await tx.contentIdea.findUniqueOrThrow({ where: { id: run.ideaId }, select: { weekDraftId: true } });
+      if (weekDraftId) await this.offerAutoApproval(tx, await sendWeekCard(tx, weekDraftId, this.config.CARD_TTL_HOURS));
+    }
+  }
+
+  private async stoppedCards(tx: Prisma.TransactionClient, run: Pick<JobRun, 'brandId' | 'ideaId'>) {
+    const ids = (await tx.jobRun.findMany({ where: { brandId: run.brandId, ideaId: run.ideaId }, select: { id: true } })).map((row) => row.id);
+    const cards = await tx.actionCard.findMany({ where: { brandId: run.brandId, kind: 'post_stopped', state: 'pending' }, select: { id: true, payload: true } });
+    return cards.filter((card) => ids.includes((card.payload as { workflowRunId?: string }).workflowRunId ?? '')).map((card) => card.id);
+  }
+
+  /** One card for a post, also when its caption and its brief both stop. */
+  private async stoppedCard(tx: Prisma.TransactionClient, run: JobRun, why: Why, waitUntil: Date) {
+    if ((await this.stoppedCards(tx, run)).length) return;
+    const topic = await this.topicOf(tx, run);
+    await createAssistantCard(tx, run.brandId, 'post_stopped', {
+      title: 'Bài đang dừng, chờ bạn chọn', workflowRunId: run.id, dueAt: waitUntil.toISOString(),
+      body: { topic: topic.slice(0, 300), text: stopText(why) },
+    }, `Bài «${topic}» đang dừng, đội chưa trừ credit. Bạn xem lý do và chọn cách làm tiếp trong thẻ này nhé.`, waitUntil);
+  }
+
+  /** Writes a script again from the brand's data as it is now, with a new caption and brief. */
+  private async rewriteScript(tx: Prisma.TransactionClient, script: JobRun, by: Actor | undefined, reason: string, step?: PipelineStep) {
+    await this.discardDrafts(tx, script, by, reason);
+    if (script.state !== 'queued') await transition(tx, script, 'queued', { data: { waitUntil: null }, by, reason, ...(step ? { step } : {}) });
+    await this.dispatch(tx, script.id);
+  }
+
+  /**
+   * A queued step whose pg-boss job is gone: it failed every retry, or was lost. One that has not failed lately is queued
+   * once more, because whatever broke may be long over; otherwise the post stops and its owner is told.
+   */
+  async settleStuck(jobRunId: string) {
+    const target = await this.database.jobRun.findUnique({ where: { id: jobRunId }, select: { brandId: true } });
+    if (!target) return;
+    await this.database.$transaction(async (tx) => {
+      await lockBrand(tx, target.brandId);
+      const run = await tx.jobRun.findUnique({ where: { id: jobRunId } });
+      if (run?.state !== 'queued') return;
+      const [job] = await tx.$queryRaw<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM pgboss.job WHERE name = ${queues.videoWorkflow} AND data->>'jobRunId' = ${run.id} AND state IN ('created','retry','active')`;
+      if (job.n) return;
+      const [requeued, failed] = await Promise.all([
+        tx.pipelineEvent.count({ where: { jobRunId: run.id, event: 'requeued', occurredAt: { gte: run.stateEnteredAt } } }),
+        // An outside app giving up is no fault of ours: the step still waits for another one.
+        tx.jobAttempt.findFirst({ where: { jobRunId: run.id, outcome: 'error', writer: { not: 'mcp' }, finishedAt: { gte: run.stateEnteredAt } }, orderBy: { attempt: 'desc' } }),
+      ]);
+      if (!requeued && (!failed || failed.finishedAt.getTime() < Date.now() - hour)) {
+        await recordEvent(tx, { brandId: run.brandId, ideaId: run.ideaId, step: run.kind, event: 'requeued', run });
+        await this.dispatch(tx, run.id);
+        return;
+      }
+      const detail = failed?.detail ?? 'Việc bị mất khỏi hàng đợi hai lần.';
+      await tx.jobRun.update({ where: { id: run.id }, data: { checkResults: [...this.checksOf(run), { status: 'failed', rule: 'error', detail }] as Prisma.InputJsonArray } });
+      await this.stop(tx, run, { rule: 'error', detail });
+    });
+  }
+
+  /** Every minute: no post may stand still without its owner knowing. */
+  async rescueStuck() {
+    const lost = await this.database.$queryRaw<{ id: string }[]>`
+      SELECT r.id FROM job_runs r WHERE r.state = 'queued' AND r.state_entered_at < ${new Date(Date.now() - stuckAfter)}
+        AND NOT EXISTS (SELECT 1 FROM pgboss.job j WHERE j.name = ${queues.videoWorkflow} AND j.data->>'jobRunId' = r.id::text AND j.state IN ('created','retry','active'))`;
+    for (const { id } of lost) await this.settle(id, () => this.settleStuck(id));
+    // Posts that stopped before stopping came with a card and a deadline.
+    const silent = await this.database.jobRun.findMany({ where: { state: 'needs_review', waitUntil: null }, select: { id: true, brandId: true } });
+    for (const { id, brandId } of silent) {
+      await this.settle(id, () => this.database.$transaction(async (tx) => {
+        await lockBrand(tx, brandId);
+        const run = await tx.jobRun.findUnique({ where: { id } });
+        if (run?.state !== 'needs_review' || run.waitUntil) return;
+        const last = this.checksOf(run).at(-1) as { status?: string; rule?: string; detail?: string } | undefined;
+        const why = last?.status === 'failed' && last.rule ? { rule: last.rule, detail: last.detail } : { rule: 'fact_match', detail: 'Thông tin trong hồ sơ đã đổi trong lúc làm bài.' };
+        if (await this.pendingVersion(tx, run)) { await this.stop(tx, run, why); return; }
+        const waitUntil = new Date(Date.now() + this.config.VIDEO_MATERIAL_TTL_HOURS * hour);
+        await tx.jobRun.update({ where: { id }, data: { waitUntil } });
+        await this.stoppedCard(tx, run, why, waitUntil);
+      }));
+    }
+  }
+
+  /** One post that cannot be settled must not keep the others waiting; the next minute tries it again. */
+  private async settle(jobRunId: string, work: () => Promise<unknown>) {
+    try {
+      await work();
+    } catch (error) {
+      this.logger.error(`Không xử lý được việc ${jobRunId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** Steps out of allowance go on once the brand can pay for them again, whoever granted it more and however. */
+  async resumeAllowance() {
+    const waiting = await this.database.jobRun.findMany({ where: { state: 'waiting_allowance' }, select: { id: true, brandId: true, ideaId: true, kind: true } });
+    const told = new Set<string>();
+    for (const { id, brandId, ideaId, kind } of waiting) {
+      await this.settle(id, async () => await this.canPay(brandId, ideaId, kind) && this.database.$transaction(async (tx) => {
+        await lockBrand(tx, brandId);
+        const run = await tx.jobRun.findUnique({ where: { id } });
+        if (run?.state !== 'waiting_allowance' || !await transition(tx, run, 'queued', { data: { waitUntil: null }, reason: 'Đã có thêm hạn mức' })) return;
+        await this.dispatch(tx, id);
+        if (!told.has(brandId)) await this.message(tx, brandId, 'Gói của bạn đã có thêm hạn mức, đội làm tiếp bài đang chờ nhé.');
+        told.add(brandId);
+      }));
+    }
+  }
+
+  /** False only while the step would still be refused: its model is paid from an allowance that is used up. */
+  private async canPay(brandId: string, ideaId: string, kind: GenerationJobKind) {
+    const revising = await this.pendingVersion(this.database, { brandId, ideaId });
+    const route = await this.writer.routeFor(kind, revising ? { revision: {} as Revision } : {}, brandId);
+    if (route?.executor !== 'api') return true;
+    if (await this.database.brandProviderKey.count({ where: { brandId, provider: route.provider, revokedAt: null } })) return true;
+    return await remainingModelAllowance(this.database, brandId) > 0;
+  }
+
+  private checksOf(run: JobRun) {
+    return Array.isArray(run.checkResults) ? run.checkResults : [];
   }
 
   /**
@@ -123,7 +337,7 @@ export class VideoWorkflow {
         return null;
       }
       // An outside app answers on the context its brief was built from (plan 9.9).
-      return { kind: run.kind, attemptCount: run.attemptCount, context: answer?.context ?? await this.context(tx, run) };
+      return { kind: run.kind, ideaId: run.ideaId, attemptCount: run.attemptCount, context: answer?.context ?? await this.context(tx, run) };
     });
     if (!prepared) return 'dropped';
 
@@ -131,23 +345,51 @@ export class VideoWorkflow {
     // A step routed to an outside app waits for it (plan 9.9): look again in 5 minutes, in case the route changed back.
     if (!answer && await this.writer.waitsForApp(prepared.kind, context, brandId)) {
       await this.database.$transaction(async (tx) => {
+        await lockBrand(tx, brandId);
+        const run = await tx.jobRun.findUnique({ where: { id: jobRunId } });
+        if (run?.state !== 'queued') return;
+        const free = !await tx.executorHold.count({ where: { jobRunId } });
+        const kept = free ? await this.lowScored(tx, run) : null;
+        if (kept && kept.finishedAt.getTime() < Date.now() - appRewriteWait) {
+          await this.commitKept(tx, run, kept);
+          return;
+        }
+        if (free && run.stateEnteredAt.getTime() < Date.now() - appTaskWaitDays * 24 * hour) {
+          await this.stop(tx, run, { rule: 'error', detail: `Không app ngoài nào làm việc này sau ${appTaskWaitDays} ngày.` });
+          return;
+        }
         if (!await this.jobs.send(tx, queues.videoWorkflow, { jobRunId }, new Date(Date.now() + 5 * 60_000))) throw new Error('Không thể xếp lịch làm nội dung.');
       });
       return 'waiting';
     }
     const write: StepWriter = answer ? () => this.writer.fromApp(this.generator, prepared.kind, context, answer.data) : this.writer.forBrand(this.generator, brandId);
-    const step = await runVideoStep(write, prepared.kind, context);
-    const { generated, written } = step;
-    let { result } = step;
-    // A passed script is marked by the judge (plan 8.4, 5c), also outside any transaction. It only records, unless a
-    // threshold is set (5e): then a model-written script scored below it is held for review. The template is never held.
-    const judged = prepared.kind === 'script_write' && result.status === 'passed'
+    const byModel = !answer && (await this.writer.routeFor(prepared.kind, context, brandId))?.executor === 'api';
+    if (byModel && await this.outOfCalls(prepared.ideaId)) {
+      await this.database.$transaction(async (tx) => {
+        await lockBrand(tx, brandId);
+        const run = await tx.jobRun.findUniqueOrThrow({ where: { id: jobRunId } });
+        if (run.state !== 'queued') return;
+        const kept = await this.lowScored(tx, run);
+        if (kept) { await this.commitKept(tx, run, kept); return; }
+        const detail = `Bài đã dùng hết ${maxModelCallsPerPost} lượt gọi mô hình.`;
+        await tx.jobRun.update({ where: { id: run.id }, data: { checkResults: [...this.checksOf(run), { status: 'failed', rule: 'call_limit', detail }] as Prisma.InputJsonArray } });
+        await this.stop(tx, run, { rule: 'call_limit', detail });
+      });
+      return 'saved';
+    }
+    // An answer the model gave but nobody can read is a failed try like any other: the next one is told what was wrong.
+    const step: Awaited<ReturnType<typeof runVideoStep>> = await runVideoStep(write, prepared.kind, context).catch((error: unknown) => {
+      if (answer || !(error instanceof ModelWriteError) || !error.usage) throw error;
+      return { result: { status: 'failed', rule: 'schema', detail: error.message }, written: { generated: undefined, writer: 'model', usage: error.usage } };
+    });
+    const { generated, written, result } = step;
+    // A passed script is marked by the judge (plan 8.4, 5c), also outside any transaction. One scored below the threshold is
+    // written once more with the judge's comments and the better of the two is delivered; a score never stops a post. The
+    // template has nothing to improve, and a change the owner asked for is theirs to judge.
+    const judged = prepared.kind === 'script_write' && result.status === 'passed' && !await this.outOfCalls(prepared.ideaId)
       ? await this.judge.score(context, result.output as VideoScript, brandId)
       : null;
-    const floor = judged && written && written.writer !== 'template' ? await this.judge.blockBelow(brandId) : null;
-    if (judged && floor !== null && judged.score < floor) {
-      result = { status: 'failed', rule: 'judge', detail: `Điểm chấm ${judged.score}/100, dưới ngưỡng ${floor}.` };
-    }
+    const threshold = judged && written && written.writer !== 'template' && !context.revision ? await this.judge.blockBelow(brandId) : null;
 
     return this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);
@@ -164,62 +406,69 @@ export class VideoWorkflow {
         where: { id: run.id },
         data: { knowledgeRefs: refs as Prisma.InputJsonArray, ...(templateRef ? { playbookVersion: `${templateRef.key}@v${templateRef.version}` } : written && written.writer !== 'template' ? { playbookVersion: 'free@1' } : {}) },
       });
-      const previousChecks = Array.isArray(run.checkResults) ? run.checkResults : [];
-      const checkResults = [...previousChecks, {
-        contextHash, status: result.status, ...(result.status === 'passed' ? {} : { rule: result.rule, detail: result.detail }),
+      const kept = await this.lowScored(tx, run);
+      const tryAgain = !kept && judged !== null && threshold !== null && judged.score < threshold;
+      const worse = kept && judged && kept.judgeScore !== null && judged.score < kept.judgeScore;
+      const outcome = worse ? { status: 'failed' as const, rule: 'judge', detail: `Bản viết lại được ${judged.score}/100, thấp hơn bản trước (${kept.judgeScore}/100), nên giữ bản trước.` }
+        : result.status === 'passed' ? { status: 'passed' as const, ...(tryAgain ? { rule: 'judge', detail: judgeNotes(judged) } : {}) }
+          : { status: result.status, rule: result.rule, detail: result.detail };
+      const { status, ...finding } = outcome;
+      const checkResults = [...this.checksOf(run), {
+        contextHash, status, ...finding,
         ...(judged ? { judge: judged.score } : {}),
       }] as Prisma.InputJsonArray;
       await recordAttempt(tx, run, {
-        startedAt, outcome: result.status, contextHash, knowledgeRefs: refs, contextSnapshot: snapshot,
+        startedAt, outcome: status, contextHash, knowledgeRefs: refs, contextSnapshot: snapshot,
         ...(written ? { writer: written.writer, ...(written.usage ? { usage: written.usage } : {}) } : {}),
         ...(answer ? { app: answer.app } : {}),
         judge: judged,
         ...(generated === undefined ? {} : { output: generated as Prisma.InputJsonValue }),
-        ...(result.status === 'passed' ? {} : { rule: result.rule, detail: result.detail }),
+        ...finding,
       });
+      await tx.jobRun.update({ where: { id: run.id }, data: { checkResults } });
+      if (tryAgain) {
+        await this.writeAgain(tx, run, 'judge');
+        return 'saved';
+      }
+      if (kept && (worse || result.status !== 'passed')) {
+        await this.commitKept(tx, run, kept);
+        return 'saved';
+      }
 
       if (result.status === 'needs_input') {
-        await this.askForStory(tx, run, checkResults, context, result.question);
+        await this.askForStory(tx, run, context, result.question);
         return 'saved';
       }
       if (result.status === 'failed') {
-        // While a delivered post is being changed the owner has a version that stands: the writer gets one more try, told
-        // what was wrong, and then that version goes back to them. No model is for staff to fix.
-        if (context.revision && result.rule !== 'revision') {
-          await tx.jobRun.update({ where: { id: run.id }, data: { checkResults } });
-          const pending = await this.pendingVersion(tx, run);
-          if (pending && await tx.jobAttempt.count({ where: { jobRunId: run.id, outcome: 'failed', finishedAt: { gte: pending.createdAt } } }) < 2) {
-            await this.dispatch(tx, run.id);
-          } else {
-            const script = run.kind === 'script_write' ? run : await tx.jobRun.findUniqueOrThrow({ where: { id: run.parentRunId! } });
-            await this.stopRevision(tx, script, { rule: result.rule }, 'Đội đã thử sửa nhưng bản mới chưa khớp với hồ sơ hoặc quy định quảng cáo, nên vẫn giữ bản cũ. Nếu bạn muốn thêm giá, địa chỉ hay thông tin mới, bạn cập nhật ở Hồ sơ rồi gửi lại yêu cầu nhé.');
-          }
-          return 'saved';
-        }
-        await transition(tx, run, 'needs_review', { data: { checkResults }, detail: { rule: result.rule } });
-        await this.message(tx, run.brandId, context.revision ? 'Đội cần thêm thời gian để sửa bài theo ý bạn. Xong sẽ gửi ngay ở đây.' : 'Bản nháp cần được kiểm tra thêm trước khi gửi cho bạn. Chưa trừ credit.');
-        if (run.kind === 'plan_draft') {
-          const { weekDraftId } = await tx.contentIdea.findUniqueOrThrow({ where: { id: run.ideaId }, select: { weekDraftId: true } });
-          if (weekDraftId) await this.offerAutoApproval(tx, await sendWeekCard(tx, weekDraftId, this.config.CARD_TTL_HOURS));
-        }
+        // A writer that reads what was wrong gets more tries; the template would only say the same again.
+        const tries = await tx.jobAttempt.count({ where: { jobRunId: run.id, outcome: 'failed', finishedAt: { gte: run.stateEnteredAt } } });
+        if (written && written.writer !== 'template' && tries <= maxAutoRewrites) await this.writeAgain(tx, run, result.rule);
+        else await this.stop(tx, run, result);
         return 'saved';
       }
-
-      const artifact = await tx.generationArtifact.create({
-        data: { jobRunId, schemaVersion: 1, contextSnapshot: snapshot, contextHash, output: result.output },
-      });
-      await transition(tx, run, 'committed', { data: { checkResults } });
-
-      if (run.kind === 'plan_draft') await this.savePlan(tx, run, videoPlanSchema.parse(artifact.output));
-      else if (run.kind === 'script_write') {
-        await this.enqueue(tx, run.brandId, run.ideaId, 'caption_write', run.id);
-        await this.enqueue(tx, run.brandId, run.ideaId, 'edit_spec_write', run.id);
-      } else if (run.parentRunId) {
-        const parent = await tx.jobRun.findFirstOrThrow({ where: { id: run.parentRunId, brandId: run.brandId } });
-        await this.publishBundle(tx, parent);
-      }
+      await this.commit(tx, run, { output: result.output, snapshot, contextHash });
       return 'saved';
     });
+  }
+
+  /** The step stays queued and runs once more, reading why its last answer was not good enough. */
+  private async writeAgain(tx: Prisma.TransactionClient, run: JobRun, rule: string) {
+    await recordEvent(tx, { brandId: run.brandId, ideaId: run.ideaId, step: run.kind, event: 'auto_rewrite', run, detail: { rule } });
+    await this.dispatch(tx, run.id);
+  }
+
+  /** Saves what a step wrote and starts what comes after it. */
+  private async commit(tx: Prisma.TransactionClient, run: JobRun, { output, snapshot, contextHash }: { output: Prisma.InputJsonObject; snapshot: Prisma.InputJsonObject; contextHash: string }) {
+    const artifact = await tx.generationArtifact.create({ data: { jobRunId: run.id, schemaVersion: 1, contextSnapshot: snapshot, contextHash, output } });
+    await transition(tx, run, 'committed');
+    if (run.kind === 'plan_draft') await this.savePlan(tx, run, videoPlanSchema.parse(artifact.output));
+    else if (run.kind === 'script_write') {
+      await this.enqueue(tx, run.brandId, run.ideaId, 'caption_write', run.id);
+      await this.enqueue(tx, run.brandId, run.ideaId, 'edit_spec_write', run.id);
+    } else if (run.parentRunId) {
+      const parent = await tx.jobRun.findFirstOrThrow({ where: { id: run.parentRunId, brandId: run.brandId } });
+      await this.publishBundle(tx, parent);
+    }
   }
 
   /** The context a step is written from, for an outside app's brief (plan 9.9). */
@@ -237,10 +486,12 @@ export class VideoWorkflow {
       const artifact = await tx.generationArtifact.findFirstOrThrow({
         where: { jobRunId: run.parentRunId ?? '', jobRun: { brandId: run.brandId, ideaId: run.ideaId, kind: 'script_write', state: 'committed' } },
       });
-      const snapshot = artifact.contextSnapshot as Partial<VideoContext> & Omit<VideoContext, 'knowledge'>;
+      // The script's own second try is no business of the caption or the brief.
+      const snapshot = { ...artifact.contextSnapshot as Partial<VideoContext> & Omit<VideoContext, 'knowledge'>, retry: undefined };
+      delete snapshot.retry;
       // Snapshots from before 8a have no kind or note.
       const revision = snapshot.revision && await this.revisionOf(tx, run);
-      return { ...snapshot, ...(revision ? { revision } : {}), facts: videoFactsSchema.parse(snapshot.facts), knowledge: snapshot.knowledge ?? await this.resolveKnowledge(tx, run.brandId), script: videoScriptSchema.parse(artifact.output) };
+      return { ...snapshot, ...(revision ? { revision } : {}), ...await this.retryOf(tx, run), facts: videoFactsSchema.parse(snapshot.facts), knowledge: snapshot.knowledge ?? await this.resolveKnowledge(tx, run.brandId), script: videoScriptSchema.parse(artifact.output) };
     }
 
     const idea = await tx.contentIdea.findFirstOrThrow({ where: { id: run.ideaId, brandId: run.brandId } });
@@ -259,13 +510,25 @@ export class VideoWorkflow {
       })).output), scheduledAt: idea.scheduledAt.toISOString() };
     const revision = run.kind === 'script_write' ? await this.revisionOf(tx, run) : null;
     return {
-      plan, material, script: null, ...(revision ? { revision } : {}),
+      plan, material, script: null, ...(revision ? { revision } : {}), ...await this.retryOf(tx, run),
       facts: {
         menuItemId: menu.id, kind: itemKindSchema.parse(menu.kind), dish: menu.name, note: menu.note, priceVnd: menu.priceVnd,
         branchId: branch?.id ?? null, address: branch?.address ?? null,
       },
       knowledge: pinned ?? await this.resolveKnowledge(tx, run.brandId),
     };
+  }
+
+  /** What was wrong with this step's last answer, when it is being written again: by itself, or after a stop. */
+  private async retryOf(tx: Prisma.TransactionClient, run: JobRun): Promise<Pick<VideoContext, 'retry'>> {
+    if (run.state !== 'queued' || run.kind === 'plan_draft') return {};
+    const last = await tx.jobAttempt.findFirst({
+      where: { jobRunId: run.id, outcome: { not: 'error' } }, orderBy: { attempt: 'desc' }, select: { outcome: true, rule: true, detail: true, output: true, finishedAt: true },
+    });
+    // A low score is settled within its own round; a failed check still says what to avoid in the next.
+    if (!last?.detail || (last.rule === 'judge' ? last.finishedAt < run.stateEnteredAt : last.outcome !== 'failed')) return {};
+    const previous = previousText(run.kind, last.output);
+    return { retry: { problem: last.detail, ...(previous ? { previous } : {}) } };
   }
 
   /** The version of this post being written right now because the owner asked for a change, if any. */
@@ -358,7 +621,7 @@ export class VideoWorkflow {
     await tx.contentVersion.update({ where: { id: pending.id }, data: { state: 'cancelled', finishedAt: new Date() } });
     const content = await tx.content.update({ where: { id: pending.contentId }, data: { status: 'review' } });
     await this.discardDrafts(tx, script, by, 'Dừng lần sửa, giữ bản cũ');
-    if (script.state !== 'committed') await transition(tx, script, 'committed', { by, data: { waitUntil: null }, reason: 'Dừng lần sửa, giữ bản cũ', ...(script.state === 'waiting_credit' ? { step: 'bundle' } : {}) });
+    if (script.state !== 'committed') await transition(tx, script, 'committed', { by, data: { waitUntil: null }, reason: 'Dừng lần sửa, giữ bản cũ', ...stepAt(script) });
     await recordEvent(tx, { brandId: script.brandId, ideaId: script.ideaId, step: script.kind, event: 'revision_stopped', run: script, by, detail: { ...detail, version: pending.version } });
     await this.reviewCard(tx, script, content, `${text} Lần này không tính lượt sửa và không trừ credit.`);
   }
@@ -434,47 +697,56 @@ export class VideoWorkflow {
   }
 
   /** `asked`: the writer's own question, when the format it picked needs something nobody has told. */
-  private async askForStory(tx: Prisma.TransactionClient, run: JobRun, checkResults: Prisma.InputJsonArray, context: VideoContext, asked?: string) {
+  private async askForStory(tx: Prisma.TransactionClient, run: JobRun, context: VideoContext, asked?: string) {
     const [published] = questionFor(context).questions;
     const ask = asked ? { text: asked, hint: 'Bạn trả lời đúng điều có thật. Không cần ghi giá hay địa chỉ. Bấm Bỏ qua sẽ dừng bài này và không trừ credit.' } : published;
     const waitUntil = new Date(Date.now() + this.config.VIDEO_MATERIAL_TTL_HOURS * hour);
-    await transition(tx, run, 'waiting_user', { data: { waitUntil, checkResults }, detail: { waitUntil: waitUntil.toISOString() } });
-    const dish = context.facts.kind === 'dish' && context.knowledge.question;
+    await transition(tx, run, 'waiting_user', { data: { waitUntil }, detail: { waitUntil: waitUntil.toISOString() } });
     await createAssistantCard(tx, run.brandId, 'question', {
-      title: asked ? 'Cho đội biết thêm một điều' : dish ? 'Chia sẻ câu chuyện của quán' : 'Chia sẻ một câu chuyện thật', workflowRunId: run.id, dueAt: waitUntil.toISOString(),
+      title: asked ? 'Cho đội biết thêm một điều' : 'Chia sẻ một câu chuyện thật', workflowRunId: run.id, dueAt: waitUntil.toISOString(),
       body: {
         question: ask.text, options: [], long: true, ...(ask.hint ? { hint: ask.hint } : {}),
       },
     }, asked ? `Mình cần bạn cho biết thêm một điều thật để viết bài «${context.plan.topic}». Bạn trả lời trong thẻ này nhé.`
-      : dish ? 'Mình cần một câu chuyện thật của quán để viết tiếp. Bạn kể trong thẻ này nhé.' : 'Mình cần một câu chuyện thật của bạn để viết tiếp. Bạn kể trong thẻ này nhé.', waitUntil);
+      : 'Mình cần một câu chuyện thật của bạn để viết tiếp. Bạn kể trong thẻ này nhé.', waitUntil);
   }
 
-  /** Runs waiting for a story or for credit stop at their deadline. Nothing was charged, so nothing is refunded. */
+  /** Posts waiting for the owner, for credit or for allowance stop at their deadline. Nothing was charged, so nothing is refunded. */
   async expireWaits() {
-    const due = await this.database.jobRun.findMany({
-      where: { state: { in: ['waiting_user', 'waiting_credit'] }, waitUntil: { lte: new Date() } }, select: { id: true, brandId: true },
-    });
+    const due = await this.database.jobRun.findMany({ where: { state: { in: waitingStates }, waitUntil: { lte: new Date() } }, select: { id: true, brandId: true } });
     for (const { id, brandId } of due) {
-      await this.database.$transaction(async (tx) => {
+      await this.settle(id, () => this.database.$transaction(async (tx) => {
         await lockBrand(tx, brandId);
-        const run = await tx.jobRun.findUniqueOrThrow({ where: { id } });
-        if (!['waiting_user', 'waiting_credit'].includes(run.state) || !run.waitUntil || run.waitUntil > new Date()) return;
+        // Gone, or stopped with the rest of its post, by an earlier round of this loop.
+        const run = await tx.jobRun.findUnique({ where: { id } });
+        if (!run || !waitingStates.includes(run.state) || !run.waitUntil || run.waitUntil > new Date()) return;
+        const why = {
+          waiting_user: { reason: 'Hết hạn chờ câu chuyện', text: 'Bài video này đã dừng vì chưa nhận được câu chuyện của bạn. Chưa trừ credit.', revision: 'Đội chưa nhận được câu chuyện nên dừng lần sửa và giữ bản cũ.' },
+          waiting_credit: { reason: 'Hết hạn chờ nạp credit', text: 'Bộ nội dung video đã hết hạn chờ nạp credit nên mình dừng bài này. Chưa trừ credit.', revision: 'Đã hết hạn chờ nạp credit nên đội dừng lần sửa và giữ bản cũ.' },
+          waiting_allowance: { reason: 'Hết hạn chờ thêm hạn mức', text: `Bài «${await this.topicOf(tx, run)}» đã dừng vì gói chưa có thêm hạn mức. Chưa trừ credit.`, revision: 'Gói chưa có thêm hạn mức nên đội dừng lần sửa và giữ bản cũ.' },
+          needs_review: { reason: 'Hết hạn chờ chủ thương hiệu chọn', text: `Đội đã bỏ bài «${await this.topicOf(tx, run)}» vì bài dừng lâu mà chưa có lựa chọn của bạn. Chưa trừ credit.`, revision: 'Đội dừng lần sửa và giữ bản cũ.' },
+        }[run.state as 'waiting_user' | 'waiting_credit' | 'waiting_allowance' | 'needs_review'];
         if (await this.pendingVersion(tx, run)) {
-          await this.stopRevision(tx, run, { reason: 'Hết hạn chờ' }, run.state === 'waiting_user'
-            ? 'Đội chưa nhận được câu chuyện nên dừng lần sửa và giữ bản cũ.' : 'Đã hết hạn chờ nạp credit nên đội dừng lần sửa và giữ bản cũ.');
+          const script = run.kind === 'script_write' ? run : await tx.jobRun.findUniqueOrThrow({ where: { id: run.parentRunId! } });
+          await this.stopRevision(tx, script, { reason: 'Hết hạn chờ' }, why.revision);
           return;
         }
-        await this.cancel(tx, run, run.state === 'waiting_user' ? 'Hết hạn chờ câu chuyện' : 'Hết hạn chờ nạp credit');
-        await this.message(tx, brandId, run.state === 'waiting_user'
-          ? 'Bài video này đã dừng vì chưa nhận được câu chuyện của bạn. Chưa trừ credit.'
-          : 'Bộ nội dung video đã hết hạn chờ nạp credit nên mình dừng bài này. Chưa trừ credit.');
-      });
+        await this.dropPost(tx, run, why.reason);
+        await this.message(tx, brandId, why.text);
+      }));
     }
   }
 
-  private async cancel(tx: Prisma.TransactionClient, run: JobRun, reason: string) {
-    await transition(tx, run, 'cancelled_no_charge', { data: { waitUntil: null }, reason, ...(run.state === 'waiting_credit' ? { step: 'bundle' } : {}) });
-    await tx.planItem.updateMany({ where: { ideaId: run.ideaId, brandId: run.brandId, status: { notIn: ['posted', 'cancelled'] } }, data: { status: 'cancelled' } });
+  /** Ends a post that was never delivered: every step still open stops, uncharged, and it leaves the plan. */
+  private async dropPost(tx: Prisma.TransactionClient, { brandId, ideaId }: Pick<JobRun, 'brandId' | 'ideaId'>, reason: string, by?: Actor) {
+    await this.stopOpen(tx, brandId, ideaId, reason, by);
+    await tx.planItem.updateMany({ where: { ideaId, brandId, status: { notIn: ['posted', 'cancelled'] } }, data: { status: 'cancelled' } });
+  }
+
+  private async stopOpen(tx: Prisma.TransactionClient, brandId: string, ideaId: string, reason: string, by?: Actor) {
+    const runs = await tx.jobRun.findMany({ where: { brandId, ideaId } });
+    for (const run of runs.filter((row) => openStates.includes(row.state))) await transition(tx, run, 'cancelled_no_charge', { by, reason, data: { waitUntil: null }, ...stepAt(run) });
+    await tx.executorHold.deleteMany({ where: { jobRunId: { in: runs.map((run) => run.id) } } });
   }
 
   /**
@@ -490,10 +762,7 @@ export class VideoWorkflow {
       await this.discardDrafts(tx, script, by, reason);
       if (script.state !== 'committed') await transition(tx, script, 'committed', { by, reason, data: { waitUntil: null }, step: 'bundle_approval' });
     }
-    const runs = await tx.jobRun.findMany({ where: { brandId, ideaId } });
-    const open = runs.filter((run) => ['queued', 'waiting_user', 'waiting_credit', 'needs_review'].includes(run.state));
-    for (const run of open) await transition(tx, run, 'cancelled_no_charge', { by, reason, data: { waitUntil: null }, ...(run.state === 'waiting_credit' ? { step: 'bundle' } : {}) });
-    await tx.executorHold.deleteMany({ where: { jobRunId: { in: runs.map((run) => run.id) } } });
+    await this.stopOpen(tx, brandId, ideaId, reason, by);
   }
 
   /** Every top-up gives waiting bundles another chance, whichever card or screen added the credit. */
@@ -505,7 +774,7 @@ export class VideoWorkflow {
   }
 
   /**
-   * Staff restart a run that failed its checks. A script run is rebuilt from scratch together with its caption and
+   * Staff restart a post that stopped, without waiting for its owner. A script run is rebuilt from scratch together with its caption and
    * edit spec, because those were written from the old script. The failed attempts stay in the audit trail.
    */
   async retry(tx: Prisma.TransactionClient, runId: string, actorId: string) {
@@ -513,8 +782,11 @@ export class VideoWorkflow {
     if (!run) throw notFound();
     await lockBrand(tx, run.brandId);
     const current = await tx.jobRun.findUniqueOrThrow({ where: { id: runId } });
-    if (current.state !== 'needs_review') throw new ApiError(409, 'INVALID_STATE', 'Chỉ chạy lại được bài đang chờ kiểm tra.');
+    if (current.state !== 'needs_review') throw new ApiError(409, 'INVALID_STATE', 'Chỉ chạy lại được bài đang dừng.');
     const by: Actor = { actor: 'staff', actorId };
+    // The caption and the brief may both have stopped under one card; it stays while one of them still waits for a choice.
+    const others = await tx.jobRun.count({ where: { ideaId: current.ideaId, state: 'needs_review', id: { not: current.id } } });
+    if (!others) await tx.actionCard.updateMany({ where: { id: { in: await this.stoppedCards(tx, current) }, state: 'pending' }, data: { state: 'expired' } });
     await recordEvent(tx, { brandId: current.brandId, ideaId: current.ideaId, step: current.kind, event: 'staff_retried', run: current, by });
     if (current.kind === 'script_write') {
       await this.discardDrafts(tx, current, by, 'Kịch bản được viết lại nên bản này không còn dùng');
@@ -523,6 +795,34 @@ export class VideoWorkflow {
     await this.audit.record(tx, { entity: 'job_run', entityId: current.id, from: 'needs_review', to: 'queued', actorId, reason: 'Chạy lại sau khi kiểm tra' });
     await this.dispatch(tx, current.id);
     return { id: current.id, state: 'queued' as const };
+  }
+
+  /**
+   * The owner tries a stopped post again. Only the steps that stopped are done again, unless the profile has changed since
+   * the script was written: then the script comes first, or the caption and brief would still follow the old facts.
+   */
+  private async ownerRetry(tx: Prisma.TransactionClient, run: JobRun, by: Actor) {
+    const runs = await tx.jobRun.findMany({ where: { brandId: run.brandId, ideaId: run.ideaId }, include: { artifact: true } });
+    const stopped = runs.filter((row) => row.state === 'needs_review');
+    if (!stopped.length) return 'Đội đang làm tiếp bài này rồi.';
+    await recordEvent(tx, { brandId: run.brandId, ideaId: run.ideaId, step: run.kind, event: 'owner_retried', run, by });
+    const script = runs.find((row) => row.kind === 'script_write');
+    if (script?.state === 'committed' && script.artifact && await this.profileChanged(tx, script, script.artifact.contextSnapshot)) {
+      await this.rewriteScript(tx, script, by, 'Hồ sơ đã đổi nên viết lại từ kịch bản');
+    } else {
+      for (const row of stopped) {
+        await transition(tx, row, 'queued', { data: { waitUntil: null }, by, reason: 'Chủ thương hiệu bấm thử lại' });
+        await this.dispatch(tx, row.id);
+      }
+    }
+    return 'Đội đang làm lại bài này. Xong sẽ gửi ngay ở đây.';
+  }
+
+  private async profileChanged(tx: Prisma.TransactionClient, script: JobRun, snapshot: Prisma.JsonValue) {
+    const told = ({ facts, material, knowledge }: Partial<VideoContext>) => JSON.parse(JSON.stringify([
+      facts, material, knowledge?.answers ?? [], knowledge?.memory ?? [], knowledge?.voice?.payload ?? null,
+    ])) as unknown;
+    return !isDeepStrictEqual(told(await this.context(tx, script)), told(snapshot as Partial<VideoContext>));
   }
 
   /** The owner approved this post's plan: writing starts. Doing it twice changes nothing. */
@@ -547,8 +847,15 @@ export class VideoWorkflow {
   }): Promise<string | undefined> {
     const run = await tx.jobRun.findFirst({ where: { id: input.runId, brandId: input.brandId } });
     if (!run) throw notFound();
-    const item = await tx.planItem.findFirstOrThrow({ where: { ideaId: run.ideaId, brandId: run.brandId } });
     const by: Actor = { actor: 'owner', actorId: input.userId };
+    // Before the rest: a plan that stopped has no place in the week yet.
+    if (input.kind === 'post_stopped') {
+      if (input.action === 'primary') return this.ownerRetry(tx, run, by);
+      if (!await tx.jobRun.count({ where: { ideaId: run.ideaId, state: 'needs_review' } })) return 'Đội đang làm tiếp bài này rồi. Muốn bỏ bài, bạn huỷ ở mục Kế hoạch nhé.';
+      await this.dropPost(tx, run, 'Chủ thương hiệu bỏ bài đang dừng', by);
+      return 'Đội đã bỏ bài này, chưa trừ credit. Bạn gõ /new để chọn ý khác nhé.';
+    }
+    const item = await tx.planItem.findFirstOrThrow({ where: { ideaId: run.ideaId, brandId: run.brandId } });
     const event = { brandId: run.brandId, ideaId: run.ideaId, run, by };
 
     if (input.kind === 'plan_review' && run.kind === 'plan_draft' && input.action === 'primary') {
@@ -615,8 +922,15 @@ export class VideoWorkflow {
     const wrote = await tx.jobAttempt.findFirst({ where: { jobRunId: scriptArtifact.jobRunId, outcome: 'passed' }, orderBy: { attempt: 'desc' }, select: { writer: true } });
     const current = checkVideoOutput('script_write', script, context, wrote?.writer === 'model' || wrote?.writer === 'mcp' ? wrote.writer : 'template');
     if (current.status !== 'passed') {
-      await transition(tx, run, 'needs_review', { step: 'bundle', reason: 'Kiểm tra lại lúc gom bộ không đạt', detail: { rule: current.rule } });
-      await this.message(tx, run.brandId, 'Thông tin trong hồ sơ đã thay đổi trong lúc làm bài. Mình cần kiểm tra lại trước khi gửi. Chưa trừ credit.');
+      // The profile changed while the post was being made: it is written again from what is true now.
+      const rewritten = await tx.pipelineEvent.count({ where: { ideaId: run.ideaId, step: 'bundle', event: 'auto_rewrite', occurredAt: { gte: await this.lastPush(tx, run.ideaId) } } });
+      if (rewritten >= maxAutoRewrites) {
+        await this.stop(tx, run, current, 'bundle');
+        return;
+      }
+      await recordEvent(tx, { brandId: run.brandId, ideaId: run.ideaId, step: 'bundle', event: 'auto_rewrite', run, detail: { rule: current.rule } });
+      await this.rewriteScript(tx, run, undefined, 'Hồ sơ đổi trong lúc làm nên viết lại', 'bundle');
+      await this.message(tx, run.brandId, `Thông tin trong hồ sơ vừa đổi nên đội đang viết lại bài «${await this.topicOf(tx, run)}» cho khớp. Chưa trừ credit.`);
       return;
     }
 

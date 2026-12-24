@@ -53,6 +53,7 @@ function Body({ card }: { card: ActionCard }) {
   switch (card.kind) {
     case 'question': return <p>{data.question}</p>;
     case 'post_change': return <p className="whitespace-pre-line">{data.text}</p>;
+    case 'post_stopped': return <><p><strong>{data.topic}</strong></p><p>{data.text}</p></>;
     case 'fact_review': return <><p className="whitespace-pre-line">{data.text}</p>{data.basis && <p className="ai-muted">{data.basis}</p>}</>;
     case 'link_input': return data.reading ? <p className="ai-muted" role="status">Đội đang đọc link…</p> : null;
     // A waiting card lists them with ticks instead.
@@ -162,6 +163,7 @@ function resultSummary(card: ActionCard): string | null {
   // Names the part of the profile, so an answer still makes sense once the question is folded away.
   if (card.kind === 'question' && (card.body.field || card.body.section || card.body.reactionTo)) return data ? `${card.title}: ${String(data.answer)}` : card.title;
   if (card.kind === 'fact_review' || card.kind === 'post_change') return String(card.body.text);
+  if (card.kind === 'post_stopped') return String(card.body.topic);
   if (!data) return card.result?.note ?? null;
   switch (card.kind) {
     case 'week_review': {

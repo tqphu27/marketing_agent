@@ -1016,6 +1016,7 @@ enum GenerationJobState {
   waiting_user
   needs_review
   waiting_credit
+  waiting_allowance
   committed
   cancelled_no_charge
 }

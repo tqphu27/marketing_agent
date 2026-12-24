@@ -154,7 +154,7 @@ test('a file must be this member\'s own, finished, for the chat, and sent once; 
   expect(await database.chatMessage.count({ where: { brandId: sample.brand.id, role: 'user' } })).toBe(1);
 });
 
-test('the server\'s default model covers tasks with no row of their own, except the judge, and an admin\'s row always wins', async () => {
+test('the server\'s default model covers tasks with no row of their own, the judge follows the script writer, and an admin\'s row always wins', async () => {
   const sample = await shop({ attachmentRoute: false });
   const routes = new AiRouteService(database, app.get(AuditService), fakeClient, { ...config, AI_DEFAULT_ROUTE: 'openai/gpt-6.1-terra/low' });
   const none = new AiRouteService(database, app.get(AuditService), fakeClient, { ...config, AI_DEFAULT_ROUTE: undefined });
@@ -163,13 +163,17 @@ test('the server\'s default model covers tasks with no row of their own, except 
   expect(await routes.routeOf('script_write', sample.brand.id)).toEqual(expected);
   expect(await routes.routeOf('caption_write', null)).toEqual(expected);
   expect(await routes.routeOf('chat_attachment', sample.brand.id)).toEqual(expected);
-  expect(await routes.routeOf('script_judge', sample.brand.id)).toBeNull();
+  expect(await routes.routeOf('script_judge', sample.brand.id)).toEqual(expected);
+  expect(await routes.routeOf('research', sample.brand.id)).toBeNull();
+  expect(await none.routeOf('script_judge', sample.brand.id)).toBeNull();
   expect(await routes.routeOf('plan_draft', sample.brand.id)).toBeNull();
   expect(await none.routeOf('script_write', sample.brand.id)).toBeNull();
   // A row of the brand's own, even one that turns the task off, is not overridden.
   await database.aiRoute.create({ data: { task: 'script_write', scopeKey: sample.brand.id, brandId: sample.brand.id, provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'medium', enabled: false, updatedById: sample.owner.id } });
   expect(await routes.routeOf('script_write', sample.brand.id)).toBeNull();
   expect(await routes.routeOf('script_write', null)).toEqual(expected);
+  await database.aiRoute.updateMany({ where: { task: 'script_write', scopeKey: sample.brand.id }, data: { enabled: true } });
+  expect(await none.routeOf('script_judge', sample.brand.id)).toEqual({ executor: 'api', provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'low', enabled: true });
   expect((await routes.list()).tasks.find((task) => task.key === 'script_write').defaultRoute).toEqual({ provider: 'openai', model: 'gpt-6.1-terra', effort: 'low' });
   expect((await none.list()).tasks.find((task) => task.key === 'script_write').defaultRoute).toBeNull();
 });

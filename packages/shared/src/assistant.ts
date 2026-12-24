@@ -9,7 +9,7 @@ import { itemKindSchema, videoEditSpecSchema, videoScriptSchema } from './video'
 /** Action cards of the AI marketing team (spec 2.3). Labels live here so API and web always agree. */
 export const cardKinds = [
   'link_input', 'question', 'brand_review', 'plan_review', 'asset_request',
-  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report', 'fact_review', 'link_review', 'post_change', 'week_review', 'admin_proposal', 'strategy_review', 'research_review', 'research_offer',
+  'asset_review', 'publish_pack', 'metrics_request', 'budget_raise', 'weekly_report', 'fact_review', 'link_review', 'post_change', 'week_review', 'admin_proposal', 'strategy_review', 'research_review', 'research_offer', 'post_stopped',
 ] as const;
 export const cardKindSchema = z.enum(cardKinds);
 export type CardKind = z.infer<typeof cardKindSchema>;
@@ -34,6 +34,7 @@ export const cardLabels: Record<CardKind, Labels> = {
   strategy_review: { primary: 'Duyệt mục đã chọn', secondary: 'Bỏ hết', todo: 'Duyệt chiến lược', done: { primary: 'Đã duyệt chiến lược', secondary: 'Đã bỏ' } },
   research_review: { primary: 'Xác nhận điều đã chọn', secondary: 'Bỏ hết', todo: 'Xem điều đội tìm được', done: { primary: 'Đã xác nhận', secondary: 'Đã bỏ' } },
   research_offer: { primary: 'Tìm hiểu', secondary: 'Để sau', todo: 'Chọn', done: { primary: 'Đã nhờ đội tìm hiểu', secondary: 'Để sau' } },
+  post_stopped: { primary: 'Thử lại', secondary: 'Bỏ bài, đổi ý khác', todo: 'Xem bài đang dừng', done: { primary: 'Đã nhờ đội thử lại', secondary: 'Đã bỏ bài' } },
   admin_proposal: { primary: 'Đồng ý', secondary: 'Từ chối', todo: 'Xem đề xuất', done: { primary: 'Đã đồng ý đề xuất', secondary: 'Đã từ chối đề xuất' } },
 };
 
@@ -118,6 +119,8 @@ export const cardBodySchemas = {
   research_review: researchReviewBodySchema,
   /** Sent with a week asked for in the chat; nothing is looked into until the owner says so. */
   research_offer: researchOfferBodySchema,
+  /** A post the team could not finish: why, and what the owner can do. */
+  post_stopped: z.object({ topic: line, text: z.string().max(1000) }),
   admin_proposal: z.object({
     tool: adminProposalToolSchema, input: z.record(z.string(), z.json()), details: z.array(z.string().max(2200)).max(10),
   }),
