@@ -1958,3 +1958,31 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .ai-credit-short { margin-block-start: 12px; padding-block-start: 12px; border-block-start: 1px solid var(--border); font-size: 14px; }
 /* The admin grant form: solid, so the page behind never shows through the fields. */
 .dialog-panel:has(.grant-form) { background: var(--surface); }
+
+/* ── Chi phí: mua credit, đơn đang trả, gói theo tháng; trang Thanh toán của admin ─ */
+.billing-buy { display: grid; gap: 14px; max-width: 640px; min-width: 0; margin-bottom: 28px; }
+.billing-buy > header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.billing-buy h2 { font-size: var(--fs-h2); font-weight: var(--fw-strong); }
+.billing-packages { display: grid; min-width: 0; margin: 0; padding: 0; border: 0; border-block: 1px solid var(--border); }
+.billing-packages label { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 14px 4px; font-size: 14px; cursor: pointer; }
+.billing-packages label + label { border-top: 1px solid var(--border); }
+.billing-packages label:hover { background: var(--hover); }
+.billing-packages input { width: 16px; height: 16px; margin-top: 2px; accent-color: var(--accent); }
+.billing-packages label > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.billing-packages strong, .billing-packages b { font-weight: var(--fw-strong); font-variant-numeric: tabular-nums; }
+.billing-packages span > span, .billing-packages small { color: var(--text-secondary); font-size: var(--fs-small); font-weight: 400; }
+.billing-transfer { display: grid; grid-template-columns: 240px minmax(0, 1fr); align-items: start; gap: 16px 24px; padding-block: 16px; border-block: 1px solid var(--border); }
+/* Banking apps need the code on white, in the dark theme too. */
+.billing-transfer img { width: 240px; height: 240px; border-radius: 12px; background: #fff; object-fit: contain; }
+.billing-transfer dl { display: grid; gap: 10px; margin: 0; }
+.billing-transfer dt { color: var(--text-secondary); font-size: var(--fs-small); }
+.billing-transfer dd { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 28px; margin: 0; font-size: 14px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.billing-transfer dd .ui-button { min-height: 28px; padding: 4px 8px; }
+.billing-transfer > p:last-child { grid-column: 1 / -1; }
+.billing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.billing-plan { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding-block: 14px; border-block: 1px solid var(--border); font-size: 14px; }
+.billing-search { max-width: 420px; margin-bottom: 14px; }
+@media (max-width: 639px) {
+  .billing-transfer { grid-template-columns: minmax(0, 1fr); }
+  .billing-transfer dd .ui-button { min-width: 44px; min-height: 44px; }
+}

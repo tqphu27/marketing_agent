@@ -5,7 +5,7 @@ import { errorReporter } from './integrations/error-reporter';
 import { setup } from './setup';
 
 async function main() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { rawBody: true });
   const config = setup(app);
   app.enableShutdownHooks();
   await app.listen(config.API_PORT);

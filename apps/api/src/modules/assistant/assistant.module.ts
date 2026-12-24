@@ -17,6 +17,7 @@ import { notFound } from '../../core/domain-error';
 import { Roles } from '../auth/access.guard';
 import { JobsService, queues } from '../jobs/jobs.service';
 import { BrandsModule } from '../brands/brands.module';
+import { simulatedTopUp } from '../billing/providers';
 import { BrandsService } from '../brands/brands.service';
 import { AuditModule } from '../audit/audit.module';
 import { AuditService } from '../audit/audit.service';
@@ -566,7 +567,7 @@ export class AssistantService {
     });
   }
 
-  /** Simulated top-up. The action transaction already owns the brand lock. */
+  /** Pretend top-up for trying things locally (FEATURE_SIMULATED_TOPUP); real money goes through the billing module. The action transaction already owns the brand lock. */
   private async topUp(tx: Prisma.TransactionClient, brandId: string, credits: number) {
     const { balance, createdAt } = await nextCreditEntry(tx, brandId);
     const balanceAfter = balance + credits;
@@ -616,6 +617,9 @@ export class AssistantService {
       throw new ApiError(409, 'CARD_EXPIRED', 'Thẻ này đã hết hạn. Hỏi lại trong chat để nhận thẻ mới.');
     }
     if (card.state === 'pending') {
+      if (kind === 'budget_raise' && input.action === 'primary' && !simulatedTopUp(this.config)) {
+        throw new ApiError(402, 'PAYMENT_REQUIRED', 'Bạn chọn gói và thanh toán ở màn Chi phí nhé.');
+      }
       const data = this.validate(kind, input);
       const payload = card.payload as CardPayload;
       // A profile question: the answer goes straight into that part of the profile, in their own words.
@@ -865,5 +869,5 @@ class AssistantWorker implements OnApplicationBootstrap {
   }
 }
 
-@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, BrandGrantsController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, StrategyController, BrandResearchController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, BrandGrantsService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, PostReports, PostReminders, IdeaBank, WeekPlans, StrategyPlans, LearningLoop, AppTasks, BrandResearchService, AppExecutor], exports: [AppExecutor, AssistantService] })
+@Module({ imports: [BrandsModule, AuditModule, FilesModule, KnowledgeModule, SettingsModule, OwnerChatModule], controllers: [AssistantController, BrandGrantsController, IdeasController, WeekPlansController, BrandProfileController, BrandOverviewController, InsightsController, StrategyController, BrandResearchController, JobInspectorController, PipelineMonitorController], providers: [AssistantService, BrandGrantsService, IdeasService, LinkProfileService, BrandProfileService, JobInspectorService, PipelineMonitorService, AssistantWorker, BrandOverviewService, InsightsService, MediaService, VideoGenerator, VideoWorkflow, PostChanges, PostReports, PostReminders, IdeaBank, WeekPlans, StrategyPlans, LearningLoop, AppTasks, BrandResearchService, AppExecutor], exports: [AppExecutor, AssistantService, VideoWorkflow] })
 export class AssistantModule {}

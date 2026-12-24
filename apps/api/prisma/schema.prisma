@@ -56,6 +56,7 @@ model User {
   enabledBrandLinks BrandLink[]
   totp              UserTotp?
   recoveryCodes     TotpRecoveryCode[]
+  billingOrders     BillingOrder[]
 
   @@map("users")
 }
@@ -139,6 +140,10 @@ model Brand {
   readingBrandLinks BrandLink[] @relation("ReadableBrandTo")
 
   modelGrants BrandModelGrant[]
+
+  billingOrders        BillingOrder[]
+  billingSubscriptions BillingSubscription[]
+  billingTransactions  BillingTransaction[]
 
   /// "Tự duyệt kế hoạch": null is off. Only plans asked for from this moment on are approved without the owner.
   autoApprovePlansAt   DateTime? @map("auto_approve_plans_at") @db.Timestamptz(3)
@@ -2018,4 +2023,138 @@ model RateLimit {
 
   @@index([resetAt])
   @@map("rate_limits")
+}
+
+/// Something on sale: a one-off top-up or a monthly plan. Prices are entered by staff, never seeded.
+model BillingPackage {
+  id            String         @id @default(uuid()) @db.Uuid
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  name          String
+  description   String         @default("")
+  /// once or month.
+  interval      String
+  credits       Int
+  /// Model spending that comes with it.
+  modelMicroUsd Int            @map("model_micro_usd")
+  priceVnd      Int?           @map("price_vnd")
+  priceUsdCents Int?           @map("price_usd_cents")
+  dodoProductId String?        @map("dodo_product_id")
+  active        Boolean        @default(false)
+  sortOrder     Int            @default(0) @map("sort_order")
+  orders        BillingOrder[]
+
+  @@map("billing_packages")
+}
+
+/// One purchase. Everything it is worth is copied from the package when it is made, so later price changes never touch it.
+model BillingOrder {
+  id            String               @id @default(uuid()) @db.Uuid
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// What the customer writes in the transfer.
+  code          String               @unique
+  brandId       String               @map("brand_id") @db.Uuid
+  packageId     String               @map("package_id") @db.Uuid
+  createdById   String               @map("created_by_id") @db.Uuid
+  /// sepay or dodo.
+  provider      String
+  /// VND (whole dong) or USD (cents).
+  currency      String
+  amount        Int
+  packageName   String               @map("package_name")
+  interval      String
+  credits       Int
+  modelMicroUsd Int                  @map("model_micro_usd")
+  productId     String?              @map("product_id")
+  /// pending, paid, review, expired, cancelled or refunded.
+  status        String               @default("pending")
+  expiresAt     DateTime             @map("expires_at") @db.Timestamptz(3)
+  paidAt        DateTime?            @map("paid_at") @db.Timestamptz(3)
+  /// The provider's checkout session.
+  checkoutRef   String?              @unique @map("checkout_ref")
+  checkoutUrl   String?              @map("checkout_url")
+  /// The last thing the customer should know about it.
+  note          String?
+  brand         Brand                @relation(fields: [brandId], references: [id])
+  package       BillingPackage       @relation(fields: [packageId], references: [id])
+  createdBy     User                 @relation(fields: [createdById], references: [id])
+  subscription  BillingSubscription?
+  transactions  BillingTransaction[]
+
+  @@index([brandId, createdAt])
+  @@index([status, expiresAt])
+  @@map("billing_orders")
+}
+
+/// A monthly plan the provider renews by itself, kept in step with its events.
+model BillingSubscription {
+  id                String               @id @default(uuid()) @db.Uuid
+  createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  brandId           String               @map("brand_id") @db.Uuid
+  orderId           String               @unique @map("order_id") @db.Uuid
+  provider          String
+  providerRef       String               @map("provider_ref")
+  /// The provider's own words: pending, active, on_hold, paused, cancelled, failed, expired, past_due.
+  status            String
+  cancelAtPeriodEnd Boolean              @default(false) @map("cancel_at_period_end")
+  currentPeriodEnd  DateTime?            @map("current_period_end") @db.Timestamptz(3)
+  /// When the newest event applied here happened; older ones that arrive later are ignored.
+  syncedAt          DateTime             @map("synced_at") @db.Timestamptz(3)
+  brand             Brand                @relation(fields: [brandId], references: [id])
+  order             BillingOrder         @relation(fields: [orderId], references: [id])
+  transactions      BillingTransaction[]
+
+  @@unique([provider, providerRef])
+  @@index([brandId])
+  @@map("billing_subscriptions")
+}
+
+/// Money a provider told us about, once per provider reference: that uniqueness is what keeps a repeated webhook from
+/// crediting twice. A credited row's id is also the id of its `brand_model_grants` row.
+model BillingTransaction {
+  id             String               @id @default(uuid()) @db.Uuid
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  provider       String
+  /// payment, refund or dispute.
+  kind           String
+  providerRef    String               @map("provider_ref")
+  /// webhook or api (asked by us after a missed webhook).
+  source         String
+  /// For a refund or a dispute: the payment it is about.
+  paymentRef     String?              @map("payment_ref")
+  /// The bank's own reference, which the webhook and the API share while their ids differ.
+  bankRef        String?              @map("bank_ref")
+  accountNumber  String?              @map("account_number")
+  content        String?
+  amount         BigInt
+  currency       String
+  occurredAt     DateTime             @map("occurred_at") @db.Timestamptz(3)
+  brandId        String?              @map("brand_id") @db.Uuid
+  orderId        String?              @map("order_id") @db.Uuid
+  subscriptionId String?              @map("subscription_id") @db.Uuid
+  /// applied, review (waiting for staff) or dismissed.
+  status         String
+  problem        String?
+  /// A plan's later charge, as opposed to the order's first payment.
+  renewal        Boolean              @default(false)
+  /// What it really moved; negative for a refund.
+  credits        Int                  @default(0)
+  modelMicroUsd  Int                  @default(0) @map("model_micro_usd")
+  ledgerId       String?              @unique @map("ledger_id") @db.Uuid
+  resolution     String?
+  resolvedById   String?              @map("resolved_by_id") @db.Uuid
+  resolvedAt     DateTime?            @map("resolved_at") @db.Timestamptz(3)
+  brand          Brand?               @relation(fields: [brandId], references: [id])
+  order          BillingOrder?        @relation(fields: [orderId], references: [id])
+  subscription   BillingSubscription? @relation(fields: [subscriptionId], references: [id])
+
+  @@unique([provider, kind, providerRef])
+  @@index([status, createdAt])
+  @@index([paymentRef])
+  @@index([bankRef])
+  @@index([orderId])
+  @@map("billing_transactions")
 }

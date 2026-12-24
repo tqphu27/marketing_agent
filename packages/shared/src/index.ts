@@ -91,3 +91,4 @@ export * from './learning';
 export * from './occasions';
 export * from './client-errors';
 export * from './totp';
+export * from './billing';

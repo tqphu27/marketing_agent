@@ -29,6 +29,7 @@ import { UserAdminModule } from './modules/user-admin/user-admin.module';
 import { ShowcaseModule } from './modules/showcase/showcase.module';
 import { OccasionsModule } from './modules/occasions/occasions.module';
 import { SettingsModule } from './modules/settings/settings.module';
+import { BillingModule } from './modules/billing/billing.module';
 import { SourcesModule } from './modules/sources/sources.module';
 
 /** Answers within a few seconds, or gives up: a hung dependency is a failed one. */
@@ -58,7 +59,7 @@ class HealthController {
 }
 
 @Module({
-  imports: [CoreModule, JobsModule, AuthModule, SettingsModule, CampaignsModule, FilesModule, VerificationModule, TasksModule, MatchingModule, NotificationsModule, SubmissionsModule, MetricsModule, PayoutsModule, DisputesModule, ChatModule, AssistantModule, SettlementModule, ReportsModule, LeadsModule, OperationsModule, UserAdminModule, ShowcaseModule, OccasionsModule, SourcesModule, McpModule, ClientErrorsModule],
+  imports: [CoreModule, JobsModule, AuthModule, SettingsModule, CampaignsModule, FilesModule, VerificationModule, TasksModule, MatchingModule, NotificationsModule, SubmissionsModule, MetricsModule, PayoutsModule, DisputesModule, ChatModule, AssistantModule, SettlementModule, ReportsModule, LeadsModule, OperationsModule, UserAdminModule, ShowcaseModule, OccasionsModule, SourcesModule, McpModule, ClientErrorsModule, BillingModule],
   controllers: [HealthController],
 })
 export class AppModule {}

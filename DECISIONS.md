@@ -736,3 +736,12 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 - Khách chỉ thấy số credit. Hạn mức gọi là "phần dùng của gói", chỉ báo khi sắp hết hoặc đã hết, không nêu con số. "Sắp hết" là còn dưới 20% của lần cấp gần nhất, không phải của tổng từng cấp, để thương hiệu được cấp nhiều lần không bị báo khi vẫn còn nhiều.
 - Admin cấp thêm hạn mức và credit ở trang của từng thương hiệu, bắt buộc lý do, ghi nhật ký; ops chỉ xem. Mã của lần bấm là mã dòng được ghi, nên bấm hai lần chỉ cấp một lần. Cấp credit thì bài đang chờ credit chạy tiếp và thẻ nạp của bài đó đóng lại.
 - Thẻ kế hoạch báo khi thiếu credit, tính theo số dư lúc xem sau khi trừ các bài đã duyệt mà chưa giao. Vẫn cho duyệt, vì credit chỉ trừ khi giao bài.
+
+
+## 24/12/2026 · Thanh toán thật bằng SePay và Dodo
+
+- Khách Việt Nam trả VND qua SePay, khách quốc tế trả USD qua Dodo; mặc định theo múi giờ và ngôn ngữ, khách đổi được. Giá do admin nhập, repo không đặt sẵn.
+- Chỉ webhook ký đúng hoặc câu trả lời từ máy chủ nhà cung cấp mới cộng credit. Khoản không khớp chờ đối soát, vì cộng sai khó thu lại hơn cộng chậm.
+- Mỗi khoản trả cộng cả credit và hạn mức mô hình trong một transaction. Hoàn tiền không để số dư âm.
+- Gói tháng qua chuyển khoản chỉ trả cho một tháng, vì ngân hàng không cho tự thu. Credit không hết hạn.
+- Nạp giả lập nằm sau cờ `FEATURE_SIMULATED_TOPUP`, luôn tắt ở production. Chi tiết: `docs/thanh-toan.md`.
