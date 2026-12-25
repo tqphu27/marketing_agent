@@ -121,10 +121,14 @@ test('signup creates a brand membership and consumes signup proof', async () => 
   const identifier = testEmail();
   await post('otp/request', { identifier }).expect(200);
   const verified = await post('otp/verify', { identifier, code: config.DEV_OTP_CODE }).expect(200);
-  const input = { signupToken: verified.body.signupToken, name: 'Phú Trần', role: 'brand_owner', brandName: 'Bếp Nhà' };
+  const input = { signupToken: verified.body.signupToken, name: 'Phú Trần', role: 'brand_owner', brandName: 'Bếp Nhà', channelType: 'personal', industry: 'education' };
+  // A brand is not made without what it is, and an industry off the list is refused.
+  await post('signup', { ...input, industry: undefined }).expect(400);
+  await post('signup', { ...input, channelType: 'shop' }).expect(400);
+  await post('signup', { ...input, industry: 'khong-co' }).expect(422);
   const created = await post('signup', input).expect(201);
   const member = await database.brandMember.findFirst({ where: { userId: created.body.user.id }, include: { brand: true } });
-  expect(member.brand.name).toBe('Bếp Nhà');
+  expect(member.brand).toMatchObject({ name: 'Bếp Nhà', channelType: 'personal', industry: 'education' });
   await post('signup', input).expect(401);
 });
 

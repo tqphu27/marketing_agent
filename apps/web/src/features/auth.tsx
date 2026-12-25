@@ -2,7 +2,7 @@
 
 import {
   meResponseSchema, otpRequestResponseSchema, otpRequestSchema, otpVerifyResponseSchema, otpVerifySchema, signupSchema,
-  type Role, type SessionUser,
+  type ChannelType, type Role, type SessionUser,
 } from '@campaign/shared';
 import { ArrowRight } from 'lucide-react';
 import Link from 'next/link';
@@ -11,6 +11,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { PublicHeader } from '@/components/shell';
 import { Button, ErrorText, Field } from '@/components/ui';
+import { KindAndIndustry } from '@/features/brand/survey';
 import { CodeForm, TotpSetup, verifyTotp } from '@/features/totp';
 import { api, ApiFailure } from '@/lib/api';
 import { creatorMarket } from '@/lib/features';
@@ -31,6 +32,8 @@ export function AuthScreen({ signup, initialRole, next }: { signup?: boolean; in
   const [role, setRole] = useState<'brand_owner' | 'creator'>(creatorMarket ? initialRole ?? 'brand_owner' : 'brand_owner');
   const [name, setName] = useState('');
   const [brandName, setBrandName] = useState('');
+  const [channelType, setChannelType] = useState<ChannelType>('business');
+  const [industry, setIndustry] = useState('');
   const [step, setStep] = useState<'request' | 'verify' | 'profile' | 'totp' | 'totp_setup'>('request');
   const [simulated, setSimulated] = useState(false);
   const [resendIn, setResendIn] = useState(0);
@@ -94,8 +97,8 @@ export function AuthScreen({ signup, initialRole, next }: { signup?: boolean; in
         else if (result.status === 'signup_required') { setProof(result.signupToken); setStep('profile'); }
         else setStep(result.status === 'totp_required' ? 'totp' : 'totp_setup');
       } else {
-        const data = signupSchema.safeParse({ signupToken: proof, name, role, brandName: role === 'brand_owner' ? brandName : undefined });
-        if (!data.success) throw new Error('Điền tên của bạn và tên thương hiệu hoặc kênh.');
+        const data = signupSchema.safeParse({ signupToken: proof, name, role, ...(role === 'brand_owner' ? { brandName, channelType, industry: industry || undefined } : {}) });
+        if (!data.success) throw new Error(industry || role !== 'brand_owner' ? 'Điền tên của bạn và tên thương hiệu hoặc kênh.' : 'Chọn ngành của bạn.');
         const result = await api('/auth/signup', { method: 'POST', body: data.data, schema: meResponseSchema });
         go(result.user, role);
       }
@@ -126,7 +129,7 @@ export function AuthScreen({ signup, initialRole, next }: { signup?: boolean; in
       <h1>{step === 'verify' ? 'Nhập mã xác nhận' : signup || step === 'profile' ? 'Tạo tài khoản' : 'Đăng nhập'}</h1>
       <p className="mt-2 text-sm text-muted">{step === 'request' ? 'Nhập email để nhận mã xác nhận.' :
         step === 'verify' ? simulated ? `Mã dành cho ${identifier}.` : `Mình đã gửi mã tới ${identifier}. Chưa thấy thì bạn xem cả mục thư rác.` :
-          creatorMarket ? 'Chọn vai trò và nhập thông tin để bắt đầu.' : 'Nhập thông tin để bắt đầu. Ngành và loại kênh bạn chọn ở bước sau.'}</p>
+          creatorMarket ? 'Chọn vai trò và nhập thông tin để bắt đầu.' : 'Nhập thông tin để bắt đầu.'}</p>
       <form className="mt-6 grid gap-4" onSubmit={submit}>
         {showRoles && <fieldset><legend className="mb-2 text-sm font-semibold">Tôi là</legend><div className="grid grid-cols-2 gap-2">
           {([{ id: 'brand_owner', label: 'Thương hiệu' }, { id: 'creator', label: 'Người sáng tạo' }] as const).map(({ id, label }) =>
@@ -142,7 +145,10 @@ export function AuthScreen({ signup, initialRole, next }: { signup?: boolean; in
         </>}
         {step === 'profile' && <>
           <Field label="Tên của bạn">{(props) => <input {...props} className="control" value={name} required onChange={(e) => setName(e.currentTarget.value)} />}</Field>
-          {role === 'brand_owner' && <Field label="Tên thương hiệu hoặc kênh">{(props) => <input {...props} className="control" value={brandName} required onChange={(e) => setBrandName(e.currentTarget.value)} />}</Field>}
+          {role === 'brand_owner' && <>
+            <Field label="Tên thương hiệu hoặc kênh">{(props) => <input {...props} className="control" value={brandName} required onChange={(e) => setBrandName(e.currentTarget.value)} />}</Field>
+            <KindAndIndustry channelType={channelType} onChannelType={setChannelType} industry={industry} onIndustry={setIndustry} />
+          </>}
         </>}
         <ErrorText error={error} />
         <Button variant="primary" pending={pending} type="submit">{step === 'request' ? 'Gửi mã' : step === 'verify' ? 'Xác nhận mã' : 'Tạo tài khoản'}<ArrowRight className="size-4" /></Button>

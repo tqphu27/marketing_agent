@@ -482,6 +482,7 @@ export class VideoWorkflow {
 
   /** Caption and edit spec read the script's snapshot, knowledge included, so all three follow the same versions. */
   private async context(tx: Prisma.TransactionClient, run: JobRun, pinned?: VideoKnowledge): Promise<VideoContext> {
+    const { name: brandName } = await tx.brand.findUniqueOrThrow({ where: { id: run.brandId }, select: { name: true } });
     if (run.kind === 'caption_write' || run.kind === 'edit_spec_write') {
       const artifact = await tx.generationArtifact.findFirstOrThrow({
         where: { jobRunId: run.parentRunId ?? '', jobRun: { brandId: run.brandId, ideaId: run.ideaId, kind: 'script_write', state: 'committed' } },
@@ -491,7 +492,7 @@ export class VideoWorkflow {
       delete snapshot.retry;
       // Snapshots from before 8a have no kind or note.
       const revision = snapshot.revision && await this.revisionOf(tx, run);
-      return { ...snapshot, ...(revision ? { revision } : {}), ...await this.retryOf(tx, run), facts: videoFactsSchema.parse(snapshot.facts), knowledge: snapshot.knowledge ?? await this.resolveKnowledge(tx, run.brandId), script: videoScriptSchema.parse(artifact.output) };
+      return { ...snapshot, brandName, ...(revision ? { revision } : {}), ...await this.retryOf(tx, run), facts: videoFactsSchema.parse(snapshot.facts), knowledge: snapshot.knowledge ?? await this.resolveKnowledge(tx, run.brandId), script: videoScriptSchema.parse(artifact.output) };
     }
 
     const idea = await tx.contentIdea.findFirstOrThrow({ where: { id: run.ideaId, brandId: run.brandId } });
@@ -510,7 +511,7 @@ export class VideoWorkflow {
       })).output), scheduledAt: idea.scheduledAt.toISOString() };
     const revision = run.kind === 'script_write' ? await this.revisionOf(tx, run) : null;
     return {
-      plan, material, script: null, ...(revision ? { revision } : {}), ...await this.retryOf(tx, run),
+      plan, brandName, material, script: null, ...(revision ? { revision } : {}), ...await this.retryOf(tx, run),
       facts: {
         menuItemId: menu.id, kind: itemKindSchema.parse(menu.kind), dish: menu.name, note: menu.note, priceVnd: menu.priceVnd,
         branchId: branch?.id ?? null, address: branch?.address ?? null,

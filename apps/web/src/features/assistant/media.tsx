@@ -11,6 +11,7 @@ import { useState } from 'react';
 import { Button, Empty, LinkButton, Load, Modal, PageHeader, TabStrip } from '@/components/ui';
 import { BrandFilter, BrandTag, useBrandQueries, useBrandScope } from '@/features/brand/brand-switch';
 import { useApiAction } from '@/lib/use-api';
+import { FiguresButton } from './figures';
 
 const number = new Intl.NumberFormat('vi-VN');
 const parts = new Intl.DateTimeFormat('vi-VN', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Ho_Chi_Minh' });
@@ -63,7 +64,7 @@ export function MediaViewer({ media, title, autoPlay = false }: { media: MediaVi
 
 const statusLabels: Record<ContentView['status'], string> = { making: 'Đang làm', review: 'Chờ duyệt', approved: 'Đã duyệt', posted: 'Đã đăng', cancelled: 'Đã huỷ' };
 type Filter = 'all' | ContentView['status'];
-const cardAction: Record<ContentView['status'], string> = { making: 'Gửi clip', review: 'Duyệt', approved: 'Đăng', posted: 'Nhập số', cancelled: 'Xem' };
+const cardAction: Record<ContentView['status'], string> = { making: 'Gửi clip', review: 'Duyệt', approved: 'Đăng', posted: 'Xem thẻ', cancelled: 'Xem' };
 
 type Counts = Record<string, number>;
 const sumCounts = (all: Counts[]) => all.reduce<Counts>((sum, counts) => {
@@ -102,7 +103,9 @@ export function ContentScreen({ brand }: { brand?: string }) {
               ? <span><strong>{number.format(item.views)}</strong> lượt xem</span>
               : <span>{dayTime.format(new Date(item.postedAt ?? item.scheduledAt))}</span>}
             {item.script && <button type="button" className="inline-link" onClick={() => setOpenId(item.id)}>Xem nội dung</button>}
-            {item.cardId && <Link className="inline-link" href={`/brand?brand=${item.brandId}&card=${item.cardId}`}>{cardAction[item.status]}</Link>}
+            {item.status === 'posted'
+              ? <FiguresButton brandId={item.brandId} contentId={item.id} topic={item.topic} />
+              : item.cardId && <Link className="inline-link" href={`/brand?brand=${item.brandId}&card=${item.cardId}`}>{cardAction[item.status]}</Link>}
           </span>
         </div>
       </li>)}</ul> : <Empty text="Chưa có nội dung nào ở mục này." action={openChat} />)}
@@ -162,6 +165,7 @@ function ContentDetail({ item }: { item: ContentView & { brandId: string } }) {
       </details>)}
       {reuse.error && <p className="ai-failed" role="alert">{reuse.error.message}</p>}
       <div className="ai-detail-actions">
+        {item.status === 'posted' && <FiguresButton brandId={item.brandId} contentId={item.id} topic={item.topic} variant="secondary" />}
         {item.cardId && <LinkButton href={`/brand?brand=${item.brandId}&card=${item.cardId}`} variant="primary">Mở trong chat</LinkButton>}
         {item.postUrl && <a className="inline-link" href={item.postUrl} target="_blank" rel="noreferrer">Xem bài đã đăng<ExternalLink className="size-3" aria-hidden /></a>}
       </div>

@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  brandAnswerLimit, brandProfileSchema, channelTypeSchema, itemKindLabels, itemKinds, itemKindSchema, mainItemField, myBrandCreateSchema, myBrandSchema, profileBasicsInputSchema, profileDishInputSchema, usualItemKind,
+  brandAnswerLimit, brandProfileSchema, channelTypeSchema, itemKindLabels, itemKinds, itemKindSchema, mainItemField, myBrandCreateSchema, myBrandSchema, profileDishInputSchema, usualItemKind,
   type BrandField, type BrandProfile, type ChannelType, type ItemKind, type MyBrand, type ProfileField,
 } from '@campaign/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -16,6 +16,27 @@ const kinds: { id: ChannelType; label: string; hint: string }[] = [
   { id: 'business', label: 'Doanh nghiệp, cửa hàng', hint: 'Giới thiệu thứ bạn bán hoặc dịch vụ' },
   { id: 'personal', label: 'Kênh cá nhân', hint: 'Bạn là người kể, nói về chủ đề của mình' },
 ];
+
+/** What the brand is: asked at sign-up and in "Thêm thương hiệu". */
+export function KindAndIndustry({ channelType, onChannelType, industry, onIndustry, error }: {
+  channelType: ChannelType; onChannelType: (value: ChannelType) => void; industry: string; onIndustry: (value: string) => void; error?: string;
+}) {
+  const meta = useMeta();
+  return <>
+    <fieldset className="brand-survey-kinds"><legend className="field-label">Đây là</legend>
+      {kinds.map((kind) => <label key={kind.id} data-on={channelType === kind.id || undefined}>
+        <input type="radio" name="channel-type" className="sr-only" value={kind.id} checked={channelType === kind.id} onChange={(event) => onChannelType(channelTypeSchema.parse(event.currentTarget.value))} />
+        <strong>{kind.label}</strong><small>{kind.hint}</small>
+      </label>)}
+    </fieldset>
+    <Field label="Ngành" hint="Chưa thấy ngành của bạn thì chọn Ngành khác." error={error}>{(props) => <select {...props} className="control" value={industry}
+      onChange={(event) => onIndustry(event.currentTarget.value)}>
+      <option value="">Chọn ngành</option>
+      {meta.data?.industries.map((row) => <option key={row.id} value={row.id}>{row.label}</option>)}
+    </select>}</Field>
+    <ErrorText error={meta.error} />
+  </>;
+}
 
 /** "Thêm thương hiệu": the survey in a dialog. Closing it midway keeps the brand; the rest is asked in "Hồ sơ" later. */
 export function NewBrandButton({ variant, onCreated }: { variant: 'primary' | 'secondary' | 'ghost'; onCreated: (brandId: string) => void }) {
@@ -34,64 +55,43 @@ export function NewBrandButton({ variant, onCreated }: { variant: 'primary' | 's
 
 /**
  * A few questions when a brand is added, one per screen, each may be skipped. Answers go straight into the profile, so
- * nothing here is asked again by the new-post form or the chat. `brandId`: the brand exists already (made at sign-up).
+ * nothing here is asked again by the new-post form or the chat. `brandId`: the brand exists already (made at sign-up,
+ * which asked what it is).
  */
 export function BrandSurvey({ brandId, onBrand, onDone }: { brandId?: string; onBrand?: (brandId: string) => void; onDone: () => void }) {
   const [made, setMade] = useState<string | null>(null);
-  const [started, setStarted] = useState(false);
   const id = made ?? brandId ?? null;
   const profile = useApi(`/brands/${id}/profile`, brandProfileSchema, id !== null);
-  if (!id) return <Start onCreated={(brand) => { setMade(brand.id); setStarted(true); onBrand?.(brand.id); }} />;
+  if (!id) return <Start onCreated={(brand) => { setMade(brand.id); onBrand?.(brand.id); }} />;
   return <Load loading={profile.isLoading} error={profile.error} retry={() => void profile.refetch()}>
-    {profile.data && (started
-      ? <Questions brandId={id} profile={profile.data} onDone={onDone} />
-      : <Start brandId={id} profile={profile.data} onSaved={() => setStarted(true)} />)}
+    {profile.data && <Questions brandId={id} profile={profile.data} onDone={onDone} />}
   </Load>;
 }
 
-type StartProps = { brandId?: undefined; profile?: undefined; onCreated: (brand: MyBrand) => void; onSaved?: undefined }
-  | { brandId: string; profile: BrandProfile; onSaved: () => void; onCreated?: undefined };
-
-/** What the brand is. The name is asked only when there is no brand yet. */
-function Start({ brandId, profile, onCreated, onSaved }: StartProps) {
+/** The name and what the brand is. */
+function Start({ onCreated }: { onCreated: (brand: MyBrand) => void }) {
   const client = useQueryClient();
-  const meta = useMeta();
   const [name, setName] = useState('');
-  const [channelType, setChannelType] = useState<ChannelType>(profile?.channelType ?? 'business');
-  // A brand never edited still has the industry sign-up gave it, which nobody chose.
-  const [industry, setIndustry] = useState(profile && profile.version > 0 ? profile.industry : '');
+  const [channelType, setChannelType] = useState<ChannelType>('business');
+  const [industry, setIndustry] = useState('');
   const [errors, setErrors] = useState<{ name?: string; industry?: string }>({});
   const save = useMutation({
-    mutationFn: async (): Promise<MyBrand | null> => {
-      if (!brandId) return api('/me/brands', { method: 'POST', body: myBrandCreateSchema.parse({ name, channelType, industry }), schema: myBrandSchema });
-      const body = profileBasicsInputSchema.parse({ name: profile.name, channelType, industry, subIndustry: industry === profile.industry ? profile.subIndustry : null, version: profile.version });
-      client.setQueryData([`/brands/${brandId}/profile`], await api(`/brands/${brandId}/profile`, { method: 'PUT', body, schema: brandProfileSchema }));
-      return null;
-    },
+    mutationFn: () => api('/me/brands', { method: 'POST', body: myBrandCreateSchema.parse({ name, channelType, industry }), schema: myBrandSchema }),
     onSuccess: async (brand) => {
       await client.invalidateQueries({ queryKey: ['/me/brands'] });
-      if (brand) onCreated?.(brand); else onSaved?.();
+      onCreated(brand);
     },
   });
   return <form className="brand-survey" noValidate onSubmit={(event) => {
     event.preventDefault();
-    const next = { name: brandId || name.trim() ? undefined : 'Nhập tên thương hiệu.', industry: industry ? undefined : 'Chọn ngành.' };
+    const next = { name: name.trim() ? undefined : 'Nhập tên thương hiệu.', industry: industry ? undefined : 'Chọn ngành.' };
     setErrors(next);
     if (!next.name && !next.industry) save.mutate();
   }}>
-    {!brandId && <Field label="Tên thương hiệu hoặc tên kênh" error={errors.name}>{(props) => <input {...props} className="control" value={name} maxLength={120} autoFocus
-      onChange={(event) => { setName(event.currentTarget.value); setErrors((old) => ({ ...old, name: undefined })); }} />}</Field>}
-    <fieldset className="brand-survey-kinds"><legend className="field-label">Đây là</legend>
-      {kinds.map((kind) => <label key={kind.id} data-on={channelType === kind.id || undefined}>
-        <input type="radio" name="channel-type" className="sr-only" value={kind.id} checked={channelType === kind.id} onChange={(event) => setChannelType(channelTypeSchema.parse(event.currentTarget.value))} />
-        <strong>{kind.label}</strong><small>{kind.hint}</small>
-      </label>)}
-    </fieldset>
-    <Field label="Ngành" hint="Chưa thấy ngành của bạn thì chọn Ngành khác." error={errors.industry}>{(props) => <select {...props} className="control" value={industry}
-      onChange={(event) => { setIndustry(event.currentTarget.value); setErrors((old) => ({ ...old, industry: undefined })); }}>
-      <option value="">Chọn ngành</option>
-      {meta.data?.industries.map((row) => <option key={row.id} value={row.id}>{row.label}</option>)}
-    </select>}</Field>
+    <Field label="Tên thương hiệu hoặc tên kênh" error={errors.name}>{(props) => <input {...props} className="control" value={name} maxLength={120} autoFocus
+      onChange={(event) => { setName(event.currentTarget.value); setErrors((old) => ({ ...old, name: undefined })); }} />}</Field>
+    <KindAndIndustry channelType={channelType} onChannelType={setChannelType} industry={industry} error={errors.industry}
+      onIndustry={(value) => { setIndustry(value); setErrors((old) => ({ ...old, industry: undefined })); }} />
     <ErrorText error={save.error} />
     <div className="brand-survey-actions"><Button type="submit" variant="primary" pending={save.isPending}>Tiếp tục</Button></div>
   </form>;

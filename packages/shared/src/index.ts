@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { channelTypeSchema } from './knowledge';
 
 export const APP_NAME = 'BriefFlock';
 
@@ -27,9 +28,13 @@ export const signupSchema = z.object({
   name: z.string().trim().min(1).max(120),
   role: z.enum(['brand_owner', 'creator']),
   brandName: z.string().trim().min(1).max(120).optional(),
-}).refine((value) => value.role !== 'brand_owner' || value.brandName !== undefined, {
-  path: ['brandName'],
-  message: 'Nhập tên thương hiệu.',
+  channelType: channelTypeSchema.optional(),
+  industry: z.string().trim().min(1, 'Chọn ngành.').max(80).optional(),
+}).superRefine((value, ctx) => {
+  if (value.role !== 'brand_owner') return;
+  for (const [path, message] of [['brandName', 'Nhập tên thương hiệu.'], ['channelType', 'Chọn thương hiệu hay kênh cá nhân.'], ['industry', 'Chọn ngành.']] as const) {
+    if (value[path] === undefined) ctx.addIssue({ code: 'custom', path: [path], message });
+  }
 });
 
 export const sessionUserSchema = z.object({

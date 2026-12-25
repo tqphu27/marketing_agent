@@ -57,8 +57,8 @@ export class PostReports {
     });
   }
 
-  /** Numbers the owner typed in the chat, put on a card for them to check and send. */
-  proposeFigures(brandId: string, postId: string, told: Partial<PostFigures> & { views: number }): Promise<ReportCard> {
+  /** Numbers the owner typed, in the chat or (`entered`) on the post itself, put on a card to check and send. */
+  proposeFigures(brandId: string, postId: string, told: Partial<PostFigures> & { views: number }, entered = false): Promise<ReportCard> {
     return this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);
       const { content, topic } = await this.delivered(tx, brandId, postId);
@@ -70,7 +70,7 @@ export class PostReports {
       const draft = Object.fromEntries(metricKeys.flatMap((key) => { const value = told[key] ?? before?.[key]; return value === undefined ? [] : [[key, value]]; }));
       return this.put(tx, brandId, 'metrics_request', content.id, {
         title: checkpoint ? `Số liệu bài sau ${checkpoint} giờ` : 'Số liệu bài mới đăng', context: topic, body: { contentId: content.id, checkpointHours: checkpoint },
-      }, { draft }, 'Bạn xem lại số rồi bấm gửi để đội lưu nhé.', checkpoint);
+      }, { draft }, entered ? `Số liệu bạn vừa nhập cho bài «${topic}».` : 'Bạn xem lại số rồi bấm gửi để đội lưu nhé.', checkpoint);
     });
   }
 

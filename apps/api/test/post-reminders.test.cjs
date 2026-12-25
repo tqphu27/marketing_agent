@@ -177,3 +177,28 @@ test('a post not approved yet is brought up once within 12 hours of its time, on
   await remind(plus(25));
   expect(await packs(brand.id)).toHaveLength(1);
 });
+
+test('numbers are typed in on a posted post itself, without the chat or a model', async () => {
+  const { agent, brand } = await ownerBrand();
+  const { content } = await delivered(brand.id, 'approved', hours(-30));
+  const url = `/brands/${brand.id}/contents/${content.id}/metrics`;
+  const rows = () => database.contentMetric.findMany({ where: { contentId: content.id } });
+  await post(agent, url, { views: 10 }, randomUUID()).expect(422);
+  await database.content.update({ where: { id: content.id }, data: { status: 'posted', postedAt: hours(-25) } });
+  await post(agent, url, { likes: 3 }, randomUUID()).expect(400);
+  await post(agent, url, { views: '' }, randomUUID()).expect(400);
+  await post((await signIn('admin')).agent, url, { views: 10 }, randomUUID()).expect(403);
+  await post((await ownerBrand()).agent, url, { views: 10 }, randomUUID()).expect(404);
+
+  const key = randomUUID();
+  await post(agent, url, { views: '1200', likes: 30 }, key).expect(204);
+  await post(agent, url, { views: '1200', likes: 30 }, key).expect(204);
+  expect(await rows()).toMatchObject([{ checkpointHours: 24, views: 1200, likes: 30, comments: 0, source: 'manual' }]);
+  const cards = () => database.actionCard.findMany({ where: { brandId: brand.id, kind: 'metrics_request' } });
+  expect(await cards()).toMatchObject([{ state: 'confirmed', payload: { body: { contentId: content.id, checkpointHours: 24 } } }]);
+  expect(await says(brand.id, 'Số liệu bạn vừa nhập')).toHaveLength(1);
+
+  // Sent again later: a box left empty keeps the number on file.
+  await post(agent, url, { views: 2000 }, randomUUID()).expect(204);
+  expect(await rows()).toMatchObject([{ views: 2000, likes: 30 }]);
+});

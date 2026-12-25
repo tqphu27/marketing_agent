@@ -56,7 +56,7 @@ async function signUp() {
   const identifier = `${randomUUID()}@trial.test`;
   await post(agent, '/auth/otp/request', { identifier }).expect(200);
   const { signupToken } = (await post(agent, '/auth/otp/verify', { identifier, code: config.DEV_OTP_CODE }).expect(200)).body;
-  const { user } = (await post(agent, '/auth/signup', { signupToken, name: 'Chị Hoa', role: 'brand_owner', brandName: 'Tiệm Hoa' }).expect(201)).body;
+  const { user } = (await post(agent, '/auth/signup', { signupToken, name: 'Chị Hoa', role: 'brand_owner', brandName: 'Tiệm Hoa', channelType: 'business', industry: 'beauty' }).expect(201)).body;
   const { brandId } = await database.brandMember.findFirstOrThrow({ where: { userId: user.id } });
   return { agent, user, brandId };
 }

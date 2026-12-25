@@ -777,3 +777,15 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 - "Khoảng N bài" lấy credit của gói chia cho giá một bài đang đặt trong Cấu hình, để người mới hiểu credit đáng bao nhiêu.
 - Admin ghi quyền lợi từng dòng và đánh dấu một gói khuyên dùng. Mẫu Plus, Pro chỉ điền sẵn chữ, không điền giá hay số credit.
 - Gói hiện tại là gói thẻ đang gia hạn, hoặc gói tháng chuyển khoản gần nhất trong một tháng kể từ lúc trả. Đang có gói thẻ thì chưa đổi thẳng sang gói thẻ khác được, phải dừng gia hạn trước.
+
+## 25/12/2026 · Số trong tên, chữ trên hình để trống, lời dặn viết
+
+- Số trong tên thương hiệu, tên người kể và tên món là số đã biết. Vì sao: «T1 Tiệm Vải Mộc» hay «Spa 24h» bị từ chối chỉ vì chính tên của mình. Ngữ cảnh làm bài ghi thêm `brandName`, vì kênh cá nhân không có tên thương hiệu trong người kể.
+- Người viết (mô hình hoặc app ngoài) để trống chữ trên hình thì lấy tên món, riêng cảnh có ô địa chỉ lấy địa chỉ; không còn lấy «tên chủ, chủ <thương hiệu>». Vì sao: dòng này lặp lại trên mọi cảnh giữa và không nói gì về bài. Brief theo khung vẫn đặt chữ đúng như khung.
+- Lời dặn: lời nói không phải chỉ dẫn quay; không tự thêm bước dịch vụ hay lời hứa mà hồ sơ không ghi (kịch bản và caption), cần thì hỏi qua `needs`. Bộ kiểm chưa bắt được hai lỗi này bằng code.
+
+## 25/12/2026 · Chọn ngành khi đăng ký, nút nhập số liệu
+
+- Đăng ký chủ thương hiệu bắt buộc chọn loại kênh và ngành (`signupSchema`), không còn gán ngành đầu danh sách (`fnb`). Vì sao: tiệm spa, tiệm vải bị làm bài như quán ăn. Onboarding bỏ màn hỏi lại hai thứ này. Không sửa dữ liệu thương hiệu đã tạo.
+- Bài đã đăng có nút «Nhập số liệu» (màn Nội dung, màn Kết quả), gọi `POST /brands/:id/contents/:contentId/metrics`. Vì sao: trước đó chỉ nhập được bằng cách nói trong chat, tức là cần mô hình AI.
+- Số nhập ở nút đi qua đúng thẻ `metrics_request` rồi xác nhận ngay, nên được lưu, hiện trong chat và kéo theo câu hỏi, bài học y như nói trong chat. Ô để trống giữ số đã có ở mốc đó.

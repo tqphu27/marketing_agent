@@ -52,6 +52,8 @@ export type WritingItem = { text: string; ref: KnowledgeRef };
 export type VideoContext = {
   plan: VideoPlan;
   facts: VideoFacts;
+  /** The brand's name, whose numbers ("Spa 24h") are no claim. Missing in snapshots taken before 25/12/2026. */
+  brandName?: string;
   material: { id: string; text: string } | null;
   script: VideoScript | null;
   knowledge: VideoKnowledge;
@@ -119,6 +121,12 @@ const onScreen = (context: VideoContext, slot: 'dish' | 'persona' | 'address') =
 const defaultCameras = { first: 'Cận cảnh, ngang tầm mắt, máy giữ yên', middle: 'Trung cảnh, cầm tay nhẹ, người kể nhìn vào ống kính', last: 'Cận cảnh, máy giữ yên' };
 const defaultMusic = 'Nhạc nền nhẹ, không lời, nhịp vừa; chọn trong thư viện nhạc của nền tảng, không dùng bài có bản quyền.';
 
+/**
+ * The words on screen for a shot whose writer gave none: what the post is about, or the address where the template shows
+ * it. Never the teller's line ("Chị Hạnh, chủ …"), which would repeat over every shot of the middle part.
+ */
+const blankOnScreen = (context: VideoContext, slot: 'dish' | 'persona' | 'address') => onScreen(context, slot === 'persona' ? 'dish' : slot);
+
 /** A shot as a writer gives it. `beat` is the part of the script it films, from 1; `seconds` how long it should run, before the parts are made to add up. */
 export type ShotDraft = { description: string; camera?: string; onScreen?: string; beat?: number; seconds?: number };
 
@@ -157,7 +165,7 @@ export function briefOf(
   const seconds = script.beats.flatMap((beat, index) => shareSeconds(beat.seconds, drafts.filter((_, at) => parts[at] === index).map((draft) => draft.seconds ?? 1)));
   const last = drafts.length - 1;
   const shots = drafts.map((draft, index) => ({
-    description: draft.description, onScreen: draft.onScreen ?? onScreen(context, frameOf(context, parts[index], script.beats.length).onScreen), seconds: seconds[index],
+    description: draft.description, onScreen: draft.onScreen ?? blankOnScreen(context, frameOf(context, parts[index], script.beats.length).onScreen), seconds: seconds[index],
     camera: draft.camera ?? (index === 0 ? defaultCameras.first : index === last ? defaultCameras.last : defaultCameras.middle),
     ...(parts[index] === parts[index - 1] ? {} : { voice: script.beats[parts[index]].line }),
     textFrom: seconds[index] > 1 ? 0.5 : 0, textTo: seconds[index],
@@ -192,7 +200,10 @@ export class VideoGenerator {
         const script = context.script;
         if (!script) throw new Error('Kịch bản phải được lưu trước khi lên shot list.');
         // One shot for each part, however many the script has: a script from a model may be filmed by the template.
-        return briefOf(context, script, script.beats.map((_, index) => ({ description: frameOf(context, index, script.beats.length).description }))) satisfies VideoEditSpec | null;
+        return briefOf(context, script, script.beats.map((_, index) => {
+          const frame = frameOf(context, index, script.beats.length);
+          return { description: frame.description, onScreen: onScreen(context, frame.onScreen) };
+        })) satisfies VideoEditSpec | null;
       }
     }
   }
@@ -274,12 +285,13 @@ const listWords = 'bước|cách|điều|mẹo|lý do|lí do|câu|câu hỏi|d�
 const listCount = new RegExp(`(?<![\\p{L}\\p{N}])(?:(?:${listWords})\\s+(?:10|[1-9])(?![\\p{L}\\p{N}]|[.,]\\d)|top\\s+(?:10|[3-9])(?![\\p{L}\\p{N}]|[.,]\\d)|(?:10|[1-9])\\s+(?:${listWords})(?![\\p{L}\\p{N}]))`, 'giu');
 const claimedNumbers = (text: string) => numbersIn(text.normalize('NFC').replace(listCount, ' '));
 /**
- * What the model may say with a number: the price as an amount, and any number in the story, the plan or the shop's
- * address. A number from nowhere (opening hours, a discount, a year) is a fact the shop never gave.
+ * What the model may say with a number: the price as an amount, and any number in the story, the plan, the shop's
+ * address or a name (the brand's, the teller's, the dish's). A number from nowhere (opening hours, a discount, a year) is
+ * a fact the shop never gave.
  */
 const knownNumbers = (context: VideoContext, use: 'words' | 'shoot') => new Set([
   ...(context.facts.priceVnd === null ? [] : [String(context.facts.priceVnd), String(context.facts.priceVnd / 1000)]),
-  ...[context.material?.text ?? '', context.plan.keyMessage, context.plan.topic, context.facts.address ?? '', context.facts.dish, context.facts.note ?? ''].flatMap(numbersIn),
+  ...[context.material?.text ?? '', context.plan.keyMessage, context.plan.topic, context.plan.personaName, context.brandName ?? '', context.facts.address ?? '', context.facts.dish, context.facts.note ?? ''].flatMap(numbersIn),
   // A caption or a brief may repeat what the passed script says.
   ...(context.script?.beats ?? []).flatMap((beat) => numbersIn(beat.line)),
   // The shop's voice is staff-entered and may say how long it has been open.

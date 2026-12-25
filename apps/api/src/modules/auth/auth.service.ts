@@ -137,7 +137,7 @@ export class AuthService {
         phone: otp.identifier.includes('@') ? null : otp.identifier,
       }, tx);
       if (input.role === 'creator') await this.creators.create(tx, user.id);
-      else await this.brands.createForOwner(tx, user.id, input.brandName ?? input.name);
+      else await this.brands.createForOwner(tx, user.id, input.brandName ?? input.name, { channelType: input.channelType, industry: input.industry });
       await tx.otpCode.update({ where: { id: otp.id }, data: { signupHash: null, signupExpiresAt: null } });
       return this.createSession(tx, user, now);
     });

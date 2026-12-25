@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Headers, HttpCode, Inject, Injectable, Logger, Module, type OnApplicationBootstrap, Param, Post, Query, Req, Res } from '@nestjs/common';
 import {
   actionCardSchema, assistantChatInputSchema, useVersionInputSchema, chatMessageActionSchema, chatSubjectListSchema, assistantMessageSchema, assistantThreadSchema, assistantTodoSchema,
-  billingSchema, cardActionDataSchemas, cardActionInputSchema, noteRequiredOnSecondary, cardKindSchema, cardLabels, creditEntrySchema, idempotencyKeySchema,
+  billingSchema, cardActionDataSchemas, cardActionInputSchema, figuresInputSchema, type FiguresInput,  noteRequiredOnSecondary, cardKindSchema, cardLabels, creditEntrySchema, idempotencyKeySchema,
   postCancelInputSchema, postMoveInputSchema, type PostMoveInput,
   type ActionCard, type AssistantChatInput, type AssistantMessage, type ChatSubjectView, type SessionUser,
   brandFieldLabels, brandFieldSchema, factTopicLabels, factTopicSchema, itemKindLabels, itemKindSchema, usualItemKind,
@@ -78,6 +78,7 @@ const useVersionInput = new ZodBody(useVersionInputSchema);
 const moveInput = new ZodBody(postMoveInputSchema);
 const cancelInput = new ZodBody(postCancelInputSchema);
 const actInput = new ZodBody(cardActionInputSchema);
+const figuresInput = new ZodBody(figuresInputSchema);
 const threadQuery = new ZodBody(z.object({ after: z.coerce.date().optional(), before: z.coerce.date().optional() }));
 const limitQuery = new ZodBody(z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }));
 const idempotency = new ZodBody(idempotencyKeySchema);
@@ -605,6 +606,21 @@ export class AssistantService {
     return publishPackSchema.parse(await this.reports.reopenPack(brandId, contentId));
   }
 
+  /**
+   * "Nhập số liệu" on a posted post. It goes through the same card as numbers told in the chat, confirmed at once,
+   * so it is saved, shown in the chat and followed up the same way, with no model involved.
+   */
+  async enterFigures(brandId: string, contentId: string, figures: FiguresInput, key: string, user: SessionUser) {
+    await this.brands.requireMember(user, brandId);
+    // The same request sent again is already saved.
+    if (await this.database.actionCard.findFirst({ where: { brandId, kind: 'metrics_request', state: 'confirmed', idempotencyKey: key }, select: { id: true } })) return;
+    const content = await this.database.content.findFirst({ where: { id: contentId, brandId }, select: { planItemId: true } });
+    if (!content) throw notFound('Không tìm thấy bài này.');
+    const { cardId } = await this.reports.proposeFigures(brandId, content.planItemId, figures, true);
+    const card = await this.database.actionCard.findUniqueOrThrow({ where: { id: cardId } });
+    await this.act(cardId, { action: 'primary', data: cardBodySchemas.metrics_request.parse((card.payload as CardPayload).body).draft }, key, user);
+  }
+
   async act(cardId: string, input: z.infer<typeof cardActionInputSchema>, key: string, user: SessionUser, auto = false) {
     const card = await this.database.actionCard.findUnique({ where: { id: cardId } });
     if (!card) throw notFound();
@@ -804,6 +820,13 @@ class AssistantController {
   @HttpCode(200)
   reopenPack(@Param('id', uuid) id: string, @Param('contentId', uuid) contentId: string, @Req() request: AuthenticatedRequest) {
     return this.assistant.reopenPack(id, contentId, request.session.user);
+  }
+
+  @Roles('brand_owner', 'brand_member', 'ops', 'admin')
+  @Post('brands/:id/contents/:contentId/metrics')
+  @HttpCode(204)
+  enterFigures(@Param('id', uuid) id: string, @Param('contentId', uuid) contentId: string, @Body(figuresInput) body: FiguresInput, @Headers('idempotency-key') key: unknown, @Req() request: AuthenticatedRequest) {
+    return this.assistant.enterFigures(id, contentId, body, idempotency.transform(key), request.session.user);
   }
 
   @Roles('brand_owner', 'brand_member', 'ops', 'admin')

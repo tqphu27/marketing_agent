@@ -1655,7 +1655,7 @@ test('a brand routed to a model for caption and brief gets both from it, with th
   const briefRun = runs.find((row) => row.kind === 'edit_spec_write');
   expect(captionRun.artifact.output).toEqual({ caption: 'Bánh cuốn nóng của quán, làm mỗi ngày. Ghé quán nhé!', hashtags: ['#quanquen'] });
   expect(briefRun.artifact.output.shots.map((shot) => shot.description)).toEqual(['Cận cảnh món vừa ra bếp.', 'Người kể chuyện bên bếp.', 'Đặt món lên bàn.']);
-  expect(briefRun.artifact.output.shots.map((shot) => shot.onScreen)).toEqual(['Bánh cuốn nóng', 'Chị Mai', '24 Nguyễn Thiện Thuật']);
+  expect(briefRun.artifact.output.shots.map((shot) => shot.onScreen)).toEqual(['Bánh cuốn nóng', 'Bánh cuốn nóng', '24 Nguyễn Thiện Thuật']);
   const attempts = await database.jobAttempt.findMany({ where: { jobRunId: { in: runs.map((row) => row.id) } } });
   expect(attempts.map((row) => [row.writer, row.outcome, row.costMicroUsd])).toEqual([['model', 'passed', 900], ['model', 'passed', 900]]);
   expect(await charges(sample)).toHaveLength(1);

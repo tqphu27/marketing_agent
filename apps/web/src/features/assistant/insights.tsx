@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { Button, Empty, ErrorText, LinkButton, Load, PageHeader, TabStrip, Table } from '@/components/ui';
 import { useApi, useApiAction } from '@/lib/use-api';
 import { BrandFilter, useBrandQueries, useBrandScope } from '@/features/brand/brand-switch';
+import { FiguresButton } from './figures';
 
 const number = new Intl.NumberFormat('vi-VN');
 const clock = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Ho_Chi_Minh' });
@@ -161,6 +162,7 @@ export function ResultsScreen({ brand }: { brand?: string }) {
           { label: 'Ngày đăng', render: (post) => `${dm(vnDate(post.postedAt))} ${clock.format(new Date(post.postedAt))}` },
           { label: 'Diễn biến', render: (post) => <Spark points={post.checkpoints.map((point) => point?.views ?? null)} /> },
           ...checkpointHours.map((hours, index) => ({ label: hours ? `Sau ${hours} giờ` : 'Lúc đăng', numeric: true, render: (post: Post) => <Checkpoint value={post.checkpoints[index]} /> })),
+          { label: 'Số liệu', render: (post) => <FiguresButton brandId={results.results[0].brandId} contentId={post.contentId} topic={post.topic} /> },
           { label: 'Link', render: (post) => post.postUrl ? <a className="inline-link" href={post.postUrl} target="_blank" rel="noreferrer">Mở<ExternalLink className="size-3" aria-hidden /></a> : <span className="text-muted">—</span> },
         ]} />
         <p className="ai-muted ai-kpi-note">Số trong bảng là lượt xem; rê chuột lên số để xem thích, bình luận, chia sẻ, lưu.</p>

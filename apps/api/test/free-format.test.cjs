@@ -350,3 +350,41 @@ test('knowledge resolves for a trade nobody has written for', async () => {
   expect(knowledge.ruleTexts).toEqual(expect.any(Array));
   expect(knowledge.guidance).toMatchObject({ idea: expect.any(Array), strategy: expect.any(Array) });
 });
+
+test('numbers in the brand, teller and item names are no claim; a blank on-screen line never falls back to the teller', () => {
+  const plain = context();
+  const teller = 'Anh Phú, chủ T1 Tiệm Vải Mộc';
+  const base = context({
+    brandName: 'T1 Tiệm Vải Mộc', plan: { ...plain.plan, personaName: teller },
+    facts: { ...plain.facts, kind: 'product', dish: 'Váy 2 lớp' },
+  });
+  const script = scriptOf(base, [part('Mở đầu', 4, 'Ở T1 có gì?'), part('Giới thiệu', 10, 'Váy 2 lớp nhà Tiệm Vải Mộc.'), part('Kết', 4, 'Ghé xem nhé.')]);
+  expect(checkVideoOutput('script_write', script, base, 'mcp')).toMatchObject({ status: 'passed' });
+  const shots = [1, 2, 3].map((beat) => ({ beat, seconds: script.beats[beat - 1].seconds, description: 'Cận cảnh vải.' }));
+  const brief = briefOf(base, script, shots);
+  expect(brief.shots.map((shot) => shot.onScreen)).toEqual(['Váy 2 lớp', 'Váy 2 lớp', 'Váy 2 lớp']);
+  const check = (output, use = base) => checkVideoOutput('edit_spec_write', output, { ...use, script }, 'mcp');
+  expect(check(brief)).toMatchObject({ status: 'passed' });
+  const written = (onScreen) => ({ ...brief, shots: brief.shots.map((shot) => ({ ...shot, onScreen })) });
+  expect(check(written(teller))).toMatchObject({ status: 'passed' });
+  expect(check(written('Giảm 50%'))).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  // On a personal channel the teller is just the person, so the brand's name has to count by itself.
+  const personal = { ...base, brandName: 'Spa 24h', plan: { ...base.plan, personaName: 'Chị Linh' } };
+  const caption = (text) => checkVideoOutput('caption_write', { caption: text, hashtags: ['#meohay'] }, { ...personal, script }, 'mcp');
+  expect(caption('Một góc nhỏ ở Spa 24h.')).toMatchObject({ status: 'passed' });
+  expect(caption('Đã có 500 khách.')).toMatchObject({ status: 'failed', rule: 'fact_match' });
+  // The template's own brief still shows the teller where the template says so.
+  const template = new VideoGenerator().generate('edit_spec_write', { ...base, script });
+  expect(template.shots.map((shot) => shot.onScreen)).toContain(teller);
+  expect(checkVideoOutput('edit_spec_write', template, { ...base, script }, 'template')).toMatchObject({ status: 'passed' });
+});
+
+test('the pipeline reads the brand name, so a caption may name a brand with a number in it', async () => {
+  const input = { ...trades[2].shop, name: 'Góc học 24h' };
+  const sample = await shop(input);
+  writes(sample, input.name, () => trades[2].script);
+  await act(sample, await cardFor(sample, 'plan_review'), 'primary').expect(200);
+  await cardFor(sample, 'asset_review');
+  const content = await database.content.findFirstOrThrow({ where: { brandId: sample.brand.id } });
+  expect(content.caption).toContain('24h');
+});

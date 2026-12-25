@@ -284,6 +284,10 @@ const requiredCount = z.preprocess((value) => (blank(value) ? Number.NaN : value
 const optionalCount = z.preprocess((value) => (blank(value) ? 0 : value), number);
 export const linksInputSchema = z.object({ links: z.array(httpsUrl).min(1, 'Dán ít nhất một link.').max(5, 'Tối đa 5 link.') });
 export type LinksInput = z.infer<typeof linksInputSchema>;
+const leftOut = z.preprocess((value) => (blank(value) ? undefined : value), number.optional());
+/** Numbers entered on a posted post itself, not on a card: what is left out keeps what is already on file. */
+export const figuresInputSchema = z.object({ views: requiredCount, likes: leftOut, comments: leftOut, shares: leftOut, saves: leftOut });
+export type FiguresInput = z.infer<typeof figuresInputSchema>;
 /** What the primary button of each card must carry (spec 2.3). Kinds missing here carry nothing. */
 export const cardActionDataSchemas = {
   link_input: linksInputSchema,
