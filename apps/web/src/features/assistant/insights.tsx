@@ -162,7 +162,7 @@ export function ResultsScreen({ brand }: { brand?: string }) {
           { label: 'Ngày đăng', render: (post) => `${dm(vnDate(post.postedAt))} ${clock.format(new Date(post.postedAt))}` },
           { label: 'Diễn biến', render: (post) => <Spark points={post.checkpoints.map((point) => point?.views ?? null)} /> },
           ...checkpointHours.map((hours, index) => ({ label: hours ? `Sau ${hours} giờ` : 'Lúc đăng', numeric: true, render: (post: Post) => <Checkpoint value={post.checkpoints[index]} /> })),
-          { label: 'Số liệu', render: (post) => <FiguresButton brandId={results.results[0].brandId} contentId={post.contentId} topic={post.topic} /> },
+          { label: 'Số liệu', render: (post) => <FiguresButton brandId={results.results[0].brandId} contentId={post.contentId} topic={post.topic} postedAt={post.postedAt} /> },
           { label: 'Link', render: (post) => post.postUrl ? <a className="inline-link" href={post.postUrl} target="_blank" rel="noreferrer">Mở<ExternalLink className="size-3" aria-hidden /></a> : <span className="text-muted">—</span> },
         ]} />
         <p className="ai-muted ai-kpi-note">Số trong bảng là lượt xem; rê chuột lên số để xem thích, bình luận, chia sẻ, lưu.</p>
@@ -216,7 +216,7 @@ function Lessons({ lessons }: { lessons: Results['lessons'] }) {
           <Button variant="ghost" onClick={() => setAsking(null)}>Huỷ</Button>
         </span> : <button type="button" className="inline-link" onClick={() => setAsking(lesson.id)}>Xoá</button>}
       </span>
-    </li>)}</ul> : <p className="ai-muted">Đội rút bài học khi có ít nhất {postsForLesson} bài có số liệu, hoặc khi bạn sửa cùng một điều từ {revisionsForLesson} lần.</p>}
+    </li>)}</ul> : <p className="ai-muted">Đội rút bài học khi có ít nhất {postsForLesson} bài có số liệu nhập sau khi đăng đủ {checkpointHours[1]} giờ, hoặc khi bạn sửa cùng một điều từ {revisionsForLesson} lần.</p>}
     <ErrorText error={remove.error ?? confirm.error} />
     <p className="ai-muted ai-kpi-note">Đây là điều thường đi cùng nhau trong số liệu của thương hiệu, không phải nguyên nhân chắc chắn. Bài học đội đề xuất chỉ được dùng khi bạn bấm Đúng; xoá nếu bạn thấy không đúng.</p>
   </section>;

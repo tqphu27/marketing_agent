@@ -789,3 +789,7 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 - Đăng ký chủ thương hiệu bắt buộc chọn loại kênh và ngành (`signupSchema`), không còn gán ngành đầu danh sách (`fnb`). Vì sao: tiệm spa, tiệm vải bị làm bài như quán ăn. Onboarding bỏ màn hỏi lại hai thứ này. Không sửa dữ liệu thương hiệu đã tạo.
 - Bài đã đăng có nút «Nhập số liệu» (màn Nội dung, màn Kết quả), gọi `POST /brands/:id/contents/:contentId/metrics`. Vì sao: trước đó chỉ nhập được bằng cách nói trong chat, tức là cần mô hình AI.
 - Số nhập ở nút đi qua đúng thẻ `metrics_request` rồi xác nhận ngay, nên được lưu, hiện trong chat và kéo theo câu hỏi, bài học y như nói trong chat. Ô để trống giữ số đã có ở mốc đó.
+
+## 25/12/2026 · Đăng trước giờ hẹn, báo số nhập sớm
+- Bài đã duyệt chưa tới giờ có nút «Đăng bài này» và chép caption ở màn Nội dung, mở đúng thẻ đăng sẵn có. Vì trước đó đăng sớm chỉ ghi nhận được qua chat, cần mô hình.
+- Cách học từ số giữ nguyên (chỉ tính mốc từ 24 giờ); form nhập số và mục Bài học nói rõ điều này, vì trước đó số nhập sớm bị bỏ qua mà chủ không biết.

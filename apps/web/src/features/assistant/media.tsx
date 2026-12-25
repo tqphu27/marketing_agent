@@ -1,16 +1,20 @@
 'use client';
 
 import {
-  channelLabels, contentListSchema, libraryListSchema, postTypeLabels,
+  channelLabels, contentListSchema, libraryListSchema, postTypeLabels, publishPackSchema,
   type ContentView, type LibraryItemView, type MediaView,
   beatLabel, postFormatName,
 } from '@campaign/shared';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Clapperboard, ExternalLink, Image as ImageIcon, Layers, Play } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { Button, Empty, LinkButton, Load, Modal, PageHeader, TabStrip } from '@/components/ui';
 import { BrandFilter, BrandTag, useBrandQueries, useBrandScope } from '@/features/brand/brand-switch';
+import { api } from '@/lib/api';
 import { useApiAction } from '@/lib/use-api';
+import { CopyButton } from './copy-button';
 import { FiguresButton } from './figures';
 
 const number = new Intl.NumberFormat('vi-VN');
@@ -66,6 +70,25 @@ const statusLabels: Record<ContentView['status'], string> = { making: 'Đang là
 type Filter = 'all' | ContentView['status'];
 const cardAction: Record<ContentView['status'], string> = { making: 'Gửi clip', review: 'Duyệt', approved: 'Đăng', posted: 'Xem thẻ', cancelled: 'Xem' };
 
+/** An approved post may go out before its time: opens its publishing card in the chat, where it is marked as posted. */
+function PublishButton({ brandId, contentId, variant }: { brandId: string; contentId: string; variant?: 'primary' }) {
+  const client = useQueryClient();
+  const router = useRouter();
+  const open = useMutation({
+    mutationFn: () => api(`/brands/${brandId}/contents/${contentId}/publish-pack`, { method: 'POST', schema: publishPackSchema }),
+    onSuccess: async ({ cardId }) => {
+      await client.invalidateQueries({ predicate: ({ queryKey }) => String(queryKey[0]).startsWith(`/brands/${brandId}/`) });
+      router.push(`/brand?brand=${brandId}&card=${cardId}`);
+    },
+  });
+  return <>
+    {variant
+      ? <Button variant={variant} pending={open.isPending} onClick={() => open.mutate()}>Đăng bài này</Button>
+      : <button type="button" className="inline-link" disabled={open.isPending} onClick={() => open.mutate()}>Đăng</button>}
+    {open.error && <span className="ai-failed" role="alert">{open.error.message}</span>}
+  </>;
+}
+
 type Counts = Record<string, number>;
 const sumCounts = (all: Counts[]) => all.reduce<Counts>((sum, counts) => {
   for (const [key, value] of Object.entries(counts)) sum[key] = (sum[key] ?? 0) + value;
@@ -104,7 +127,8 @@ export function ContentScreen({ brand }: { brand?: string }) {
               : <span>{dayTime.format(new Date(item.postedAt ?? item.scheduledAt))}</span>}
             {item.script && <button type="button" className="inline-link" onClick={() => setOpenId(item.id)}>Xem nội dung</button>}
             {item.status === 'posted'
-              ? <FiguresButton brandId={item.brandId} contentId={item.id} topic={item.topic} />
+              ? <FiguresButton brandId={item.brandId} contentId={item.id} topic={item.topic} postedAt={item.postedAt} />
+              : item.status === 'approved' && !item.cardId ? <PublishButton brandId={item.brandId} contentId={item.id} />
               : item.cardId && <Link className="inline-link" href={`/brand?brand=${item.brandId}&card=${item.cardId}`}>{cardAction[item.status]}</Link>}
           </span>
         </div>
@@ -165,7 +189,9 @@ function ContentDetail({ item }: { item: ContentView & { brandId: string } }) {
       </details>)}
       {reuse.error && <p className="ai-failed" role="alert">{reuse.error.message}</p>}
       <div className="ai-detail-actions">
-        {item.status === 'posted' && <FiguresButton brandId={item.brandId} contentId={item.id} topic={item.topic} variant="secondary" />}
+        {item.status === 'posted' && <FiguresButton brandId={item.brandId} contentId={item.id} topic={item.topic} postedAt={item.postedAt} variant="secondary" />}
+        {item.status === 'approved' && item.caption && <CopyButton text={[item.caption, item.hashtags.join(' ')].filter(Boolean).join('\n\n')} />}
+        {item.status === 'approved' && !item.cardId && <PublishButton brandId={item.brandId} contentId={item.id} variant="primary" />}
         {item.cardId && <LinkButton href={`/brand?brand=${item.brandId}&card=${item.cardId}`} variant="primary">Mở trong chat</LinkButton>}
         {item.postUrl && <a className="inline-link" href={item.postUrl} target="_blank" rel="noreferrer">Xem bài đã đăng<ExternalLink className="size-3" aria-hidden /></a>}
       </div>

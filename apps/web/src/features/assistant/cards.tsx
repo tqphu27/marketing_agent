@@ -12,6 +12,7 @@ import { useApi } from '@/lib/use-api';
 import { dateTime } from '@/lib/format';
 import { Finding } from '@/features/brand/research';
 import { DueChip } from './due';
+import { CopyButton } from './copy-button';
 import { MediaThumb, MediaViewer } from './media';
 
 const number = new Intl.NumberFormat('vi-VN');
@@ -146,16 +147,6 @@ function WeekBars({ series }: { series: { label: string; views: number }[] }) {
       <span className="ai-bars-label">{point.label}</span>
     </li>)}</ol>
   </figure>;
-}
-
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState<boolean | null>(null);
-  return <Button onClick={() => {
-    navigator.clipboard?.writeText(text).then(() => setCopied(true), () => setCopied(false));
-    setTimeout(() => setCopied(null), 2500);
-  }}>
-    {copied ? <><Check className="size-4" aria-hidden />Đã chép</> : copied === false ? 'Không chép được, hãy chọn và chép tay' : 'Sao chép caption và hashtag'}
-  </Button>;
 }
 
 const metricFields = [['views', 'Lượt xem'], ['likes', 'Thích'], ['comments', 'Bình luận'], ['shares', 'Chia sẻ'], ['saves', 'Lưu']] as const;
