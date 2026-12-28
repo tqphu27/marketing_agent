@@ -86,7 +86,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); widt
   .dialog-panel[data-state] { animation-name: sheet-in; animation-duration: var(--dur-slow); }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { translate: none !important; scale: none !important; transition-property: opacity !important; scroll-behavior: auto !important; }
+  /* Do not reset translate or scale on every element: some use them to sit in place. The moving keyframes are overridden in workspace.css. */
+  *, *::before, *::after { transition-property: opacity !important; scroll-behavior: auto !important; }
   .skeleton { animation: none; }
 }
 @media (min-width: 640px) {

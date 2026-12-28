@@ -37,7 +37,7 @@ button, input, select, textarea { font-family: inherit; }
     min-width: 0; min-height: calc(100dvh - 2 * var(--window-gap)); padding-block: 28px;
     border: 1px solid var(--glass-border); border-radius: var(--radius-window);
     background: var(--glass); box-shadow: var(--shadow-soft);
-    backdrop-filter: blur(var(--blur)) saturate(1.4); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.4);
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(1.4); backdrop-filter: blur(var(--blur)) saturate(1.4);
   }
   .creator-shell .app-main { padding-inline: var(--page-pad); }
   .creator-shell .app-main > .page-enter { max-width: 688px; margin-inline: auto; }
@@ -71,10 +71,11 @@ button, input, select, textarea { font-family: inherit; }
 @media (min-width: 640px) {
   :is(.brand-shell, .admin-shell, .creator-shell) .workspace-sidebar {
     position: sticky; top: var(--window-gap); align-self: flex-start;
+    z-index: 30; /* the account menu hangs over the work window */
     width: var(--sidebar-w); height: calc(100dvh - 2 * var(--window-gap)); padding: 0;
     border: 1px solid var(--glass-border); border-radius: var(--radius-window);
     background: var(--glass); box-shadow: var(--shadow-soft);
-    backdrop-filter: blur(var(--blur)) saturate(1.4); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.4);
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(1.4); backdrop-filter: blur(var(--blur)) saturate(1.4);
     transition: width var(--dur-slow) var(--ease-out);
   }
   :is(.brand-shell, .admin-shell, .creator-shell) .workspace-sidebar[data-collapsed] { width: var(--sidebar-w-collapsed); }
@@ -558,7 +559,7 @@ button.ai-thumb[data-size=sm] { cursor: pointer; }
 button.ai-thumb:hover img { transform: scale(1.03); }
 button.ai-thumb:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .ai-thumb-empty { display: grid; place-items: center; width: 100%; height: 100%; color: var(--text-muted); background: repeating-linear-gradient(135deg, var(--bg-subtle) 0 8px, var(--bg) 8px 16px); }
-.ai-thumb-play { position: absolute; inset: 50% auto auto 50%; display: grid; place-items: center; width: 40px; height: 40px; translate: -50% -50%; border-radius: 50%; background: rgb(0 0 0 / .55); color: #fff; backdrop-filter: blur(4px); }
+.ai-thumb-play { position: absolute; inset: 50% auto auto 50%; display: grid; place-items: center; width: 40px; height: 40px; translate: -50% -50%; border-radius: 50%; background: rgb(0 0 0 / .55); color: #fff; -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
 .ai-thumb-play svg { margin-inline-start: 2px; }
 .ai-thumb[data-size=sm] .ai-thumb-play { width: 20px; height: 20px; }
 .ai-thumb[data-size=sm] .ai-thumb-play svg { width: 10px; height: 10px; }
@@ -1409,16 +1410,17 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 
 /* Chat mode: the conversation cards float straight on the canvas, so the work window steps back. */
 @media (min-width: 1024px) {
-  [data-mode=chat] .app-main { padding: 0; border: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  [data-mode=chat] .app-main { padding: 0; border: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
   [data-mode=chat] .chat-inbox { height: calc(100dvh - 2 * var(--window-gap)); }
 }
 
 /* Glass cards: the chat panes and every boxed panel. Line-separated sections inside the window stay flat. */
 :is(.brand-shell, .admin-shell, .creator-shell) :is(.chat-threads, .ai-chat, .chat-inbox .ai-todos) {
   border: 1px solid var(--glass-border); border-radius: var(--radius-lg); background: var(--glass); box-shadow: var(--shadow-soft); overflow: hidden;
-  backdrop-filter: blur(var(--blur)) saturate(1.3); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.3);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(1.3); backdrop-filter: blur(var(--blur)) saturate(1.3);
 }
 .chat-thread { margin: 2px 8px; border-radius: 12px; transition: background var(--dur-fast) var(--ease-out); }
+a.chat-thread { width: auto; } /* width: 100% plus the side margin pushed the count out of the list */
 .chat-threads li:first-child .chat-thread, .chat-threads li:last-child .chat-thread { border-bottom: 0; }
 .chat-thread { border-top: 0; }
 .chat-thread[aria-current=true] { background: var(--glass-strong); box-shadow: var(--shadow-pressed); }
@@ -1430,15 +1432,16 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .data-table-frame tbody tr { transition: background var(--dur-fast) var(--ease-out); }
 .stat-tile { border-top-color: var(--glass-border); }
 
+/* backdrop-filter: write -webkit- first. In the other order the dev build drops the unprefixed line and Chrome shows no blur. */
 /* Menus, dropdowns and dialogs: strong glass with a soft float. */
 .dialog-panel { border: 1px solid var(--glass-border); border-radius: var(--radius-lg); background: var(--glass-strong); box-shadow: var(--shadow-float);
-  backdrop-filter: blur(28px) saturate(1.5); -webkit-backdrop-filter: blur(28px) saturate(1.5); }
+  -webkit-backdrop-filter: blur(28px) saturate(1.5); backdrop-filter: blur(28px) saturate(1.5); }
 .dialog-side { margin: var(--window-gap); inset: 0 0 0 auto; height: calc(100dvh - 2 * var(--window-gap)); border-radius: var(--radius-window); }
 .dialog-start { border-radius: 0 var(--radius-window) var(--radius-window) 0; }
-.dialog-overlay { background: color-mix(in srgb, var(--overlay) 70%, transparent); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+.dialog-overlay { background: color-mix(in srgb, var(--overlay) 70%, transparent); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
 .brand-filter-button { border-color: var(--glass-border); border-radius: var(--radius); background: var(--glass-subtle); transition: background var(--dur-fast) var(--ease-out); }
 .brand-filter-menu { overflow: hidden; border-color: var(--glass-border); border-radius: var(--radius-md); background: var(--glass-strong); box-shadow: var(--shadow-float);
-  backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); transform-origin: top right; animation: pop-in var(--dur-base) var(--ease-spring); }
+  -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); transform-origin: top right; animation: pop-in var(--dur-base) var(--ease-spring); }
 
 /* Controls: rounder, softer edges, a short press. */
 .ui-button { border-radius: var(--radius); transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), scale var(--dur-fast) var(--ease-out); }
@@ -1453,11 +1456,11 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 /* Phones and tablets: the header and the tab bar are glass too. */
 @media (max-width: 1023px) {
   .workspace-header { position: sticky; top: 0; z-index: 25; border-color: var(--glass-border) !important; background: var(--glass-strong) !important;
-    backdrop-filter: blur(var(--blur)) saturate(1.4); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.4); }
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(1.4); backdrop-filter: blur(var(--blur)) saturate(1.4); }
 }
 @media (max-width: 639px) {
   .brand-tabbar, .creator-tabbar { border-color: var(--glass-border) !important; background: var(--glass-strong) !important;
-    backdrop-filter: blur(var(--blur)) saturate(1.4); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.4); }
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(1.4); backdrop-filter: blur(var(--blur)) saturate(1.4); }
   .brand-tab { transition: color var(--dur-fast) var(--ease-out); }
   .brand-tab[aria-current=page] .brand-tab-icon { animation: pop-in var(--dur-base) var(--ease-spring); }
 }
@@ -1476,6 +1479,16 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
   .page-enter, .page-enter *, .brand-filter-menu, .brand-tab-icon { animation: none !important; }
   .workspace-sidebar, .nav-link, .ui-button, .chat-thread, .sidebar-mode button { transition: none !important; }
   .nav-link:active, .chat-thread:active, .sidebar-mode button:active, .ui-button:active { scale: none !important; }
+  /* Same names as the moving keyframes above and in globals.css: fade only. Must stay after all of them. */
+  @keyframes hero-in { from { opacity: 0; } }
+  @keyframes dialog-in { from { opacity: 0; } }
+  @keyframes sheet-in { from { opacity: 0; } }
+  @keyframes drawer-in { from { opacity: 0; } }
+  @keyframes sidebar-in { from { opacity: 0; } }
+  @keyframes step-in { from { opacity: 0; } }
+  @keyframes picker-in { from { opacity: 0; } }
+  @keyframes rise-in { from { opacity: 0; } }
+  @keyframes pop-in { from { opacity: 0; } }
 }
 /* Where blur is not supported, glass falls back to solid surfaces. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -1483,7 +1496,7 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 }
 
 /* ===== Chế độ Trò chuyện: danh sách đoạn chat nằm ở thanh bên, chat và bảng bên phải phủ hết cửa sổ (18/12/2026) ===== */
-.sidebar-threads .chat-threads { border: 0 !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; overflow: visible !important; }
+.sidebar-threads .chat-threads { border: 0 !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; overflow: visible !important; }
 .sidebar-threads .chat-threads-head { padding: 0 4px 4px 10px; }
 .sidebar-threads .chat-thread { margin: 2px 0; padding-inline: 10px; }
 [data-collapsed] .sidebar-threads .chat-threads-head, [data-collapsed] .sidebar-threads .chat-thread-text, [data-collapsed] .sidebar-threads .chat-thread-count { display: none; }
@@ -1517,7 +1530,7 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 [data-collapsed] .account-card { justify-content: center; }
 .account-popover { position: absolute; z-index: 50; bottom: calc(100% + 6px); left: 0; display: grid; gap: 2px; min-width: 232px; padding: 6px;
   border: 1px solid var(--glass-border); border-radius: var(--radius-md); background: var(--glass-strong); box-shadow: var(--shadow-float);
-  backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); transform-origin: bottom left; animation: pop-in var(--dur-base) var(--ease-spring); }
+  -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); transform-origin: bottom left; animation: pop-in var(--dur-base) var(--ease-spring); }
 .account-popover-head { display: grid; padding: 6px 10px 8px; margin-bottom: 2px; border-bottom: 1px solid var(--glass-border); line-height: 18px; }
 .account-popover :is(button, a) { position: relative; display: flex; min-height: 36px; align-items: center; gap: 10px; padding: 0 10px; border-radius: var(--radius); color: var(--text-secondary); font-size: var(--fs-body); text-align: left; }
 .account-popover :is(button, a):hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
@@ -1535,8 +1548,8 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .ai-panel-toggle[data-active] { background: color-mix(in srgb, var(--text) 8%, transparent) !important; color: var(--text); }
 .ai-overview-pop { position: absolute; z-index: 40; top: calc(100% + 8px); right: -8px; width: min(380px, calc(100vw - 32px)); max-height: min(620px, calc(100dvh - 120px)); overflow-y: auto;
   border: 1px solid var(--glass-border); border-radius: var(--radius-lg); background: var(--glass-strong); box-shadow: var(--shadow-float);
-  backdrop-filter: blur(28px) saturate(1.5); -webkit-backdrop-filter: blur(28px) saturate(1.5); transform-origin: top right; animation: pop-in var(--dur-base) var(--ease-spring); }
-.ai-overview-pop .ai-todos { display: grid !important; visibility: visible !important; margin: 0; padding: 4px 0; border: 0 !important; border-radius: 0; background: none !important; box-shadow: none !important; backdrop-filter: none !important; overflow: visible !important; }
+  -webkit-backdrop-filter: blur(28px) saturate(1.5); backdrop-filter: blur(28px) saturate(1.5); transform-origin: top right; animation: pop-in var(--dur-base) var(--ease-spring); }
+.ai-overview-pop .ai-todos { display: grid !important; visibility: visible !important; margin: 0; padding: 4px 0; border: 0 !important; border-radius: 0; background: none !important; box-shadow: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; overflow: visible !important; }
 @media (prefers-reduced-motion: reduce) { .ai-overview-pop { animation: none; } }
 
 /* Work pages: the first heading becomes the window's header, the same height and weight as the chat header. */
@@ -1545,7 +1558,7 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
     position: sticky; top: var(--window-gap); z-index: 15; min-height: 64px; align-items: center;
     margin: -28px calc(-1 * var(--page-pad)) 20px; padding: 10px var(--page-pad);
     border-radius: var(--radius-window) var(--radius-window) 0 0; background: var(--glass-strong);
-    backdrop-filter: blur(var(--blur)) saturate(1.4); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.4);
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(1.4); backdrop-filter: blur(var(--blur)) saturate(1.4);
   }
   :is(.page-enter, .page-enter > div) > .page-heading:first-of-type h1 { font-size: 17px; line-height: 24px; letter-spacing: -.01em; }
   :is(.page-enter, .page-enter > div) > .page-heading:first-of-type p { margin-top: 0; font-size: var(--fs-small); }
@@ -1599,7 +1612,7 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
   /* Header: no band, no line. It blurs what scrolls under it and fades out at its lower edge, like the chat header. */
   :is(.page-enter, .page-enter > div) > .page-heading:first-of-type {
     top: 0; border-radius: 0; background: color-mix(in srgb, var(--bg) 40%, transparent);
-    backdrop-filter: blur(14px) saturate(1.3); -webkit-backdrop-filter: blur(14px) saturate(1.3);
+    -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3);
     -webkit-mask-image: linear-gradient(#000 78%, transparent); mask-image: linear-gradient(#000 78%, transparent);
     margin-bottom: 12px; padding-bottom: 16px;
   }
@@ -1625,7 +1638,7 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .nav-tab[aria-selected=true], .tab-marker { border-radius: 2px; }
 @media (min-width: 1024px) {
   /* A blurred parent stops children from blurring what's behind them, so the window drops its own blur (the canvas under it is plain anyway). */
-  :is(.brand-shell, .admin-shell, .creator-shell) .app-main { backdrop-filter: none; -webkit-backdrop-filter: none; background: color-mix(in srgb, var(--bg) 78%, transparent); }
+  :is(.brand-shell, .admin-shell, .creator-shell) .app-main { -webkit-backdrop-filter: none; backdrop-filter: none; background: color-mix(in srgb, var(--bg) 78%, transparent); }
   :is(.page-enter, .page-enter > div) > .page-heading:first-of-type { background: color-mix(in srgb, var(--bg) 72%, transparent); }
 }
 @media (min-width: 1024px) {
@@ -1642,7 +1655,7 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
   :is(.brand-shell, .admin-shell, .creator-shell) { --window-fill: color-mix(in srgb, var(--bg) 78%, var(--canvas-tint)); }
   :is(.brand-shell, .admin-shell, .creator-shell):not([data-mode=chat]) .app-main { background: var(--window-fill); }
   :is(.page-enter, .page-enter > div) > .page-heading:first-of-type {
-    background: var(--window-fill); backdrop-filter: none; -webkit-backdrop-filter: none;
+    background: var(--window-fill); -webkit-backdrop-filter: none; backdrop-filter: none;
     -webkit-mask-image: none; mask-image: none; padding-bottom: 12px; margin-bottom: 16px;
   }
   :is(.page-enter, .page-enter > div) > .page-heading:first-of-type::after {
@@ -1988,7 +2001,7 @@ button.models-row:hover { background: var(--surface-hover, transparent); }
 .lp-tabs { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .lp-tabs button { min-height: 44px; padding: 0 16px; border: 1px solid var(--glass-border); border-radius: var(--radius-pill); background: var(--glass-strong); font-size: 14px; }
 .lp-tabs button[aria-selected=true] { border-color: var(--text); font-weight: var(--fw-strong); }
-.lp-window { overflow: hidden; box-shadow: var(--shadow-float); backdrop-filter: blur(var(--blur)); -webkit-backdrop-filter: blur(var(--blur)); animation: rise-in var(--dur-slow) var(--ease-out); }
+.lp-window { overflow: hidden; box-shadow: var(--shadow-float); -webkit-backdrop-filter: blur(var(--blur)); backdrop-filter: blur(var(--blur)); animation: rise-in var(--dur-slow) var(--ease-out); }
 .lp-window-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; padding: 14px 20px; border-bottom: 1px solid var(--border); font-size: 13px; line-height: 20px; }
 .lp-thread { display: grid; gap: 14px; padding: 20px; font-size: 14px; line-height: 22px; }
 .lp-ask { justify-self: end; max-width: 85%; padding: 10px 16px; border: 1px solid var(--border); border-radius: 18px 18px 4px 18px; background: var(--bg-subtle); }

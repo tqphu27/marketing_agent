@@ -793,3 +793,8 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 ## 25/12/2026 · Đăng trước giờ hẹn, báo số nhập sớm
 - Bài đã duyệt chưa tới giờ có nút «Đăng bài này» và chép caption ở màn Nội dung, mở đúng thẻ đăng sẵn có. Vì trước đó đăng sớm chỉ ghi nhận được qua chat, cần mô hình.
 - Cách học từ số giữ nguyên (chỉ tính mốc từ 24 giờ); form nhập số và mục Bài học nói rõ điều này, vì trước đó số nhập sớm bị bỏ qua mà chủ không biết.
+
+## 28/12/2026 · Sửa 4 lỗi giao diện
+- `backdrop-filter` viết `-webkit-` trước, dòng chuẩn sau. Viết ngược lại thì bản dev bỏ mất dòng chuẩn (Chrome không mờ kính); bỏ hẳn dòng `-webkit-` thì bản production mất mờ trên Safari cũ.
+- Giảm chuyển động không còn xoá `translate`, `scale` của mọi phần tử (làm lệch nút phát, nhãn giờ); thay bằng keyframes chỉ mờ dần khai báo trong `workspace.css`. Thêm keyframes có dịch chuyển thì thêm bản mờ dần cùng tên ở đó.
+- Thanh bên nằm trên cửa sổ làm việc để menu tài khoản không bị che; số đếm ở danh sách chat không còn bị cắt.
