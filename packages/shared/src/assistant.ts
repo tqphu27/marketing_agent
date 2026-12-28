@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { adminProposalToolSchema } from './chat-agent';
 import { brandFieldSchema } from './brand-fields';
-import { maxResearchFindings, researchFields, researchOfferBodySchema, researchReviewBodySchema } from './research';
+import { citedResearchSchema, maxCitedResearch, maxResearchFindings, researchFields, researchOfferBodySchema, researchReviewBodySchema } from './research';
 import { ideaAngleSchema } from './week-plan';
 import { askedSectionSchema, percentsAddUp, pillarsSchema, strategyBodyLimit, strategySections, strategySectionSchema, strategySourceTypeSchema } from './strategy';
 import { itemKindSchema, videoEditSpecSchema, videoScriptSchema } from './video';
@@ -129,6 +129,8 @@ export const cardBodySchemas = {
     draftId: z.uuid(), planId: z.uuid(), balance: z.number().int().nonnegative(), note: line.optional(),
     posts: z.array(z.object({
       postId: z.uuid(), at: z.iso.datetime(), topic: line, about: line, angle: ideaAngleSchema.nullable(), pillar: line.nullish(), occasion: line.nullish(), hasStory: z.boolean(), credits: z.number().int().nonnegative(),
+      /** What the post rests on, among what the owner confirmed from the web; absent when it rests on none. */
+      research: z.array(citedResearchSchema).max(maxCitedResearch).optional(),
     })).min(1).max(14),
   }),
 } as const;

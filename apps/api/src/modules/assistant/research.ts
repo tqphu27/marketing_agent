@@ -185,7 +185,7 @@ export class BrandResearchService implements AppWork {
     const kind = researchKindSchema.parse(row.kind);
     const answer = result as ResearchAnswer | null;
     const { meta } = await this.settings.get();
-    const checked = answer?.findings.length ? await this.researcher.check(answer, meta.researchBlockedDomains, (context as Context).knowledge.bannedPhrases) : null;
+    const checked = answer?.findings.length ? await this.researcher.check(kind, answer, meta.researchBlockedDomains, (context as Context).knowledge.bannedPhrases) : null;
     const dropped = checked?.dropped.length ? ` Đã bỏ: ${checked.dropped.join(' ')}` : '';
     if (checked && !checked.findings.length) throw new AnswerRefused(`Không nhận định nào qua được kiểm tra nguồn.${dropped}`);
     return this.database.$transaction(async (tx) => {

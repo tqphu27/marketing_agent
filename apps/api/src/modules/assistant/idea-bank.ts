@@ -3,7 +3,7 @@ import { ideaAngles, ideaAngleSchema, ideaBankItemSchema, ideaSuggestionSchema, 
 import type { Prisma } from '@prisma/client';
 import { Database } from '../../core/database';
 import { notFound } from '../../core/domain-error';
-import { confirmedResearch } from '../knowledge/brand-researcher';
+import { confirmedResearch, liveFindings } from '../knowledge/brand-researcher';
 import { IdeaSuggester, type BrandHistory, type PickedIdea, type PickOptions } from '../knowledge/idea-suggester';
 import { KnowledgeService, videoStream, type ResolvedKnowledge } from '../knowledge/knowledge.service';
 import { pillarsOf } from '../knowledge/strategy';
@@ -170,13 +170,15 @@ export class IdeaBank {
   /** Keeps ideas that are not in the bank yet, in any state: one the owner dropped does not come back. */
   async keep(tx: Tx, brandId: string, known: Known, ideas: PickedIdea[], limit = Infinity) {
     const have = new Set((await tx.ideaBankItem.findMany({ where: { brandId }, select: { topic: true } })).map((row) => folded(row.topic)));
+    // What an idea says it rests on has to be confirmed and in date now, not only when it was asked for.
+    const live = ideas.some((idea) => idea.researchIds?.length) ? await liveFindings(tx, brandId) : new Map();
     const start = Date.now();
     const rows = ideas.flatMap((idea, index) => {
       const menuItemId = known.dishes[idea.dish].id;
       if (!menuItemId || have.has(folded(idea.topic))) return [];
       have.add(folded(idea.topic));
       // Their order is their rank, so the times differ.
-      return [{ brandId, menuItemId, topic: idea.topic, keyMessage: idea.keyMessage, angle: idea.angle, pillar: idea.pillar ?? null, useUntil: idea.useUntil ? dateOf(idea.useUntil) : null, occasion: idea.occasion ?? null, materialKey: idea.story === null ? null : known.stories[idea.story].key, createdAt: new Date(start + index) }];
+      return [{ brandId, menuItemId, topic: idea.topic, keyMessage: idea.keyMessage, angle: idea.angle, pillar: idea.pillar ?? null, useUntil: idea.useUntil ? dateOf(idea.useUntil) : null, occasion: idea.occasion ?? null, researchIds: (idea.researchIds ?? []).filter((id) => live.has(id)), materialKey: idea.story === null ? null : known.stories[idea.story].key, createdAt: new Date(start + index) }];
     });
     // A dish deleted from the profile meanwhile takes its ideas with it.
     const alive = new Set((await tx.menuItem.findMany({ where: { brandId, archivedAt: null }, select: { id: true } })).map((row) => row.id));

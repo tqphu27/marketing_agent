@@ -2053,3 +2053,6 @@ a.chat-thread { width: auto; } /* width: 100% plus the side margin pushed the co
 .plans-public .plan-grid { width: 100%; justify-content: center; }
 .plans-public > .ai-muted { max-width: 640px; text-align: center; }
 @media (max-width: 639px) { .plan-card { flex-basis: 100%; max-width: none; } .plan-action > * { min-height: 44px; } }
+
+/* Nguồn của điều tìm được: tên trang và ngày đăng trên một dòng. */
+.research-source, .ai-found .research-source { display: inline; }

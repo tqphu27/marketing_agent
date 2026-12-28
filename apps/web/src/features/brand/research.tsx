@@ -1,6 +1,6 @@
 'use client';
 
-import { brandResearchListSchema, hostOfUrl, researchFreshDays, researchKindLabels, type BrandResearch, type BrandResearchList, type ResearchFinding, type ResearchKind } from '@campaign/shared';
+import { brandResearchListSchema, hostOfUrl, researchFreshDays, researchKindLabels, sourceDayLabel, type BrandResearch, type BrandResearchList, type ResearchFinding, type ResearchKind } from '@campaign/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -11,11 +11,16 @@ import { useApi } from '@/lib/use-api';
 
 export const useResearch = (brandId: string) => useApi(`/brands/${brandId}/research`, brandResearchListSchema);
 
+/** Where something was read, and when the page says it was published. */
+export function SourceLink({ url, publishedAt }: { url: string; publishedAt?: string }) {
+  return <span className="research-source"><a className="inline-link" href={url} target="_blank" rel="noopener noreferrer nofollow">{hostOfUrl(url)}</a> · {sourceDayLabel(publishedAt)}</span>;
+}
+
 /** One claim with the words it rests on and the page they are on. */
 export function Finding({ row }: { row: ResearchFinding }) {
   return <span className="research-finding">{row.claim}
     <q>{row.quote}</q>
-    <a className="inline-link" href={row.url} target="_blank" rel="noopener noreferrer nofollow">{hostOfUrl(row.url)}</a>
+    <SourceLink url={row.url} publishedAt={row.publishedAt} />
   </span>;
 }
 

@@ -1933,6 +1933,8 @@ model IdeaBankItem {
   useUntil    DateTime? @map("use_until") @db.Date
   /// Name of the occasion it is about, as it was then.
   occasion    String?
+  /// Ids of the confirmed research findings it says it rests on; checked again whenever it is shown.
+  researchIds String[] @default([]) @map("research_ids") @db.Uuid
   /// new, kept, dropped or used.
   status      String   @default("new")
   /// The post made from it.

@@ -1,6 +1,6 @@
 'use client';
 
-import { billingOptionsSchema, brandAnswerLimit, cardActionDataSchemas, cardBodySchemas, brandFieldLabels, ideaAngleLabels, researchKindLabels, noteRequiredOnSecondary, percentsAddUp, publishPackSchema, strategySectionLabels, strategySourceLabels, type ActionCard } from '@campaign/shared';
+import { billingOptionsSchema, brandAnswerLimit, cardActionDataSchemas, cardBodySchemas, brandFieldLabels, ideaAngleLabels, researchKindLabels, noteRequiredOnSecondary, percentsAddUp, publishPackSchema, strategySectionLabels, strategySourceLabels, type ActionCard, type CitedResearch } from '@campaign/shared';
 import Link from 'next/link';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Clapperboard, Download, Image as ImageIcon, Layers, Video } from 'lucide-react';
@@ -10,7 +10,7 @@ import { Button, ErrorText, LinkButton } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/use-api';
 import { dateTime } from '@/lib/format';
-import { Finding } from '@/features/brand/research';
+import { Finding, SourceLink } from '@/features/brand/research';
 import { DueChip } from './due';
 import { CopyButton } from './copy-button';
 import { MediaThumb, MediaViewer } from './media';
@@ -19,13 +19,14 @@ const number = new Intl.NumberFormat('vi-VN');
 
 
 type Found = { id: string; label: string; text: string };
-type WeekPost = { postId: string; at: string; topic: string; about: string; angle: keyof typeof ideaAngleLabels | null; pillar?: string | null; occasion?: string | null; hasStory: boolean; credits: number };
+type WeekPost = { postId: string; at: string; topic: string; about: string; angle: keyof typeof ideaAngleLabels | null; pillar?: string | null; occasion?: string | null; hasStory: boolean; credits: number; research?: CitedResearch[] };
 const dayOf = new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
 
 /** One post of a drafted week: its day, what it is about, and whether a true story is on file for it. */
 function WeekPostText({ post }: { post: WeekPost }) {
   return <span><small>{dayOf.format(new Date(post.at))} · {number.format(post.credits)} credit</small>{post.topic}
-    <small>{[post.occasion && `Dịp: ${post.occasion}`, post.pillar && `Trụ cột: ${post.pillar}`, post.about, post.angle && ideaAngleLabels[post.angle], post.hasStory ? 'có chuyện thật' : 'đội sẽ hỏi thêm chuyện'].filter(Boolean).join(' · ')}</small></span>;
+    <small>{[post.occasion && `Dịp: ${post.occasion}`, post.pillar && `Trụ cột: ${post.pillar}`, post.about, post.angle && ideaAngleLabels[post.angle], post.hasStory ? 'có chuyện thật' : 'đội sẽ hỏi thêm chuyện'].filter(Boolean).join(' · ')}</small>
+    {post.research?.map((row) => <small key={row.id}>Dựa trên điều tìm được: {row.claim} <SourceLink url={row.url} publishedAt={row.publishedAt} /></small>)}</span>;
 }
 
 type StrategyRow = NonNullable<ReturnType<typeof cardBodySchemas.strategy_review.safeParse>['data']>['sections'][number];

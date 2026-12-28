@@ -1,6 +1,8 @@
 /** What a web page says, read by code alone. Everything here is somebody else's text: data, never instructions. */
 export type PageItem = { name: string; priceVnd: number | null };
-export type PageContent = { title: string; description: string; text: string; phone: string | null; hours: string | null; items: PageItem[] };
+export type PageContent = { title: string; description: string; text: string; phone: string | null; hours: string | null; items: PageItem[];
+  /** The day the page says it was published, as YYYY-MM-DD, from its head or schema.org data only. */
+  published: string | null };
 
 const maxText = 12_000;
 const maxTag = 5_000;
@@ -18,6 +20,23 @@ function decode(text: string) {
     const code = dec ? Number(dec) : parseInt(hex!, 16);
     return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : '';
   });
+}
+
+const publishedKeys = ['article:published_time', 'og:published_time', 'pubdate', 'publishdate', 'publish_date', 'datepublished', 'parsely-pub-date', 'sailthru.date', 'dc.date.issued'];
+
+/**
+ * A date as sites write it (2021-01-04T17:48:06+07:00 or 04/01/2021), kept as the day the site means. Text on the page is
+ * never read for one: a header there shows today's date. A day that does not exist, or lies ahead, is no date.
+ */
+export function publishedDay(value: unknown, now = new Date()): string | null {
+  if (typeof value !== 'string') return null;
+  const iso = /^\s*(\d{4})-(\d{1,2})-(\d{1,2})/.exec(value);
+  const local = /^\s*(\d{1,2})[/-](\d{1,2})[/-](\d{4})/.exec(value);
+  if (!iso && !local) return null;
+  const [year, month, day] = iso ? [Number(iso[1]), Number(iso[2]), Number(iso[3])] : [Number(local![3]), Number(local![2]), Number(local![1])];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (year < 1995 || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day || date.getTime() > now.getTime() + 2 * 86_400_000) return null;
+  return date.toISOString().slice(0, 10);
 }
 
 /** No angle brackets, so a page can never close the block it is quoted in; no control, zero-width or bidi characters. */
@@ -99,8 +118,8 @@ export function readHtml(html: string, limit = maxText): PageContent {
       continue;
     }
     if (name === 'meta') {
-      const { property, name: key, content } = attributes(tag);
-      const label = (property ?? key ?? '').toLowerCase();
+      const { property, name: key, itemprop, content } = attributes(tag);
+      const label = (property ?? key ?? itemprop ?? '').toLowerCase();
       if (label && content) meta[label] ??= content;
     }
     if (!inline.has(name)) body += '\n';
@@ -109,6 +128,7 @@ export function readHtml(html: string, limit = maxText): PageContent {
   let phone: string | null = null;
   let hours: string | null = null;
   let about = '';
+  let published = publishedKeys.map((key) => publishedDay(meta[key])).find(Boolean) ?? null;
   const items: PageItem[] = [];
   const queue: unknown[] = data.flatMap((text) => { try { return [JSON.parse(text) as unknown]; } catch { return []; } });
   for (let seen = 0; queue.length && seen < 500; seen += 1) {
@@ -116,6 +136,7 @@ export function readHtml(html: string, limit = maxText): PageContent {
     if (Array.isArray(node)) { queue.push(...node.slice(0, 100)); continue; }
     if (!node || typeof node !== 'object') continue;
     const row = node as Record<string, unknown>;
+    published ??= publishedDay(row.datePublished);
     const item = itemOf(row);
     if (item && items.length < 10 && !items.some((other) => other.name === item.name)) items.push(item);
     if (!item) {
@@ -129,6 +150,6 @@ export function readHtml(html: string, limit = maxText): PageContent {
   return {
     title: oneLine(meta['og:title'] ?? title, 200),
     description: oneLine(meta['og:description'] ?? meta.description ?? '', 300) || about,
-    text: clean(body).slice(0, limit), phone, hours, items,
+    text: clean(body).slice(0, limit), phone, hours, items, published,
   };
 }

@@ -14,8 +14,11 @@ const { BrandResearchService } = require('../dist/modules/assistant/research');
 const { WeekPlans } = require('../dist/modules/assistant/week-plans');
 const { CHAT_MODEL, MODEL_CLIENT } = require('../dist/modules/knowledge/model-client');
 const { BrandResearcher, confirmedResearch } = require('../dist/modules/knowledge/brand-researcher');
+const { publishedDay, readHtml } = require('../dist/modules/knowledge/link-page');
+const { VideoWorkflow } = require('../dist/modules/assistant/video-workflow');
 const { LinkReader } = require('../dist/modules/knowledge/link-reader');
 const { setup } = require('../dist/setup');
+const { refreshWeekCard } = require('../dist/modules/assistant/week-card');
 
 jest.setTimeout(30_000);
 
@@ -208,7 +211,7 @@ test('an answer with no true quote goes back to the queue with the reasons; bloc
   expect(done.body).toMatchObject({ outcome: 'rejected', detail: expect.stringContaining('câu trích không có nguyên văn') });
   expect(await cardsOf(sample, 'research_review')).toEqual([]);
   const read = jest.spyOn(app.get(LinkReader), 'readText');
-  const blocked = await app.get(BrandResearcher).check({ findings: [{ at: 1, row: { ...good(), url: 'https://tin.trang-xau.test/bai' } }], profile: [] }, ['trang-xau.test'], []);
+  const blocked = await app.get(BrandResearcher).check('audience', { findings: [{ at: 1, row: { ...good(), url: 'https://tin.trang-xau.test/bai' } }], profile: [] }, ['trang-xau.test'], []);
   expect(blocked).toMatchObject({ findings: [], dropped: [expect.stringContaining('danh sách không dùng')] });
   expect(read).not.toHaveBeenCalled();
   // The reader's own rule: nothing on this machine is ever opened.
@@ -276,6 +279,61 @@ test('ideas are asked for with what the owner confirmed, never with what still w
   } finally {
     await database.occasion.delete({ where: { id: occasion.id } });
   }
+});
+
+test('the day a page says it was published comes from its head or its data, never from its words', () => {
+  expect(publishedDay('2021-01-04T17:48:06+07:00')).toBe('2021-01-04');
+  expect(publishedDay('4/1/2021')).toBe('2021-01-04');
+  for (const wrong of ['2021-02-30', '2099-01-01', 'Thứ Hai', 20210104, undefined]) expect(publishedDay(wrong)).toBeNull();
+  expect(readHtml('<meta content="2014-11-19T07:10:00+07:00" name="pubdate"><p>26/12/2026</p>').published).toBe('2014-11-19');
+  expect(readHtml('<script type="application/ld+json">{"@graph":[{"@type":"NewsArticle","datePublished":"2025-05-11"}]}</script>').published).toBe('2025-05-11');
+  expect(readHtml('<p>Đăng ngày 26/12/2026</p>').published).toBeNull();
+});
+
+test('a page too old for the angle is dropped; one that gives no date is kept and says so', async () => {
+  const sample = await shop(['research']);
+  await open(sample);
+  const day = (ago) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+  const dated = (ago) => `<meta property="article:published_time" content="${day(ago)}T08:00:00+07:00">${article}`;
+  pages['/cu'] = dated(800);
+  pages['/moi'] = dated(30);
+  pages['/bai'] = article;
+  const { done } = await look(sample, reply([{ ...good(), url: `${site}/cu` }, { ...good(), url: `${site}/moi` }, good()]));
+  expect(done.body.detail).toContain('quá cũ cho góc này');
+  const [row] = await looks(sample);
+  expect(row.findings.map((item) => item.publishedAt)).toEqual([day(30), undefined]);
+});
+
+test('a planned post shows the confirmed finding it says it used, and nothing it made up', async () => {
+  const sample = await shop(['research', 'idea_suggest']);
+  await open(sample);
+  pages['/bai'] = article;
+  const { call } = await look(sample, reply([good()]));
+  const [review] = await cardsOf(sample, 'research_review');
+  const finding = review.payload.body.findings[0];
+  await act(sample, review, { action: 'primary', data: { keep: [finding.id] } }).expect(200);
+  await askWeek(sample, { count: 2 });
+  const draft = await database.weekDraft.findFirstOrThrow({ where: { brandId: sample.brand.id } });
+  await app.get(WeekPlans).run(draft.id);
+  const job = await take(call, sample, 'idea_suggest');
+  const brief = JSON.stringify((await call('xem_brief', { ma_viec: job.body.jobId })).body);
+  expect(brief).toContain(`[R1] ${good().claim}`);
+  const idea = (topic, angle, research) => ({ dish: 1, topic, keyMessage: 'Ghé quán buổi sáng.', story: 0, angle, research });
+  const done = await call('nop_ket_qua', { ma_viec: job.body.jobId, ket_qua: { ideas: [idea('Ăn sáng trước giờ làm thế nào cho kịp', 'why', ['R1', 'R9']), idea('Một mẻ bánh được tráng ra sao', 'craft', [])] } });
+  expect(done.error).toBe(false);
+  for (const run of await database.jobRun.findMany({ where: { brandId: sample.brand.id, kind: 'plan_draft' } })) await app.get(VideoWorkflow).run(run.id);
+  const [card] = await cardsOf(sample, 'week_review');
+  const posts = Object.fromEntries(card.payload.body.posts.map((row) => [row.topic, row.research]));
+  expect(posts['Ăn sáng trước giờ làm thế nào cho kịp']).toEqual([{ id: finding.id, claim: finding.claim, url: finding.url }]);
+  expect(posts['Một mẻ bánh được tráng ra sao']).toBeUndefined();
+
+  // Past its days, nothing may be said to rest on it any more.
+  await database.brandResearch.updateMany({ where: { brandId: sample.brand.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+  const bank = await database.ideaBankItem.findMany({ where: { brandId: sample.brand.id } });
+  expect(bank.find((row) => row.topic.startsWith('Ăn sáng')).researchIds).toEqual([finding.id]);
+  await database.$transaction((tx) => refreshWeekCard(tx, draft.id));
+  const [after] = await cardsOf(sample, 'week_review');
+  expect(after.payload.body.posts.every((row) => row.research === undefined)).toBe(true);
 });
 
 test('a number of posts other than the approved rhythm is pointed out, never refused', async () => {

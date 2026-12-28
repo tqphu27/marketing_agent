@@ -9,6 +9,9 @@ export const researchKindLabels: Record<ResearchKind, string> = { local_area: 'K
 /** After this many days nothing reads a confirmed record any more; it stays in the history. */
 export const researchFreshDays: Record<ResearchKind, number> = { local_area: 90, audience: 60, content_trends: 60 };
 
+/** A page published longer ago than this is not evidence for that angle. A page that gives no date is kept and shown as such. */
+export const researchMaxSourceDays: Record<ResearchKind, number> = { local_area: 540, audience: 730, content_trends: 365 };
+
 /** The parts of the profile the team fills in for the owner to confirm. */
 export const researchFields = ['audience.competitors', 'audience.market', 'audience.gap'] as const;
 export const researchFieldSchema = z.enum(researchFields);
@@ -19,9 +22,19 @@ export const maxResearchSearches = 10;
 
 const webUrl = z.url({ protocol: /^https?$/ }).max(500);
 /** Something a page says: `quote` is in the page word for word, checked by code when it came in. */
-export const researchFindingSchema = z.object({ id: z.uuid(), claim: z.string().max(300), url: webUrl, quote: z.string().max(400), fetchedAt: z.iso.datetime() });
+export const researchFindingSchema = z.object({
+  id: z.uuid(), claim: z.string().max(300), url: webUrl, quote: z.string().max(400), fetchedAt: z.iso.datetime(),
+  /** The day the page says it was published; absent when it does not say. */
+  publishedAt: z.iso.date().optional(),
+});
 export type ResearchFinding = z.infer<typeof researchFindingSchema>;
 export const hostOfUrl = (url: string) => new URL(url).hostname.replace(/^www\./, '');
+/** "04/01/2021" as the owner reads it, or that the page does not say. */
+export const sourceDayLabel = (publishedAt: string | undefined) => (publishedAt ? `đăng ${publishedAt.split('-').reverse().join('/')}` : 'không rõ ngày');
+/** The confirmed finding a planned post says it rests on. */
+export const citedResearchSchema = researchFindingSchema.pick({ id: true, claim: true, url: true, publishedAt: true });
+export type CitedResearch = z.infer<typeof citedResearchSchema>;
+export const maxCitedResearch = 3;
 
 export const researchReviewBodySchema = z.object({
   researchId: z.uuid(), kind: researchKindSchema,

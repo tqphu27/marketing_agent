@@ -798,3 +798,7 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 - `backdrop-filter` viết `-webkit-` trước, dòng chuẩn sau. Viết ngược lại thì bản dev bỏ mất dòng chuẩn (Chrome không mờ kính); bỏ hẳn dòng `-webkit-` thì bản production mất mờ trên Safari cũ.
 - Giảm chuyển động không còn xoá `translate`, `scale` của mọi phần tử (làm lệch nút phát, nhãn giờ); thay bằng keyframes chỉ mờ dần khai báo trong `workspace.css`. Thêm keyframes có dịch chuyển thì thêm bản mờ dần cùng tên ở đó.
 - Thanh bên nằm trên cửa sổ làm việc để menu tài khoản không bị che; số đếm ở danh sách chat không còn bị cắt.
+
+## 28/12/2026 · Ngày đăng của nguồn research, ý bài ghi điều đã dựa vào
+- Máy chủ đọc ngày đăng từ thẻ meta hoặc dữ liệu schema.org của trang, không đọc từ chữ trên trang (đầu trang báo hiện ngày hôm nay). Nguồn quá hạn bị loại: khu vực 540 ngày, người xem 730, kiểu nội dung 365 (`researchMaxSourceDays`). Trang không ghi ngày thì giữ và hiện «không rõ ngày». Vì sao: thử 28/12 thấy bài năm 2014 lọt qua như mới.
+- Bài trong kế hoạch tuần ghi tối đa 3 điều research nó dựa vào, hiện kèm link trên thẻ. Code chỉ giữ điều chủ đã xác nhận và còn hạn, kiểm lại mỗi lần dựng thẻ. Code không kiểm được ý có thật sự liên quan điều đó không; không ép bài nào phải dùng research.
