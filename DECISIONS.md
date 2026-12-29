@@ -802,3 +802,31 @@ Hướng của người dùng: sản phẩm cho mọi ngành và kênh cá nhân
 ## 28/12/2026 · Ngày đăng của nguồn research, ý bài ghi điều đã dựa vào
 - Máy chủ đọc ngày đăng từ thẻ meta hoặc dữ liệu schema.org của trang, không đọc từ chữ trên trang (đầu trang báo hiện ngày hôm nay). Nguồn quá hạn bị loại: khu vực 540 ngày, người xem 730, kiểu nội dung 365 (`researchMaxSourceDays`). Trang không ghi ngày thì giữ và hiện «không rõ ngày». Vì sao: thử 28/12 thấy bài năm 2014 lọt qua như mới.
 - Bài trong kế hoạch tuần ghi tối đa 3 điều research nó dựa vào, hiện kèm link trên thẻ. Code chỉ giữ điều chủ đã xác nhận và còn hạn, kiểm lại mỗi lần dựng thẻ. Code không kiểm được ý có thật sự liên quan điều đó không; không ép bài nào phải dùng research.
+
+## 28/12/2026 · Sửa 3 lỗi gặp khi thử trọn luồng
+- Địa chỉ nói rút gọn từ đầu («12 Võ Văn Ngân, Linh Chiểu») được nhận trong kịch bản, caption và chữ trên hình. Trước đó chỉ nhận khi chép đủ cả địa chỉ, câu đúng bị loại như giá hay số điện thoại. Địa chỉ khác hồ sơ vẫn bị chặn.
+- Từ cấm «AI» trong câu trả lời chat chỉ bắt chữ in hoa. Trước đó bắt cả «ai» (người nào), nên câu như «Bạn muốn ai lên hình?» bị thay bằng câu báo không trả lời được. Việc cấm nhắc tới AI giữ nguyên.
+- «Làm bài mới» không nêu ngày thì lấy buổi sáng chưa có bài nào, như «Lên bài giúp mình». Trước đó luôn lấy ngày mai nên hai bài có thể trùng giờ.
+
+## 28/12/2026 · Chặn cam kết chữa bệnh; chat nói mình là trợ lý AI
+- Ngành làm đẹp và sức khoẻ không được cam kết chữa khỏi hay hiệu quả tuyệt đối («trị dứt điểm», «khỏi hẳn», «hết mụn sau 3 buổi», «cam kết hiệu quả», «an toàn 100%», «không tái phát»). Chặn bằng mẫu câu trong code (`knowledge/health-claims.ts`), không phải cụm cấm trong kho, để không ai phải phát hành gì và không bị tắt nhầm. Ngành khác không đổi; câu phủ nhận («không hứa trị dứt điểm») và «100% thảo dược», «cam kết đúng giờ» vẫn qua.
+- Chặn ở lúc ghi hồ sơ (câu trả lời, ghi nhớ, món, địa chỉ link/research, chuyện thật, giọng) và lúc kiểm bài. Cam kết đã lưu từ trước không còn đưa cho người viết. Mục «cần tránh» được ghi vì đó là lời cấm.
+- Bài làm dở từ trước cũng bị kiểm theo luật này (áp lên ảnh chụp kiến thức). Riêng việc app ngoài đã nhận trước khi đổi mã thì chấm theo đề bài đã đưa; hết hạn giữ là hết.
+- Câu «Mình là trợ lý AI của đội, không phải người thật» nằm trong lời dặn nên được miễn kiểm chép chỉ dẫn, nếu không nó tự bị chặn (thấy khi thử bằng mô hình thật).
+- Chủ quán được báo nguyên văn cụm bị chặn và lý do. Trong chat, câu lưu ý do code thêm, không phụ thuộc mô hình.
+- Hỏi «bạn là người hay máy» thì chat trả lời mình là trợ lý AI, đúng như dòng đầu khung chat (Q10). Chỉ đúng cụm «trợ lý AI» được qua; mọi nhắc khác tới AI, mô hình, hệ thống vẫn bị chặn. Thay cho dòng «Việc cấm nhắc tới AI giữ nguyên» ở mục trên.
+
+## 29/12/2026 · Research: một lần bấm, dùng được ngay, người xem là chính
+Theo yêu cầu chủ repo: research phải tiện nhất cho chủ quán.
+- Một lần bấm tìm cả các góc làm được (người xem, kiểu nội dung, khu vực). Kết quả gom vào một thẻ khi mọi góc đã xong; góc nào quá 2 giờ chưa về thì không đợi.
+- Nhận định qua được kiểm câu trích là **dùng ngay**, chủ quán không phải bấm gì; thẻ tích sẵn, chỉ bỏ tích chỗ sai, rồi điều bị bỏ không còn được dùng. Thay cho luật cũ «chưa xác nhận thì chưa đọc». Tuần đang đợi research cũng soạn luôn. Rủi ro: điều đúng câu trích nhưng không hợp với quán vẫn được dùng làm tham khảo cho tới khi chủ bỏ.
+- Phần điền vào Hồ sơ vẫn chỉ ghi khi chủ xác nhận.
+- Được dán link video hoặc lời khách (không bắt buộc) để dẫn hướng tìm. Code bỏ số điện thoại, email, @tên, dòng chỉ có tên người và phần theo dõi của link; tên nằm giữa câu thì code không nhận ra được. Phần dán vào bị xoá khi tìm xong. Lời dán không được làm câu trích.
+- Góc khu vực thu gọn: tối đa 3 nhận định, 4 lượt tìm, chỉ điều làm đổi được bài đăng; trên thẻ được gập lại.
+
+## 29/12/2026 · Chặn chuyện bịa về quán, sửa cách tìm khu vực và người xem
+
+- Đội không được viết cách làm của quán khi quán chưa nói: code chặn câu vừa nói về chính quán («ở đây», «bên mình», tên quán) vừa có dạng «không/chỉ <việc>» hay «tự <làm>» mà hồ sơ, điều đã xác nhận, chuyện kể và lời sửa không có. Áp cho ý đội đề xuất, kịch bản, caption, chữ trên hình; không áp cho chữ chủ tự viết. Điều tìm trên mạng không tính là chủ đã nói.
+- Giới hạn biết trước: nói cách khác («cổ được giữ yên»), không xưng «ở đây/bên mình», hay khẳng định kiểu khác thì lọt. Chủ đọc bài vẫn là lớp kiểm cuối. Chọn hẹp để không chặn oan câu hỏi, lời khuyên người xem và chuyện nơi khác.
+- Góc khu vực ra rỗng vì lời dặn cũ bỏ mất «ai ở quanh», đòi thứ ít trang đăng và không chỉ cách tìm. Nay có bốn loại được nhận (ai ở quanh, dịp, giờ đông, tên gọi), dặn tìm theo tên cũ và mốc gần đó; tối đa 4 nhận định, 6 lượt tìm. Không có thì vẫn trả rỗng.
+- Góc người xem: tìm theo bốn hướng (hỏi gì trước khi chọn, điều làm bỏ đi, hoàn cảnh tìm đến, thói quen mới), cho từng món; ít điều khác nhau thì tìm tiếp khi còn lượt. Chung cho mọi ngành.

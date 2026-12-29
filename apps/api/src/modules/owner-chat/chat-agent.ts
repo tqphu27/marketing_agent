@@ -27,6 +27,7 @@ import { ChatArchive } from './chat-archive';
 import { ChatFacts } from './chat-facts';
 import { ChatFiles } from './chat-files';
 import { copiesSecret, noStrategyLine, secretGrams, type Secret } from './reply-guard';
+import { brandHealthClaim, healthClaimWhy } from '../knowledge/health-claims';
 import { ChatBudget } from './chat-budget';
 import { ChatMemory } from './chat-memory';
 import { stateText, statusText, weekdayOf, weeksInProgress } from './chat-context';
@@ -112,7 +113,9 @@ export class ToolRefusal extends Error {}
  * was done unless the tool that does it succeeded in this turn. Returns the first problem, or null.
  */
 export function replyProblem(text: string, succeeded: ReadonlySet<string>, secret?: Secret): string | null {
-  const banned = chatBannedWords.find((pattern) => pattern.test(text));
+  // The chat's own header calls it this (Q10), so it may say so when asked; any other mention stays out.
+  const said = text.replace(/trợ lý AI(?![\p{L}\p{M}\p{N}])/giu, 'trợ lý');
+  const banned = chatBannedWords.find((pattern) => pattern.test(said));
   if (banned) return `nhắc tới điều nội bộ (${banned.source})`;
   if (secret && copiesSecret(text, secret)) return 'chép lại chỉ dẫn nội bộ của đội';
   const tool = chatToolNames.find((name) => text.includes(name));
@@ -332,11 +335,14 @@ export class ChatAgent {
     if (text && unnamed.length) text = `${text}\n\nNguồn:\n${unnamed.join('\n')}`;
     await this.budget.record(turn.brandId, [...readSpent, ...spent, ...outcome.web.spent], 1);
     if (memory.due) await this.memory.request(turn.brandId, turn.messageId, turn.subject);
-    gate.finish(text ?? failReply);
+    // Said by code, so the owner hears why a promise was left out whatever the model wrote.
+    const claim = await brandHealthClaim(this.database, turn.brandId, turn.text);
+    const note = claim ? `\n\nLưu ý: đội không đưa «${claim}» vào hồ sơ hay bài viết, vì ${healthClaimWhy}. Bạn kể quy trình, thời gian hay trải nghiệm thật, không hứa kết quả nhé.` : '';
+    gate.finish(`${text ?? failReply}${note}`);
     if (text && !linkedOnly) await this.extractedFacts.request(turn.brandId, turn.messageId);
     // Wherever the reply speaks of the strategy, the owner can open it from there; a card to open comes first.
     const action = outcome.action ?? (text && speaksOfStrategy.test(text.normalize('NFC')) ? { type: 'open_strategy' as const } : null);
-    return { text: text ?? failReply, by: text ? 'model' : 'fallback', subject: outcome.subject, action };
+    return { text: `${text ?? failReply}${note}`, by: text ? 'model' : 'fallback', subject: outcome.subject, action };
   }
 
   /** Kept for admins to read (plan 10.7); `final` when the rewrite failed too and the owner got the safe sentence. */

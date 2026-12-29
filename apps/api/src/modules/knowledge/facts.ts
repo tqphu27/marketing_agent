@@ -1,3 +1,4 @@
+import { refuseHealthClaim } from './health-claims';
 import { Injectable } from '@nestjs/common';
 import { brandFactsSchema, factLimit, type FactInput } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
@@ -44,6 +45,7 @@ export class FactService {
         if (!old) throw new ApiError(409, 'FACT_NOT_VALID', 'Chỉ thay được một ghi nhớ đang dùng của thương hiệu này.');
         if (old.topic !== input.topic) throw new ApiError(422, 'TOPIC_MISMATCH', 'Ghi nhớ thay thế phải cùng chủ đề với ghi nhớ cũ.');
       }
+      await refuseHealthClaim(tx, brandId, input.text);
       const fact = await tx.brandFact.create({ data: { brandId, topic: input.topic, text: input.text, replacesId: input.replacesId, createdById: actorId, sourceMessageId } });
       await this.audit.record(tx, { entity: 'brand_fact', entityId: fact.id, to: 'proposed', actorId, reason: input.replacesId ? 'Đề xuất thay ghi nhớ' : 'Thêm ghi nhớ' });
       return { id: fact.id };

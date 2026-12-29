@@ -6,6 +6,7 @@ import {
 import type { Prisma } from '@prisma/client';
 import { conflict, notFound, ruleViolation } from '../../core/domain-error';
 import { AuditService } from '../audit/audit.service';
+import { refuseHealthClaim } from './health-claims';
 
 type Tx = Prisma.TransactionClient;
 
@@ -60,6 +61,7 @@ export class BrandAnswerService {
     if (current?.text === text || (!current && !text)) return;
     if (current) await this.replace(tx, current.id, userId, text ? 'Sửa trong Hồ sơ' : 'Xoá trong Hồ sơ');
     if (!text) return;
+    if (field !== 'facts.avoid') await refuseHealthClaim(tx, brandId, text);
     const { id } = await tx.brandAnswer.create({ data: { brandId, field, text, source: 'owner', status: 'confirmed', confirmedAt: new Date(), confirmedById: userId, createdById: userId } });
     await this.audit.record(tx, { entity: 'brand_answer', entityId: id, to: 'confirmed', actorId: userId, reason: `Trả lời: ${brandFieldLabels[field]}` });
     await this.closeQuestion(tx, brandId, field);
@@ -82,6 +84,7 @@ export class BrandAnswerService {
 
   /** Something the team picked up. The newest proposal for a field takes the place of one still waiting, card included. */
   async propose(tx: Tx, brandId: string, field: BrandField, text: string, source: BrandAnswerSource, userId: string, sourceMessageId?: string) {
+    if (field !== 'facts.avoid') await refuseHealthClaim(tx, brandId, text);
     const said = fold(text);
     const current = await this.current(tx, brandId, field);
     if (current && (brandFieldAdds(field) ? fold(current.text).split('\n').includes(said) : fold(current.text) === said)) return { known: 'confirmed' as const };
@@ -110,6 +113,7 @@ export class BrandAnswerService {
     const now = new Date();
     if (right) {
       const field = proposal.field as BrandField;
+      if (field !== 'facts.avoid') await refuseHealthClaim(tx, brandId, proposal.text);
       const current = await this.current(tx, brandId, field);
       const text = current && brandFieldAdds(field) ? `${current.text}\n${proposal.text}` : proposal.text;
       if (text.length > brandAnswerLimit) throw ruleViolation('ANSWER_TOO_LONG', `«${brandFieldLabels[field]}» đã gần đầy. Bạn rút gọn mục này trong Hồ sơ rồi xác nhận lại nhé.`);

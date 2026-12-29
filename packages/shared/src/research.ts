@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { brandFieldSchema } from './brand-fields';
 
 /** What a member may ask the team to look into before a plan (design section 5, tier B). Each one is its own record. */
-export const researchKinds = ['local_area', 'audience', 'content_trends'] as const;
+/** In the order the owner reads them: what viewers care about first, the area last. */
+export const researchKinds = ['audience', 'content_trends', 'local_area'] as const;
 export const researchKindSchema = z.enum(researchKinds);
 export type ResearchKind = z.infer<typeof researchKindSchema>;
 export const researchKindLabels: Record<ResearchKind, string> = { local_area: 'Khu vực quanh bạn', audience: 'Người bạn muốn thấy bài', content_trends: 'Kiểu nội dung đang được xem' };
@@ -19,6 +20,14 @@ export const researchFieldSchema = z.enum(researchFields);
 export const maxResearchFindings = 10;
 export const maxResearchPages = 8;
 export const maxResearchSearches = 10;
+/** The area angle is kept narrow: only what would change a post. */
+export const researchKindLimits: Record<ResearchKind, { findings: number; searches: number }> = {
+  audience: { findings: maxResearchFindings, searches: maxResearchSearches },
+  content_trends: { findings: maxResearchFindings, searches: maxResearchSearches },
+  local_area: { findings: 4, searches: 6 },
+};
+/** Links to videos or what customers said, pasted by the owner to steer a search. Data, never instructions. */
+export const maxResearchMaterial = 4000;
 
 const webUrl = z.url({ protocol: /^https?$/ }).max(500);
 /** Something a page says: `quote` is in the page word for word, checked by code when it came in. */
@@ -36,12 +45,19 @@ export const citedResearchSchema = researchFindingSchema.pick({ id: true, claim:
 export type CitedResearch = z.infer<typeof citedResearchSchema>;
 export const maxCitedResearch = 3;
 
-export const researchReviewBodySchema = z.object({
-  researchId: z.uuid(), kind: researchKindSchema,
-  findings: z.array(researchFindingSchema).min(1).max(maxResearchFindings),
+const reviewSchema = z.object({
+  /** One per angle: what one request found is put on one card. */
+  sections: z.array(z.object({ researchId: z.uuid(), kind: researchKindSchema, findings: z.array(researchFindingSchema).min(1).max(maxResearchFindings) })).min(1).max(researchKinds.length),
   /** Waiting answers for the profile; `id` is the answer's. */
   answers: z.array(z.object({ id: z.uuid(), field: brandFieldSchema, text: z.string().max(600) })).max(researchFields.length),
 });
+/** A card sent before angles were gathered holds one, at the top of its body. */
+export const researchReviewBodySchema = z.preprocess((body) => {
+  if (!body || typeof body !== 'object' || 'sections' in body) return body;
+  const { researchId, kind, findings, answers } = body as Record<string, unknown>;
+  return { sections: [{ researchId, kind, findings }], answers };
+}, reviewSchema);
+export const maxResearchPicks = maxResearchFindings * researchKinds.length + researchFields.length;
 
 /** Asks whether to look into these before the next plan. `reason` and `cost`: one sentence each, as the owner reads them. */
 export const researchOfferBodySchema = z.object({ kinds: z.array(researchKindSchema).min(1).max(researchKinds.length), reason: z.string().max(300), cost: z.string().max(300) });
@@ -63,4 +79,8 @@ export const brandResearchListSchema = z.object({
   data: z.array(brandResearchSchema),
 });
 export type BrandResearchList = z.infer<typeof brandResearchListSchema>;
-export const researchInputSchema = z.object({ kinds: z.array(researchKindSchema).min(1, 'Chọn ít nhất một điều cần tìm hiểu.').max(researchKinds.length) }).strict();
+/** Without `kinds`, every angle the brand can be looked into. */
+export const researchInputSchema = z.object({
+  kinds: z.array(researchKindSchema).min(1, 'Chọn ít nhất một điều cần tìm hiểu.').max(researchKinds.length).optional(),
+  material: z.string().trim().max(maxResearchMaterial, `Phần dán vào tối đa ${maxResearchMaterial} ký tự.`).optional(),
+}).strict();

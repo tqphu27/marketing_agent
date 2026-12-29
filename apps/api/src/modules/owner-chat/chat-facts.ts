@@ -1,3 +1,4 @@
+import { brandHealthClaim } from '../knowledge/health-claims';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { brandFieldSchema, chatNoteTopicSchema, factInputTopicSchema, promptKeyOf } from '@campaign/shared';
 import { z } from 'zod';
@@ -89,6 +90,8 @@ export class ChatFacts implements OnApplicationBootstrap {
         const expiresAt = new Date(Date.now() + this.config.CARD_TTL_HOURS * 3_600_000);
         for (const item of items) {
           if (!ownerSaid(item.quote, [text]) || knownWords.has(normalized(item.quote))) continue;
+          // Left out quietly here: the reply to that message has already said why.
+          if (item.topic !== 'facts.avoid' && await brandHealthClaim(tx, brandId, item.quote)) continue;
           const field = brandFieldSchema.safeParse(item.topic).data;
           if (field) {
             const previous = resolved.answers.find((answer) => answer.field === field);

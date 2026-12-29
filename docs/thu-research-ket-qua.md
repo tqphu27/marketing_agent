@@ -25,6 +25,80 @@ Kiểm chung: đây là tự kiểm (một mô hình vừa tìm vừa chấm), 3
 
 Theo tài liệu thử, T1 không đạt thì dừng để sửa research. Mình vẫn chạy tiếp các phần rẻ theo yêu cầu.
 
+## Đợt 3 (29/12): khu vực, chuyện bịa về quán, T1 cà phê
+
+Bản sao mới `campaign_research2`, tuần 11/01, không tốn tiền API. Người tìm, người viết ý và người chấm đều là mình.
+
+**Vì sao khu vực rỗng:** lời dặn đợt 2 bỏ mất «ai ở quanh», đòi thứ ít trang đăng (giờ đông, điều người quanh đó hỏi), không chỉ cách tìm; mình cũng chỉ tìm 1–2 lần mỗi quán. Bộ kiểm không loại gì, giới hạn không chạm tới.
+
+**Chuyện bịa:** ý «tay đặt đâu, không bẻ cổ» gửi lại đã bị loại (spa giữ 5/6). Code chỉ bắt dạng «ở đây/bên mình… không/chỉ/tự…»; nói cách khác vẫn lọt.
+
+### T1. Đạt sát ngưỡng theo mình tự chấm, chưa nên coi là chắc
+
+| Quán | Khu vực | Người xem | Nội dung | Ghi chú |
+|---|---|---|---|---|
+| Lớp Vẽ Cầu Vồng | 1 (nghỉ Tết học sinh) | 5 | 2 | người xem, nội dung dùng lại nguồn đợt 2 |
+| Spa Lá Trà | 0 | 3 | 1 | dùng lại nguồn đợt 2; không thấy gì riêng cho Linh Chiểu |
+| Cà Phê Ngõ Nhỏ | 1 (sinh viên KTX đón xe từ 5 giờ) | 5 | 2 | tìm mới theo lời dặn mới |
+
+- Cà phê: khoảng 3–4 điều đáng dùng (đợt 2 khoảng 2). Nhiều nguồn người xem nói về sinh viên Hà Nội, không phải Thủ Đức; hai nhận định nội dung nói hơi quá một lời khách.
+- Khu vực: ra được ở 2/3 quán, còn mỏng. Một điều về Tết cho quán cà phê bị máy chủ bỏ vì nhận định ghi năm mà câu trích không có.
+- Lời dặn mới mới chỉ thử thật ở quán cà phê.
+
+### T5. Đạt 3/3 quán
+
+| Quán | Bài dựa trên research |
+|---|---|
+| Lớp Vẽ Cầu Vồng | 3/3 |
+| Spa Lá Trà | 2/3 |
+| Cà Phê Ngõ Nhỏ | 2/3 |
+
+Mình viết ý và biết trước ngưỡng, nên số này chỉ chứng minh đường ống chạy.
+
+### Kiểm code
+
+Typecheck, lint sạch. `npm test` cả bộ: **516/516** (lần trước 511/513).
+
+## Đợt 2 (29/12): sau bốn cải tiến
+
+Chạy trên bản sao database `campaign_research` (API 4000, không khoá mô hình, worker bật), tuần 04/01. MCP gọi bằng script vì phiên này không tự nối lại được `bo-nao`.
+
+**Đã đổi:** một lần bấm tìm cả ba góc, một thẻ chung; nhận định dùng ngay, chủ quán chỉ bỏ điều sai; dán được link video hoặc lời khách; góc khu vực tối đa 3 nhận định.
+
+**Chạy trọn luồng:** bấm nhờ lập tuần cho 3 quán, không xác nhận thẻ nào; cả 3 tuần tự soạn xong. 9 việc research: 17 nhận định được giữ, 0 bị bỏ, khoảng 16 lượt tìm (đợt 1: 36).
+
+### T1. Chưa đạt
+
+| Quán | Khu vực | Người xem | Nội dung | Điều mới đáng dùng (mình đoán) |
+|---|---|---|---|---|
+| Lớp Vẽ Cầu Vồng | 0 | 5 | 2 | 2–3, sát ngưỡng |
+| Spa Lá Trà | 0 | 4 | 1 | 3 trở lên |
+| Cà Phê Ngõ Nhỏ | 0 | 3 | 2 | khoảng 2, **thiếu** |
+
+- Nguồn đúng ý: khoảng 9/11 trang, đạt ngưỡng 8/10 (tự chấm). Hai chỗ nói quá câu trích: ý một phụ huynh bị viết thành «phụ huynh»; cảnh báo bẻ cổ bị suy thành «khách đang để ý», và lặp ở hai góc.
+- Ba quán đều không có điều nào về khu vực: không tìm được gì làm đổi được bài. Đúng luật mới, nhưng góc này hiện gần như vô ích.
+- Nguồn người xem của lớp vẽ chủ yếu là trang của trung tâm dạy vẽ (quảng bá). Góc nội dung mỏng; chưa đọc được TikTok/Facebook.
+
+### T5. Đạt 2/3 quán
+
+| Quán | Bài dựa trên research |
+|---|---|
+| Lớp Vẽ Cầu Vồng | 3/3 |
+| Spa Lá Trà | 2/3 |
+| Cà Phê Ngõ Nhỏ | 1/3, **chưa đạt** |
+
+- **Mình vừa viết ý vừa chấm, và biết trước ngưỡng**, nên số này chỉ chứng minh đường ống chạy.
+- Một ý của spa do mình viết («tay đặt đâu, không bẻ cổ») khẳng định quán không bẻ cổ, hồ sơ không nói vậy. Code không bắt được; chủ quán phải tự thấy.
+
+### Kiểm code
+
+Typecheck, lint sạch. `npm test` cả bộ: 511/513; một test cũ còn đòi «chờ xác nhận» (đã sửa theo luật mới), một test SePay chỉ rớt khi chạy chung. Chạy lại ba file liên quan: 62/62.
+
+### Chưa thử
+
+- Dán link hoặc bình luận thật trên web (chỉ có test tự động).
+- T2, T3, T4, T6, T7, T8 ở đợt này.
+
 ## Đã sửa sau lần thử (28/12, chưa commit)
 
 Hai đề xuất đầu đã làm, cho cả app ngoài và API (cùng một đường kiểm). Phần phía dưới là kết quả **trước** khi sửa.

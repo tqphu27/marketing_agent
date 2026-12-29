@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { adminProposalToolSchema } from './chat-agent';
 import { brandFieldSchema } from './brand-fields';
-import { citedResearchSchema, maxCitedResearch, maxResearchFindings, researchFields, researchOfferBodySchema, researchReviewBodySchema } from './research';
+import { citedResearchSchema, maxCitedResearch, maxResearchPicks, researchOfferBodySchema, researchReviewBodySchema } from './research';
 import { ideaAngleSchema } from './week-plan';
 import { askedSectionSchema, percentsAddUp, pillarsSchema, strategyBodyLimit, strategySections, strategySectionSchema, strategySourceTypeSchema } from './strategy';
 import { itemKindSchema, videoEditSpecSchema, videoScriptSchema } from './video';
@@ -303,7 +303,7 @@ export const cardActionDataSchemas = {
     /** The pillars' shares in the card's order, when the owner changed them. */
     percents: z.array(z.coerce.number({ error: 'Nhập số.' }).int('Nhập số nguyên.').min(1, 'Mỗi trụ cột từ 1%.').max(100)).max(5).refine(percentsAddUp, 'Tỉ lệ các trụ cột phải cộng đúng 100%.').optional(),
   }),
-  research_review: z.object({ keep: z.array(z.uuid()).min(1, 'Chọn ít nhất một điều, hoặc bấm Bỏ hết.').max(maxResearchFindings + researchFields.length) }),
+  research_review: z.object({ keep: z.array(z.uuid()).min(1, 'Chọn ít nhất một điều, hoặc bấm Bỏ hết.').max(maxResearchPicks) }),
   budget_raise: z.object({ credits: z.preprocess((value) => (blank(value) ? Number.NaN : value), z.coerce.number({ error: 'Chọn số credit muốn nạp.' }).int()).pipe(z.number().min(50, 'Nạp tối thiểu 50 credit.').max(5000, 'Nạp tối đa 5.000 credit mỗi lần.')) }),
 } as const satisfies Partial<Record<CardKind, z.ZodType>>;
 /** Secondary actions that need the customer to say what to change. */

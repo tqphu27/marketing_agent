@@ -13,7 +13,8 @@ import { Roles } from '../auth/access.guard';
 import { BrandsService } from '../brands/brands.service';
 import { BrandAnswerService } from '../knowledge/brand-answers';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
-import { bannedPhraseIn, hasContactOrPrice } from '../knowledge/text-rules';
+import { refuseHealthClaim } from '../knowledge/health-claims';
+import { bannedPhraseIn, bannedReason, hasContactOrPrice } from '../knowledge/text-rules';
 import { openOccasions } from '../occasions/open-occasions';
 import { SettingsService } from '../settings/settings.service';
 import { lockBrand } from './credit-balance';
@@ -113,7 +114,7 @@ export class IdeasService {
         throw new ApiError(400, 'INVALID_INPUT', `${fieldLabels[field]}: bạn không cần ghi giá, số điện thoại hay địa chỉ. Mình sẽ tự thêm thông tin đúng từ hồ sơ.`);
       }
       const banned = bannedPhraseIn(value, bannedPhrases);
-      if (banned) throw new ApiError(400, 'INVALID_INPUT', `${fieldLabels[field]}: bạn viết lại giúp mình, tránh cụm «${banned}» vì quảng cáo không được so sánh tuyệt đối khi chưa có bằng chứng.`);
+      if (banned) throw new ApiError(400, 'INVALID_INPUT', `${fieldLabels[field]}: bạn viết lại giúp mình, tránh cụm «${banned}» vì ${bannedReason(banned)}.`);
     }
   }
 
@@ -135,6 +136,7 @@ export class IdeasService {
         if (!await tx.menuItem.findFirst({ where: { id: menuItemId, brandId, archivedAt: null }, select: { id: true } })) throw notFound('Không tìm thấy mục này trong hồ sơ.');
       } else if (input.newDish) {
         const { name, kind, priceVnd, note } = input.newDish;
+        await refuseHealthClaim(tx, brandId, name, note);
         const existing = await tx.menuItem.findUnique({ where: { brandId_name: { brandId, name } } });
         if (existing && !existing.archivedAt && existing.priceVnd !== priceVnd) throw ruleViolation('DISH_EXISTS', `Hồ sơ đã có «${name}». Bạn chọn trong danh sách nhé.`);
         // Typing the name of a dish no longer sold puts it back on the menu at the price given.
@@ -157,7 +159,18 @@ export class IdeasService {
       // Each idea keeps its own story; without one, the script step asks the brand for it in a card.
       const materialKey = options.materialKey ?? `idea.${ideaId}`;
       if (input.story) await tx.brandMaterial.create({ data: { brandId, key: materialKey, text: input.story, confirmedById: user.id } });
-      const scheduledAt = new Date(`${options.day ?? addDays(vnDate(new Date()), 1)}T07:30:00+07:00`);
+      let day = options.day;
+      if (!day) {
+        // As in createAuto: with no day asked for, a post takes a morning no other post has.
+        const taken = await tx.contentIdea.findMany({
+          where: { brandId, scheduledAt: { gt: new Date() }, OR: [{ planItem: null }, { planItem: { status: { not: 'cancelled' } } }] },
+          select: { scheduledAt: true },
+        });
+        const busy = new Set(taken.map((row) => vnDate(row.scheduledAt)));
+        day = addDays(vnDate(new Date()), 1);
+        while (busy.has(day)) day = addDays(day, 1);
+      }
+      const scheduledAt = new Date(`${day}T07:30:00+07:00`);
       await tx.contentIdea.create({
         data: {
           id: ideaId, brandId, menuItemId, branchId, topic: input.topic, keyMessage: input.keyMessage, materialKey, scheduledAt,

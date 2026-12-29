@@ -14,7 +14,8 @@ import { AuditService } from '../audit/audit.service';
 import { SettingsService } from '../settings/settings.service';
 import { confirmedAnswers, type AnswerItem } from './brand-answers';
 import { confirmedStrategy, type StrategyItem } from './strategy';
-import { bannedPhraseIn, hasContactOrPrice } from './text-rules';
+import { underHealthRule } from './health-claims';
+import { bannedPhraseIn, bannedReason, hasContactOrPrice } from './text-rules';
 import { neutralWording } from './neutral-wording';
 import { closestFew, principlesFor, type GuidanceCandidate, type GuidanceItem } from './guidance';
 
@@ -229,7 +230,7 @@ export class KnowledgeService {
     const memory = brand.id ? (await factsRead(db, brand.id)).map((fact) => ({ text: `${factTopicLabels[fact.topic as keyof typeof factTopicLabels] ?? fact.topic}: ${fact.text}`, ref: factRef(fact) })) : [];
     const answers = brand.id ? await confirmedAnswers(db, brand.id) : [];
     const strategy = brand.id ? await confirmedStrategy(db, brand.id) : [];
-    return { template, question, open, bannedPhrases, ruleTexts, refs: used.map(refOf), prompts, personalFormulas, writing, guidance, scriptQc, voice, lessons, memory, answers, strategy };
+    return underHealthRule({ template, question, open, bannedPhrases, ruleTexts, refs: used.map(refOf), prompts, personalFormulas, writing, guidance, scriptQc, voice, lessons, memory, answers, strategy }, brand.industry);
   }
 
   /** The wording of the profile's questions, and of the two about the strategy, as published for this brand; the most specific tier wins. */
@@ -264,7 +265,7 @@ export class KnowledgeService {
     const said = [payload.selfPronoun, payload.audiencePronoun, payload.greeting, payload.intro, payload.closing, payload.catchphrases].filter(Boolean).join('\n');
     if (hasContactOrPrice(said)) throw new ApiError(400, 'INVALID_INPUT', 'Bạn không cần ghi giá, số điện thoại hay địa chỉ ở đây. Đội lấy từ phần Dữ kiện.');
     const banned = bannedPhraseIn(said, (await this.resolveFor(tx, brandId, videoStream)).bannedPhrases);
-    if (banned) throw new ApiError(400, 'INVALID_INPUT', `Bạn viết lại giúp mình, tránh cụm «${banned}» vì quảng cáo không được so sánh tuyệt đối khi chưa có bằng chứng.`);
+    if (banned) throw new ApiError(400, 'INVALID_INPUT', `Bạn viết lại giúp mình, tránh cụm «${banned}» vì ${bannedReason(banned)}.`);
     const last = await tx.knowledgeItem.aggregate({ where: { scope, key }, _max: { version: true } });
     const version = (last._max.version ?? 0) + 1;
     const reason = 'Thành viên sửa giọng trong Hồ sơ';

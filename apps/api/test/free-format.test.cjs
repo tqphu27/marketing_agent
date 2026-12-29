@@ -351,6 +351,16 @@ test('knowledge resolves for a trade nobody has written for', async () => {
   expect(knowledge.guidance).toMatchObject({ idea: expect.any(Array), strategy: expect.any(Array) });
 });
 
+test('the start of the brand address may be said on its own; another address is still stopped', () => {
+  const plain = context();
+  const base = context({ facts: { ...plain.facts, address: '12 Võ Văn Ngân, Linh Chiểu, Thủ Đức' } });
+  const caption = (text) => checkVideoOutput('caption_write', { caption: text, hashtags: ['#meohay'] }, base, 'mcp');
+  for (const text of ['Địa chỉ 12 Võ Văn Ngân, Linh Chiểu, Thủ Đức nha.', 'Địa chỉ 12 Võ Văn Ngân, Linh Chiểu. Ghé nhé.', 'Ghé số nhà 12 Võ Văn Ngân.']) {
+    expect(caption(text)).toMatchObject({ status: 'passed' });
+  }
+  for (const text of ['Địa chỉ 14 Võ Văn Ngân nha.', 'Địa chỉ 112 Võ Văn Ngân nha.']) expect(caption(text)).toMatchObject({ status: 'failed' });
+});
+
 test('numbers in the brand, teller and item names are no claim; a blank on-screen line never falls back to the teller', () => {
   const plain = context();
   const teller = 'Anh Phú, chủ T1 Tiệm Vải Mộc';

@@ -62,7 +62,7 @@ export class WeekPlans implements AppWork {
         const now = Date.now();
         await tx.chatMessage.create({ data: { brandId, role: 'user', authorId: user.id, createdAt: new Date(now), text: `Soạn kế hoạch tuần ${dayMonth(asked.weekStart)}${input.note ? `: ${input.note}` : ''}` } });
         await tx.chatMessage.create({ data: { brandId, role: 'assistant', createdAt: new Date(now + 1), text: [
-          asked.researching ? `Đội tìm hiểu trước rồi mới soạn ${asked.count} bài cho tuần ${dayMonth(asked.weekStart)}. Tìm xong đội gửi thẻ ở đây để bạn xác nhận; chậm nhất ${weekAppWaitHours} giờ nữa đội soạn với những gì đã có.`
+          asked.researching ? `Đội tìm hiểu trước rồi mới soạn ${asked.count} bài cho tuần ${dayMonth(asked.weekStart)}. Tìm xong đội soạn luôn, kèm thẻ ở đây để bạn bỏ điều sai; chậm nhất ${weekAppWaitHours} giờ nữa đội soạn với những gì đã có.`
             : `Đội đang soạn ${asked.count} bài cho tuần ${dayMonth(asked.weekStart)}. Xong đội gửi một thẻ ở đây để bạn duyệt cả tuần.`,
           rhythmNote(asked.count, asked.usual),
         ].filter(Boolean).join(' ') } });

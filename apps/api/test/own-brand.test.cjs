@@ -177,6 +177,8 @@ test('a video costs what Settings say when it is made, and a later plan card nam
     // The first idea keeps the price it was made with.
     const ideas = await database.contentIdea.findMany({ where: { brandId: owner.brand.id } });
     expect(Object.fromEntries(ideas.map((row) => [row.topic, row.credits]))).toEqual({ [idea.topic]: 10, [second.topic]: 15 });
+    // With no day asked for, the second post takes another morning.
+    expect(new Set(ideas.map((row) => row.scheduledAt.toISOString())).size).toBe(2);
   } finally {
     await put(settings.business).expect(200);
   }

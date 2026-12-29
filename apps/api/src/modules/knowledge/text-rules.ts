@@ -1,3 +1,5 @@
+import { healthClaimIn, healthClaimMarker, healthClaimWhy } from './health-claims';
+
 // In generated content, price and location are rendered from typed facts in dedicated slots. A story is
 // quoted from the owner and a template is written by staff: neither may introduce its own prices, phone
 // numbers or street addresses. JavaScript's \b only knows ASCII letters, so word ends use Unicode classes.
@@ -18,11 +20,19 @@ const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function bannedPhraseIn(text: string, phrases: readonly string[]): string | null {
   const value = text.normalize('NFC');
   for (const phrase of phrases) {
+    if (phrase === healthClaimMarker) {
+      const claim = healthClaimIn(value);
+      if (claim) return claim;
+      continue;
+    }
     const pattern = new RegExp(`${wordStart}${escape(phrase.normalize('NFC').trim()).replace(/\s+/g, '\\s+')}${wordEnd}`, 'iu');
     if (pattern.test(value)) return phrase;
   }
   return null;
 }
+
+/** Why a phrase `bannedPhraseIn` found is refused, to say to the owner. */
+export const bannedReason = (phrase: string) => healthClaimIn(phrase) ? healthClaimWhy : 'quảng cáo không được so sánh tuyệt đối khi chưa có bằng chứng';
 
 /** The numbers in a text, without their separators: "35.000đ" gives 35000. */
 export const numbersIn = (text: string) => text.normalize('NFC').match(/\d+(?:[.,]\d+)*/g)?.map((value) => value.replace(/[.,]/g, '')) ?? [];

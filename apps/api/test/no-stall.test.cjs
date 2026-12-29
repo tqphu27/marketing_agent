@@ -116,7 +116,7 @@ test('three failed tries stop the post with a card that says why; the owner trie
   expect(card.expiresAt).toEqual(run.waitUntil);
   const writes = sample.calls.filter((call) => call.task === 'script_write');
   expect(writes.map((call) => call.prompt.includes('Bản vừa viết chưa dùng được vì'))).toEqual([false, true, true]);
-  expect(card.payload.body.text).toContain('Kịch bản không được nêu giá khác giá');
+  expect(card.payload.body.text).toContain('Kịch bản không được nêu giá');
   expect(card.payload.body.text).toContain('Hồ sơ');
   expect(await charges(sample)).toHaveLength(0);
   // Nothing claims the team is still writing, and it is on the owner's list of things to do.

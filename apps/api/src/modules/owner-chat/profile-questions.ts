@@ -1,3 +1,4 @@
+import { brandHealthClaim } from '../knowledge/health-claims';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   askedSections, brandFieldAdds, brandFieldLabels, brandFieldQuestion, brandFieldRequired, brandFields, cardBodySchemas, mainItemField, strategyQuestion, strategySectionLabels, type BrandField,
@@ -200,6 +201,8 @@ export class ProfileQuestions {
         for (const row of kept) {
           // Answered while the model was reading.
           if (await tx.brandAnswer.count({ where: { brandId, field: row.field, status: { in: ['confirmed', 'proposed'] } } })) continue;
+          // One promise must not lose the other things they said.
+          if (row.field !== 'facts.avoid' && await brandHealthClaim(tx, brandId, row.text)) continue;
           await this.propose(tx, brandId, row.field, row.text, userId);
         }
       });

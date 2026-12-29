@@ -100,7 +100,8 @@ export const chatToolInputSchemas = {
 
 /** Words the reply must not show the owner (CLAUDE.md: never mention AI, models or internal systems). */
 export const chatBannedWords = [
-  /\bAI\b/i, /trí tuệ nhân tạo/i, /\bmô hình\b/i, /\bagent\b/i, /\bchatbot\b/i, /\bprompt\b/i,
+  // Upper case only: "ai" is Vietnamese for "who".
+  /(?<![\p{L}\p{M}\p{N}_])AI(?![\p{L}\p{M}\p{N}_])/u, /trí tuệ nhân tạo/i, /\bmô hình\b/i, /\bagent\b/i, /\bchatbot\b/i, /\bprompt\b/i,
   /\bclaude\b/i, /\bgpt\b/i, /\bchatgpt\b/i, /\bgemini\b/i, /\bopenai\b/i, /\banthropic\b/i, /\bLLM\b/i,
 ] as const;
 

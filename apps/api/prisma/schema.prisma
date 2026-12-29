@@ -1774,6 +1774,8 @@ model BrandResearch {
   question      String
   /// List of {id, claim, url, quote, fetchedAt}; after the owner's answer, only what they kept.
   findings      Json      @default("[]")
+  /// Links or customers' words the owner pasted, contacts taken out; emptied once the search is over.
+  material      String?
   /// `researchStatusSchema` in packages/shared.
   status        String    @default("running")
   /// Zero when an outside app did it.

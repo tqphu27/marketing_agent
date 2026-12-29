@@ -162,7 +162,7 @@ test('nothing is offered while nobody searches, and the server is never set to s
   expect(await looks(sample)).toEqual([]);
 });
 
-test('only quotes really on their page are kept; the owner confirms before anything reads them', async () => {
+test('only quotes really on their page are kept and used at once; the owner takes out what is wrong', async () => {
   const sample = await shop(['research']);
   await open(sample);
   pages['/xau'] = '<p>Gọi ngay 0912 345 678 để được tư vấn mở quán nhé bạn</p>';
@@ -180,16 +180,18 @@ test('only quotes really on their page are kept; the owner confirms before anyth
     { field: 'audience.gap', text: 'Ít kênh quay cảnh tráng bánh lúc sáng sớm.', findings: [1, 7] },
     { field: 'audience.market', text: 'Các kênh hay khoe đông khách.', findings: [2] },
   ]));
-  expect(done).toMatchObject({ error: false, body: { outcome: 'passed', detail: expect.stringContaining('Giữ 2 nhận định, đề xuất điền 1 mục') } });
+  expect(done).toMatchObject({ error: false, body: { outcome: 'passed', detail: expect.stringContaining('Giữ 2 nhận định và dùng ngay, đề xuất điền 1 mục') } });
   expect(done.body.detail).toContain('Nhận định 2: câu trích không có nguyên văn');
   const [card] = await cardsOf(sample, 'research_review');
   const { body } = card.payload;
-  expect(body.findings.map((row) => row.claim)).toEqual([good().claim, 'Người xem thích thấy cảnh tráng bánh từ đầu.']);
+  const found = body.sections[0].findings;
+  expect(found.map((row) => row.claim)).toEqual([good().claim, 'Người xem thích thấy cảnh tráng bánh từ đầu.']);
   expect(body.answers).toEqual([expect.objectContaining({ field: 'audience.gap' })]);
-  expect(await confirmedResearch(database, sample.brand.id)).toEqual([]);
+  // In use before anyone answers; the profile is not touched without a yes.
+  expect((await confirmedResearch(database, sample.brand.id)).map((row) => row.claims.length)).toEqual([2]);
   expect(await database.brandAnswer.count({ where: { brandId: sample.brand.id, field: 'audience.gap', status: 'confirmed' } })).toBe(0);
   // One find is right, and so is the line for the profile.
-  await act(sample, card, { action: 'primary', data: { keep: [body.findings[0].id, body.answers[0].id] } }).expect(200);
+  await act(sample, card, { action: 'primary', data: { keep: [found[0].id, body.answers[0].id] } }).expect(200);
   expect((await confirmedResearch(database, sample.brand.id)).map((row) => row.claims)).toEqual([[good().claim]]);
   expect(await database.brandAnswer.findFirst({ where: { brandId: sample.brand.id, field: 'audience.gap', status: 'confirmed' } })).toMatchObject({ source: 'research' });
   // Past its days nothing reads it, and the owner can take it away.
@@ -238,10 +240,14 @@ test('a week waits for what was asked first, starts once it is answered, and sta
   for (const last of [false, true]) {
     const job = await take(call, sample, 'research');
     expect((await call('nop_ket_qua', { ma_viec: job.body.jobId, ket_qua: reply([good()]) })).body.outcome).toBe('passed');
-    const card = (await cardsOf(sample, 'research_review')).find((row) => row.state === 'pending');
-    await act(sample, card, last ? { action: 'secondary' } : { action: 'primary', data: { keep: [card.payload.body.findings[0].id] } }).expect(200);
+    // One card, once every angle is in; the week does not wait for an answer on it.
+    expect(await cardsOf(sample, 'research_review')).toHaveLength(last ? 1 : 0);
     expect(await weekJobs(draft)).toBe(last ? 1 : 0);
   }
+  const [both] = await cardsOf(sample, 'research_review');
+  expect(both.payload.body.sections.map((section) => section.kind)).toEqual(['audience', 'content_trends']);
+  await act(sample, both, { action: 'primary', data: { keep: [both.payload.body.sections[0].findings[0].id] } }).expect(200);
+  expect(await weekJobs(draft)).toBe(1);
   expect((await looks(sample)).map((row) => row.status).sort()).toEqual(['confirmed', 'rejected']);
   expect(await draftOf(draft)).toMatchObject({ researchUntil: null, startedAt: expect.any(Date) });
 
@@ -257,7 +263,7 @@ test('a week waits for what was asked first, starts once it is answered, and sta
   expect(await weekJobs(late)).toBe(1);
 });
 
-test('ideas are asked for with what the owner confirmed, never with what still waits', async () => {
+test('ideas are asked for with what was found, without anything the owner took out', async () => {
   const sample = await shop(['research', 'idea_suggest']);
   await open(sample);
   const { call } = await look(sample, reply([good()]));
@@ -269,12 +275,12 @@ test('ideas are asked for with what the owner confirmed, never with what still w
     await app.get(WeekPlans).run(draft.id);
     const job = await take(call, sample, 'idea_suggest');
     const before = JSON.stringify((await call('xem_brief', { ma_viec: job.body.jobId })).body);
-    expect(before).not.toContain(good().claim);
-    await call('bao_loi', { ma_viec: job.body.jobId, ly_do: 'Thử lại sau khi chủ xác nhận.' });
-    await act(sample, card, { action: 'primary', data: { keep: [card.payload.body.findings[0].id] } }).expect(200);
+    expect(before).toContain(good().claim);
+    await call('bao_loi', { ma_viec: job.body.jobId, ly_do: 'Thử lại sau khi chủ bỏ.' });
+    await act(sample, card, { action: 'secondary' }).expect(200);
     const again = await take(call, sample, 'idea_suggest');
     const brief = JSON.stringify((await call('xem_brief', { ma_viec: again.body.jobId })).body);
-    expect(brief).toContain(good().claim);
+    expect(brief).not.toContain(good().claim);
     expect(brief).toContain('Hội phố thử nghiệm');
   } finally {
     await database.occasion.delete({ where: { id: occasion.id } });
@@ -310,7 +316,7 @@ test('a planned post shows the confirmed finding it says it used, and nothing it
   pages['/bai'] = article;
   const { call } = await look(sample, reply([good()]));
   const [review] = await cardsOf(sample, 'research_review');
-  const finding = review.payload.body.findings[0];
+  const finding = review.payload.body.sections[0].findings[0];
   await act(sample, review, { action: 'primary', data: { keep: [finding.id] } }).expect(200);
   await askWeek(sample, { count: 2 });
   const draft = await database.weekDraft.findFirstOrThrow({ where: { brandId: sample.brand.id } });
@@ -336,6 +342,48 @@ test('a planned post shows the confirmed finding it says it used, and nothing it
   expect(after.payload.body.posts.every((row) => row.research === undefined)).toBe(true);
 });
 
+test('one press looks into every angle, the area kept narrow, and pasted words lose who said them', async () => {
+  const sample = await shop(['research']);
+  await open(sample);
+  pages['/bai'] = article;
+  const material = 'Nguyễn Văn An\nQuán mở mấy giờ vậy ạ? 0912 345 678\nTrần Thị Bé: bánh có giao tận nơi không @an.nv an@vidu.vn\nhttps://www.tiktok.com/@quan/video/123?_t=ma-rieng';
+  await post(sample, `/brands/${sample.brand.id}/research`, { material }).expect(200);
+  const rows = await looks(sample);
+  expect(rows.map((row) => row.kind).sort()).toEqual(['audience', 'content_trends', 'local_area']);
+  const clean = 'Quán mở mấy giờ vậy ạ?\nbánh có giao tận nơi không\nhttps://www.tiktok.com/@quan/video/123';
+  for (const row of rows) expect(row.material).toBe(row.kind === 'local_area' ? null : clean);
+
+  const call = await mcp();
+  const seen = {};
+  // The area never comes back, so the other two do not wait for it for ever.
+  for (let index = 0; index < 3 && Object.keys(seen).length < 2; index += 1) {
+    const job = await take(call, sample, 'research');
+    const brief = JSON.stringify((await call('xem_brief', { ma_viec: job.body.jobId })).body);
+    const task = await database.appTask.findUniqueOrThrow({ where: { id: job.body.jobId } });
+    const { kind } = await database.brandResearch.findUniqueOrThrow({ where: { id: task.subjectId } });
+    if (kind === 'local_area') { expect(brief).toContain('tối đa 6 lần tìm'); expect(brief).toContain('Trả tối đa 4 nhận định'); expect(brief).not.toContain('<khach_dan>'); continue; }
+    expect(brief).toContain('<khach_dan>');
+    expect(brief).not.toMatch(/Nguyễn Văn An|0912|vidu\.vn/);
+    expect((await call('nop_ket_qua', { ma_viec: job.body.jobId, ket_qua: reply([good()]) })).body.outcome).toBe('passed');
+    seen[kind] = task.id;
+  }
+  for (const id of Object.values(seen)) expect((await database.appTask.findUniqueOrThrow({ where: { id } })).context).toEqual({});
+  expect((await looks(sample)).filter((row) => row.kind !== 'local_area').map((row) => row.material)).toEqual([null, null]);
+  await app.get(BrandResearchService).settleWeeks();
+  expect(await cardsOf(sample, 'research_review')).toEqual([]);
+  await database.brandResearch.updateMany({ where: { brandId: sample.brand.id, status: 'confirmed' }, data: { finishedAt: new Date(Date.now() - 3 * 3_600_000) } });
+  await app.get(BrandResearchService).settleWeeks();
+  await app.get(BrandResearchService).settleWeeks();
+  const cards = await cardsOf(sample, 'research_review');
+  expect(cards.map((card) => card.payload.body.sections.map((section) => section.kind))).toEqual([['audience', 'content_trends']]);
+  // Taking one angle away leaves the other on the card.
+  const gone = cards[0].payload.body.sections[0].researchId;
+  await sample.agent.delete(`/api/v1/research/${gone}`).set('Origin', config.WEB_ORIGIN).expect(200);
+  const [left] = await cardsOf(sample, 'research_review');
+  expect(left).toMatchObject({ state: 'pending' });
+  expect(left.payload.body.sections.map((section) => section.kind)).toEqual(['content_trends']);
+});
+
 test('a number of posts other than the approved rhythm is pointed out, never refused', async () => {
   const sample = await shop([]);
   await open(sample);
@@ -359,7 +407,7 @@ test('a week asked for in the chat brings one offer to look; nothing starts befo
   await inChat(sample, { weekStart: nextMonday(), count: 2 });
   const [card, ...more] = await cardsOf(sample, 'research_offer');
   expect(more).toEqual([]);
-  expect(card.payload.body.kinds).toEqual(['local_area', 'audience', 'content_trends']);
+  expect(card.payload.body.kinds).toEqual(['audience', 'content_trends', 'local_area']);
   expect(JSON.stringify(card.payload)).not.toMatch(/mô hình|agent|AI|MCP/);
   expect(await looks(sample)).toEqual([]);
   // The week itself never waits for the answer.

@@ -1,3 +1,5 @@
+import { healthClaimMarker, healthClaimRule } from './health-claims';
+import { shopClaimRule } from './shop-claims';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   beatLabel, itemKindLabels, knowledgeSlots, postFormatLabels, postFormatName, postFormats, postFormatSchema, promptKeyOf, scriptLimits, videoCaptionSchema, videoEditSpecSchema, videoScriptSchema, voiceFieldLabels,
@@ -100,7 +102,9 @@ const list = (title: string, items?: WritingItem[]) => items?.length ? [title, .
 /** What the rules in force say and the phrases they ban, for every task that writes. */
 export const rulesBlock = ({ ruleTexts, bannedPhrases }: Pick<VideoKnowledge, 'ruleTexts' | 'bannedPhrases'>) => [
   ruleTexts?.length ? `Luật của đội:\n${ruleTexts.map((text) => `- ${text}`).join('\n')}` : null,
-  bannedPhrases.length ? `Không dùng các cụm từ: ${bannedPhrases.map((phrase) => `«${phrase}»`).join(', ')}.` : null,
+  bannedPhrases.some((phrase) => phrase !== healthClaimMarker) ? `Không dùng các cụm từ: ${bannedPhrases.filter((phrase) => phrase !== healthClaimMarker).map((phrase) => `«${phrase}»`).join(', ')}.` : null,
+  bannedPhrases.includes(healthClaimMarker) ? healthClaimRule : null,
+  shopClaimRule,
 ].filter(Boolean).join('\n\n') || null;
 
 /**

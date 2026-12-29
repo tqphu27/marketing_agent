@@ -1,3 +1,4 @@
+import { brandHealthClaim } from '../knowledge/health-claims';
 import { Injectable } from '@nestjs/common';
 import { brandAnswerLimit, brandFieldLabels, brandFields, cardBodySchemas, itemKindLabels, usualItemKind } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
@@ -89,13 +90,14 @@ export class LinkProfileService {
       for (const { field, text } of found.answers) {
         // Answered while the pages were being read.
         if (!open.has(field)) continue;
+        if (field !== 'facts.avoid' && await brandHealthClaim(tx, brandId, text)) continue;
         const made = await this.answers.propose(tx, brandId, field, text, 'link', userId);
         const id = made.id ?? (await tx.brandAnswer.findFirst({ where: { brandId, field, status: 'proposed' }, select: { id: true } }))?.id;
         if (id) rows.push({ id, label: brandFieldLabels[field], text });
       }
       const names = new Set((await tx.menuItem.findMany({ where: { brandId }, select: { name: true } })).map((row) => foldName(row.name)));
       for (const item of found.items) {
-        if (!names.has(foldName(item.name))) rows.push({ id: randomUUID(), label: itemKindLabels[item.kind], text: item.priceVnd ? `${item.name} · ${price.format(item.priceVnd)} đ` : item.name, item });
+        if (!names.has(foldName(item.name)) && !await brandHealthClaim(tx, brandId, item.name)) rows.push({ id: randomUUID(), label: itemKindLabels[item.kind], text: item.priceVnd ? `${item.name} · ${price.format(item.priceVnd)} đ` : item.name, item });
       }
       const unread = [...new Set(results.filter((row) => !row.page).map((row) => row.host))];
       const missed = unread.length ? `Đội chưa mở được ${unread.join(', ')}, có thể trang cần đăng nhập.` : '';

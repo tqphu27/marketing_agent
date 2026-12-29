@@ -9,7 +9,8 @@ import type { GenerationJobKind } from '@prisma/client';
 import type { Writer } from '@campaign/shared';
 import type { ModelUsage } from '../knowledge/model-client';
 import { strategyFor, type StrategyItem } from '../knowledge/strategy';
-import { bannedPhraseIn, hasContactOrPrice, numbersIn } from '../knowledge/text-rules';
+import { shopClaimIn, shopClaimWhy } from '../knowledge/shop-claims';
+import { bannedPhraseIn, bannedReason, hasContactOrPrice, numbersIn } from '../knowledge/text-rules';
 
 export { hasContactOrPrice };
 
@@ -220,7 +221,22 @@ const pass = (output: Extract<Result, { status: 'passed' }>['output']): Result =
 const bannedIn = (context: VideoContext, texts: string[]) => {
   for (const value of texts) {
     const phrase = bannedPhraseIn(value, context.knowledge.bannedPhrases);
-    if (phrase) return invalid('hard_rule', `Có cụm từ bị cấm «${phrase}».`);
+    if (phrase) return invalid('hard_rule', `Có cụm từ bị cấm «${phrase}»: ${bannedReason(phrase)}.`);
+  }
+  return null;
+};
+
+/** How the shop works, said by a writer, when neither its profile, its story nor its own request says so. */
+const claimedByNobody = (context: VideoContext, texts: string[]) => {
+  const told = [
+    context.material?.text, context.facts.dish, context.facts.note, context.revision?.request,
+    ...(context.knowledge.answers ?? []).map((row) => row.text), ...(context.knowledge.memory ?? []).map((row) => row.text),
+    // A caption or a brief may repeat what the passed script says.
+    ...(context.script?.beats ?? []).map((beat) => beat.line),
+  ];
+  for (const value of texts) {
+    const claim = shopClaimIn(value, told, context.brandName);
+    if (claim) return invalid('fact_match', `Câu «${claim}» ${shopClaimWhy}; bỏ hoặc viết lại chỉ theo điều đã có.`);
   }
   return null;
 };
@@ -310,9 +326,19 @@ const unknownNumber = (texts: string[], context: VideoContext, use: 'words' | 's
   return texts.flatMap(claimedNumbers).find((value) => !known.has(value));
 };
 /** Money, a phone number or an address other than the shop's: its price and address may be said, as the template's visit line does. */
+/**
+ * The line without the brand's own address. People say the start of it ("12 Võ Văn Ngân, Linh Chiểu") without the city or
+ * district, so every leading part, cut at a comma, is the address too. Longest first; a part too short to name a place is not.
+ */
+const withoutAddress = (line: string, address: string | null | undefined) => {
+  if (!address) return line;
+  const parts = address.normalize('NFC').split(',');
+  const prefixes = parts.map((_, index) => parts.slice(0, parts.length - index).join(',').trim()).filter((value, index) => index === 0 || value.length >= 10);
+  return prefixes.reduce((text, prefix) => text.split(prefix).join(''), line);
+};
 const priceOrContactIn = (line: string, context: VideoContext) => {
   const { priceVnd, address } = context.facts;
-  const text = line.normalize('NFC').split(address?.normalize('NFC') ?? '\0').join('');
+  const text = withoutAddress(line.normalize('NFC'), address);
   if (priceVnd === null) return hasContactOrPrice(text);
   const amount = String(priceVnd).replace(/(\d)(?=(\d{3})+$)/g, '$1.');
   const thousands = String(priceVnd / 1000);
@@ -332,9 +358,11 @@ function checkModelScript(script: VideoScript, context: VideoContext): Result | 
   if (script.beats[0].seconds > scriptLimits.openingSeconds) return invalid('hard_rule', `Đoạn mở đầu phải gây chú ý trong ${scriptLimits.openingSeconds} giây đầu.`);
   if (syllables(lines.join(' ')).length > seconds * scriptLimits.syllablesPerSecond) return invalid('hard_rule', `Lời nói quá dài so với ${seconds} giây.`);
   const said = [...lines, ...script.beats.map((beat) => beat.section), script.format?.name ?? ''];
-  if (said.some((value) => priceOrContactIn(value, context))) return invalid('hard_rule', 'Kịch bản không được nêu giá khác giá của thương hiệu, hay số điện thoại.');
+  if (said.some((value) => priceOrContactIn(value, context))) return invalid('hard_rule', 'Kịch bản không được nêu giá hay địa chỉ khác hồ sơ, hay số điện thoại.');
   const unknown = unknownNumber(said, context);
   if (unknown) return invalid('fact_match', `Kịch bản có con số ${unknown} không có trong hồ sơ hay câu chuyện.`);
+  const invented = claimedByNobody(context, said);
+  if (invented) return invented;
   const story = context.material?.text;
   if (story && hasDetail(story) && !lines.some((value) => keepsStoryDetail(value, story))) return invalid('story', 'Kịch bản phải giữ ít nhất một chi tiết của điều thật mà thương hiệu đã kể.');
   return null;
@@ -397,10 +425,12 @@ export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context:
         // The model writes its own caption and picks its own hashtags (plan 8.5). It need not name what the post
         // is about; it brings no other price, phone number or number the brand never gave.
         const text = parsed.data.caption;
-        if (priceOrContactIn(text, context)) return invalid('hard_rule', 'Caption không được nêu giá khác giá của thương hiệu, hay số điện thoại.');
+        if (priceOrContactIn(text, context)) return invalid('hard_rule', 'Caption không được nêu giá hay địa chỉ khác hồ sơ, hay số điện thoại.');
         if (parsed.data.hashtags.some((tag) => hasContactOrPrice(tag.replace(/[#_]/g, ' ')))) return invalid('hard_rule', 'Hashtag không được có giá hay số điện thoại.');
         const unknown = unknownNumber([text], context);
         if (unknown) return invalid('fact_match', `Caption có con số ${unknown} không có trong hồ sơ, câu chuyện hay kịch bản.`);
+        const invented = claimedByNobody(context, [text]);
+        if (invented) return invented;
       } else if (parsed.data.caption !== caption(context)) return invalid('fact_match', 'Caption phải giữ thông điệp và dữ kiện trong kịch bản.');
       return bannedIn(context, [parsed.data.caption, ...parsed.data.hashtags]) ?? pass(parsed.data);
     }
@@ -419,10 +449,10 @@ export function checkVideoOutput(kind: GenerationJobKind, raw: unknown, context:
       } else {
         // The words on screen are the writer's, held to what the script may say.
         const words = shots.map((shot) => shot.onScreen);
-        if (words.some((text) => priceOrContactIn(text, context))) return invalid('fact_match', 'Chữ trên màn hình không được nêu giá khác giá của thương hiệu, hay số điện thoại.');
+        if (words.some((text) => priceOrContactIn(text, context))) return invalid('fact_match', 'Chữ trên màn hình không được nêu giá hay địa chỉ khác hồ sơ, hay số điện thoại.');
         const unknown = unknownNumber(words, context);
         if (unknown) return invalid('fact_match', `Chữ trên màn hình có con số ${unknown} không có trong hồ sơ, câu chuyện hay kịch bản.`);
-        const banned = bannedIn(context, words);
+        const banned = bannedIn(context, words) ?? claimedByNobody(context, words);
         if (banned) return banned;
       }
       // What the code sets must be what the script says and fit the shot, whoever wrote the brief.

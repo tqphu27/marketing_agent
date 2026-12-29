@@ -1,6 +1,7 @@
+import { brandHealthClaim } from '../knowledge/health-claims';
 import { Body, Controller, Delete, Get, HttpCode, Injectable, Logger, Param, Post, Req } from '@nestjs/common';
 import {
-  appTaskWaitDays, brandResearchListSchema, cardBodySchemas, researchFreshDays, researchInputSchema, researchKindLabels, researchKinds, researchKindSchema, type ResearchKind, type SessionUser,
+  appTaskWaitDays, brandResearchListSchema, cardBodySchemas, researchFields, researchFreshDays, researchInputSchema, researchKindLabels, researchKinds, researchKindSchema, type ResearchKind, type SessionUser,
 } from '@campaign/shared';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -11,7 +12,7 @@ import { Roles } from '../auth/access.guard';
 import { BrandsService } from '../brands/brands.service';
 import { JobsService, queues } from '../jobs/jobs.service';
 import { BrandAnswerService } from '../knowledge/brand-answers';
-import { BrandResearcher, findingsOf, type ResearchAnswer, type ResearchFacts } from '../knowledge/brand-researcher';
+import { BrandResearcher, findingsOf, withoutPeople, type ResearchAnswer, type ResearchFacts } from '../knowledge/brand-researcher';
 import { KnowledgeService, videoStream, type ResolvedKnowledge } from '../knowledge/knowledge.service';
 import { remainingModelAllowance } from '../knowledge/model-allowance';
 import { ModelWriteError } from '../knowledge/model-client';
@@ -23,14 +24,17 @@ import { lockBrand } from './credit-balance';
 type Tx = Prisma.TransactionClient;
 type Context = { kind: ResearchKind; facts: ResearchFacts; known: string[]; knowledge: ResolvedKnowledge };
 const day = 86_400_000;
-/** How long the owner has to say which finds are right. */
+/** A card goes out once every angle asked for is in; one that takes this long is not waited for. */
+const gatherMs = 2 * 3_600_000;
+/** How long the owner has to take finds out on the card. */
 const reviewDays = 7;
 /** An offer to look is about the plan being made now. */
 const offerDays = 2;
 
 /**
  * "Tìm hiểu thêm" (design section 5, tier B): a member asks, an outside app or the server searches, code checks every quote against
- * its page, and the owner says what is right on one card. Nothing starts by itself, and nothing is read before their yes.
+ * its page. Nothing starts by itself. What passes is in use at once; one card lets the owner take out what is wrong. Only the
+ * lines for their profile wait for a yes.
  */
 @Injectable()
 export class BrandResearchService implements AppWork {
@@ -48,30 +52,67 @@ export class BrandResearchService implements AppWork {
     return researchKinds.filter((kind) => kind !== 'local_area' || placed);
   }
 
-  /** The card of each record that still waits for an answer, by record. */
+  /** Every research card of a brand, its body read. */
+  private async reviews(db: Tx, brandId: string) {
+    const rows = await db.actionCard.findMany({ where: { brandId, kind: 'research_review' }, select: { id: true, state: true, expiresAt: true, payload: true } });
+    return rows.flatMap((row) => {
+      const body = cardBodySchemas.research_review.safeParse((row.payload as CardPayload).body).data;
+      return body ? [{ ...row, body, open: row.state === 'pending' && Boolean(row.expiresAt && row.expiresAt > new Date()) }] : [];
+    });
+  }
+
+  /** The card of each record the owner can still answer, by record. */
   private async cards(db: Tx, brandId: string) {
-    const rows = await db.actionCard.findMany({ where: { brandId, kind: 'research_review', state: 'pending', expiresAt: { gt: new Date() } }, select: { id: true, payload: true } });
-    return new Map(rows.map((row) => [(row.payload as { body?: { researchId?: string } }).body?.researchId, row.id]));
+    return new Map((await this.reviews(db, brandId)).filter((card) => card.open).flatMap((card) => card.body.sections.map((section) => [section.researchId, card.id] as const)));
+  }
+
+  /**
+   * Puts on one card everything found that no card has shown yet. It waits while an angle is still being searched, unless `late`.
+   * Callers hold the lock.
+   */
+  private async gather(tx: Tx, brandId: string, late = false) {
+    if (!late && await tx.brandResearch.count({ where: { brandId, status: 'running' } })) return false;
+    const cards = await this.reviews(tx, brandId);
+    const shown = new Set(cards.flatMap((card) => card.body.sections.map((section) => section.researchId)));
+    const fresh = (await tx.brandResearch.findMany({ where: { brandId, status: 'confirmed', confirmedById: null, expiresAt: { gt: new Date() } }, orderBy: [{ finishedAt: 'desc' }, { id: 'asc' }] }))
+      .filter((row) => !shown.has(row.id));
+    const sections = researchKinds.flatMap((kind) => {
+      const row = fresh.find((item) => item.kind === kind);
+      const findings = findingsOf(row?.findings);
+      return row && findings.length ? [{ researchId: row.id, kind, findings }] : [];
+    });
+    if (!sections.length) return false;
+    const asked = new Set(cards.filter((card) => card.open).flatMap((card) => card.body.answers.map((row) => row.id)));
+    const answers = (await tx.brandAnswer.findMany({ where: { brandId, status: 'proposed', source: 'research', field: { in: [...researchFields] } }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }] }))
+      .filter((row, index, all) => !asked.has(row.id) && all.findIndex((other) => other.field === row.field) === index).map(({ id, field, text }) => ({ id, field, text }));
+    const body = cardBodySchemas.research_review.parse({ sections, answers });
+    await createAssistantCard(tx, brandId, 'research_review', { title: 'Điều đội tìm được', body },
+      `Đội tìm hiểu xong và dùng luôn những điều này, bạn không cần làm gì thêm. Thấy điều nào sai thì bỏ tích rồi xác nhận.${answers.length ? ' Phần điền vào Hồ sơ chỉ được ghi khi bạn xác nhận.' : ''}`, new Date(Date.now() + reviewDays * day));
+    return true;
   }
 
   /** Starts a look into each kind; one already on its way or waiting for the owner is not started twice. Callers hold the lock. */
-  async request(tx: Tx, brandId: string, kinds: ResearchKind[], userId: string, weekDraftId?: string) {
+  async request(tx: Tx, brandId: string, asked: ResearchKind[] | undefined, userId: string, weekDraftId?: string, pasted?: string) {
     const open = await this.kinds(tx, brandId);
     if (!open.length) throw ruleViolation('RESEARCH_OFF', 'Đội chưa nhận tìm hiểu thêm lúc này. Bạn cứ soạn kế hoạch như bình thường nhé.');
+    const kinds = asked ?? open;
+    const material = pasted ? withoutPeople(pasted) || null : null;
     if (kinds.some((kind) => !open.includes(kind))) throw ruleViolation('NO_ADDRESS', 'Bạn thêm địa chỉ vào Hồ sơ thì đội mới tìm hiểu quanh đó được.');
     const byApp = await this.researcher.by(brandId) === 'app';
     // An app costs the plan nothing. The gateway still checks that what is left covers the whole run.
     if (!byApp && await remainingModelAllowance(this.database, brandId) <= 0) throw ruleViolation('ALLOWANCE_SPENT', 'Hạn mức của gói đã hết nên đội chưa tìm hiểu thêm được. Bạn cứ soạn kế hoạch như bình thường nhé.');
     const cards = await this.cards(tx, brandId);
     for (const kind of new Set(kinds)) {
+      // Pasted words tell what viewers ask and watch, not what is around the address.
+      const given = kind === 'local_area' ? null : material;
       const live = await tx.brandResearch.findMany({ where: { brandId, kind, status: { in: ['running', 'proposed'] } }, orderBy: { createdAt: 'desc' } });
       const going = live.find((row) => row.status === 'running' || cards.has(row.id));
       if (going) {
-        if (weekDraftId) await tx.brandResearch.update({ where: { id: going.id }, data: { weekDraftId } });
+        if (weekDraftId || (given && going.status === 'running')) await tx.brandResearch.update({ where: { id: going.id }, data: { weekDraftId, material: given ?? undefined } });
         continue;
       }
       await tx.brandResearch.updateMany({ where: { id: { in: live.map((row) => row.id) } }, data: { status: 'expired' } });
-      const row = await tx.brandResearch.create({ data: { brandId, kind, question: researchKindLabels[kind], requestedById: userId, weekDraftId } });
+      const row = await tx.brandResearch.create({ data: { brandId, kind, question: researchKindLabels[kind], material: given, requestedById: userId, weekDraftId } });
       if (byApp) await this.wait(tx, brandId, row.id);
       else await this.queue(tx, row.id);
     }
@@ -103,7 +144,7 @@ export class BrandResearchService implements AppWork {
     const kinds = cardBodySchemas.research_offer.parse((card.payload as CardPayload).body).kinds.filter((kind) => open.includes(kind));
     if (!kinds.length) throw ruleViolation('RESEARCH_OFF', 'Đội chưa nhận tìm hiểu thêm lúc này. Bạn cứ soạn kế hoạch như bình thường nhé.');
     await this.request(tx, card.brandId, kinds, userId);
-    return 'Đội bắt đầu tìm hiểu. Xong đội gửi thẻ kèm nguồn ở đây để bạn xác nhận.';
+    return 'Đội bắt đầu tìm hiểu. Xong đội gửi thẻ kèm nguồn ở đây, bạn thấy điều nào sai thì bỏ.';
   }
 
   private wait(tx: Tx, brandId: string, id: string) {
@@ -114,11 +155,11 @@ export class BrandResearchService implements AppWork {
     if (!await this.jobs.send(tx, queues.research, { researchId })) throw new Error('Không thể xếp lịch tìm hiểu.');
   }
 
-  async ask(brandId: string, kinds: ResearchKind[], user: SessionUser) {
+  async ask(brandId: string, { kinds, material }: z.infer<typeof researchInputSchema>, user: SessionUser) {
     await this.brands.requireMember(user, brandId);
     await this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);
-      await this.request(tx, brandId, kinds, user.id);
+      await this.request(tx, brandId, kinds, user.id, undefined, material);
     });
     return this.list(brandId, user);
   }
@@ -141,15 +182,19 @@ export class BrandResearchService implements AppWork {
     await this.brands.requireMember(user, row.brandId);
     await this.database.$transaction(async (tx) => {
       await lockBrand(tx, row.brandId);
-      const card = (await this.cards(tx, row.brandId)).get(id);
+      const card = (await this.reviews(tx, row.brandId)).find((item) => item.open && item.body.sections.some((section) => section.researchId === id));
       if (card) {
-        const { payload } = await tx.actionCard.findUniqueOrThrow({ where: { id: card } });
-        for (const answer of cardBodySchemas.research_review.parse((payload as CardPayload).body).answers) await this.settleAnswer(tx, row.brandId, answer.id, false, user.id);
-        await tx.actionCard.update({ where: { id: card }, data: { state: 'expired' } });
+        const sections = card.body.sections.filter((section) => section.researchId !== id);
+        if (sections.length) await tx.actionCard.update({ where: { id: card.id }, data: { payload: { ...(card.payload as Prisma.JsonObject), body: { sections, answers: card.body.answers } as unknown as Prisma.InputJsonObject } } });
+        else {
+          for (const answer of card.body.answers) await this.settleAnswer(tx, row.brandId, answer.id, false, user.id);
+          await tx.actionCard.update({ where: { id: card.id }, data: { state: 'expired' } });
+        }
       }
       const gone = await tx.brandResearch.findUnique({ where: { id }, select: { weekDraftId: true } });
       await tx.brandResearch.deleteMany({ where: { id } });
       await this.releaseWeek(tx, gone?.weekDraftId);
+      await this.gather(tx, row.brandId);
     });
     return this.list(row.brandId, user);
   }
@@ -168,7 +213,7 @@ export class BrandResearchService implements AppWork {
     ]);
     return {
       kind: researchKindSchema.parse(row.kind), known: findingsOf(last?.findings).map((item) => item.claim), knowledge,
-      facts: { brand, dishes: menu.map((item) => item.name), areas: branches.map((item) => item.address), note: draft?.note ?? null },
+      facts: { brand, dishes: menu.map((item) => item.name), areas: branches.map((item) => item.address), note: draft?.note ?? null, material: row.material },
     };
   }
 
@@ -188,30 +233,35 @@ export class BrandResearchService implements AppWork {
     const checked = answer?.findings.length ? await this.researcher.check(kind, answer, meta.researchBlockedDomains, (context as Context).knowledge.bannedPhrases) : null;
     const dropped = checked?.dropped.length ? ` Đã bỏ: ${checked.dropped.join(' ')}` : '';
     if (checked && !checked.findings.length) throw new AnswerRefused(`Không nhận định nào qua được kiểm tra nguồn.${dropped}`);
-    return this.database.$transaction(async (tx) => {
+    const said = await this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);
       if (!await tx.brandResearch.count({ where: { id, status: 'running' } })) return null;
       const label = researchKindLabels[kind].toLowerCase();
       if (!checked) {
-        await tx.brandResearch.update({ where: { id }, data: { status: 'failed', finishedAt: new Date() } });
+        await tx.brandResearch.update({ where: { id }, data: { status: 'failed', material: null, finishedAt: new Date() } });
         await tx.chatMessage.create({ data: { brandId, role: 'assistant', text: `Đội chưa tìm được điều gì đủ chắc về ${label}.${await this.releaseWeek(tx, row.weekDraftId) ? ' Đội soạn kế hoạch tuần với những gì đã có.' : ''}` } });
+        await this.gather(tx, brandId);
         return 'Ghi nhận là không tìm được gì đủ chắc.';
       }
-      const answers = [];
+      let proposed = 0;
       for (const { field, text } of checked.answers) {
+        if (await brandHealthClaim(tx, brandId, text)) continue;
         // What the owner said in the chat or a link they sent is answered first.
         if (await tx.brandAnswer.count({ where: { brandId, field, status: 'proposed', source: { not: 'research' } } })) continue;
         const made = await this.answers.propose(tx, brandId, field, text, 'research', userId);
-        const answerId = made.id ?? (made.known === 'proposed' ? (await tx.brandAnswer.findFirst({ where: { brandId, field, status: 'proposed' }, select: { id: true } }))?.id : undefined);
-        if (answerId) answers.push({ id: answerId, field, text });
+        if (made.id || made.known === 'proposed') proposed += 1;
       }
-      await tx.brandResearch.update({ where: { id }, data: { status: 'proposed', findings: checked.findings, finishedAt: new Date() } });
-      const waits = row.weekDraftId ? await tx.weekDraft.count({ where: { id: row.weekDraftId, researchUntil: { not: null } } }) : 0;
-      const body = cardBodySchemas.research_review.parse({ researchId: id, kind, findings: checked.findings, answers });
-      await createAssistantCard(tx, brandId, 'research_review', { title: `Điều đội tìm được: ${label}`, body },
-        `Đội tìm hiểu xong về ${label}. Bạn bỏ tích điều nào thấy chưa đúng rồi xác nhận nhé.${waits ? ' Xác nhận xong đội soạn kế hoạch tuần.' : ''}`, new Date(Date.now() + reviewDays * day));
-      return `Giữ ${checked.findings.length} nhận định, đề xuất điền ${answers.length} mục hồ sơ, chờ chủ thương hiệu xác nhận trên thẻ.${dropped}`;
+      // In use from now: `confirmedById` stays empty until the owner answers the card.
+      const now = new Date();
+      await tx.brandResearch.update({ where: { id }, data: { status: 'confirmed', findings: checked.findings, material: null, finishedAt: now, confirmedAt: now, expiresAt: new Date(now.getTime() + researchFreshDays[kind] * day) } });
+      await this.gather(tx, brandId);
+      const started = await this.releaseWeek(tx, row.weekDraftId);
+      if (started) await tx.chatMessage.create({ data: { brandId, role: 'assistant', text: 'Đội tìm hiểu xong nên bắt đầu soạn kế hoạch tuần luôn.' } });
+      return `Giữ ${checked.findings.length} nhận định và dùng ngay, đề xuất điền ${proposed} mục hồ sơ chờ chủ thương hiệu xác nhận.${dropped}`;
     });
+    // What was pasted is not kept, also not in the record of the task.
+    await this.database.appTask.updateMany({ where: { task: 'research', subjectId: id }, data: { context: {} } });
+    return said;
   }
 
   giveUp(id: string) {
@@ -271,21 +321,27 @@ export class BrandResearchService implements AppWork {
 
   /** The owner's pick on the card. Returns what to say. Callers hold the lock. */
   async settle(tx: Tx, card: { brandId: string; payload: unknown }, keep: string[], userId: string) {
-    const { researchId, kind, findings, answers } = cardBodySchemas.research_review.parse((card.payload as CardPayload).body);
+    const { sections, answers } = cardBodySchemas.research_review.parse((card.payload as CardPayload).body);
     for (const row of answers) await this.settleAnswer(tx, card.brandId, row.id, keep.includes(row.id), userId);
-    const kept = findings.filter((row) => keep.includes(row.id));
     const now = new Date();
-    const row = await tx.brandResearch.findUnique({ where: { id: researchId } });
-    if (row?.status === 'proposed') await tx.brandResearch.update({ where: { id: researchId }, data: kept.length
-      ? { status: 'confirmed', findings: kept, confirmedAt: now, confirmedById: userId, expiresAt: new Date(now.getTime() + researchFreshDays[kind] * day) } : { status: 'rejected' } });
-    const started = await this.releaseWeek(tx, row?.weekDraftId);
-    return [keep.length ? 'Cảm ơn bạn, đội sẽ dùng những điều này khi lên kế hoạch.' : 'Được, đội bỏ hết những điều đó.', started ? 'Đội bắt đầu soạn kế hoạch tuần.' : ''].filter(Boolean).join(' ');
+    for (const { researchId, kind, findings } of sections) {
+      const row = await tx.brandResearch.findUnique({ where: { id: researchId } });
+      // `proposed`: found before finds were used without waiting.
+      if (row?.status !== 'confirmed' && row?.status !== 'proposed') continue;
+      const kept = findings.filter((item) => keep.includes(item.id));
+      await tx.brandResearch.update({ where: { id: researchId }, data: kept.length ? {
+        status: 'confirmed', findings: kept, confirmedById: userId,
+        ...(row.status === 'proposed' && { confirmedAt: now, expiresAt: new Date(now.getTime() + researchFreshDays[kind] * day) }),
+      } : { status: 'rejected' } });
+      await this.releaseWeek(tx, row.weekDraftId);
+    }
+    return keep.length ? 'Cảm ơn bạn, đội dùng đúng những điều bạn giữ lại.' : 'Được, đội bỏ hết những điều đó.';
   }
 
   /** Starts a week that waited for research, once all of it is answered. True when it started now. Callers hold the lock. */
   private async releaseWeek(tx: Tx, draftId: string | null | undefined, late = false) {
     if (!draftId) return false;
-    if (!late && await tx.brandResearch.count({ where: { weekDraftId: draftId, status: { in: ['running', 'proposed'] } } })) return false;
+    if (!late && await tx.brandResearch.count({ where: { weekDraftId: draftId, status: 'running' } })) return false;
     const started = await tx.weekDraft.updateMany({ where: { id: draftId, status: 'drafting', researchUntil: { not: null } }, data: { researchUntil: null, startedAt: new Date() } });
     if (!started.count) return false;
     if (!await this.jobs.send(tx, queues.weekDraft, { draftId })) throw new Error('Không thể xếp lịch soạn kế hoạch tuần.');
@@ -298,6 +354,14 @@ export class BrandResearchService implements AppWork {
     for (const { id, brandId } of late) await this.database.$transaction(async (tx) => {
       await lockBrand(tx, brandId);
       await this.releaseWeek(tx, id, true);
+    });
+    // An angle nobody comes back with does not hold up what the others found.
+    const waiting = await this.database.brandResearch.findMany({
+      where: { status: 'confirmed', confirmedById: null, finishedAt: { lte: new Date(Date.now() - gatherMs), gt: new Date(Date.now() - day) } }, distinct: ['brandId'], select: { brandId: true }, take: 100,
+    });
+    for (const { brandId } of waiting) await this.database.$transaction(async (tx) => {
+      await lockBrand(tx, brandId);
+      await this.gather(tx, brandId, true);
     });
   }
 }
@@ -317,7 +381,7 @@ export class BrandResearchController {
   @Post('brands/:id/research')
   @HttpCode(200)
   ask(@Param('id', uuid) id: string, @Body(new ZodBody(researchInputSchema)) body: z.infer<typeof researchInputSchema>, @Req() request: AuthenticatedRequest) {
-    return this.research.ask(id, body.kinds, request.session.user);
+    return this.research.ask(id, body, request.session.user);
   }
 
   @Delete('research/:id')

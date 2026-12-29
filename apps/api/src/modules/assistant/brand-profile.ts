@@ -13,7 +13,8 @@ import { Roles } from '../auth/access.guard';
 import { BrandsService } from '../brands/brands.service';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { BrandAnswerService } from '../knowledge/brand-answers';
-import { bannedPhraseIn, hasContactOrPrice } from '../knowledge/text-rules';
+import { refuseHealthClaim } from '../knowledge/health-claims';
+import { bannedPhraseIn, bannedReason, hasContactOrPrice } from '../knowledge/text-rules';
 import { SettingsService } from '../settings/settings.service';
 import { CONFIG, type Config } from '../../core/config';
 import { createAssistantCard } from './assistant-cards';
@@ -126,6 +127,7 @@ export class BrandProfileService {
     const same = this.checkName(menu, input.name, id);
     // Adding a dish no longer sold puts the old one back, so its posts stay attached to it.
     const target = id ?? same?.id;
+    await refuseHealthClaim(tx, brandId, input.name, input.note);
     if (target) await tx.menuItem.update({ where: { id: target }, data: { ...input, archivedAt: null } });
     else await tx.menuItem.create({ data: { brandId, ...input } });
   }
@@ -192,6 +194,7 @@ export class BrandProfileService {
     if (change.id && !now) throw notFound('Không tìm thấy mục này trong hồ sơ.');
     if (change.type === 'item_stop') return { title: 'Ngừng dùng trong hồ sơ', text: `${now!.name}. Đội sẽ không làm bài mới về mục này nữa.` };
     const { set } = change;
+    await refuseHealthClaim(tx, brandId, set.name, set.note);
     if (set.name) this.checkName(menu, set.name, change.id ?? undefined);
     if (!now) {
       const kind = set.kind ?? 'dish';
@@ -302,7 +305,7 @@ export class BrandProfileService {
   private async checkStory(tx: Tx, brandId: string, text: string) {
     if (hasContactOrPrice(text)) throw new ApiError(400, 'INVALID_INPUT', 'Bạn chỉ cần kể chuyện, không ghi giá, số điện thoại hay địa chỉ. Mình sẽ tự thêm thông tin đúng từ hồ sơ.');
     const banned = bannedPhraseIn(text, (await this.knowledge.resolveFor(tx, brandId, videoStream)).bannedPhrases);
-    if (banned) throw new ApiError(400, 'INVALID_INPUT', `Bạn kể lại giúp mình, tránh cụm «${banned}» vì quảng cáo không được so sánh tuyệt đối khi chưa có bằng chứng.`);
+    if (banned) throw new ApiError(400, 'INVALID_INPUT', `Bạn kể lại giúp mình, tránh cụm «${banned}» vì ${bannedReason(banned)}.`);
   }
 
   private async addStory(tx: Tx, brandId: string, text: string, userId: string) {

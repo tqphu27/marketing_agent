@@ -18,7 +18,8 @@ import { lockBrand, nextCreditEntry } from './credit-balance';
 import { activePause, recordAttempt, recordCreated, recordEvent, transition, type Actor } from './pipeline-events';
 import { KnowledgeService, videoStream } from '../knowledge/knowledge.service';
 import { revisionKindsOf } from '../knowledge/learning-signals';
-import { bannedPhraseIn } from '../knowledge/text-rules';
+import { underHealthRule } from '../knowledge/health-claims';
+import { bannedPhraseIn, bannedReason } from '../knowledge/text-rules';
 import { remainingModelAllowance } from '../knowledge/model-allowance';
 import { AllowanceError, ModelWriteError } from '../knowledge/model-client';
 import { judgeNotes, ScriptJudgeService } from '../knowledge/script-judge';
@@ -482,7 +483,7 @@ export class VideoWorkflow {
 
   /** Caption and edit spec read the script's snapshot, knowledge included, so all three follow the same versions. */
   private async context(tx: Prisma.TransactionClient, run: JobRun, pinned?: VideoKnowledge): Promise<VideoContext> {
-    const { name: brandName } = await tx.brand.findUniqueOrThrow({ where: { id: run.brandId }, select: { name: true } });
+    const { name: brandName, industry } = await tx.brand.findUniqueOrThrow({ where: { id: run.brandId }, select: { name: true, industry: true } });
     if (run.kind === 'caption_write' || run.kind === 'edit_spec_write') {
       const artifact = await tx.generationArtifact.findFirstOrThrow({
         where: { jobRunId: run.parentRunId ?? '', jobRun: { brandId: run.brandId, ideaId: run.ideaId, kind: 'script_write', state: 'committed' } },
@@ -492,7 +493,7 @@ export class VideoWorkflow {
       delete snapshot.retry;
       // Snapshots from before 8a have no kind or note.
       const revision = snapshot.revision && await this.revisionOf(tx, run);
-      return { ...snapshot, brandName, ...(revision ? { revision } : {}), ...await this.retryOf(tx, run), facts: videoFactsSchema.parse(snapshot.facts), knowledge: snapshot.knowledge ?? await this.resolveKnowledge(tx, run.brandId), script: videoScriptSchema.parse(artifact.output) };
+      return { ...snapshot, brandName, ...(revision ? { revision } : {}), ...await this.retryOf(tx, run), facts: videoFactsSchema.parse(snapshot.facts), knowledge: underHealthRule(snapshot.knowledge ?? await this.resolveKnowledge(tx, run.brandId), industry), script: videoScriptSchema.parse(artifact.output) };
     }
 
     const idea = await tx.contentIdea.findFirstOrThrow({ where: { id: run.ideaId, brandId: run.brandId } });
@@ -516,7 +517,7 @@ export class VideoWorkflow {
         menuItemId: menu.id, kind: itemKindSchema.parse(menu.kind), dish: menu.name, note: menu.note, priceVnd: menu.priceVnd,
         branchId: branch?.id ?? null, address: branch?.address ?? null,
       },
-      knowledge: pinned ?? await this.resolveKnowledge(tx, run.brandId),
+      knowledge: underHealthRule(pinned ?? await this.resolveKnowledge(tx, run.brandId), industry),
     };
   }
 
@@ -885,7 +886,7 @@ export class VideoWorkflow {
         throw new ApiError(400, 'INVALID_INPUT', 'Bạn chỉ cần kể chuyện, không ghi giá, số điện thoại hay địa chỉ. Mình sẽ tự thêm thông tin đúng từ hồ sơ.');
       }
       const banned = bannedPhraseIn(text, (await this.resolveKnowledge(tx, run.brandId)).bannedPhrases);
-      if (banned) throw new ApiError(400, 'INVALID_INPUT', `Bạn kể lại giúp mình, tránh cụm «${banned}» vì quảng cáo không được so sánh tuyệt đối khi chưa có bằng chứng.`);
+      if (banned) throw new ApiError(400, 'INVALID_INPUT', `Bạn kể lại giúp mình, tránh cụm «${banned}» vì ${bannedReason(banned)}.`);
       await tx.brandMaterial.upsert({
         where: { brandId_key: { brandId: run.brandId, key: idea.materialKey } },
         create: { brandId: run.brandId, key: idea.materialKey, text, confirmedById: input.userId },

@@ -7,6 +7,7 @@ import { confirmedResearch, liveFindings } from '../knowledge/brand-researcher';
 import { IdeaSuggester, type BrandHistory, type PickedIdea, type PickOptions } from '../knowledge/idea-suggester';
 import { KnowledgeService, videoStream, type ResolvedKnowledge } from '../knowledge/knowledge.service';
 import { pillarsOf } from '../knowledge/strategy';
+import { shopClaimIn } from '../knowledge/shop-claims';
 import { bannedPhraseIn, hasContactOrPrice } from '../knowledge/text-rules';
 import { lockBrand } from './credit-balance';
 import { dishInSentence, pillarIdea, templateIdeas, underPillar, unnamedItem } from './idea-templates';
@@ -163,7 +164,9 @@ export class IdeaBank {
   /** Those whose words may be published, with topics already used for a post put last. */
   allowed(known: Known, ideas: PickedIdea[]) {
     const taken = new Set(known.posts.map((row) => folded(row.topic)));
-    const fine = ideas.filter((idea) => usable(idea.topic, known.knowledge) && usable(idea.keyMessage, known.knowledge));
+    // Nor how the shop works when nothing it told says so: what was found on the web is about others.
+    const told = [...(known.knowledge.answers ?? []), ...(known.knowledge.memory ?? []), ...known.stories].map((row) => row.text).concat(known.dishes.flatMap((dish) => [dish.name, dish.note ?? '']));
+    const fine = ideas.filter((idea) => [idea.topic, idea.keyMessage].every((text) => usable(text, known.knowledge) && !shopClaimIn(text, told, known.brand.name)));
     return { fresh: fine.filter((idea) => !taken.has(folded(idea.topic))), repeated: fine.filter((idea) => taken.has(folded(idea.topic))) };
   }
 

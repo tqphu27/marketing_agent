@@ -200,7 +200,8 @@ test('research through the API ends on the same card, with every quote checked o
   await route(sample, 'research');
   const complete = stub(async () => ({ model: 'claude-sonnet-5-5', tokens, searches: 2, sources: [], data: { findings: [finding(), finding({ quote: 'Câu này không hề có trong trang đã nêu.' })], profile: [] } }));
   const row = await look(sample);
-  expect(row).toMatchObject({ status: 'proposed', costMicroUsd: 23_000 });
+  // In use at once; nobody has answered the card yet.
+  expect(row).toMatchObject({ status: 'confirmed', confirmedById: null, costMicroUsd: 23_000 });
   expect(row.findings).toHaveLength(1);
   expect(complete.mock.calls[0][0]).toMatchObject({ task: 'research', search: { maxUses: 10 } });
   expect(await database.actionCard.count({ where: { brandId: sample.brand.id, kind: 'research_review' } })).toBe(1);

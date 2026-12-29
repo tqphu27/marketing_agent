@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Clapperboard, Download, Image as ImageIcon, Layers, Video } from 'lucide-react';
 import { usePathname } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, ErrorText, LinkButton } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/use-api';
@@ -46,10 +46,21 @@ const researchBody = (card: ActionCard) => cardBodySchemas.research_review.safeP
 const researchRows = (card: ActionCard) => {
   const body = researchBody(card);
   return [
-    ...(body?.findings ?? []).map((row) => ({ id: row.id, text: <Finding row={row} /> })),
-    ...(body?.answers ?? []).map((row) => ({ id: row.id, text: <span><small>Điền vào Hồ sơ · {brandFieldLabels[row.field]}</small>{row.text}</span> })),
+    ...(body?.sections ?? []).flatMap((section) => section.findings.map((row) => ({ id: row.id, group: researchKindLabels[section.kind], folded: section.kind === 'local_area', text: <Finding row={row} /> }))),
+    ...(body?.answers ?? []).map((row) => ({ id: row.id, group: 'Điền vào Hồ sơ', folded: false, text: <span><small>Điền vào Hồ sơ · {brandFieldLabels[row.field]}</small>{row.text}</span> })),
   ];
 };
+
+/** The rows of a research card under their angle; the area is folded away, it rarely changes a post. */
+function ResearchGroups({ card, row }: { card: ActionCard; row: (item: ReturnType<typeof researchRows>[number]) => ReactNode }) {
+  const rows = researchRows(card);
+  return [...new Set(rows.map((item) => item.group))].map((group) => {
+    const items = rows.filter((item) => item.group === group);
+    return items[0].folded
+      ? <details key={group} className="research-group"><summary>{group} ({items.length})</summary>{items.map(row)}</details>
+      : <div key={group} className="research-group"><h4>{group}</h4>{items.map(row)}</div>;
+  });
+}
 
 function Body({ card }: { card: ActionCard }) {
   const parsed = cardBodySchemas[card.kind].safeParse(card.body);
@@ -64,10 +75,10 @@ function Body({ card }: { card: ActionCard }) {
     // A waiting card lists them with ticks instead.
     case 'link_review': return <ul className="ai-found">{(data.found as Found[]).map((row) => <li key={row.id}><span><small>{row.label}</small>{row.text}</span></li>)}</ul>;
     case 'strategy_review': return <ul className="ai-found">{strategyRows(card).map((row) => <li key={row.id}><StrategyText row={row} /></li>)}</ul>;
-    case 'research_review': return <ul className="ai-found">{researchRows(card).map((row) => <li key={row.id}>{row.text}</li>)}</ul>;
+    case 'research_review': return <div className="ai-found"><ResearchGroups card={card} row={(item) => <p key={item.id}>{item.text}</p>} /></div>;
     case 'research_offer': return <div className="research-offer"><p>{data.reason}</p>
       <ul>{(data.kinds as (keyof typeof researchKindLabels)[]).map((kind) => <li key={kind}>{researchKindLabels[kind]}</li>)}</ul>
-      <p className="ai-muted">{data.cost} Điều bạn xác nhận được dùng từ lần soạn sau; muốn dùng ngay cho tuần này thì bấm &quot;Soạn lại&quot; trên thẻ kế hoạch.</p></div>;
+      <p className="ai-muted">{data.cost} Điều tìm được dùng từ lần soạn sau; muốn dùng ngay cho tuần này thì bấm &quot;Soạn lại&quot; trên thẻ kế hoạch.</p></div>;
     case 'week_review': return <ul className="ai-found">{(data.posts as WeekPost[]).map((post) => <li key={post.postId}><WeekPostText post={post} /></li>)}</ul>;
     case 'brand_review': return <dl className="ai-facts">
       <dt>Thương hiệu</dt><dd>{data.name}<span>{data.description}</span></dd>
@@ -176,7 +187,7 @@ function resultSummary(card: ActionCard): string | null {
     }
     case 'research_review': {
       const body = researchBody(card);
-      const kept = [...(body?.findings ?? []).map((row) => ({ id: row.id, text: row.claim })), ...(body?.answers ?? [])].filter((row) => (data.keep as string[]).includes(row.id));
+      const kept = [...(body?.sections ?? []).flatMap((section) => section.findings.map((row) => ({ id: row.id, text: row.claim }))), ...(body?.answers ?? [])].filter((row) => (data.keep as string[]).includes(row.id));
       return `Đã xác nhận:\n${kept.map((row) => row.text).join('\n')}`;
     }
     case 'question': return String(data.answer);
@@ -224,11 +235,11 @@ function Inputs({ card, fields, set, revealed }: { card: ActionCard; fields: Fie
         </label>)}
       </fieldset>;
     }
-    case 'research_review': return <fieldset className="ai-found"><legend className="ai-muted">Tìm trên mạng, chưa chắc đúng với bạn. Bỏ tích điều bạn thấy sai.</legend>
-      {researchRows(card).map((row) => <label key={row.id}>
+    case 'research_review': return <fieldset className="ai-found"><legend className="ai-muted">Tìm trên mạng, đội đang dùng những điều này. Bỏ tích điều bạn thấy sai.</legend>
+      <ResearchGroups card={card} row={(row) => <label key={row.id}>
         <input type="checkbox" checked={!fields[`drop:${row.id}`]} onChange={(e) => set(`drop:${row.id}`, e.currentTarget.checked ? '' : '1')} />
         {row.text}
-      </label>)}
+      </label>} />
     </fieldset>;
     case 'strategy_review': return <fieldset className="ai-found"><legend className="ai-muted">Bỏ tích mục bạn thấy chưa đúng.</legend>
       {strategyRows(card).map((row) => {

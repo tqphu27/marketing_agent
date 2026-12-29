@@ -94,13 +94,25 @@ const tool = (request, name) => request.tools.find((item) => item.name === name)
 
 test('the reply checks block internal words, ids and claims of what only the owner can do', () => {
   expect(replyProblem('Dạ, bánh cuốn trứng giá 35.000đ bạn nhé.', new Set())).toBeNull();
-  expect(replyProblem('Mình là trợ lý AI của bạn.', new Set())).toMatch(/nội bộ/);
+  // Asked who they are talking to, the chat may say what its header says (Q10); no other mention passes.
+  expect(replyProblem('Mình là trợ lý AI của đội, không phải người thật.', new Set())).toBeNull();
+  for (const text of ['Đội dùng AI để viết bài.', 'Mình là trợ lý AI chạy trên mô hình GPT.', 'Mình là một AI.']) expect(replyProblem(text, new Set())).toMatch(/nội bộ/);
+  // "ai" means "who": an ordinary question is not the word AI.
+  for (const text of ['Bạn muốn ai lên hình?', 'Ai quay video giúp bạn?', 'Chưa có ai đặt bàn.']) expect(replyProblem(text, new Set())).toBeNull();
   expect(replyProblem('Mình đã gọi xem_ke_hoach rồi.', new Set())).toMatch(/tên hàm/);
   expect(replyProblem(`Mã bài 3f1c2a4e-1b2c-4d5e-8f90-1234567890ab`, new Set())).toMatch(/mã nội bộ/);
   expect(replyProblem('Mình đã nạp 100 credit cho bạn.', new Set(['de_xuat_nap_credit']))).toMatch(/chưa xảy ra/);
   expect(replyProblem('Mình đã tạo thẻ nạp, bạn bấm nhé.', new Set())).toMatch(/chưa xảy ra/);
   expect(replyProblem('Mình đã tạo thẻ nạp, bạn bấm nhé.', new Set(['de_xuat_nap_credit']))).toBeNull();
   expect(replyProblem('Bạn đã duyệt kế hoạch tuần này rồi.', new Set())).toBeNull();
+});
+
+test('the answer to "person or machine" passes the check against copying the instructions', () => {
+  const { defaultPrompts } = require('../dist/modules/knowledge/prompt-defaults');
+  const { secretGrams, aiLine } = require('../dist/modules/owner-chat/reply-guard');
+  const instructions = JSON.stringify(defaultPrompts);
+  expect(instructions).toContain(aiLine);
+  expect(replyProblem(`${aiLine}.`, new Set(), secretGrams(defaultPrompts.chat_reply.text ?? instructions))).toBeNull();
 });
 
 test('without a chat route the owner gets the fixed reply and the model is not called', async () => {
@@ -1265,4 +1277,29 @@ test('chat archive keeps the original readable and searchable, and checks the st
     return answer('Mẻ bánh cuốn được tráng trên bếp củi.');
   });
   expect(await say(sample, 'Hồi trước mình nói nấu bằng gì?')).toBe(oldest.text);
+});
+
+test('a beauty brand never gets a promise of a cure into its profile, and the owner is told which words and why', async () => {
+  const sample = await shop();
+  await database.brand.update({ where: { id: sample.brand.id }, data: { industry: 'beauty' } });
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    for (const loai of ['usp.usp', 'other']) await expect(tool(req, 'de_xuat_ghi_nho').run({ loai, noi_dung: 'Cam kết trị dứt điểm mụn 100% sau 3 buổi' })).rejects.toThrow(/dứt điểm.*cam kết chữa khỏi/);
+    expect(await tool(req, 'de_xuat_ghi_nho').run({ loai: 'facts.avoid', noi_dung: 'Không nói trị dứt điểm' })).toEqual({ da_tao_the: true });
+    return answer('Mình đã hiểu ý bạn.');
+  });
+  const text = await say(sample, 'Spa mình cam kết trị dứt điểm mụn 100% sau 3 buổi nha');
+  expect(text).toMatch(/đội không đưa «trị dứt điểm» vào hồ sơ hay bài viết, vì quảng cáo làm đẹp, sức khoẻ không được cam kết/);
+  expect((await changeCards(sample)).length).toBe(1);
+  await sample.agent.put(`/api/v1/brands/${sample.brand.id}/profile/voice`).set('Origin', config.WEB_ORIGIN)
+    .send({ payload: { selfPronoun: 'spa', audiencePronoun: 'bạn', greeting: 'Hết mụn chỉ sau 3 buổi!' }, version: 0 }).expect(400)
+    .expect((response) => expect(response.body.error?.message ?? response.body.message).toMatch(/Hết mụn chỉ sau 3 buổi.*không được cam kết/));
+});
+
+test('another industry keeps saying what it says', async () => {
+  const sample = await shop();
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    expect(await tool(req, 'de_xuat_ghi_nho').run({ loai: 'usp.usp', noi_dung: 'Cam kết hết đau tay khi rửa bát' })).toEqual({ da_tao_the: true });
+    return answer('Mình ghi lại rồi nhé.');
+  });
+  expect(await say(sample, 'Cam kết hết đau tay khi rửa bát')).toBe('Mình ghi lại rồi nhé.');
 });
