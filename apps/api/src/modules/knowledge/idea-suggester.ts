@@ -12,6 +12,7 @@ import { MODEL_CLIENT, type ModelClient } from './model-client';
 import { occasionsBlock, type OpenOccasion } from '../occasions/open-occasions';
 import { pillarsOf, strategyBlock } from './strategy';
 import { askModel, type TaskRequest } from './task-request';
+import { droppedItem } from './text-rules';
 import { rulesBlock } from './video-writer';
 
 const ideasJsonSchema = {
@@ -142,9 +143,12 @@ export class IdeaSuggester {
     ].filter(Boolean).join('\n\n')), knowledge.guidance?.idea);
     return {
       task: 'idea_suggest', built, schema: schemaFor(pillars, occasions.length, findingIds.length), maxTokens: 4_000,
-      read: (data) => answerSchema.parse(data).ideas.flatMap((raw) => {
+      read: (data, dropped) => answerSchema.parse(data).ideas.flatMap((raw, index) => {
         const row = pickSchema.safeParse(raw).data;
-        if (!row || !dishes[row.dish - 1]) return [];
+        if (!row || !dishes[row.dish - 1]) {
+          dropped?.push(droppedItem(row?.topic ?? `ý thứ ${index + 1}`, row ? 'số mục không có trong danh sách' : 'thiếu trường hoặc quá dài'));
+          return [];
+        }
         return [{ topic: row.topic, keyMessage: row.keyMessage, dish: row.dish - 1, story: stories[row.story - 1] ? row.story - 1 : null, angle: row.angle ?? null, pillar: pillars.find((name) => name === row.pillar) ?? null, useUntil: occasions[(row.occasion ?? 0) - 1]?.endsOn ?? null, occasion: occasions[(row.occasion ?? 0) - 1]?.name ?? null, researchIds: cited(row.research) }];
       }),
     };

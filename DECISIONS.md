@@ -830,3 +830,11 @@ Theo yêu cầu chủ repo: research phải tiện nhất cho chủ quán.
 - Giới hạn biết trước: nói cách khác («cổ được giữ yên»), không xưng «ở đây/bên mình», hay khẳng định kiểu khác thì lọt. Chủ đọc bài vẫn là lớp kiểm cuối. Chọn hẹp để không chặn oan câu hỏi, lời khuyên người xem và chuyện nơi khác.
 - Góc khu vực ra rỗng vì lời dặn cũ bỏ mất «ai ở quanh», đòi thứ ít trang đăng và không chỉ cách tìm. Nay có bốn loại được nhận (ai ở quanh, dịp, giờ đông, tên gọi), dặn tìm theo tên cũ và mốc gần đó; tối đa 4 nhận định, 6 lượt tìm. Không có thì vẫn trả rỗng.
 - Góc người xem: tìm theo bốn hướng (hỏi gì trước khi chọn, điều làm bỏ đi, hoàn cảnh tìm đến, thói quen mới), cho từng món; ít điều khác nhau thì tìm tiếp khi còn lượt. Chung cho mọi ngành.
+
+## 30/12/2026 · Sửa các lỗi còn lại sau lần chạy thử cả luồng
+
+- Câu nhờ viết bài có nêu giá khác giá trong hồ sơ không còn thành đề xuất đổi giá: công cụ từ chối, trợ lý nói giá đang ghi và hỏi giá đã đổi chưa. Câu hỏi "nên làm bài gì" không còn tạo bài hay kế hoạch: trợ lý gợi ý, hỏi lại và ghi nhận điều vừa kể. Cả hai nhận bằng mẫu câu, nói kiểu khác vẫn có thể lọt, khi đó chỉ còn lời dặn mô hình.
+- App ngoài nộp chiến lược, bài học hay ý bài mà có mục bị loại thì kết quả trả về kèm `dropped`: mục nào và vì sao. Vẫn là `passed` vì phần còn lại đã được dùng.
+- Thẻ duyệt bộ nội dung mở được kịch bản, caption và brief quay ngay tại chỗ.
+- Bài đã duyệt mà chưa có kịch bản hiện ở "Đang làm" (lấy từ kế hoạch), để chủ biết bài không mất khi đang chờ viết.
+- Không nới hay siết thêm research khu vực và bộ chặn chuyện bịa: chưa có cách nào chắc hơn mà không chặn oan.

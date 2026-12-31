@@ -8,7 +8,7 @@ import { IdeaSuggester, type BrandHistory, type PickedIdea, type PickOptions } f
 import { KnowledgeService, videoStream, type ResolvedKnowledge } from '../knowledge/knowledge.service';
 import { pillarsOf } from '../knowledge/strategy';
 import { shopClaimIn } from '../knowledge/shop-claims';
-import { bannedPhraseIn, hasContactOrPrice } from '../knowledge/text-rules';
+import { bannedPhraseIn, droppedItem, refusalOf, hasContactOrPrice } from '../knowledge/text-rules';
 import { lockBrand } from './credit-balance';
 import { dishInSentence, pillarIdea, templateIdeas, underPillar, unnamedItem } from './idea-templates';
 import { vnDate } from './week';
@@ -162,11 +162,19 @@ export class IdeaBank {
   }
 
   /** Those whose words may be published, with topics already used for a post put last. */
-  allowed(known: Known, ideas: PickedIdea[]) {
+  allowed(known: Known, ideas: PickedIdea[], dropped?: string[]) {
     const taken = new Set(known.posts.map((row) => folded(row.topic)));
     // Nor how the shop works when nothing it told says so: what was found on the web is about others.
     const told = [...(known.knowledge.answers ?? []), ...(known.knowledge.memory ?? []), ...known.stories].map((row) => row.text).concat(known.dishes.flatMap((dish) => [dish.name, dish.note ?? '']));
-    const fine = ideas.filter((idea) => [idea.topic, idea.keyMessage].every((text) => usable(text, known.knowledge) && !shopClaimIn(text, told, known.brand.name)));
+    const fine = ideas.filter((idea) => {
+      const bad = [idea.topic, idea.keyMessage].map((text) => {
+        const said = shopClaimIn(text, told, known.brand.name);
+        return refusalOf(text, known.knowledge.bannedPhrases) ?? (said ? `nói cách quán làm mà chưa ai kể: «${said}»` : null);
+      }).find(Boolean) ?? null;
+      const why = bad ?? (taken.has(folded(idea.topic)) ? 'đã có bài với chủ đề này' : null);
+      if (why) dropped?.push(droppedItem(idea.topic, why));
+      return !bad;
+    });
     return { fresh: fine.filter((idea) => !taken.has(folded(idea.topic))), repeated: fine.filter((idea) => taken.has(folded(idea.topic))) };
   }
 

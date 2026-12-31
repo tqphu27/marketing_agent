@@ -161,7 +161,10 @@ test('a strategy waits for an outside app, goes through the same checks, and sta
     ],
     pillars: [], pillarSources: [], assumptions: [],
   };
-  expect((await call('nop_ket_qua', { ma_viec: taken.jobId, ket_qua: answer })).body).toMatchObject({ outcome: 'passed' });
+  // The app is told which part was left out, and why.
+  const sent = (await call('nop_ket_qua', { ma_viec: taken.jobId, ket_qua: answer })).body;
+  expect(sent).toMatchObject({ outcome: 'passed', dropped: [expect.stringMatching(/không dẫn được dữ liệu/)] });
+  expect(sent.detail).toContain('Bị loại 1 mục');
   const rows = await database.brandStrategySection.findMany({ where: { brandId: sample.brand.id } });
   expect(rows.map((row) => row.section)).toContain('position');
   expect(rows.map((row) => row.section)).not.toContain('tried');
@@ -189,7 +192,7 @@ test('a week waits for an outside app to pick its ideas, says so, and still come
   expect(brief.task).toContain('Bánh cuốn trứng');
   const idea = (topic, over = {}) => ({ topic, keyMessage: 'Mẻ nhỏ nên bánh luôn nóng.', dish: 1, story: 0, angle: 'behind_the_scenes', pillar: '', occasion: 0, ...over });
   const { body } = await call('nop_ket_qua', { ma_viec: taken.jobId, ket_qua: { ideas: [idea('Mẻ bánh cuốn đầu tiên lúc trời còn tối'), idea('Đôi tay tráng bánh cuốn trứng mỗi sáng'), idea('Món không có trong thực đơn', { dish: 9 })] } });
-  expect(body).toMatchObject({ outcome: 'passed' });
+  expect(body).toMatchObject({ outcome: 'passed', dropped: ['«Món không có trong thực đơn»: số mục không có trong danh sách'] });
   expect(await draftOf(draft)).toMatchObject({ status: 'planned', count: 2 });
   const topics = (await database.ideaBankItem.findMany({ where: { brandId: sample.brand.id } })).map((row) => row.topic);
   expect(topics).toEqual(expect.arrayContaining(['Mẻ bánh cuốn đầu tiên lúc trời còn tối', 'Đôi tay tráng bánh cuốn trứng mỗi sáng']));

@@ -253,8 +253,10 @@ export class AppExecutor {
     const work = this.workOf(task);
     const context = task.context as object;
     let result: unknown;
+    // What the checks leave out is told to the app, so it can do better next time.
+    const dropped: string[] = [];
     try {
-      result = work.question(context).read(data);
+      result = work.question(context).read(data, dropped);
     } catch {
       const detail = 'Câu trả lời không đúng answerSchema trong brief.';
       await this.tasks.release(task, detail);
@@ -262,15 +264,16 @@ export class AppExecutor {
     }
     let detail: string | null;
     try {
-      detail = await work.finish(task.subjectId, context, result);
+      detail = await work.finish(task.subjectId, context, result, dropped);
     } catch (error) {
       if (!(error instanceof AnswerRefused)) throw error;
       await this.tasks.release(task, error.message);
       return { outcome: 'rejected' as const, detail: `${error.message} Việc đã trở về hàng đợi.` };
     }
+    if (detail !== null && dropped.length) detail = `${detail} Bị loại ${dropped.length} mục: ${dropped.join('; ')}.`;
     await this.tasks.close(task.id, detail === null ? 'dropped' : 'done', { answer: data as Prisma.InputJsonValue, detail: detail ?? undefined });
     if (detail === null) return { outcome: 'dropped' as const, detail: 'Việc này đã xong ở chỗ khác; câu trả lời không được dùng.' };
-    return { outcome: 'passed' as const, detail };
+    return { outcome: 'passed' as const, detail, ...(dropped.length ? { dropped } : {}) };
   }
 
   /** The app cannot do it: the job goes back to the queue with an `error` attempt that says why. */

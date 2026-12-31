@@ -9,7 +9,7 @@ import { claimsCause, type LearningGroup } from './learning-signals';
 import { remainingModelAllowance } from './model-allowance';
 import { MODEL_CLIENT, type ModelClient } from './model-client';
 import { askModel, type TaskRequest } from './task-request';
-import { bannedPhraseIn, hasContactOrPrice, numbersIn } from './text-rules';
+import { droppedItem, numbersIn, refusalOf } from './text-rules';
 
 /** `basis`: what the owner reads under the lesson, counted by code. */
 export type FoundLesson = { text: string; contentIds: string[]; basis: string };
@@ -75,7 +75,7 @@ export class LessonExtractor {
         `[${group.code}] ${group.signal === 'metrics' ? 'Số liệu' : 'Lời sửa'}. ${group.text}`, ...[...rows].filter(([, row]) => row.group === group.code).map(([code, row]) => `  [${code}] ${row.text}`),
       ].join('\n')).join('\n'),
     }, 'Viết bài học cho các nhóm trên.');
-    return { task: 'lesson_extract', built, schema, maxTokens: 1_500, read: (data) => {
+    return { task: 'lesson_extract', built, schema, maxTokens: 1_500, read: (data, dropped) => {
       const seen = new Set<string>();
       return reply.parse(data).lessons.flatMap((raw): FoundLesson[] => {
         const lesson = lessonReply.safeParse(raw).data;
@@ -83,8 +83,10 @@ export class LessonExtractor {
         if (!lesson || !group || seen.has(group.code)) return [];
         const cited = [...new Set(lesson.sources.map((code) => code.replace(/[[\]\s]/g, '')))].flatMap((code) => { const row = rows.get(code); return row?.group === group.code ? [row] : []; });
         const allowed = new Set([group.text, ...cited.map((row) => row.text)].flatMap(numbersIn));
-        if (hasContactOrPrice(lesson.text) || bannedPhraseIn(lesson.text, knowledge.bannedPhrases) || claimsCause(lesson.text) || !numbersIn(lesson.text).every((value) => allowed.has(value))) return [];
-        if (group.signal !== 'metrics' && cited.length < revisionsForLesson) return [];
+        const bad = refusalOf(lesson.text, knowledge.bannedPhrases) ?? (claimsCause(lesson.text) ? 'khẳng định nguyên nhân' : null)
+          ?? (numbersIn(lesson.text).every((value) => allowed.has(value)) ? null : 'có số không có trong dữ liệu của nhóm')
+          ?? (group.signal !== 'metrics' && cited.length < revisionsForLesson ? `cần dẫn ít nhất ${revisionsForLesson} lần sửa` : null);
+        if (bad) { dropped?.push(droppedItem(lesson.text, bad)); return []; }
         seen.add(group.code);
         return [group.signal === 'metrics'
           ? { text: lesson.text, contentIds: group.contentIds, basis: `${group.text}. Đây là gợi ý từ những gì hay đi cùng nhau, chưa phải nguyên nhân.` }

@@ -36,3 +36,14 @@ export const bannedReason = (phrase: string) => healthClaimIn(phrase) ? healthCl
 
 /** The numbers in a text, without their separators: "35.000đ" gives 35000. */
 export const numbersIn = (text: string) => text.normalize('NFC').match(/\d+(?:[.,]\d+)*/g)?.map((value) => value.replace(/[.,]/g, '')) ?? [];
+
+/** Why a team-written line may not be used, in words its writer can act on; null when nothing here stops it. */
+export function refusalOf(text: string, bannedPhrases: readonly string[]): string | null {
+  if (hasContactOrPrice(text)) return 'có giá, số điện thoại hoặc địa chỉ';
+  const banned = bannedPhraseIn(text, bannedPhrases);
+  return banned ? `có «${banned}»: ${bannedReason(banned)}` : null;
+}
+
+/** A dropped item as its writer reads it. */
+export const droppedItem = (name: string, why: string) => `«${name.length > 60 ? `${name.slice(0, 59)}…` : name}»: ${why}`;
+

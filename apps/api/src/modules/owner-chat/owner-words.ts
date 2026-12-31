@@ -94,3 +94,16 @@ export function ownerNamedIt(quote: string, ownerMessages: string[]) {
   const typedPlain = unmarked(said) === said;
   return said.split(' ').some((word) => !vague.has(word) && !(typedPlain && loose.has(word)));
 }
+
+const writeRequest = /(?<![\p{L}\p{M}])(?:viết|làm|soạn|lên|tạo|ra)\s+(?:(?:giúp|hộ|giùm|cho)\s+(?:mình|tôi|em|chị|anh|quán|shop)?\s*)?(?:[\p{L}\p{M}\p{N}]+\s+){0,3}?(?:caption|bài|video|clip|content|kịch bản|status)(?![\p{L}\p{M}])/iu;
+const profileChange = /(?<![\p{L}\p{M}])(?:(?:đổi|sửa|cập nhật|tăng|hạ|chỉnh)\s+(?:lại\s+)?giá|giá mới|lên giá|từ\s+(?:nay|giờ|hôm nay|mai|tuần|tháng)|hồ sơ|(?:bây giờ|giờ)\s+(?:giá|là|bán))(?![\p{L}\p{M}])/iu;
+
+/** "Viết caption ghi bún bò 25 nghìn": a price inside a request for a post is what to write, not a new price on file. */
+export const onlyAsksForPost = (text: string) => writeRequest.test(text.normalize('NFC')) && !profileChange.test(text.normalize('NFC'));
+
+const advice = /(?<![\p{L}\p{M}])(?:(?:nên|cần|phải)\s+(?:bắt đầu\s+)?(?:(?:làm|đăng|quay|viết)\s+)?(?:[\p{L}\p{M}\p{N}]+\s+){0,4}?(?:gì|nào|sao|thế nào)|(?:làm|đăng|quay)\s+(?:bài\s+|video\s+)?(?:về\s+)?gì\s+(?:trước|bây giờ|được|thì)|bắt đầu\s+(?:từ đâu|thế nào|sao)|có nên)(?![\p{L}\p{M}])/iu;
+const doIt = /(?<![\p{L}\p{M}])(?:(?:làm|lên|viết|soạn|tạo|quay)\s+(?:luôn|giúp|hộ|giùm|cho)|(?:làm|lên|viết|soạn|tạo)\s+(?:\d+|một|hai|ba)\s+(?:bài|video)|(?:làm|lên|soạn)\s+(?:bài|video|kế hoạch|lịch)\s+(?:[\p{L}\p{M}\p{N}]+\s+){0,5}?(?:đi|nhé|nha)|đội (?:tự|chọn))(?![\p{L}\p{M}])/iu;
+
+/** "Giờ nên bắt đầu làm bài gì?": asking what to do, with nothing asked to be made. */
+export const asksWhatToDo = (text: string) => advice.test(text.normalize('NFC')) && !doIt.test(text.normalize('NFC'));
+

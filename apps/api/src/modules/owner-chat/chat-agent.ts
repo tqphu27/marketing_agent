@@ -35,7 +35,7 @@ import { ProfileQuestions } from './profile-questions';
 import { SettingsService } from '../settings/settings.service';
 import { searchMessages } from './chat-search';
 import { findSubject, openSubjects, postOfCard } from './chat-subject';
-import { ownerLink, ownerNamedIt, ownerNumbers, ownerSaid, pickByName, wordsFrom, wrongBrandOf } from './owner-words';
+import { asksWhatToDo, onlyAsksForPost, ownerLink, ownerNamedIt, ownerNumbers, ownerSaid, pickByName, wordsFrom, wrongBrandOf } from './owner-words';
 
 /** Spec 6.5: what the owner reads once the brand's plan allowance is spent. */
 export const capReply = 'Phần dùng của gói đã hết nên đội tạm dừng trò chuyện, bài mới có thể phải chờ. Bạn vẫn xem và duyệt được kế hoạch, bài đã có, sửa hồ sơ và ghi số liệu. Credit còn lại giữ nguyên.';
@@ -445,8 +445,15 @@ export class ChatAgent {
       : 'Hồ sơ chưa có gì để làm bài. Mời chủ thương hiệu mở "Hồ sơ" ở đầu khung chat để thêm món, sản phẩm, dịch vụ hoặc chủ đề.');
   }
 
+  /** A question about what to make is answered first; a post is made when they say so. */
+  private checkAsked(turn: ChatTurn) {
+    if (!asksWhatToDo(turn.text)) return;
+    throw new ToolRefusal('Họ đang hỏi ý kiến, chưa nhờ làm. Gợi ý hai, ba hướng từ hồ sơ và điều họ vừa kể rồi hỏi họ muốn làm hướng nào. Điều đúng lâu dài hay chuyện thật họ vừa kể thì đưa thẻ ghi nhớ hoặc thẻ lưu chuyện.');
+  }
+
   /** The owner has no idea and leaves it to the team: one to three posts, each with a dish and topic the team picks. */
   private async autoPosts(turn: ChatTurn, input: z.infer<(typeof chatToolInputSchemas)['tu_len_bai']>) {
+    this.checkAsked(turn);
     this.checkPostDay(input.ngay);
     // One successful call per message, so a message sent again after a dropped connection does not ask twice.
     if (await this.database.chatToolCall.count({ where: { brandId: turn.brandId, messageId: turn.messageId, tool: 'tu_len_bai', status: 'ok' } })) return { da_giao_truoc_do: true };
@@ -466,6 +473,7 @@ export class ChatAgent {
 
   /** "Làm bài mới" from the chat: same checks and same service as the form; what the chat cannot know is asked back. */
   private async newPost(turn: ChatTurn, outcome: Outcome, input: z.infer<(typeof chatToolInputSchemas)['tao_bai_moi']>) {
+    this.checkAsked(turn);
     const { brandId } = turn;
     this.checkPostDay(input.ngay);
     // Counted from the log, so a message sent again after a dropped connection does not ask for the same post twice.
@@ -495,6 +503,9 @@ export class ChatAgent {
 
   /** Adds, changes or stops a dish, product, service or topic: on a card, for the owner's yes. */
   private async changeItem(turn: ChatTurn, input: z.infer<(typeof chatToolInputSchemas)['de_xuat_sua_ho_so']>) {
+    if (input.viec === 'sua' && (input.gia !== null || input.bo_gia) && onlyAsksForPost(turn.text)) {
+      throw new ToolRefusal('Đây là lời nhờ viết bài, không phải đổi giá trong hồ sơ nên không tạo thẻ. Bài lấy giá đang có trong hồ sơ: nói cho họ biết giá đó, và hỏi giá đã đổi thật chưa (đổi thật thì họ nhắn "đổi giá … thành …").');
+    }
     const set = {
       ...(input.bo_gia ? { priceVnd: null } : input.gia === null ? {} : { priceVnd: input.gia }), ...(input.ghi_chu === null ? {} : { note: input.ghi_chu }), ...(input.loai === null ? {} : { kind: input.loai }),
     };
@@ -537,6 +548,7 @@ export class ChatAgent {
 
   /** A whole week, drafted in the background. Asked again while its card waits, the request is written onto that card. */
   private async planWeek(turn: ChatTurn, outcome: Outcome, input: z.infer<(typeof chatToolInputSchemas)['lap_ke_hoach_tuan']>) {
+    this.checkAsked(turn);
     const monday = weekStartOf(new Date());
     const asked = await turn.planWeek({
       weekStart: input.tuan === 'tuan_nay' ? monday : input.tuan === 'tuan_sau' ? addDays(monday, 7) : undefined, count: input.so_bai ?? undefined, note: input.dan_do ?? undefined,

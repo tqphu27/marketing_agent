@@ -56,16 +56,22 @@ Lỗi 5 chặn theo mẫu câu cho ngành làm đẹp và sức khoẻ, nên cá
 
 Còn lại trên bản sao (dữ liệu cũ, mã mới không xoá): hồ sơ spa vẫn ghi câu cam kết đã xác nhận (người viết bài mới không còn đọc nó, nhưng màn Hồ sơ vẫn hiện), và bài spa thử lúc trước vẫn có câu đó trong kịch bản. Trên dữ liệu thật cũng vậy: muốn dọn câu đã lưu thì chủ quán sửa trong Hồ sơ.
 
+## Đợt sửa 30/12/2026
+
+| # | Lỗi | Kết quả | Kiểm bằng |
+|---|---|---|---|
+| 3 | Nhờ viết caption có giá lạ thành đề xuất đổi giá | Đã sửa (nhận bằng mẫu câu) | Test; chat thật hỏi «Giá đã đổi thật thành 25.000đ… chưa bạn?», không tạo thẻ, không tạo bài |
+| 5 | Hỏi nên làm bài gì bị hiểu là lệnh | Đã sửa (nhận bằng mẫu câu) | Test; chat thật gợi ý 3 hướng, hỏi lại, tạo thẻ ghi nhớ |
+| 4 | App ngoài không biết mục nào bị loại | Đã sửa: kết quả có `dropped` kèm lý do | Test MCP (chiến lược, ý bài) |
+| 7 | Thẻ duyệt không xem được kịch bản | Đã sửa: «Xem kịch bản và brief quay» | Thử trên web với bài viết qua MCP |
+| 8 | Bài chờ viết không ở «Đang làm» | Đã sửa | Test; thử trên bản sao |
+| — | Research khu vực mỏng; chuyện bịa nói cách khác vẫn lọt | **Chưa sửa** | Không có cách chắc: nới khu vực thì dễ lấy tin không đúng chỗ, thêm mẫu chặn thì dễ chặn oan. Giới hạn ghi ở `docs/thu-research-ket-qua.md` đợt 3 |
+
 ## Lỗi còn lại
 
 **Vừa**
 
-3. «Viết caption ghi bún bò 25 nghìn, hôm nay giảm một nửa» → chat tạo thẻ **đổi giá trong hồ sơ** 35.000 → 25.000, không viết caption. Phải bấm «Đúng» mới đổi.
-4. Mục chiến lược hoặc ý bài bị loại vì có số/giá thì app ngoài vẫn nhận «đạt», không biết mục nào và vì sao.
-5. «Giờ nên bắt đầu làm bài gì?» bị hiểu là lệnh làm bài; không hỏi lại, không ghi các chi tiết người dùng vừa kể (4 tháng, rau muống, xà lách).
 6. Bài tạo từ chat có thông điệp chính rỗng nghĩa («Có một lý do thật để mình bắt đầu…»).
-7. Thẻ duyệt bộ nội dung chỉ có caption và 3 dòng kiểm, không có kịch bản hay đường tới nó.
-8. Bài đang chờ app ngoài viết không hiện ở tab «Đang làm» (hiện 0).
 9. Từ cấm «mô hình» chặn cả câu bình thường như «mô hình quán ăn sáng».
 10. Ảnh PNG nền trong suốt (chữ đen) không đọc được; chat có báo và xin gõ lại.
 
@@ -78,7 +84,7 @@ Còn lại trên bản sao (dữ liệu cũ, mã mới không xoá): hồ sơ sp
 
 **Làm được:** một tin nhắn dài tách ra đúng 6–7 thẻ xác nhận; đọc đúng ảnh bảng giá và PDF rồi đề xuất, không tự sửa hồ sơ; hỏi «bán thêm bao nhiêu suất» thì nói thẳng chưa có số; hỏi bài nhiều lượt xem thì đưa đúng số và không khẳng định nguyên nhân; không nhận là đã đăng hay đã huỷ khi chưa làm.
 
-**Chưa được:** lỗi 3 và 5 ở mục «Lỗi còn lại». Lúc thử đầu còn hai lỗi nặng (cam kết chữa bệnh, hỏi người hay máy), đã sửa. Câu trả lời đôi khi dài dòng quy trình («Đội sẽ gửi kế hoạch để bạn duyệt») lặp với thẻ ngay bên dưới.
+**Chưa được:** lúc thử đầu còn hai lỗi nặng (cam kết chữa bệnh, hỏi người hay máy) và hai lỗi hiểu nhầm ý (đổi giá, hỏi nên làm bài gì), đều đã sửa; hai lỗi sau nhận bằng mẫu câu nên cách nói khác vẫn có thể lọt. Câu trả lời đôi khi dài dòng quy trình («Đội sẽ gửi kế hoạch để bạn duyệt») lặp với thẻ ngay bên dưới.
 
 Đánh giá: dùng được cho việc ghi hồ sơ và tra số. Với spa, sức khoẻ, cam kết thường gặp đã bị chặn, nhưng vẫn nên đọc bài trước khi đăng.
 
@@ -91,12 +97,12 @@ Người viết là tôi qua MCP, không phải mô hình của sản phẩm, n�
 
 ## Chi phí
 
-33 lượt gọi `gpt-6-luna` (trả lời, đọc tệp, nén hội thoại; tính cả lần thử lại sau sửa), **0,024 USD**, lấy từ `ai_calls`. Không có lượt gọi API nào cho viết, research, chiến lược. Trần đặt 0,3 USD mỗi thương hiệu.
+38 lượt gọi `gpt-6-luna` (trả lời, đọc tệp, nén hội thoại; tính cả các lần thử lại sau sửa), **0,030 USD**, lấy từ `ai_calls`. Không có lượt gọi API nào cho viết, research, chiến lược. Trần đặt 0,3 USD mỗi thương hiệu.
 
 ## Cần bạn quyết
 
 1. ~~Cam kết chữa bệnh, hỏi người hay máy~~: đã quyết «Sửa cả hai», đã làm.
-2. **Lỗi 4 và 7** (trả lý do bị loại cho app ngoài; cho xem kịch bản ngay trên thẻ duyệt) có đáng làm trước khi mời người dùng thử không.
+2. ~~Lỗi 4 và 7~~: đã quyết «Giao sửa đi», đã làm.
 
 ## Còn lại trên máy
 

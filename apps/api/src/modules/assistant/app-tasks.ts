@@ -16,7 +16,7 @@ export interface AppWork {
   prepare(subjectId: string): Promise<object | null>;
   question(context: object): TaskRequest<unknown>;
   /** Puts a checked answer to use. Returns what came of it, or null when the draft or run was already finished. */
-  finish(subjectId: string, context: object, result: unknown): Promise<string | null>;
+  finish(subjectId: string, context: object, result: unknown, dropped?: string[]): Promise<string | null>;
   /** Nobody answered in time. */
   giveUp(subjectId: string): Promise<unknown>;
   /** The task no longer goes to an app: does it the way its route says now. */

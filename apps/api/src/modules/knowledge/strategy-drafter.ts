@@ -16,7 +16,7 @@ import { remainingModelAllowance } from './model-allowance';
 import { MODEL_CLIENT, type ModelClient } from './model-client';
 import type { StrategyProposal } from './strategy';
 import { askModel, type TaskRequest } from './task-request';
-import { bannedPhraseIn, hasContactOrPrice, numbersIn } from './text-rules';
+import { droppedItem, numbersIn, refusalOf } from './text-rules';
 import { rulesBlock } from './video-writer';
 
 /** Sections the team writes as text; pillars and guesses have a shape of their own. */
@@ -63,7 +63,7 @@ const changeReply = z.object({
 /** A change that rests on numbers alone names at least this many posts. */
 const postsBehindChange = 3;
 type Task = 'strategy_draft' | 'strategy_refresh';
-type Fine = (text: string) => boolean;
+type Why = (text: string) => string | null;
 type SourcesOf = (codes: string[]) => StrategySource[];
 
 /**
@@ -116,10 +116,14 @@ export class StrategyDrafter {
       post: list('Bài đã đăng có số liệu, mới nhất trước:', evidence('M', 'metric', facts.posts)),
     }, request), knowledge.guidance?.strategy);
     const allowed = new Set([...texts, ...facts.dishes].flatMap(numbersIn));
-    const fine: Fine = (text) => !hasContactOrPrice(text) && !bannedPhraseIn(text, knowledge.bannedPhrases)
-      && numbersIn(text).every((value) => value.length < 2 || value === '90' || allowed.has(value));
+    const why: Why = (text) => {
+      const refused = refusalOf(text, knowledge.bannedPhrases);
+      if (refused) return refused;
+      const unknown = numbersIn(text).find((value) => value.length >= 2 && value !== '90' && !allowed.has(value));
+      return unknown ? `có số ${unknown} không có trong dữ liệu` : null;
+    };
     const sourcesOf: SourcesOf = (codes) => [...new Set(codes.map((code) => code.replace(/[[\]\s]/g, '')))].flatMap((code) => known.get(code) ?? []);
-    return { built, fine, sourcesOf };
+    return { built, why, sourcesOf };
   }
 
   /** `wanted`: the sections to fill. Null when nothing usable came back. */
@@ -144,11 +148,11 @@ export class StrategyDrafter {
   }
 
   draftRequest(facts: StrategyFacts, wanted: StrategySection[], open: Assumption[], knowledge: ResolvedKnowledge): TaskRequest<StrategyProposal[]> {
-    const { built, fine, sourcesOf } = this.ask('strategy_draft', facts, knowledge, [
+    const { built, why, sourcesOf } = this.ask('strategy_draft', facts, knowledge, [
       `Viết các mục sau: ${wanted.map((section) => `${section} (${strategySectionLabels[section]}: ${strategySectionHints[section]})`).join('; ')}.`,
       open.length ? `Những điều đang chờ hỏi, đừng đưa lại:\n${open.map((item) => `- ${item.question}`).join('\n')}` : null,
     ].filter(Boolean).join('\n\n'));
-    return { task: 'strategy_draft', built, schema: this.schema(), maxTokens: 8_000, read: (data) => this.collect(reply.parse(data), wanted, open, fine, sourcesOf) };
+    return { task: 'strategy_draft', built, schema: this.schema(), maxTokens: 8_000, read: (data, dropped) => this.collect(reply.parse(data), wanted, open, why, sourcesOf, dropped) };
   }
 
   /**
@@ -156,11 +160,11 @@ export class StrategyDrafter {
    * itself. `declined`: what the owner already said no to.
    */
   refreshRequest(facts: StrategyFacts, sections: StrategySection[], declined: string[], knowledge: ResolvedKnowledge): TaskRequest<StrategyProposal[]> {
-    const { built, fine, sourcesOf } = this.ask('strategy_refresh', facts, knowledge, [
+    const { built, why, sourcesOf } = this.ask('strategy_refresh', facts, knowledge, [
       `Các mục được phép đề xuất đổi: ${sections.map((section) => `${section} (${strategySectionLabels[section]})`).join('; ')}.`,
       declined.length ? `Họ đã từ chối những bản này, đừng đưa lại:\n${declined.map((text) => `- ${text.replace(/\s+/g, ' ')}`).join('\n')}` : null,
     ].filter(Boolean).join('\n\n'));
-    return { task: 'strategy_refresh', built, schema: this.refreshSchema(sections), maxTokens: 6_000, read: (data) => {
+    return { task: 'strategy_refresh', built, schema: this.refreshSchema(sections), maxTokens: 6_000, read: (data, dropped) => {
       const own = new Set((knowledge.strategy ?? []).map((row) => row.ref.id));
       const made = new Map<StrategySection, StrategyProposal>();
       for (const raw of refreshReply.parse(data).changes) {
@@ -168,12 +172,18 @@ export class StrategyDrafter {
         if (!row || !sections.includes(row.section) || made.has(row.section)) continue;
         const sources = sourcesOf(row.sources).filter((source) => !own.has(source.ref));
         const thin = sources.every((source) => source.type === 'metric') && sources.length < postsBehindChange;
-        if (!sources.length || thin || !fine(row.reason) || claimsCause(row.reason)) continue;
+        const drop = (reason: string) => dropped?.push(droppedItem(strategySectionLabels[row.section], reason));
+        const refused = !sources.length ? 'không dẫn được dữ liệu nào ngoài chính chiến lược đang dùng'
+          : thin ? `chỉ dựa vào số liệu của dưới ${postsBehindChange} bài`
+            : why(row.reason) ?? (claimsCause(row.reason) ? 'lý do khẳng định nguyên nhân' : null);
+        if (refused) { drop(refused); continue; }
         const base = { section: row.section, sources, reason: row.reason };
         if (row.section === 'pillars') {
-          const pillars = this.pillarsFrom(row.pillars, fine);
+          const pillars = this.pillarsFrom(row.pillars, why, dropped);
           if (pillars) made.set('pillars', { ...base, ...pillars });
-        } else if (row.body.length >= 5 && fine(row.body) && !(row.section === 'tried' && claimsCause(row.body))) {
+        } else {
+          const bad = row.body.length < 5 ? 'nội dung quá ngắn' : why(row.body) ?? (row.section === 'tried' && claimsCause(row.body) ? 'khẳng định nguyên nhân' : null);
+          if (bad) { drop(bad); continue; }
           const perWeek = row.section === 'rhythm' && row.perWeek >= 1 && row.perWeek <= 7 ? row.perWeek : undefined;
           made.set(row.section, { ...base, body: row.body, ...(perWeek ? { data: { perWeek } } : {}) });
         }
@@ -182,27 +192,33 @@ export class StrategyDrafter {
     } };
   }
 
-  private pillarsFrom(raws: unknown[], fine: Fine) {
+  private pillarsFrom(raws: unknown[], why: Why, dropped?: string[]) {
+    const drop = (reason: string) => { dropped?.push(droppedItem(strategySectionLabels.pillars, reason)); return null; };
     const rows = raws.flatMap((raw) => pillarReply.safeParse(raw).data ?? []).slice(0, maxPillars);
-    if (rows.length < minPillars || new Set(rows.map((row) => row.name.toLocaleLowerCase('vi-VN'))).size !== rows.length) return null;
+    if (rows.length < minPillars || new Set(rows.map((row) => row.name.toLocaleLowerCase('vi-VN'))).size !== rows.length) return drop(`cần ${minPillars} đến ${maxPillars} trụ cột khác tên`);
     const percents = sharePercents(rows.map((row) => row.percent));
     const pillars = pillarsSchema.safeParse(rows.map((row, index) => ({ ...row, percent: percents[index] }))).data;
-    if (!pillars || !fine(pillars.map((row) => [row.name, row.purpose, ...row.angles].join('. ')).join('\n'))) return null;
+    if (!pillars) return drop('trụ cột thiếu phần hoặc quá dài');
+    const bad = why(pillars.map((row) => [row.name, row.purpose, ...row.angles].join('. ')).join('\n'));
+    if (bad) return drop(bad);
     const body = pillarsText(pillars);
-    return body.length <= strategyBodyLimit ? { body, data: { pillars } } : null;
+    return body.length <= strategyBodyLimit ? { body, data: { pillars } } : drop('quá dài');
   }
 
-  private collect(parsed: z.infer<typeof reply>, wanted: StrategySection[], open: Assumption[], fine: Fine, sourcesOf: SourcesOf) {
+  private collect(parsed: z.infer<typeof reply>, wanted: StrategySection[], open: Assumption[], why: Why, sourcesOf: SourcesOf, dropped?: string[]) {
     const made = new Map<StrategySection, StrategyProposal>();
     for (const raw of parsed.sections) {
       const row = sectionReply.safeParse(raw).data;
-      const sources = row ? sourcesOf(row.sources) : [];
-      if (!row || !wanted.includes(row.section) || made.has(row.section) || !sources.length || !fine(row.body)) continue;
+      if (!row || !wanted.includes(row.section) || made.has(row.section)) continue;
+      const sources = sourcesOf(row.sources);
+      const bad = sources.length ? why(row.body) : 'không dẫn được dữ liệu nào';
+      if (bad) { dropped?.push(droppedItem(strategySectionLabels[row.section], bad)); continue; }
       const perWeek = row.section === 'rhythm' && row.perWeek >= 1 && row.perWeek <= 7 ? row.perWeek : undefined;
       made.set(row.section, { section: row.section, body: row.body, sources, ...(perWeek ? { data: { perWeek } } : {}) });
     }
     const sources = sourcesOf(parsed.pillarSources);
-    const pillars = wanted.includes('pillars') && sources.length ? this.pillarsFrom(parsed.pillars, fine) : null;
+    if (wanted.includes('pillars') && !sources.length && parsed.pillars.length) dropped?.push(droppedItem(strategySectionLabels.pillars, 'không dẫn được dữ liệu nào'));
+    const pillars = wanted.includes('pillars') && sources.length ? this.pillarsFrom(parsed.pillars, why, dropped) : null;
     if (pillars) made.set('pillars', { section: 'pillars', ...pillars, sources });
 
     // A section left empty is a question to ask, never something made up.

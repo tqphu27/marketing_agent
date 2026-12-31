@@ -167,19 +167,27 @@ export class InsightsService {
   async contents(brandId: string, user: SessionUser, status?: (typeof contentStatuses)[number]) {
     await this.access(user, brandId);
     const dbStatus = (value: (typeof contentStatuses)[number]) => (value === 'making' ? 'drafting' : value);
-    const [rows, grouped, pending] = await Promise.all([
+    const [rows, grouped, pending, unwritten] = await Promise.all([
       this.database.content.findMany({
         where: { brandId, ...(status ? { status: dbStatus(status) } : {}) },
         include: { planItem: true, metrics: true, versions: { where: { state: { in: ['ready', 'making'] } }, orderBy: { version: 'desc' } } }, orderBy: { planItem: { scheduledAt: 'desc' } }, take: 120,
       }),
       this.database.content.groupBy({ by: ['status'], where: { brandId }, _count: { _all: true } }),
       this.database.actionCard.findMany({ where: { brandId, state: 'pending', expiresAt: { gt: new Date() } }, select: { id: true, payload: true } }),
+      // A post has no content until its script passes; before that only its place in the plan says it is being made.
+      this.database.planItem.findMany({
+        where: { brandId, ideaId: { not: null }, content: { is: null }, status: { notIn: ['review', 'cancelled'] } }, orderBy: { scheduledAt: 'desc' }, take: 120,
+      }),
     ]);
+    const making = (!status || status === 'making' ? unwritten : []).map((item) => contentViewSchema.parse({
+      id: item.id, status: 'making', topic: item.topic, type: item.type, channel: item.channel, scheduledAt: item.scheduledAt.toISOString(), postedAt: null, postUrl: null,
+      caption: '', hashtags: [], checks: [], revisionCount: 0, revising: null, earlier: [], media: [], views: null, engagement: null, cardId: null,
+    }));
     const media = await this.media.forContents(rows.map((row) => row.id));
     const cardFor = new Map(pending.map((card) => [((card.payload as { body?: { contentId?: string } }).body ?? {}).contentId, card.id]));
     const count = (value: string) => grouped.find((row) => row.status === value)?._count._all ?? 0;
     return contentListSchema.parse({
-      data: rows.map((row) => {
+      data: [...making, ...rows.map((row) => {
         const figures = latest(row.metrics);
         return contentViewSchema.parse({
           id: row.id, status: row.status === 'drafting' ? 'making' : row.status, topic: row.planItem.topic, type: row.planItem.type, channel: row.planItem.channel,
@@ -196,10 +204,10 @@ export class InsightsService {
           })),
           media: media.get(row.id) ?? [], views: figures?.views ?? null, engagement: figures ? engagementOf(figures) : null, cardId: cardFor.get(row.id) ?? null,
         });
-      }),
+      })],
       counts: {
-        all: grouped.reduce((sum, row) => sum + row._count._all, 0),
-        making: count('drafting'), review: count('review'), approved: count('approved'), posted: count('posted'),
+        all: grouped.reduce((sum, row) => sum + row._count._all, 0) + unwritten.length,
+        making: count('drafting') + unwritten.length, review: count('review'), approved: count('approved'), posted: count('posted'),
       },
     });
   }

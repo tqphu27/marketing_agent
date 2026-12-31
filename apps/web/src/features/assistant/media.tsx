@@ -13,7 +13,7 @@ import { useState } from 'react';
 import { Button, Empty, LinkButton, Load, Modal, PageHeader, TabStrip } from '@/components/ui';
 import { BrandFilter, BrandTag, useBrandQueries, useBrandScope } from '@/features/brand/brand-switch';
 import { api } from '@/lib/api';
-import { useApiAction } from '@/lib/use-api';
+import { useApi, useApiAction } from '@/lib/use-api';
 import { CopyButton } from './copy-button';
 import { FiguresButton } from './figures';
 
@@ -141,11 +141,27 @@ export function ContentScreen({ brand }: { brand?: string }) {
   </>;
 }
 
-function ContentDetail({ item }: { item: ContentView & { brandId: string } }) {
+/** The script and shooting brief of a post from its card in the chat, so the owner reads them before saying yes. */
+export function ContentPeek({ brandId, contentId }: { brandId: string; contentId: string }) {
+  const [open, setOpen] = useState(false);
+  const list = useApi(`/brands/${brandId}/contents`, contentListSchema, open);
+  const item = list.data?.data.find((row) => row.id === contentId);
+  return <>
+    <button type="button" className="inline-link" onClick={() => setOpen(true)}>Xem kịch bản và brief quay</button>
+    <Modal open={open} setOpen={setOpen} title={item?.topic ?? 'Nội dung bài'}>
+      <Load loading={list.isLoading} error={list.error} retry={list.refetch}>
+        {item ? <ContentDetail item={{ ...item, brandId }} readOnly /> : list.data && <p className="ai-muted">Không tìm thấy bài này.</p>}
+      </Load>
+    </Modal>
+  </>;
+}
+
+/** `readOnly`: opened from the card, which keeps the buttons itself. */
+function ContentDetail({ item, readOnly = false }: { item: ContentView & { brandId: string }; readOnly?: boolean }) {
   const reuse = useApiAction();
   const [compare, setCompare] = useState(false);
   // Only while the owner is still deciding, and not while the team is rewriting.
-  const canReuse = item.status === 'review' && !item.revising;
+  const canReuse = !readOnly && item.status === 'review' && !item.revising;
   return <div className="ai-detail">
     {item.media.length > 0
       ? <MediaViewer media={item.media} title={item.topic} autoPlay />
@@ -188,13 +204,13 @@ function ContentDetail({ item }: { item: ContentView & { brandId: string } }) {
           onClick={() => reuse.mutate({ path: `/brands/${item.brandId}/contents/${item.id}/use-version`, body: { version: version.version } })}>Dùng bản này</Button></div>}
       </details>)}
       {reuse.error && <p className="ai-failed" role="alert">{reuse.error.message}</p>}
-      <div className="ai-detail-actions">
+      {!readOnly && <div className="ai-detail-actions">
         {item.status === 'posted' && <FiguresButton brandId={item.brandId} contentId={item.id} topic={item.topic} postedAt={item.postedAt} variant="secondary" />}
         {item.status === 'approved' && item.caption && <CopyButton text={[item.caption, item.hashtags.join(' ')].filter(Boolean).join('\n\n')} />}
         {item.status === 'approved' && !item.cardId && <PublishButton brandId={item.brandId} contentId={item.id} variant="primary" />}
         {item.cardId && <LinkButton href={`/brand?brand=${item.brandId}&card=${item.cardId}`} variant="primary">Mở trong chat</LinkButton>}
         {item.postUrl && <a className="inline-link" href={item.postUrl} target="_blank" rel="noreferrer">Xem bài đã đăng<ExternalLink className="size-3" aria-hidden /></a>}
-      </div>
+      </div>}
     </div>
   </div>;
 }

@@ -250,7 +250,7 @@ export class WeekPlans implements AppWork {
   }
 
   /** `suggested`: ideas that passed their checks, or null when nobody was asked or answered. */
-  async finish(draftId: string, context: object, result: unknown): Promise<string | null> {
+  async finish(draftId: string, context: object, result: unknown, dropped?: string[]): Promise<string | null> {
     const { from: firstDay, ...rest } = context as WeekContext;
     const suggested = result as PickedIdea[] | null;
     const known = revived(rest.known);
@@ -261,7 +261,7 @@ export class WeekPlans implements AppWork {
       await lockBrand(tx, brandId);
       const current = await tx.weekDraft.findUniqueOrThrow({ where: { id: draftId } });
       if (current.status !== 'drafting') return null;
-      const added = new Set(await this.bank.keep(tx, brandId, known, this.bank.allowed(known, suggested ?? []).fresh));
+      const added = new Set(await this.bank.keep(tx, brandId, known, this.bank.allowed(known, suggested ?? [], dropped).fresh));
       let ready = await this.bank.ready(tx, brandId, known.knowledge, from);
       const { mix } = known;
       const turns = pillarTurns(mix, count);

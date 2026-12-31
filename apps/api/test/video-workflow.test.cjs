@@ -146,7 +146,9 @@ test('approving a plan asks for a true story, resumes the same run and charges e
   expect(waiting.state).toBe('waiting_user');
   expect(waiting.checkResults).toMatchObject([{ status: 'needs_input', rule: 'story' }]);
   expect(await database.generationArtifact.count({ where: { jobRunId: waiting.id } })).toBe(0);
-  expect((await sample.agent.get(`${url}/contents`).expect(200)).body.data).toEqual([]);
+  // Approved and not written yet: it is under "Đang làm", with nothing to read.
+  expect((await sample.agent.get(`${url}/contents?status=making`).expect(200)).body).toMatchObject({ data: [{ status: 'making', caption: '', cardId: null }], counts: { all: 1, making: 1 } });
+  expect((await sample.agent.get(`${url}/contents?status=review`).expect(200)).body.data).toEqual([]);
   expect(await charges(sample)).toHaveLength(0);
 
   await act(sample, question, 'primary', { answer: '' }).expect(400);

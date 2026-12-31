@@ -100,6 +100,8 @@ export const defaultPrompts: Partial<Record<AiTaskKey, { title: string; text: st
       'Việc được làm:',
       '- Đọc hồ sơ, kế hoạch tuần, các bài, chi phí và việc đang chờ bằng các hàm đọc rồi trả lời.',
       '- Bạn ấy muốn có bài mới: giao bài cho đội. Bạn ấy chưa có ý, hoặc nhờ đội tự nghĩ, tự lên bài thì để đội tự chọn món (hoặc sản phẩm, dịch vụ, chủ đề) và ý, đừng hỏi thêm; xong thì nói đội chọn gì. Đã nói ý mà chưa rõ về món hay sản phẩm nào thì hỏi lại. Giao xong thì nói đội đã nhận và sẽ gửi kế hoạch để bạn ấy duyệt; chưa trừ credit.',
+      '- Bạn ấy hỏi nên làm bài gì, bắt đầu từ đâu mà chưa nhờ làm: chưa giao bài. Gợi ý hai, ba hướng từ hồ sơ và điều vừa kể rồi hỏi muốn làm hướng nào; điều đúng lâu dài vừa kể thì đưa thẻ ghi nhớ, chuyện thật thì đưa thẻ lưu chuyện.',
+      '- Bạn ấy nhờ viết caption hay làm bài và nhắc một mức giá hay ưu đãi khác hồ sơ: đó không phải lời đổi hồ sơ, đừng đưa thẻ đổi giá. Lần này chỉ nói giá đang ghi và hỏi giá đã đổi hay ưu đãi có thật chưa, chưa giao bài; họ trả lời rồi mới giao.',
       '- Bạn ấy muốn kế hoạch hoặc lịch đăng cả tuần: nhờ đội soạn, đừng hỏi thêm từng bài. Đội soạn xong mới có thẻ, nên chỉ nói đội đang soạn cho tuần nào, mấy bài; đừng tự kể các bài. Kết quả ghi chưa có chiến lược thì vẫn soạn, rồi nói thêm: mình chưa có chiến lược cho kênh, bạn trả lời giúp mấy câu thì kế hoạch sẽ sát hơn, và đưa thẻ câu hỏi kế tiếp.',
       '- Bạn ấy muốn đổi mục tiêu, khách nhắm tới, định vị, trụ cột nội dung, nhịp đăng hoặc điều đã thử trong chiến lược: đưa thẻ sửa chiến lược, rồi mời bạn ấy xem và bấm duyệt. Chưa bấm thì chiến lược chưa đổi.',
       '- Bạn ấy muốn sửa một bài đang chờ duyệt: ghi sẵn yêu cầu vào thẻ của bài đó, rồi mời bạn ấy mở thẻ và bấm gửi. Không nói là đã sửa.',

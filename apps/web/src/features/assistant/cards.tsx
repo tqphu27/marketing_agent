@@ -13,7 +13,7 @@ import { dateTime } from '@/lib/format';
 import { Finding, SourceLink } from '@/features/brand/research';
 import { DueChip } from './due';
 import { CopyButton } from './copy-button';
-import { MediaThumb, MediaViewer } from './media';
+import { ContentPeek, MediaThumb, MediaViewer } from './media';
 
 const number = new Intl.NumberFormat('vi-VN');
 
@@ -62,7 +62,7 @@ function ResearchGroups({ card, row }: { card: ActionCard; row: (item: ReturnTyp
   });
 }
 
-function Body({ card }: { card: ActionCard }) {
+function Body({ card, brandId }: { card: ActionCard; brandId: string }) {
   const parsed = cardBodySchemas[card.kind].safeParse(card.body);
   if (!parsed.success) return null;
   const data = parsed.data as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- validated per kind above
@@ -116,6 +116,7 @@ function Body({ card }: { card: ActionCard }) {
       {card.media?.length ? <div className="ai-card-media"><MediaViewer media={card.media} title={card.title} /></div> : null}
       <div className="ai-review-text">
       <p className="ai-caption">{data.caption}</p>
+      {typeof card.body.contentId === 'string' && <p><ContentPeek brandId={brandId} contentId={card.body.contentId} /></p>}
       <ul className="ai-checks">{data.checks.map((check: string) => <li key={check}><Check className="size-3.5" aria-hidden />{check}</li>)}</ul>
       <p className="ai-muted">{data.revisionsLeft > 0 ? `Còn ${data.revisionsLeft} lần sửa miễn phí` : `Đã hết lượt sửa miễn phí. Lần sửa thêm tốn ${number.format(data.revisionCredits)} credit.`}</p>
       </div>
@@ -392,16 +393,16 @@ export function ActionCardView({ card: given, brandId, readOnly = false, asked, 
         {card.confirmedAt && <time dateTime={card.confirmedAt}>{dateTime(card.confirmedAt)}</time>}
       </button>
       {summary && <p className="ai-card-summary">{summary}</p>}
-      {card.kind === 'link_input' && !open && <Body card={card} />}
+      {card.kind === 'link_input' && !open && <Body card={card} brandId={brandId} />}
       {card.result.note && card.result.data && <p className="ai-card-summary">Ghi chú: {card.result.note}</p>}
-      {open && <div className="ai-card-body"><h3>{card.title}</h3><Body card={card} /></div>}
+      {open && <div className="ai-card-body"><h3>{card.title}</h3><Body card={card} brandId={brandId} /></div>}
     </div>;
   }
   // The server expires cards from a job once a minute; between runs the deadline itself decides.
   if (card.state === 'expired' || (card.state === 'pending' && new Date(card.expiresAt).getTime() <= Date.now())) {
     return <div className="ai-card" data-state="expired">
       <header><h3>{card.title}</h3></header>
-      <div className="ai-card-body"><Body card={card} /></div>
+      <div className="ai-card-body"><Body card={card} brandId={brandId} /></div>
       <p className="ai-muted">{card.kind === 'question' && card.body.field ? 'Câu này đã đóng. Bạn xem hoặc trả lời ở Hồ sơ.'
         : card.kind === 'link_review' ? 'Thẻ đã đóng. Những điều chờ xác nhận vẫn còn ở Hồ sơ.' : card.kind === 'strategy_review' ? 'Thẻ đã đóng. Bạn xem ở mục Chiến lược.' : card.kind === 'research_review' ? 'Thẻ đã đóng, đội không dùng những điều này. Bạn nhờ tìm lại ở mục Chiến lược.' : card.kind === 'research_offer' ? 'Thẻ đã đóng. Khi cần, bạn nhờ đội tìm hiểu ở cuối màn Chiến lược.' : card.kind === 'publish_pack' && card.body.contentId ? 'Thẻ đã hết hạn.' : 'Hết hạn, hỏi lại trong chat.'}</p>
       {!readOnly && card.kind === 'publish_pack' && typeof card.body.contentId === 'string' && <ReopenPack brandId={brandId} contentId={card.body.contentId} />}
@@ -411,7 +412,7 @@ export function ActionCardView({ card: given, brandId, readOnly = false, asked, 
     return <div className="ai-card" data-state="pending">
       <header><h3>{card.title}</h3>{card.dueAt && <DueChip at={card.dueAt} />}</header>
       {card.context && <p className="ai-muted">{card.context}</p>}
-      <div className="ai-card-body"><Body card={card} /></div>
+      <div className="ai-card-body"><Body card={card} brandId={brandId} /></div>
       <p className="ai-muted">Đang chờ thương hiệu xử lý · {card.primaryLabel}{card.secondaryLabel ? ` hoặc ${card.secondaryLabel.toLowerCase()}` : ''}</p>
     </div>;
   }
@@ -437,7 +438,7 @@ export function ActionCardView({ card: given, brandId, readOnly = false, asked, 
   return <div className="ai-card" data-state="pending">
     <header><h3>{card.title}</h3>{card.dueAt && <DueChip at={card.dueAt} />}</header>
     {card.context && <p className="ai-muted">{card.context}</p>}
-    <div className="ai-card-body">{card.kind !== 'link_review' && card.kind !== 'week_review' && card.kind !== 'strategy_review' && card.kind !== 'research_review' && <Body card={card} />}
+    <div className="ai-card-body">{card.kind !== 'link_review' && card.kind !== 'week_review' && card.kind !== 'strategy_review' && card.kind !== 'research_review' && <Body card={card} brandId={brandId} />}
       {toBilling ? <p className="ai-muted">Bạn chọn gói và thanh toán ở màn Chi phí. Trả xong, bài đang chờ được làm tiếp ngay.</p> : <Inputs card={card} fields={fields} set={set} revealed={revealed} />}
       {asking && <textarea className="control ai-note-input" rows={2} value={note} onChange={(e) => { setInvalid(null); setNote(e.currentTarget.value); }}
         aria-label="Bạn muốn sửa gì" placeholder="Bạn muốn sửa gì?" autoFocus={!draftNote} />}

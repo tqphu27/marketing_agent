@@ -1303,3 +1303,20 @@ test('another industry keeps saying what it says', async () => {
   });
   expect(await say(sample, 'Cam kết hết đau tay khi rửa bát')).toBe('Mình ghi lại rồi nhé.');
 });
+
+test('a price inside a request for a post never changes the price on file, and a question about what to make makes nothing', async () => {
+  const sample = await shop();
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    await expect(tool(req, 'de_xuat_sua_ho_so').run({ viec: 'sua', muc: 'Bánh cuốn trứng', ten_moi: null, gia: 25000, ghi_chu: null, loai: null, bo_gia: false })).rejects.toThrow(/không phải đổi giá/);
+    return answer('Giá đang ghi là 35.000đ, giá đã đổi chưa bạn?');
+  });
+  await say(sample, 'Viết caption ghi bánh cuốn trứng 25 nghìn giúp mình');
+  expect((await changeCards(sample)).length).toBe(0);
+  jest.spyOn(fakeChat, 'converse').mockImplementation(async (req) => {
+    await expect(tool(req, 'tu_len_bai').run({ so_bai: 1, mon: null, ngay: null })).rejects.toThrow(/hỏi ý kiến/);
+    return answer('Bạn muốn kể về mẻ bánh đầu ngày hay cách pha nước chấm?');
+  });
+  await say(sample, 'Giờ nên bắt đầu làm bài gì?');
+  expect(await database.contentIdea.count({ where: { brandId: sample.brand.id } })).toBe(0);
+});
+
